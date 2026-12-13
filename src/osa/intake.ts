@@ -6,7 +6,7 @@
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
-import { BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings } from "../domain/intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings } from "../domain/intake.ts";
 import type { BabyPrd, PlanClamp, ProcessAssessment } from "../domain/intake.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -71,7 +71,7 @@ const SCHEMA_DESCRIPTION = `{
   "users": "string -- who it is for",
   "inScope": ["string"],
   "outOfScope": ["string"],
-  "acceptanceCriteria": ["falsifiable, checkable statements; each can be answered yes/no by running or inspecting the result"],
+  "acceptanceCriteria": ["falsifiable, checkable statements; each can be answered yes/no by running or inspecting the result; AT MOST ${String(ACCEPTANCE_CRITERIA_MAX)} items"],
   "constraints": ["stack, deadlines, data rules"],
   "scope": "narrow | broad -- 'broad' when the prompt is vague/open-ended (e.g. 'build the next Instagram'), 'narrow' when it is specific enough to build from",
   "recommendedQuestions": [{ "question": "a short question whose answer would most change the build", "default": "your single best-guess answer, used as-is if the person does not answer" }],
@@ -109,6 +109,8 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     "  recovered. Set it true only for those; most assumptions, risky ones included, are false.",
     "- The TL;DR is for a non-engineer: no jargon, 3 to 5 lines.",
     "- Acceptance criteria must be falsifiable (answerable yes/no by running or inspecting the result); avoid vague words like 'fast' or 'nice'.",
+    `  There may be AT MOST ${String(ACCEPTANCE_CRITERIA_MAX)} acceptance criteria: a reply with more is rejected. When the request is long, merge related criteria into one (for example,`,
+    "  every case of one function in one criterion that lists them) instead of writing one per sentence, and keep every rule the person stated inside some criterion.",
     "  Do NOT write numbers or bullets at the start of any list item: numbering is added for you.",
     "- Scope: classify as 'narrow' when the prompt is specific enough to build from, or 'broad' when it is vague/open-ended.",
     "  When broad, provide up to 3 recommended questions -- questions whose answers would most change the build -- each with a best-guess default.",
@@ -242,9 +244,36 @@ export function verifiedQuotes(prompt: string, quotes: readonly string[]): strin
  * longer be rewritten away by the model's summary without the final check noticing. Pure.
  */
 export function withStatedRequirements(prd: BabyPrd, quotes: readonly string[]): BabyPrd {
-  const room = Math.max(0, 40 - prd.acceptanceCriteria.length);
+  const room = Math.max(0, ACCEPTANCE_CRITERIA_MAX - prd.acceptanceCriteria.length);
   const extra = quotes.slice(0, room).map((q) => `The finished project satisfies this requirement from the request, exactly as stated: "${q}"`);
   return extra.length === 0 ? prd : { ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, ...extra] };
+}
+
+/** How many acceptance criteria a model reply lists, or null when the reply has no readable list. Pure. */
+function criteriaCountOf(replyText: string): number | null {
+  try {
+    const json = extractJsonObject(replyText);
+    const list = typeof json === "object" && json !== null ? (json as Record<string, unknown>)["acceptanceCriteria"] : undefined;
+    return Array.isArray(list) ? list.length : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The note of the one re-ask: the validation problem as it is, and, when the reply had more acceptance criteria than the PRD may hold (the same
+ * mistake came back on the retry in real runs, because the note only said "expected array to have <=40 items"), the exact rule that failed and
+ * what to do about it. Never raises the limit. Pure.
+ */
+export function retryNoteFor(problem: string, replyText: string): string {
+  const count = criteriaCountOf(replyText);
+  if (count === null || count <= ACCEPTANCE_CRITERIA_MAX) return problem;
+  return [
+    problem,
+    "",
+    `The rule that failed: "acceptanceCriteria" may have at most ${String(ACCEPTANCE_CRITERIA_MAX)} items, and your reply had ${String(count)}.`,
+    `Merge related criteria into at most ${String(ACCEPTANCE_CRITERIA_MAX)} (one criterion may list several checks), and keep every rule the person stated inside some criterion. Do not drop requirements to get under the limit.`,
+  ].join("\n");
 }
 
 /** The result of {@link runIntake}. */
@@ -349,7 +378,7 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       return { prd: withDefaulted, upgraded, processAssessment: assessment };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-      retryNote = lastError;
+      retryNote = retryNoteFor(lastError, call.outcome.text);
     }
   }
   throw new IntakeError(`Intake could not produce a valid baby PRD after 2 attempts: ${lastError}`, { provider: deps.provider });

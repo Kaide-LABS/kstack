@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InternalError, IntakeError } from "../domain/errors.ts";
 import { MemoryEventSink } from "./events.ts";
-import { REQUEST_MAX_CHARS } from "../domain/intake.ts";
-import { buildIntakePrompt, extractJsonObject, extractLinks, runIntake, verifiedQuotes, withRequest, withStatedRequirements } from "./intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, REQUEST_MAX_CHARS } from "../domain/intake.ts";
+import { buildIntakePrompt, extractJsonObject, extractLinks, retryNoteFor, runIntake, verifiedQuotes, withRequest, withStatedRequirements } from "./intake.ts";
 import { samplePrd, scriptedTextCall } from "./fixtures.test.ts";
 
 const input = {
@@ -34,6 +34,48 @@ test("buildIntakePrompt forbids questions, defines safe/risky, inlines files, li
   assert.match(p, /must run offline/);
   assert.match(p, /LINKS PROVIDED[\s\S]*https:\/\/example\.org\/spec/);
   assert.match(p, /PROJECT MEMORY[\s\S]*prefers pnpm/);
+});
+
+const criteria = (n: number): string[] => Array.from({ length: n }, (_, i) => `Criterion number ${String(i + 1)} can be checked by running the tool.`);
+
+test("the limit on acceptance criteria stays 40, and the intake prompt tells the model about it in the rules and in the JSON shape", () => {
+  assert.equal(ACCEPTANCE_CRITERIA_MAX, 40);
+  assert.ok(BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(40) }).success);
+  assert.ok(!BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(41) }).success, "the cap is not raised");
+  const p = buildIntakePrompt(input);
+  assert.match(p, /AT MOST 40 acceptance criteria: a reply with more is rejected/);
+  assert.match(p, /merge related criteria into one/);
+  assert.match(p, /AT MOST 40 items/, "the JSON shape names it too");
+  assert.ok(p.indexOf("AT MOST 40 acceptance criteria") < p.indexOf("JSON shape:"));
+});
+
+test("the re-ask after 41 or more criteria names the failed rule and says to merge into at most 40; a retry that obeys succeeds (the same mistake came back on the retry in real runs)", async () => {
+  const { call, requests } = scriptedTextCall([JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(47) }), JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(38) })]);
+  const r = await runIntake(input, deps(call));
+  assert.equal(requests.length, 2);
+  assert.equal(r.prd.acceptanceCriteria.length, 38);
+  const second = requests[1]?.req.prompt ?? "";
+  assert.match(second, /YOUR PREVIOUS REPLY WAS REJECTED/);
+  assert.match(second, /<=40 items/, "the validation message is still quoted");
+  assert.match(second, /The rule that failed: "acceptanceCriteria" may have at most 40 items, and your reply had 47\./);
+  assert.match(second, /Merge related criteria into at most 40/);
+  assert.match(second, /Do not drop requirements/);
+  assert.doesNotMatch(requests[0]?.req.prompt ?? "", /YOUR PREVIOUS REPLY WAS REJECTED/);
+});
+
+test("retryNoteFor adds the criteria sentence only for a reply that really has more than 40; any other problem is quoted as it was", () => {
+  const over = JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(41) });
+  assert.match(retryNoteFor("problem text", over), /^problem text\n\nThe rule that failed: "acceptanceCriteria" may have at most 40 items, and your reply had 41\./);
+  assert.equal(retryNoteFor("problem text", JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(40) })), "problem text");
+  assert.equal(retryNoteFor("problem text", '{"tldr": []}'), "problem text");
+  assert.equal(retryNoteFor("problem text", "not json"), "problem text");
+});
+
+test("two replies over the limit still fail with IntakeError naming the rule (the cap is not raised and nothing is dropped silently)", async () => {
+  const bad = JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(60) });
+  const { call, requests } = scriptedTextCall([bad, bad]);
+  await assert.rejects(runIntake(input, deps(call)), (e: unknown) => e instanceof IntakeError && /<=40 items/.test(e.message) && /acceptanceCriteria/.test(e.message));
+  assert.equal(requests.length, 2);
 });
 
 test("extractLinks / extractJsonObject tolerate fences and surrounding prose", () => {

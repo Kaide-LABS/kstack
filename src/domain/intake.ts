@@ -62,6 +62,9 @@ export type ResearchPlan = z.infer<typeof ResearchPlanSchema>;
 /** The most of the person's request kept verbatim in the PRD. */
 export const REQUEST_MAX_CHARS = 8000;
 
+/** The most acceptance criteria a baby PRD may have. The intake prompt and its re-ask name this number. */
+export const ACCEPTANCE_CRITERIA_MAX = 40;
+
 /** The structured baby PRD. `tldr` is 3-5 plain-language lines. */
 export const BabyPrdSchema = z.strictObject({
   tldr: z.array(NonEmpty.max(300)).min(3).max(5),
@@ -70,7 +73,7 @@ export const BabyPrdSchema = z.strictObject({
   inScope: z.array(NonEmpty.max(400)).min(1).max(30),
   outOfScope: z.array(NonEmpty.max(400)).max(30),
   /** Falsifiable, rendered as a numbered list. */
-  acceptanceCriteria: z.array(NonEmpty.max(500)).min(1).max(40),
+  acceptanceCriteria: z.array(NonEmpty.max(500)).min(1).max(ACCEPTANCE_CRITERIA_MAX),
   constraints: z.array(NonEmpty.max(400)).max(30),
   researchPlan: ResearchPlanSchema,
   assumptions: z.array(AssumptionSchema).max(60),
