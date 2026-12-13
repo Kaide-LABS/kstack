@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InternalError, IntakeError } from "../domain/errors.ts";
 import { MemoryEventSink } from "./events.ts";
-import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, REQUEST_MAX_CHARS } from "../domain/intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, REQUEST_MAX_CHARS, requestCutMarker } from "../domain/intake.ts";
+import { parseBabyPrd, renderBabyPrd } from "./baby-prd.ts";
 import { buildIntakePrompt, extractJsonObject, extractLinks, retryNoteFor, runIntake, verifiedQuotes, withRequest, withStatedRequirements } from "./intake.ts";
 import { samplePrd, scriptedTextCall } from "./fixtures.test.ts";
 
@@ -183,6 +184,27 @@ test("withRequest / runIntake: the locked PRD carries the person's words verbati
   assert.ok((long.request ?? "").length <= REQUEST_MAX_CHARS + 100);
   assert.match(long.request ?? "", /not repeated here/);
   assert.equal(withRequest(samplePrd(), "  short  ").request, "short");
+});
+
+test("the request limit is 16000 characters: an 11000-character request is kept whole, and a longer one ends with a marker that says how many characters were dropped", async () => {
+  assert.equal(REQUEST_MAX_CHARS, 16000);
+  const words = (n: number): string => Array.from({ length: Math.ceil(n / 10) }, (_, i) => `word${String(i).padStart(5, "0")}`.slice(0, 9) + " ").join("").slice(0, n);
+  const eleven = words(11_000);
+  assert.equal(withRequest(samplePrd(), eleven).request, eleven.trim(), "no cut below the limit (the old limit of 8000 cut this one)");
+  assert.equal(withRequest(samplePrd(), "y".repeat(REQUEST_MAX_CHARS)).request, "y".repeat(REQUEST_MAX_CHARS), "exactly the limit is kept whole");
+  const cut = withRequest(samplePrd(), "z".repeat(REQUEST_MAX_CHARS + 1)).request ?? "";
+  assert.equal(cut, `${"z".repeat(REQUEST_MAX_CHARS)}\n${requestCutMarker(1)}`);
+  assert.match(cut, /\[\.\.\. the rest of the request is not repeated here: 1 characters dropped \.\.\.\]$/);
+  const long = withRequest(samplePrd(), "q".repeat(REQUEST_MAX_CHARS + 5000)).request ?? "";
+  assert.match(long, /: 5000 characters dropped \.\.\.\]$/);
+  const huge = withRequest(samplePrd(), "h".repeat(9_999_999)).request ?? "";
+  assert.ok(huge.endsWith(requestCutMarker(9_999_999 - REQUEST_MAX_CHARS)));
+  assert.ok(BabyPrdSchema.safeParse({ ...samplePrd(), request: huge }).success, "the longest cut request, marker included, passes the schema");
+  const md = renderBabyPrd({ ...samplePrd(), request: long });
+  assert.equal(parseBabyPrd(md).request, long, "the marker survives the PRD file round trip");
+  const { call } = scriptedTextCall([JSON.stringify(samplePrd())]);
+  const r = await runIntake({ ...input, prompt: eleven, files: [] }, deps(call));
+  assert.equal(r.prd.request, eleven.trim(), "through runIntake too");
 });
 
 test("stated requirements: only quotes that are really in the person's prompt are kept (a paraphrase is dropped), and each becomes an acceptance criterion 'exactly as stated'", () => {

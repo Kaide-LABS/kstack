@@ -6,7 +6,7 @@
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
-import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings } from "../domain/intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings, requestCutMarker } from "../domain/intake.ts";
 import type { BabyPrd, PlanClamp, ProcessAssessment } from "../domain/intake.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -189,7 +189,7 @@ export function extractJsonObject(text: string): unknown {
  */
 export function withRequest(prd: BabyPrd, prompt: string): BabyPrd {
   const text = prompt.replace(/\r\n?/g, "\n").trim();
-  const kept = text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS)}\n[... the rest of the request is not repeated here ...]` : text;
+  const kept = text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS)}\n${requestCutMarker(text.length - REQUEST_MAX_CHARS)}` : text;
   return { ...prd, request: kept };
 }
 

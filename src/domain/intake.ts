@@ -60,10 +60,15 @@ export const ResearchPlanSchema = z.strictObject({
 export type ResearchPlan = z.infer<typeof ResearchPlanSchema>;
 
 /** The most of the person's request kept verbatim in the PRD. */
-export const REQUEST_MAX_CHARS = 8000;
+export const REQUEST_MAX_CHARS = 16000;
 
 /** The most acceptance criteria a baby PRD may have. The intake prompt and its re-ask name this number. */
 export const ACCEPTANCE_CRITERIA_MAX = 40;
+
+/** The line that ends a request cut at {@link REQUEST_MAX_CHARS}, saying how many characters it dropped. Pure. */
+export function requestCutMarker(dropped: number): string {
+  return `[... the rest of the request is not repeated here: ${String(dropped)} characters dropped ...]`;
+}
 
 /** The structured baby PRD. `tldr` is 3-5 plain-language lines. */
 export const BabyPrdSchema = z.strictObject({
