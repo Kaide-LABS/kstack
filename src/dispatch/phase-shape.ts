@@ -8,7 +8,8 @@ export interface PhaseShape {
   readonly parts: 1 | 2;
   /**
    * The most parts the spec may have, set only when it is above 2 (`build.parallel.enabled` with `build.parallel.maxParts` 3 to 5, full level). The spec then
-   * has 2 to `maxParts` parts, and the author is told to use the fewest that fit. Absent = exactly the `parts` above, as before.
+   * has 2 to `maxParts` parts, and the author is told to write one part per independent unit the request names, and to keep units that depend on each other, share a
+   * file or are tiny together. Absent = exactly the `parts` above, as before.
    */
   readonly maxParts?: number;
   /** Parallel parts are enabled and the level is not light: the spec must declare each part's files, or say the parts are not independent. */
@@ -71,18 +72,21 @@ function partsPhrase(maxParts: number): string {
 }
 
 /**
- * The part-count rule for a spec that may have 3 to 5 parts: the fewest that fit, and a part only for work that stands on its own. Empty when the shape
- * allows no more than two parts.
+ * The part-count rule for a spec that may have 3 to 5 parts: one part per independent unit the request names, up to the limit; units that depend on one
+ * another, share a file or are tiny stay together; never a part for its own sake. Empty when the shape allows no more than two parts.
  */
 export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly string[] {
   const max = shape.maxParts;
   if (max === undefined || max <= 2) return [];
   return [
     `- NUMBER OF PARTS: write 2 parts, or up to ${String(max)} (${partsPhrase(max)}, in order from A with no gaps; a part after B is headed '## Part C (third agent)', '## Part D (fourth agent)', and so on).`,
-    "  Use the FEWEST parts the work needs. Two is the normal answer. Add another part only when ALL of these hold: it has its own files and its own tests; it can be built",
-    "  without the other parts' code (only names in the contract are shared); and it is about as large as the others, because the build takes as long as the largest part.",
-    `  Never split work just to reach ${String(max)} parts or to keep more builders busy: every extra part is another builder that must read the whole spec, another reviewer and another seam in the`,
-    "  contract (every pair of parts that share a name needs it in the contract), so work that belongs together stays in one part. When in doubt, use fewer parts.",
+    `  When the request itself names independent units (modules, services, or files that each have their own tests) that do not import each other, write ONE PART PER UNIT, up to ${String(max)}:`,
+    "  four such modules are four parts, not two. Units that depend on one another, that share a file, or that are tiny stay together in one part, and more units than parts are grouped",
+    "  by what they share. Give each part its own files and its own tests; a part must be buildable without the other parts' code (only names in the contract are shared).",
+    "  The shared index or re-export file (the one file that imports from several units) belongs to the LAST part and is declared once, in that part's 'Files:' line and no other;",
+    "  it only re-exports names the contract lists, and its builder never creates stand-ins for another part's files.",
+    `  Never write a part for its own sake (to reach ${String(max)} parts or to keep more builders busy): every part is a builder that must read the whole spec, a reviewer and a seam in the`,
+    "  contract, so work that is not an independent unit of its own stays with the part it belongs to.",
   ];
 }
 
@@ -90,12 +94,17 @@ export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly st
  * The size rule for the parts of a spec (`build.parallel.similarSizedParts`). The build takes as long as its slowest part, so unequal parts waste the time of
  * the others; the rule says how to judge size, what to move, and when to stop, so that it never makes the author invent work or break independence.
  */
-export function balanceLines(): readonly string[] {
-  return [
+export function balanceLines(maxParts?: number): readonly string[] {
+  const lines = [
     "- PART SIZE: the build takes as long as its slowest part, so make the parts about the same size. Judge a part's size as the number of files it creates or changes plus the lines of code and",
     "  tests it needs (a rough count is enough). When the largest part is more than about 1.3 times the smallest, move a whole file, function or group of tests from the larger part to the smaller",
     "  one, but ONLY if that keeps every part's own 'Files:' and own tests, adds nothing to the contract, and needs no file that both parts change. If it cannot be done that way, keep the uneven split:",
     "  never add a part, split one file in two, or invent work just to even the parts out, and never turn independent parts into 'Parts are not independent.' for this reason.",
+  ];
+  if (maxParts === undefined || maxParts <= 2) return lines;
+  return [
+    ...lines,
+    "  This rule moves work between parts. It never lowers the number of parts: do not merge independent units into one part to even the sizes, and a part that is one whole unit may be smaller than the others.",
   ];
 }
 
@@ -106,7 +115,7 @@ export function balanceLines(): readonly string[] {
 export function declarationRules(shape: Pick<PhaseShape, "requireFiles" | "maxParts" | "balanced">): readonly string[] {
   if (!shape.requireFiles) return [];
   const many = manyPartsLines(shape);
-  const balance = shape.balanced === true ? balanceLines() : [];
+  const balance = shape.balanced === true ? balanceLines(shape.maxParts) : [];
   if (many.length === 0) return balance.length === 0 ? FILES_DECLARATION_RULES : [...FILES_DECLARATION_RULES, ...balance];
   const reword = (line: string): string =>
     line
@@ -126,7 +135,7 @@ export function nextPhasePartLines(shape: Pick<PhaseShape, "parts" | "requireFil
   }
   return [
     shape.maxParts !== undefined && shape.maxParts > 2
-      ? "The next phase is built in 2 to " + String(shape.maxParts) + " parts: split its spec into '## Part A (first agent)' and '## Part B (second agent)' and, only where the rules below allow it, further parts, each with its own " +
+      ? "The next phase is built in 2 to " + String(shape.maxParts) + " parts: split its spec into '## Part A (first agent)' and '## Part B (second agent)' and, one per independent unit as the rules below say, further parts, each with its own " +
         "concrete deliverables and tests."
       : "The next phase is built in two parts: split its spec into '## Part A (first agent)' and '## Part B (second agent)', each with its own " +
         "concrete deliverables and tests.",

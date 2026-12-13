@@ -32,8 +32,12 @@ test("the size rule says how to judge size, what to move, and when to stop; it i
   const two = declarationRules({ requireFiles: true, balanced: true });
   assert.deepEqual(two.slice(0, FILES_DECLARATION_RULES.length), FILES_DECLARATION_RULES);
   assert.deepEqual(two.slice(FILES_DECLARATION_RULES.length), balanceLines());
+  assert.deepEqual(balanceLines(2), balanceLines(), "with two parts at most, the size rule is the old text");
+  assert.deepEqual(balanceLines(4).slice(0, balanceLines().length), balanceLines());
+  assert.match(balanceLines(4).join("\n"), /never lowers the number of parts: do not merge independent units into one part to even the sizes/);
   const many = declarationRules({ requireFiles: true, maxParts: 4, balanced: true });
-  assert.equal(many.at(-1), balanceLines().at(-1));
+  assert.equal(many.at(-1), balanceLines(4).at(-1));
+  assert.deepEqual(many.slice(-balanceLines(4).length), balanceLines(4));
   assert.ok(many.join("\n").includes("NUMBER OF PARTS"));
 });
 

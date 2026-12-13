@@ -121,7 +121,7 @@ function partsOutline(shape: PhaseShape): string {
   if (shape.parts === 1) return "the whole phase as one part (files, interfaces and behaviour, edge cases and tests), with no '## Part A' or '## Part B' headings";
   const two = "'## Part A (first agent)' and '## Part B (second agent)' (each: files, interfaces and behaviour, edge cases and tests)";
   if (shape.maxParts !== undefined && shape.maxParts > 2) {
-    return `${two}, and only where they are worth it up to ${String(shape.maxParts)} parts in all ('## Part C', ...), each with its one 'Files:' line unless the spec says '${NOT_INDEPENDENT_LINE}'`;
+    return `${two}, and, one per independent unit the request names, up to ${String(shape.maxParts)} parts in all ('## Part C', ...), each with its one 'Files:' line unless the spec says '${NOT_INDEPENDENT_LINE}'`;
   }
   return shape.requireFiles ? `${two}, each with its one 'Files:' line unless the spec says '${NOT_INDEPENDENT_LINE}'` : two;
 }

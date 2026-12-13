@@ -52,11 +52,51 @@ test("with two parts the declaration rules are the old constant, unchanged; with
   assert.doesNotMatch(many, /the two parts may/);
   assert.match(many, /the parts may be built at the same time/);
   assert.match(many, /up to 4 \(Part A, Part B, Part C and Part D/);
-  assert.match(many, /FEWEST parts/);
-  assert.match(many, /Never split work just to reach 4 parts/);
+  assert.match(many, /Never write a part for its own sake \(to reach 4 parts/);
   assert.match(many, /ONLY the files the part will create or change/, "the old rules are all still there");
   assert.ok(nextPhasePartLines({ parts: 2, requireFiles: true, maxParts: 3 }).join("\n").includes("2 to 3 parts"));
   assert.deepEqual(nextPhasePartLines({ parts: 2, requireFiles: true }), nextPhasePartLines({ parts: 2, requireFiles: true, maxParts: 2 }));
+});
+
+test("with more than two parts the author is told one part per independent unit, and no longer 'two is the normal answer' or 'when in doubt, use fewer'", () => {
+  const rules = (max: number): string => declarationRules({ requireFiles: true, maxParts: max, balanced: true }).join("\n");
+  for (const max of [3, 4, 5]) {
+    const text = rules(max);
+    assert.doesNotMatch(text, /Two is the normal answer/);
+    assert.doesNotMatch(text, /When in doubt, use fewer parts/);
+    assert.doesNotMatch(text, /FEWEST/);
+    assert.match(text, new RegExp(`ONE PART PER UNIT, up to ${String(max)}`));
+    assert.match(text, /independent units \(modules, services, or files that each have their own tests\) that do not import each other/);
+    assert.match(text, /four such modules are four parts, not two/);
+    assert.match(text, /depend on one another, that share a file, or that are tiny stay together/);
+    assert.match(text, /Never write a part for its own sake/);
+    assert.match(text, /Give each part its own files and its own tests/);
+    assert.match(text, /index or re-export file[^\n]*belongs to the LAST part and is declared once/);
+    assert.match(text, /never lowers the number of parts/, "the equal-size rule does not push four units into two parts");
+  }
+  assert.doesNotMatch(declarationRules({ requireFiles: true, maxParts: 4 }).join("\n"), /never lowers the number of parts/, "no size rule, no size note");
+  // maxParts 2 or lower: nothing changes (the same constant, so the same text, and no part-count rule at all).
+  for (const max of [undefined, 1, 2]) {
+    const shape = { requireFiles: true, ...(max === undefined ? {} : { maxParts: max }) };
+    assert.equal(declarationRules(shape), FILES_DECLARATION_RULES);
+    assert.deepEqual(manyPartsLines(shape), []);
+    assert.doesNotMatch(declarationRules({ ...shape, balanced: true }).join("\n"), /NUMBER OF PARTS|ONE PART PER UNIT|never lowers the number of parts/);
+  }
+});
+
+test("the same count rule reaches the spec author and the next-phase spec (the final writer takes the same declarationRules), and neither says two is normal", () => {
+  const shape = phaseShape({ level: "full", parallelEnabled: true, maxParts: 4, balanced: true });
+  const base = { prdMarkdown: "prd", acceptanceCriteria: ["AC1"], reportMarkdown: "r", flaggedClaims: [], docs: { sources: [] } as never };
+  const author = buildSpecPrompt({ ...base, shape });
+  assert.match(author, /ONE PART PER UNIT, up to 4/);
+  assert.match(author, /one per independent unit the request names, up to 4 parts in all/);
+  assert.doesNotMatch(author, /Two is the normal answer|When in doubt, use fewer|only where they are worth it/);
+  const next = nextPhasePartLines(shape).join("\n");
+  assert.match(next, /ONE PART PER UNIT, up to 4/);
+  assert.match(next, /one per independent unit as the rules below say/);
+  assert.doesNotMatch(next, /Two is the normal answer|When in doubt, use fewer/);
+  const two = buildSpecPrompt({ ...base, shape: phaseShape({ level: "full", parallelEnabled: true, maxParts: 2, balanced: true }) });
+  assert.doesNotMatch(two, /ONE PART PER UNIT|NUMBER OF PARTS/);
 });
 
 test("the spec author's prompt for up to 3 parts has the count rule, and the one for two parts does not", () => {
