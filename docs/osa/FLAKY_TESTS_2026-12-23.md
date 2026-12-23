@@ -73,3 +73,70 @@ tests 3513, pass 3473, fail 2, skipped 38.
 The workflow "CI (tiered, branch pushes)" ran on the push of the five fix commits (before this report was added). Result: **success** on every job:
 branch tier on ubuntu-latest (node 22) and on windows-latest (node 22, shards 1/3, 2/3, 3/3), and the test manifest. The Windows shards ran 326 test files in all, including
 tests 4, 5, 6 and 7. That is **one** run, so it is a good sign, not proof that the Windows flakes are gone: they failed only some of the time before. The workflow does not run node 24.
+
+---
+
+# Round 2 (review of the branch by an independent Opus run, and one more Windows CI flake)
+
+Same machine as round 1. "30 of 30" means 30 separate `node --test` runs in a row, each on node 22.24.0 and node 24.24.0 (both 30/30 unless stated).
+The two node versions ran side by side, so the machine was loaded.
+
+## R2.1 Review defect 1: the no-progress windows in `spawnMonitored` (real defect)
+- **Cause.** Round 1 moved the stall check to the round's start, but the CPU window (`busyChildMs`) and the churn window (`churnChildMs`) still measured
+  `now()` at the moment a slow probe's answer arrived. A probe that answers later than the window made a turn whose last file evidence was one poll old look
+  silent for longer than the window. Both windows are on by default (`src/dispatch/turn.ts`), so in production a turn could be stopped early by up to one round.
+- **Fix.** `cpuSince` and `anySince` use `roundStartedAt`; so does the blind-round `stallHeldBack` flag (it only changes what the report says). The doc comment of
+  `spawnMonitored` now says exactly this: the stall check and the two windows are measured to the round's start and can be delayed by at most one round; the
+  ceiling is a separate timer.
+- **Proof.** The reviewer's repro is committed as two cases in `src/util/exec-activity.test.ts` (cpu, churn). Before the fix both failed in round 3
+  (`{"cause":"cpu",...,"sinceMs":1550}` and `{"cause":"child_activity",...,"sinceMs":1552}`); after it both pass. Two more cases show that busy children with no other
+  sign of life are still stopped at their window (stop reason `stall`, cause `cpu` / `child_activity`, `sinceMs` at least the window and far below the ceiling).
+  `exec-activity.test.ts` as a whole: 30 of 30 on node 22 and on node 24.
+- Not run: the other test that covers this code, `no-progress-stop.test.ts`, was not looped; it ran once in the full suite (its "spinning grandchild" case fails, as on `main`).
+
+## R2.2 Review defect 2: parts-limits test lost the queue-order link (low)
+- **Cause.** In round 1 the test took the built part from the result, so it no longer checked how the outcome relates to the queue order.
+- **Fix.** New optional, tests-only dep `wrapScheduler` of `runParts` (default: the scheduler as it is). The test records the order of slot requests and of grants around the
+  real scheduler and asserts: grants equal requests; four requests; the third turn run (`h.log[2]`) is the built part's second turn, which is the earlier of the two
+  second-turn requests. Both outcomes of the race stay allowed.
+- **Limit worth knowing.** With two parts at most one turn is ever waiting for the slot, so reordering the queue (`unshift` instead of `push`) cannot be seen by this test
+  (I tried it: the test passed). What it can see is a request that takes the slot ahead of a waiting one.
+- **Mutation proof.** I changed `free()` in `scheduler.ts` so the slot is handed on only after 300 ms (a request arriving in between takes it first). The test failed with
+  "the slot was granted in the order it was asked for" (`[0,2,1]` against `[0,1,2]`). I restored `scheduler.ts` from a copy (`git diff src/dispatch/scheduler.ts` was empty
+  afterwards) and did not commit the mutation. The earlier mutation attempts (`unshift`; an immediate-grant variant) are not counted as proof: the first passed, the second
+  failed only on the request count.
+- **Proof of stability.** The test: 30 of 30 on node 22 and on node 24.
+
+## R2.3 No test for the `results.ts` retry
+- `writeAtomic(path, text, deps?)` now takes the same optional `{ rename, sleep, attempts }` as `renameWithRetry`; the default is the real rename (no change for callers).
+- New `bench/lib/results-atomic.test.ts`: two EPERM failures then success (3 renames, sleeps 25 and 50 ms, no temp file left); ENOENT is not retried (1 rename, old file kept,
+  temp file removed); every attempt failing with EBUSY throws the last error, keeps the old file and removes the temp file. 30 of 30 on node 22 and on node 24.
+- Not verified: a real Windows EPERM. On Linux only the injected errors exercise the retry.
+
+## R2.4 The ninth flaky test: `parallel-phase-many` "a seam conflict between parts 2 and 3..." (Windows: `failed to read .git/worktrees/p1-a/commondir: No error`)
+- **Where the worktrees are made.** `src/dispatch/parts-run.ts:279`: with `concurrentWorktrees` on (the default; `pipeline.ts:2334`, `parallel-phase.ts:344`) only the registry reads and
+  writes are queued (`inOrder()` in `parts-swarm.ts`); `git worktree add` itself (`addWorktree` in `src/verify/worktree.ts`) runs for all parts **at the same time** in one repository. So creation is
+  **not** serialised, on purpose (it is the slow step).
+- **Cause (candidate, not reproduced).** While `git worktree add` checks that a branch is not checked out twice it reads the admin files of every other worktree
+  (`.git/worktrees/<name>/commondir`); one that another add has not finished writing gives exactly this error. A leftover `.git/worktrees/<name>` from an earlier test is not the cause here: each test has its own temp repository.
+- **Fix.** The creations stay concurrent. `createPartWorktree` now runs the same `git worktree add` again (up to 4 more times, 40 ms times the attempt number) only when git's message matches that
+  signature, only when the failed attempt left no folder, and after removing the branch the failed attempt had already made (a branch the same call had proved did not exist). Any other failure is
+  reported at once as before. I chose a retry over a per-repo mutex because a mutex would remove the concurrency that `concurrentWorktrees` exists for.
+- **Proof.** New `src/verify/worktree-concurrent.test.ts`: five parts create their worktrees at once in one real repository (all five created, registry and `git worktree list` agree), and three
+  tests of the retry with git's answer scripted through a tests-only `runAdd` hook (two failures that leave their branch then success; another error is not retried; a race that never ends is
+  reported after the last try). 30 of 30 on node 22 and on node 24 (run twice, before and after a type-only change). **The real race did not occur on Linux in 100 runs of the five-part test
+  before the change, so the test cannot show that the race is gone.** The scripted tests show only that the retry does what it says.
+- **Unverified on Windows.** I could not run Windows. Whether git's real message on Windows matches the pattern is taken from the failure text given to me; if git words it differently, the retry does not trigger.
+- Risk to know: if git leaves its own `.git/worktrees/<part>` folder behind after the failure, the retry fails with "already exists" and that second message is what is reported.
+
+## R2.5 Nits
+- `turn-resume-e2e.test.ts`: `osaRunStatus` runs only when no provider was called (and a throw in it is folded into the message). 30 of 30 on node 22 and on node 24.
+- `bench/lib/resume.test.ts`: whether the benchmark had ended is read before `results.json`. 30 of 30 on node 22 and on node 24.
+- `FLAKY_REPORT.md` moved to `docs/osa/FLAKY_TESTS_2026-12-23.md` (`git mv`; the move is in the commit of R2.4, because it was staged when that commit was amended).
+- `scripts/test-tiers.json` updated for the two new test files (328 files). The update re-measured the manifest, so a few other entries changed too.
+
+## Round 2 whole suite and checks
+- `npm run typecheck`: clean. `node scripts/test-tiers.mjs --check`: manifest ok, 328 test files.
+- `npm test` (node 22, Linux): tests 3523, pass 3483, fail 2, skipped 38. The two failures are the known unrelated ones: `watch-e2e` "compiled dist/cli/main.js ..." (no build) and
+  `no-progress-stop` "a spinning grandchild is killed ...".
+- Still not verified: everything on Windows (R2.3, R2.4), the causes of the round 1 CI flakes 1 to 3 and 8 (see above).
