@@ -71,7 +71,7 @@ const SCHEMA_DESCRIPTION = `{
   "users": "string -- who it is for",
   "inScope": ["string"],
   "outOfScope": ["string"],
-  "acceptanceCriteria": ["falsifiable, checkable statements; each can be answered yes/no by running or inspecting the result; AT MOST ${String(ACCEPTANCE_CRITERIA_MAX)} items"],
+  "acceptanceCriteria": ["falsifiable, checkable statements; each can be answered yes/no by running or inspecting the result"],
   "constraints": ["stack, deadlines, data rules"],
   "scope": "narrow | broad -- 'broad' when the prompt is vague/open-ended (e.g. 'build the next Instagram'), 'narrow' when it is specific enough to build from",
   "recommendedQuestions": [{ "question": "a short question whose answer would most change the build", "default": "your single best-guess answer, used as-is if the person does not answer" }],
@@ -109,8 +109,6 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     "  recovered. Set it true only for those; most assumptions, risky ones included, are false.",
     "- The TL;DR is for a non-engineer: no jargon, 3 to 5 lines.",
     "- Acceptance criteria must be falsifiable (answerable yes/no by running or inspecting the result); avoid vague words like 'fast' or 'nice'.",
-    `  There may be AT MOST ${String(ACCEPTANCE_CRITERIA_MAX)} acceptance criteria: a reply with more is rejected. When the request is long, merge related criteria into one (for example,`,
-    "  every case of one function in one criterion that lists them) instead of writing one per sentence, and keep every rule the person stated inside some criterion.",
     "  Do NOT write numbers or bullets at the start of any list item: numbering is added for you.",
     "- Scope: classify as 'narrow' when the prompt is specific enough to build from, or 'broad' when it is vague/open-ended.",
     "  When broad, provide up to 3 recommended questions -- questions whose answers would most change the build -- each with a best-guess default.",
@@ -249,6 +247,17 @@ export function withStatedRequirements(prd: BabyPrd, quotes: readonly string[]):
   return extra.length === 0 ? prd : { ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, ...extra] };
 }
 
+/** How many characters of the person's request the PRD's request section drops (0 when it keeps all of it). Counted as {@link withRequest} counts. Pure. */
+export function requestCutOf(prompt: string): number {
+  const length = prompt.replace(/\r\n?/g, "\n").trim().length;
+  return Math.max(0, length - REQUEST_MAX_CHARS);
+}
+
+/** What the person is told when their request was cut: it was read whole by intake, but the PRD's request section keeps only the first part. Pure. */
+export function requestCutNotice(dropped: number): string {
+  return `Your request was longer than ${String(REQUEST_MAX_CHARS)} characters: the PRD's request section keeps the first ${String(REQUEST_MAX_CHARS)} and drops the last ${String(dropped)}. Intake read all of it, but check that nothing in the dropped part is missing from the acceptance criteria.`;
+}
+
 /** How many acceptance criteria a model reply lists, or null when the reply has no readable list. Pure. */
 function criteriaCountOf(replyText: string): number | null {
   try {
@@ -357,7 +366,13 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       }
       const { prd: backstopped, upgraded } = applyRiskBackstop(normalisePlan(parsed, input.maxItems));
       const withReq = withRequest(backstopped, input.prompt);
-      const tagged = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
+      const cut = requestCutOf(input.prompt);
+      if (cut > 0) {
+        // The person is told at intake, not only inside the PRD's request section: an event, and a safe assumption in the plan they review.
+        await deps.events.emit("request_cut", { dropped: cut, kept: REQUEST_MAX_CHARS, provider: deps.provider });
+      }
+      const tagged0 = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
+      const tagged = cut > 0 && tagged0.assumptions.length < 60 ? { ...tagged0, assumptions: [...tagged0.assumptions, { text: requestCutNotice(cut), risk: "safe" as const }] } : tagged0;
 
       // Derive defaulted assumptions for unanswered recommended questions.
       const answeredQuestions = new Set(Object.keys(input.answers ?? {}));

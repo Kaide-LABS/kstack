@@ -1,10 +1,11 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { InternalError, IntakeError } from "../domain/errors.ts";
 import { MemoryEventSink } from "./events.ts";
 import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, REQUEST_MAX_CHARS, requestCutMarker } from "../domain/intake.ts";
 import { parseBabyPrd, renderBabyPrd } from "./baby-prd.ts";
-import { buildIntakePrompt, extractJsonObject, extractLinks, retryNoteFor, runIntake, verifiedQuotes, withRequest, withStatedRequirements } from "./intake.ts";
+import { buildIntakePrompt, extractJsonObject, extractLinks, requestCutNotice, requestCutOf, retryNoteFor, runIntake, verifiedQuotes, withRequest, withStatedRequirements } from "./intake.ts";
 import { samplePrd, scriptedTextCall } from "./fixtures.test.ts";
 
 const input = {
@@ -39,15 +40,15 @@ test("buildIntakePrompt forbids questions, defines safe/risky, inlines files, li
 
 const criteria = (n: number): string[] => Array.from({ length: n }, (_, i) => `Criterion number ${String(i + 1)} can be checked by running the tool.`);
 
-test("the limit on acceptance criteria stays 40, and the intake prompt tells the model about it in the rules and in the JSON shape", () => {
+test("the limit on acceptance criteria stays 40, and a first-attempt intake prompt for a short request is byte-for-byte the prompt main sends (the limit wording is only in the retry)", () => {
   assert.equal(ACCEPTANCE_CRITERIA_MAX, 40);
   assert.ok(BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(40) }).success);
   assert.ok(!BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(41) }).success, "the cap is not raised");
   const p = buildIntakePrompt(input);
-  assert.match(p, /AT MOST 40 acceptance criteria: a reply with more is rejected/);
-  assert.match(p, /merge related criteria into one/);
-  assert.match(p, /AT MOST 40 items/, "the JSON shape names it too");
-  assert.ok(p.indexOf("AT MOST 40 acceptance criteria") < p.indexOf("JSON shape:"));
+  assert.doesNotMatch(p, /AT MOST|merge related criteria|Merge related criteria/);
+  // sha256 of the prompt origin/main (d992b5e) builds for this same input, with and without quoteStatedRules; computed by running main's buildIntakePrompt.
+  assert.equal(createHash("sha256").update(p).digest("hex"), "968502b9685302afba2d7762c78effb01641be2fe1b9bc4167e00a50267acb76");
+  assert.equal(createHash("sha256").update(buildIntakePrompt({ ...input, quoteStatedRules: true })).digest("hex"), "6c0977b32b2b874ef253733a0a07e3eb79fffef1872a5ccb00c2b40f4ced8c86");
 });
 
 test("the re-ask after 41 or more criteria names the failed rule and says to merge into at most 40; a retry that obeys succeeds (the same mistake came back on the retry in real runs)", async () => {
@@ -72,11 +73,15 @@ test("retryNoteFor adds the criteria sentence only for a reply that really has m
   assert.equal(retryNoteFor("problem text", "not json"), "problem text");
 });
 
-test("two replies over the limit still fail with IntakeError naming the rule (the cap is not raised and nothing is dropped silently)", async () => {
+test("two replies over the limit still fail with IntakeError naming the rule, and the second prompt carried the retry note naming the rule and the 60 criteria (the cap is not raised and nothing is dropped silently)", async () => {
   const bad = JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(60) });
   const { call, requests } = scriptedTextCall([bad, bad]);
   await assert.rejects(runIntake(input, deps(call)), (e: unknown) => e instanceof IntakeError && /<=40 items/.test(e.message) && /acceptanceCriteria/.test(e.message));
   assert.equal(requests.length, 2);
+  const second = requests[1]?.req.prompt ?? "";
+  assert.match(second, /The rule that failed: "acceptanceCriteria" may have at most 40 items, and your reply had 60\./);
+  assert.match(second, /Merge related criteria into at most 40/);
+  assert.doesNotMatch(requests[0]?.req.prompt ?? "", /The rule that failed|Merge related criteria/);
 });
 
 test("extractLinks / extractJsonObject tolerate fences and surrounding prose", () => {
@@ -205,6 +210,27 @@ test("the request limit is 16000 characters: an 11000-character request is kept 
   const { call } = scriptedTextCall([JSON.stringify(samplePrd())]);
   const r = await runIntake({ ...input, prompt: eleven, files: [] }, deps(call));
   assert.equal(r.prd.request, eleven.trim(), "through runIntake too");
+});
+
+test("a request cut at 16000 characters is reported at intake: a request_cut event with the count, and a safe assumption in the plan; a request within the limit gets neither", async () => {
+  const long = "w".repeat(REQUEST_MAX_CHARS + 321);
+  const events = new MemoryEventSink();
+  const { call } = scriptedTextCall([JSON.stringify(samplePrd())]);
+  const r = await runIntake({ ...input, prompt: long, files: [] }, deps(call, events));
+  const cutEvents = events.events.filter((e) => e.event === "request_cut");
+  assert.equal(cutEvents.length, 1);
+  assert.equal(cutEvents[0]?.data["dropped"], 321);
+  assert.equal(cutEvents[0]?.data["kept"], REQUEST_MAX_CHARS);
+  const note = r.prd.assumptions.find((a) => a.text === requestCutNotice(321));
+  assert.ok(note !== undefined && note.risk === "safe", "the person's plan lists it as an assumption");
+  assert.match(note?.text ?? "", /drops the last 321/);
+  assert.equal(requestCutOf("a".repeat(REQUEST_MAX_CHARS)), 0);
+  assert.equal(requestCutOf(`  ${"a".repeat(REQUEST_MAX_CHARS + 2)}\r\n`), 2, "counted the way the PRD cuts it, after trimming");
+  const events2 = new MemoryEventSink();
+  const { call: call2 } = scriptedTextCall([JSON.stringify(samplePrd())]);
+  const r2 = await runIntake({ ...input, prompt: "w".repeat(REQUEST_MAX_CHARS), files: [] }, deps(call2, events2));
+  assert.equal(events2.events.filter((e) => e.event === "request_cut").length, 0);
+  assert.ok(!r2.prd.assumptions.some((a) => /longer than/.test(a.text)));
 });
 
 test("stated requirements: only quotes that are really in the person's prompt are kept (a paraphrase is dropped), and each becomes an acceptance criterion 'exactly as stated'", () => {
