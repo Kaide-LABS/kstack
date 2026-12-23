@@ -104,3 +104,27 @@ test("any other git failure is not tried again, and a race that never ends is re
     await rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+// The clean-up can also stop for a reason that is not the race: here `branch -D` is refused because the branch is checked out in another worktree.
+// The branch stays, so the reason must say that it is left behind (the same message as when the back-off budget runs out).
+test("a clean-up that stops with the branch still there for another reason says the branch is left behind", { timeout: 60_000 }, async () => {
+  const repoDir = await tempGitRepo();
+  const root = await mkdtemp(join(tmpdir(), "osa-wt-race-"));
+  try {
+    const baseSha = await git(repoDir, ["rev-parse", "HEAD"]);
+    const branch = `osa/${worktreeRunPrefix(RUN)}/part-p1-b`;
+    const runAdd: AddWorktree = async (dir, br, _path, sha) => {
+      await git(dir, ["worktree", "add", "-b", br, join(root, "elsewhere"), sha]);
+      return { exitCode: 128, stderr: RACE_STDERR };
+    };
+    const result = await createPartWorktree({ repoDir, root, runId: RUN, part: "p1-b", baseSha }, { runAdd });
+    assert.equal(result.created, false);
+    const reason = result.created ? "" : result.reason;
+    assert.ok(reason.includes(branch), reason);
+    assert.match(reason, /is left behind/);
+    assert.equal((await git(repoDir, ["rev-parse", "--verify", `refs/heads/${branch}`])), baseSha, "the branch is indeed still there");
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

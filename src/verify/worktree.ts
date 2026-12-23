@@ -151,6 +151,8 @@ export async function createPartWorktree(
     readonly serialize?: <T>(fn: () => Promise<T>) => Promise<T>;
     /** Tests only: runs `git worktree add` in place of the real one (to reproduce git's race with another creation). */
     readonly runAdd?: AddWorktree;
+    /** Tests only: called with the length of each back-off sleep (ms) just before it starts, so a test can bound the product's own waiting without timing git. */
+    readonly onWait?: (ms: number) => void;
   } = {},
 ): Promise<CreateResult> {
   const locked = hooks.serialize ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
@@ -176,7 +178,7 @@ export async function createPartWorktree(
   await mkdir(resolved.root, { recursive: true });
   await locked(() => recordWorktreeEntry(input.repoDir, input.runId, entry(input.part, path, branch, input.baseSha, "intended", null)));
   if (hooks.afterIntent !== undefined) await hooks.afterIntent();
-  const added = await addWorktreeRetrying(input.repoDir, branch, path, input.baseSha, hooks.runAdd ?? addWorktree);
+  const added = await addWorktreeRetrying(input.repoDir, branch, path, input.baseSha, hooks.runAdd ?? addWorktree, hooks.onWait);
   if (added.exitCode !== 0 && currentRunCancelled()) return locked(() => recordCancelledCreation(input.repoDir, input.runId, input.part, path, branch, input.baseSha));
   if (added.exitCode !== 0) {
     const reason = `git worktree add failed: ${gitErrorLine(added.stderr)}`;
@@ -209,7 +211,7 @@ export type AddWorktree = (repoDir: string, branch: string, path: string, baseSh
  * What counts as git's race: it reads every other worktree's admin files (`.git/worktrees/<name>/commondir`) while it checks that a branch is not
  * checked out twice, and a `git worktree add` that another part started at the same moment may not have written them yet: git then fails with
  * "failed to read .git/worktrees/p1-a/commondir" (seen on a Windows runner). When the repository is itself a linked worktree git prints the path in
- * full, and it may contain spaces; `.*?` is lazy and ends at the literal `worktrees`, so a long line is scanned in linear time.
+ * full, and it may contain spaces; `.*?` is lazy and ends at the literal `worktrees`, so one start is scanned in linear time; each further `failed to read ` start adds a scan, so many starts make it quadratic (bounded by git's short stderr).
  */
 export const ADD_RACE = /failed to read .*?worktrees[\\/][^\\/]+[\\/](commondir|gitdir|HEAD)\b/i;
 /** The wait budget of one creation: waits of 40, 80, 120 and 160 ms (400 ms in all), spent before the next add or inside the clean-up. */
@@ -218,30 +220,40 @@ export const ADD_RACE_RETRIES = 4;
 /**
  * Runs `runAdd`; when it fails with git's race message, removes the branch the failed add had already made and tries again. The clean-up's own git
  * calls read the same admin files, so a failure of theirs that matches the race is waited out with the same back-off. Every wait draws on one
- * budget (`ADD_RACE_RETRIES`): at most 5 adds run and the waits total at most 400 ms. Any other failure is returned at once. When the budget ends
- * with the branch still there, the error says that it is left behind. A run cancelled at any point (in a git call or in a wait) gets exit code -1,
+ * budget (`ADD_RACE_RETRIES`): at most 5 adds run and the waits total at most 400 ms. Any other failure is returned at once. When the clean-up stops
+ * with the branch still there, for any reason (budget spent, `branch -D` refused for another reason), the error says that it is left behind. A run cancelled at any point (in a git call or in a wait) gets exit code -1,
  * as `addWorktree` does, never a throw: the caller reads one shape.
  */
-async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree): Promise<AddResult> {
+async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree, onWait?: (ms: number) => void): Promise<AddResult> {
   let waits = 0;
   const wait = async (): Promise<boolean> => {
     if (waits >= ADD_RACE_RETRIES) return false;
     waits += 1;
+    onWait?.(40 * waits);
     await cancellableSleep(40 * waits);
     return true;
   };
   // One clean-up round: "gone" (no branch now), "other" (a failure that is not the race), "race" (the race again: wait and repeat).
-  const dropBranch = async (): Promise<"gone" | "other" | "race"> => {
+  const dropBranch = async (): Promise<"gone" | "other" | "race" | "unknown"> => {
     const made = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
     if (made.exitCode === 1) return "gone";
     const step = made.exitCode === 0 ? await git(repoDir, ["branch", "-D", branch]) : made;
     if (step.exitCode === 0) return "gone";
-    return ADD_RACE.test(step.stderr) ? "race" : "other";
+    if (ADD_RACE.test(step.stderr)) return "race";
+    return made.exitCode === 0 ? "other" : "unknown";
   };
   const giveUp = async (added: AddResult): Promise<AddResult> => {
-    if ((await dropBranch()) === "gone") return added;
-    return { exitCode: added.exitCode, stderr: `${gitErrorLine(added.stderr)} (the branch ${branch} made by the failed attempt could not be removed and is left behind)` };
+    const last = await dropBranch();
+    return last === "gone" ? added : stillThere(added, last);
   };
+  // The one message for a clean-up that stops with the branch (possibly) still there. "unknown": rev-parse itself failed, so the branch may not exist.
+  const stillThere = (added: AddResult, how: "other" | "race" | "unknown"): AddResult => ({
+    exitCode: added.exitCode,
+    stderr:
+      how === "unknown"
+        ? `${gitErrorLine(added.stderr)} (whether the branch ${branch} made by the failed attempt is still there could not be checked)`
+        : `${gitErrorLine(added.stderr)} (the branch ${branch} made by the failed attempt could not be removed and is left behind)`,
+  });
   const retryLoop = async (): Promise<AddResult> => {
     for (;;) {
       const added = await runAdd(repoDir, branch, path, baseSha);
@@ -254,7 +266,7 @@ async function addWorktreeRetrying(repoDir: string, branch: string, path: string
       for (;;) {
         const dropped = await dropBranch();
         if (dropped === "gone") break;
-        if (dropped === "other") return added;
+        if (dropped === "other" || dropped === "unknown") return stillThere(added, dropped);
         if (!(await wait())) return giveUp(added);
         waited = true;
       }
