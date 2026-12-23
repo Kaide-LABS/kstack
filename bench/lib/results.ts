@@ -2,10 +2,11 @@
 // rename, so a kill or a power cut leaves either the previous complete file or the new complete file, never half of one. results.json also
 // records the settings of the run and how far it got, which is what --resume reads.
 
-import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { BenchReport } from "./runner.ts";
 import type { Progress } from "./compare.ts";
+import { renameWithRetry } from "../../src/code-index/store.ts";
 import { redactText } from "../../src/util/redact.ts";
 import type { RunRow, Variant } from "./types.ts";
 
@@ -62,7 +63,9 @@ export async function writeAtomic(path: string, text: string): Promise<void> {
     } finally {
       await fh.close();
     }
-    await rename(tmp, path);
+    // Windows refuses a rename onto a file that another process (a reader, an antivirus scan, an indexer) has open at that moment; that is a wait,
+    // not a failure. Without the retry a save that met a reader stopped the whole benchmark, with the partial report one run short.
+    await renameWithRetry(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
