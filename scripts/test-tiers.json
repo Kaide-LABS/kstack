@@ -1633,9 +1633,24 @@
       "seconds": 0.14,
       "reason": "measured"
     },
+    "src/verify/worktree-add-race.test.ts": {
+      "tier": "fast",
+      "seconds": 0.25,
+      "reason": "measured"
+    },
+    "src/verify/worktree-cancel.test.ts": {
+      "tier": "fast",
+      "seconds": 0.32,
+      "reason": "measured"
+    },
     "src/verify/worktree-concurrent.test.ts": {
       "tier": "fast",
       "seconds": 1.31,
+      "reason": "measured"
+    },
+    "src/verify/worktree-race-real.test.ts": {
+      "tier": "fast",
+      "seconds": 3.17,
       "reason": "measured"
     },
     "src/verify/worktree.test.ts": {

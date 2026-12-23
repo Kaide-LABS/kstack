@@ -119,7 +119,7 @@ The two node versions ran side by side, so the machine was loaded.
   **not** serialised, on purpose (it is the slow step).
 - **Cause (candidate, not reproduced).** While `git worktree add` checks that a branch is not checked out twice it reads the admin files of every other worktree
   (`.git/worktrees/<name>/commondir`); one that another add has not finished writing gives exactly this error. A leftover `.git/worktrees/<name>` from an earlier test is not the cause here: each test has its own temp repository.
-- **Fix.** The creations stay concurrent. `createPartWorktree` now runs the same `git worktree add` again (up to 4 more times, 40 ms times the attempt number) only when git's message matches that
+- **Fix (as built in round 2; see Round 3 for what is true now).** The creations stay concurrent. `createPartWorktree` now runs the same `git worktree add` again (up to 4 more times, 40 ms times the attempt number) only when git's message matches that
   signature, only when the failed attempt left no folder, and after removing the branch the failed attempt had already made (a branch the same call had proved did not exist). Any other failure is
   reported at once as before. I chose a retry over a per-repo mutex because a mutex would remove the concurrency that `concurrentWorktrees` exists for.
 - **Proof.** New `src/verify/worktree-concurrent.test.ts`: five parts create their worktrees at once in one real repository (all five created, registry and `git worktree list` agree), and three
@@ -127,16 +127,42 @@ The two node versions ran side by side, so the machine was loaded.
   reported after the last try). 30 of 30 on node 22 and on node 24 (run twice, before and after a type-only change). **The real race did not occur on Linux in 100 runs of the five-part test
   before the change, so the test cannot show that the race is gone.** The scripted tests show only that the retry does what it says.
 - **Unverified on Windows.** I could not run Windows. Whether git's real message on Windows matches the pattern is taken from the failure text given to me; if git words it differently, the retry does not trigger.
-- Risk to know: if git leaves its own `.git/worktrees/<part>` folder behind after the failure, the retry fails with "already exists" and that second message is what is reported.
+- **Correction (round 3).** Round 2 said the retry survives the race. It did not, beyond a few milliseconds: with real git the clean-up's `git branch -D` fails with the same error, so the loop gave up after one add whenever the race lasted 20 ms or more (only a 10 ms race was survived), and the branch stayed behind. The scripted tests could not see this. The pattern also missed an absolute path with a space. Both are fixed in Round 3.
+- Risk to know (the review found it did not occur: git names the new admin folder `p1-b1`): if git leaves its own `.git/worktrees/<part>` folder behind after the failure, the retry fails with "already exists" and that second message is what is reported.
 
 ## R2.5 Nits
 - `turn-resume-e2e.test.ts`: `osaRunStatus` runs only when no provider was called (and a throw in it is folded into the message). 30 of 30 on node 22 and on node 24.
 - `bench/lib/resume.test.ts`: whether the benchmark had ended is read before `results.json`. 30 of 30 on node 22 and on node 24.
 - `FLAKY_REPORT.md` moved to `docs/osa/FLAKY_TESTS_2026-12-23.md` (`git mv`; the move is in the commit of R2.4, because it was staged when that commit was amended).
-- `scripts/test-tiers.json` updated for the two new test files (328 files). The update re-measured the manifest, so a few other entries changed too.
+- `scripts/test-tiers.json` updated for the two new test files (328 files). Exactly two entries were added (`bench/lib/results-atomic.test.ts`, `src/verify/worktree-concurrent.test.ts`) and no other entry changed (the round 2 review checked the diff).
 
 ## Round 2 whole suite and checks
 - `npm run typecheck`: clean. `node scripts/test-tiers.mjs --check`: manifest ok, 328 test files.
 - `npm test` (node 22, Linux): tests 3523, pass 3483, fail 2, skipped 38. The two failures are the known unrelated ones: `watch-e2e` "compiled dist/cli/main.js ..." (no build) and
   `no-progress-stop` "a spinning grandchild is killed ...".
 - Still not verified: everything on Windows (R2.3, R2.4), the causes of the round 1 CI flakes 1 to 3 and 8 (see above).
+
+# Round 3 (review of round 2: `origin/review/flaky-tests-2`, verdict YES-AFTER-FIXES)
+The review accepted the `exec.ts`, parts-limits and `results.ts` work. Its defects were all in `addWorktreeRetrying` (`src/verify/worktree.ts`). One commit per item.
+
+## R3.1 The retry gave up on the race it exists for (most severe)
+- **Cause.** With a real half-written `commondir`, the first `git worktree add -b` fails but has made the branch. The retry's clean-up `git branch -D` reads every worktree's admin files too and fails with the same message, so the loop returned after one add (`calls=1`) for any race of 20 ms or more, and the branch was left behind.
+- **Fix.** Clean-up is one step ("is the branch there, delete it") whose failure is classified: not the race (return at once, as before), the race (wait with the same back-off and repeat). Every wait, before an add or inside the clean-up, draws on ONE budget `ADD_RACE_RETRIES = 4` (waits of 40, 80, 120, 160 ms): at most 5 adds and at most 400 ms of waiting. When the budget ends, one last clean-up is tried; if the branch is still there, the error says so ("the branch ... made by the failed attempt could not be removed and is left behind"). A `rev-parse` that fails with the race is retried the same way.
+- **Proof.** New `src/verify/worktree-race-real.test.ts`, real git, `commondir` emptied just before the first add and restored by a timer: holds of 10, 20, 60 and 150 ms each end with the worktree created, the branch exactly once, the worktree listed once, registry `created`, at most 5 adds (a 10 ms hold is sometimes over before git reads the file, so one add is allowed; my first version demanded two and failed 3 of 60 runs); a 2000 ms hold (longer than the whole back-off) fails the part with the race message in under 1.9 s, with at most 5 adds, and the branch is either gone or named as left behind in the error. **Before the fix** (on the round 2 code) 20, 60, 150 ms and the failure test FAILED, 10 ms passed. After: all pass. Counts of 30 consecutive runs are in "Round 3 proof" below.
+- **Not verified.** Windows. On Linux the race was made by hand (emptying `commondir`); a natural one never happened. How long the Windows race lasts is unknown: if it outlasts 400 ms the part still fails (now with the branch removed if the race ended before the last clean-up, and otherwise named as left behind).
+- Observed, not changed: in the failure case the branch can remain, because deleting it needs git to read the same files. The error says so instead of hiding it.
+
+## R3.2 A cancel during the retry threw
+- **Cause.** The retry's own `rev-parse`, `branch -D` and its back-off sleep were not wrapped like `addWorktree`; an abort landing between them threw `RunCancelledError` out of `createPartWorktree` and left the registry entry `intended`.
+- **Fix.** The whole retry runs inside a catch of `RunCancelledError` that returns exit code -1 (as `addWorktree` does), so `createPartWorktree` returns `{ created: false, cancelled: true }` through `recordCancelledCreation`. The sleep is the module's `cancellableSleep`, so a cancel no longer waits out a back-off.
+- **Proof.** New `src/verify/worktree-cancel.test.ts` (the review's repro 2: a scripted add that aborts with `setImmediate`): asserts the cancelled shape and the entry state `removed` or `kept`, not `intended`. It FAILED before the fix (RunCancelledError escaped) and passes after.
+- **Not verified.** Windows; the narrow timing window of a cancel is hit here only because the test aborts at that moment on purpose.
+
+## R3.3 `ADD_RACE` did not match an absolute path with a space
+- **Cause.** `\s+\S*worktrees` cannot step over a space in `fatal: failed to read /tmp/x/g2 sp/r/.git/worktrees/w1/commondir: Success` (a linked worktree of a repository whose path has a space) or `C:/Users/Jane Doe/proj/.git/worktrees/p1-a/commondir`.
+- **Fix.** `/failed to read .*?worktrees[\\/][^\\/]+[\\/](commondir|gitdir|HEAD)\b/i` (the reviewer's pattern), exported for the test.
+- **Proof.** New `src/verify/worktree-add-race.test.ts`, table-driven: 8 matching strings (relative form, both path examples, backslashes, gitdir, HEAD, after progress lines) and 7 that must not match ("is already checked out at", "already exists", a branch-name conflict, another file under `worktrees`, another read failure, an unrelated failure, empty); plus a no-blow-up check (a 240 KB line with one start, and 1,000 starts; the pattern is linear per start, so the worst case is bounded by the size of git's stderr; my first version with 20,000 starts was quadratic and took 2 s, so I cut it). Before the fix 3 of the matching cases failed.
+- **Not verified.** The real Windows wording; the pattern is only as good as the text given to me.
+
+## R3.4 Documentation and nits
+- R2.5 and R2.4 corrected above. In `worktree.ts`: the check-then-act comment now says the branch was found absent just before and the name is per run and part; `AddWorktree`, `ADD_RACE` and `ADD_RACE_RETRIES` each have their own comment. In `worktree-concurrent.test.ts`: one blank line, imports grouped. `parts-limits.test.ts`: the comment says a two-part test cannot see a last-in-first-out queue (the scheduler's own tests do).

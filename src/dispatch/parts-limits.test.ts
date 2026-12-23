@@ -445,7 +445,8 @@ test("the token cap is one total for the parts: each part stays under it while t
       },
     });
     const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP, wrapScheduler }));
-    // The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served. Which part gets the slot first
+    // With two parts and one slot at most one turn is ever waiting, so this test cannot see a last-in-first-out queue (the scheduler's own tests do);
+    // it sees a slot granted out of order. The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served. Which part gets the slot first
     // is a race, and so is which part's second turn reaches the queue first: if the part that ran first is slow between its turns (a loaded runner),
     // the other part's second turn is queued before it and wins the slot. Both outcomes are right, so the parts are named by the outcome. What is not
     // a race is the link between the two: the slot is granted in the order it was asked for, so the part whose second turn asked first is the one whose

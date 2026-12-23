@@ -53,7 +53,8 @@ for (const holdMs of [10, 20, 60, 150]) {
       const result = await createPartWorktree({ repoDir: t.repoDir, root: t.root, runId: RUN, part: "p1-b", baseSha: t.baseSha }, { runAdd: t.runAdd });
       await t.restored();
       assert.equal(result.created, true, JSON.stringify(result));
-      assert.ok(t.adds() >= 2 && t.adds() <= ADD_RACE_RETRIES + 1, `adds: ${String(t.adds())}`);
+      // A short hold may be over before git reads the file (one add); a longer one needs the retry. Either way it is created, with a bounded number of adds.
+      assert.ok(t.adds() >= 1 && t.adds() <= ADD_RACE_RETRIES + 1, `adds: ${String(t.adds())}`);
       assert.equal((await git(t.repoDir, ["branch", "--list", BRANCH])).stdout.split("\n").filter((l) => l.trim() !== "").length, 1, "the branch exists exactly once");
       assert.equal((await readWorktreeRegistry(t.repoDir, RUN))?.entries.find((e) => e.part === "p1-b")?.state, "created");
       const listed = (await git(t.repoDir, ["worktree", "list", "--porcelain"])).stdout.split("\n").filter((l) => l === `branch refs/heads/${BRANCH}`);

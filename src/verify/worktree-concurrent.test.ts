@@ -6,13 +6,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { worktreeRunPrefix } from "../util/paths.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
-import { ADD_RACE_RETRIES, createPartWorktree, type AddWorktree, listWorktrees } from "./worktree.ts";
+import { worktreeRunPrefix } from "../util/paths.ts";
+import { ADD_RACE_RETRIES, createPartWorktree, listWorktrees, type AddWorktree } from "./worktree.ts";
 
 const RUN = "11111111-2222-4333-8444-555555555555";
 const PARTS = ["p1-a", "p1-b", "p1-c", "p1-d", "p1-e"] as const;
@@ -55,7 +55,6 @@ test("five parts start at once on one repository and every worktree is created",
 });
 
 const RACE_STDERR = "Preparing worktree (new branch 'x')\nfatal: failed to read .git/worktrees/p1-a/commondir: No error\n";
-
 
 // The race itself cannot be made to happen on demand, so git's answer is scripted: the first tries fail the way the Windows runner's did, and leave
 // the branch that `git worktree add -b` had already made; the next try is the real command.
