@@ -51,3 +51,54 @@ Repairs to `fix/planner-parts` (tip before this work: 0a7784a) after the hostile
 ## Full test run (node 22.24.0, `npm test`, after the last code change)
 
 3538 tests, 3498 pass, 2 fail, 38 skipped. The 2 failures are the known unrelated ones: `watch-e2e` ("compiled dist/cli/main.js serves watch and status --json", needs a build) and `no-progress-stop` ("a spinning grandchild is killed ..."). An earlier full run had a third failure, `measuring-doc.test.ts` (my "Not yet measured" heading broke the Phase 3 entry format check); it was fixed by making it a `####` heading, and the final run above passes it. The review counted 3532 tests on 0a7784a; this run has 6 more.
+
+# Round 2 (after the second review, `REVIEW_PLANNER_2.md`)
+
+Fixed on `fix/planner-parts`, tip before this round 1da2b52. No model was run; nothing was merged or rebased onto main. Each item has a test that fails on 1da2b52 and passes now (shown below).
+
+## 1. DEFECT 1: `isDeadRun` (bench/lib/compare.ts)
+
+- **Changed**: a run is dead only when it has an error AND no measured build wall time (`build_wall_ms` null). `parts_made` is no longer used: 0 also means "built in sequence". A run that built (any build wall time) and then failed keeps its wall, tokens and failed checks in the numbers.
+- **Before/after**: the reviewer's rows (3 sequential at 1000 s; 2 swarm at 100 s with 40/40 checks; 1 swarm built in sequence, 3000 s, 30 of 40 checks failed, `error: "osa exited 1: phase 1 review failed"`). Before: that row was dead, `extra defects: 0`, OVERALL PASS. Now: `extra defects: 30`, FAIL, OVERALL FAIL. Test `round 2: a swarm run that built in sequence (parts_made 0) and then failed is NOT dead...` fails on 1da2b52, passes now. The old `dead()` helper in the tests had a build time; it now has none (a run that died before building).
+- **Chose**: no new "build started" field; `build_wall_ms` is already null exactly when the build stage never ran (the runner test for a missing record shows it).
+- **Not verified**: that a real failed sequential-built swarm run has `build_wall_ms` set exactly like that (derived from `measure.ts`, as the review said); no real run.
+
+## 2. DEFECT 2: finished-run floor
+
+- **Changed**: per task and per arm: a task with fewer than 2 finished swarm runs or fewer than 2 finished sequential runs is INCONCLUSIVE (`tooFewFinished` on the task, a `NOTE` line in the report); the overall verdict is INCONCLUSIVE if any task is. It applies when nothing died too, so a 1-repeat benchmark is INCONCLUSIVE (the default `--repeats` is still 1; the README now says a verdict needs 2).
+- **Before/after**: tests for the reviewer's two-task case (fourmods 1 finished of 3, t2 2 finished: was PASS, now INCONCLUSIVE), a 1-run benchmark (was PASS), and 1 of 3 sequential finished (was PASS): all three fail on 1da2b52, pass now.
+- **Cost**: eight existing tests assumed one run per arm gave PASS (`bench.test.ts`, `resume.test.ts`, `manypart.test.ts` CLI runs). They now use 2 repeats; none of their assertions was weakened.
+- **Not verified**: whether a default of `--repeats 1` should itself be raised (left alone; the report says INCONCLUSIVE).
+
+## 3. DEFECT 3: `manyPartsLines` (src/dispatch/phase-shape.ts)
+
+- **Changed**: the wording now says a two-part split is judged by rules (a) and (b) exactly as before; "Otherwise do NOT split into parallel parts" is gone. The guard reads: write THREE or more parts only when the units import nothing from each other and share nothing (no module, store, config file or existing helper you would have to list in more than one part's `Files:` line, no index/integration file); otherwise "do NOT write three or more parts: write two parts (grouping the units that share something into the same part), or use (b)". The 'Parts are not independent.' route for an index/integration file is kept. "Use the fewest parts that stay correct; when in doubt use fewer. Two is the normal answer." is kept.
+- **Evidence**: new test `maxParts 4 keeps the old two-part rules (a) and (b) ...` asserts on text. Tests 3, 4, 5 and 6 fail on the old file (old wording), pass now. The test says in a comment that it cannot prove model behaviour.
+- **Not verified**: that any model writes a two-part split for two modules that share a helper at maxParts 4, or splits four independent modules four ways. Only a real-model run can show over- or under-splitting.
+
+## 4. DEFECT 4: docs and task
+
+- **Changed**: `bench/README.md`: fourmods (it has an index) is described as the control task the new rule expects NOT to be split many ways; the new `bench/tasks-large/fourindep` is the task meant to show the many-part speed-up (README commands now use it). `fourindep` is fourmods without `src/index.js`, its test and its 2 index checks; the goal says no index/barrel, no shared helper, no shared config. 38 checks (csv 9, markdown 10, recur 10, limits 9), same fixture and four reference modules. Test `fourindep: ...` checks: no file but the four modules and their tests, imports only `node:` or the module's own file, the reference passes 38/38 and its own tests, an empty repo fails 38/38, removing one module fails only that module's checks. The existing `larger tasks` self-check in `bench.test.ts` also covers it (25 to 40 checks).
+- **Manifest**: `node scripts/test-tiers.mjs --update`: no entries changed (no new test file).
+- **Not verified**: fake mode still makes as many parts as are allowed on either task (it cannot show the planner's decision); no real run of either task.
+
+## 5. DEFECT 5: cut notice
+
+- **Changed**: `runIntake` no longer adds the notice as an assumption (so the 60-assumption cap cannot drop it); `IntakeResult.requestCutNotice` carries it. The pipeline pushes it to the run report's `warnings` (the list the CLI prints and `osa_plan` tells the agent to show) and the event `request_cut` stays. When intake runs again after the person answers the recommended questions, `announceCut: false` stops the second event and the pipeline pushes the warning once.
+- **Tests** (all fail on 1da2b52, pass now): pipeline: 15999/16000 no warning and no event, 16001 one warning and one event; 60 assumptions + 17000 characters: warning present; broad request with a nudge answer (intake ran twice): one warning, one event. `intake.test.ts`: the result carries the notice, no assumption, and `announceCut: false` emits no event.
+- **Not verified**: the CLI/MCP printing of `warnings` was not re-run end to end here (taken from the review's reading of those code paths).
+
+## 6. Nits
+
+- Test 5 title: now "... both say two is the normal answer".
+- Fake-mode test: `fakeBuild` has a new optional `workScale` (default 1, so no default constant changed). The test runs both 2 and 4 parts at 20% builder work and asserts 4 parts are NOT faster than 2 there, and that 4 parts are still faster at full size. Mutation check: with the extra-part costs removed from `fake.ts` the test fails.
+- `osa-config.ts`: the `enabled` comment now matches `decideParallel`; the `maxParts` comment says three or more parts.
+- `docs/osa/DEFAULT_CHANGES.md`: the many-parts entry reworded to the new guard.
+
+## Round 2 proof
+
+- `npm run typecheck`: clean. `node scripts/test-tiers.mjs --check`: manifest ok, 327 test files (264 fast, 63 slow).
+- Full `npm test` on node 22.24.0: 3546 tests, 3506 pass, 2 fail, 38 skipped. The 2 failures are the known unrelated ones: `watch-e2e` ("compiled dist/cli/main.js serves watch and status --json", needs a build) and `no-progress-stop` ("a spinning grandchild is killed ...").
+- Every changed or new test file (`intake.test.ts`, `pipeline.test.ts`, `parallel-many-planning.test.ts`, `bench/lib/manypart.test.ts`, `bench/lib/bench.test.ts`, `bench/lib/resume.test.ts`), 20 runs each: node 22.24.0 0 failures in 120 runs; node 24.24.0 0 failures in 120 runs. No test had to be rewritten.
+- Before (1da2b52) the new round-2 tests failed: manypart 16, 17, 18 (compare); parallel-many-planning 3, 4, 5, 6; intake 18 and pipeline 52, 53, 54 (cut notice).
+- Only a real-model run can show whether the planner now over-splits or under-splits; nothing here measures that.
