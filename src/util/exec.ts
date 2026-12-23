@@ -693,8 +693,8 @@ async function killTrackedPids(probes: readonly ActivityProbe[]): Promise<void> 
 /**
  * The monitored counterpart of {@link spawnOnce}: same argv discipline, same output caps, same stdin handling and the same Windows
  * `cmd.exe` relaunch, but instead of one fixed kill timer it runs a chain of probe rounds and stops the process only on a stall or at
- * the hard ceiling (`o.timeoutMs`). A stall is decided only at the end of a completed round and activity is credited when it is
- * detected, so a slow probe can delay a stop but never cause a false one. `startedAt` and the ceiling carry over to the relaunch.
+ * the hard ceiling (`o.timeoutMs`). A stall is decided only at the end of a completed round, from the silence proven up to that round's
+ * start, and activity is credited when it is detected, so a slow probe can delay a stop but never cause a false one. `startedAt` and the ceiling carry over to the relaunch.
  */
 function spawnMonitored(
   o: RunProcessOptions,
@@ -893,6 +893,9 @@ function spawnMonitored(
 
     const round = async (): Promise<void> => {
       pollTimer = undefined;
+      // When this round began. A probe reads its evidence at some moment inside the round and may then take a long time to answer (a git process on a
+      // loaded machine), so the evidence is no fresher than the round's start: the silence that is proven is measured to here, not to the answer's arrival.
+      const roundStartedAt = now();
       const ctx: ProbeContext = { pid: child.pid, viaCmdShim, startedAt };
       const results = await Promise.all(
         a.probes.map((p) =>
@@ -930,7 +933,7 @@ function spawnMonitored(
       if (blind) {
         lastBlindAt = now();
         if (lastBlindAt - lastActivityAt >= a.stallMs) stallHeldBack = true;
-      } else if (!baselineTaken && now() - Math.max(lastActivityAt, lastBlindAt ?? 0) >= (idleChildren ? idleChildMs : a.stallMs)) {
+      } else if (!baselineTaken && roundStartedAt - Math.max(lastActivityAt, lastBlindAt ?? 0) >= (idleChildren ? idleChildMs : a.stallMs)) {
         stopProcess("stall");
         return;
       } else if (!baselineTaken && childRound !== null) {

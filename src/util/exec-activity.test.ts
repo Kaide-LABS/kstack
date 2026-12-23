@@ -97,6 +97,33 @@ test("AC2: a provider that only keeps changing repo files is not stopped before 
   });
 });
 
+// A probe reads its evidence at one moment and may answer long after (a git process on a loaded machine). The stall clock must not run on that
+// answer time: silence is only proven up to the moment the round began. The probe here is scripted, so no machine speed is involved: round 3 reads
+// the same evidence as round 2 at once and then takes longer than a whole stall window to answer, which used to stop the turn as stalled in round 3
+// although the evidence it carried was a moment old. The real stall comes later, once the evidence stays the same through rounds that began a
+// whole window after the last change.
+test("a probe that answers slowly cannot cause a stall: silence counts up to the round's start, and a real stall is still found", { timeout: STRETCHED_TEST_MS }, async () => {
+  await withTmp(async (dir) => {
+    const script = await writeScript(dir, "silent.mjs", silentAfterHello(60_000));
+    const stallMs = 1500;
+    let rounds = 0;
+    const probe: ActivityProbe = {
+      kind: "file_change",
+      async sample() {
+        rounds += 1;
+        // Round 1 is the baseline, round 2 sees a change, round 3 sees none but answers late, round 4 sees a change, and nothing changes after that.
+        const fingerprint = rounds === 1 ? "A" : rounds <= 3 ? "B" : "C";
+        if (rounds === 3) await new Promise((r) => setTimeout(r, stallMs + 500));
+        return { fingerprint, detail: `round ${String(rounds)}` };
+      },
+    };
+    const r = await runProcess({ command: process.execPath, args: [script], cwd: dir, env: fakeEnv(), timeoutMs: 30_000, activity: { stallMs, pollMs: POLL_MS, probes: [probe] } });
+    assert.ok(r.stop !== undefined);
+    assert.equal(r.stop.reason, "stall", JSON.stringify(r.stop));
+    assert.ok(rounds >= 5, `the slow round was not taken for a stall: the stop came in round ${String(rounds)}`);
+  });
+});
+
 test("AC3: a growing session log keeps a silent provider alive; without the probe it stalls", { timeout: STRETCHED_TEST_MS }, async () => {
   const k0 = await loadScale();
   await withTmp(async (dir) => {
