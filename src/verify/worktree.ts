@@ -208,7 +208,7 @@ async function addWorktree(repoDir: string, branch: string, path: string, baseSh
  * .git/worktrees/p1-a/commondir" (seen on a Windows runner). The other creation finishes within milliseconds, so the same command is tried again.
  */
 export type AddWorktree = (repoDir: string, branch: string, path: string, baseSha: string) => Promise<{ readonly exitCode: number | null; readonly stderr: string }>;
-const ADD_RACE = /failed to read\s+\S*worktrees[\\/][^\s\\/]+[\\/](commondir|gitdir|HEAD)\b/i;
+export const ADD_RACE = /failed to read .*?worktrees[\\/][^\\/]+[\\/](commondir|gitdir|HEAD)\b/i;
 export const ADD_RACE_RETRIES = 4;
 
 async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree): Promise<{ readonly exitCode: number | null; readonly stderr: string }> {
