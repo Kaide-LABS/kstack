@@ -79,20 +79,37 @@ function runCli(args: readonly string[]): Promise<{ code: number; stdout: string
 
 /** Starts the CLI and kills it with SIGKILL as soon as `results.json` holds at least `rows` runs. */
 async function runAndKill(args: readonly string[], dir: string, rows: number): Promise<void> {
-  const child = spawn(process.execPath, [join(BENCH_DIR, "run.ts"), ...args], { env: cleanEnv(), stdio: "ignore", windowsHide: true });
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const child = spawn(process.execPath, [join(BENCH_DIR, "run.ts"), ...args], { env: cleanEnv(), stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  let stderr = "";
+  child.stderr?.on("data", (c: Buffer) => {
+    stderr += c.toString();
+  });
+  let ended = false;
+  const exited = new Promise<void>((resolve) =>
+    child.once("exit", () => {
+      ended = true;
+      resolve();
+    }),
+  );
   const deadline = Date.now() + 60_000;
   for (;;) {
-    if (Date.now() > deadline) {
-      child.kill("SIGKILL");
-      throw new Error("the benchmark never wrote results.json");
-    }
+    // Whether the benchmark had ended is read BEFORE results.json: once it has ended the file cannot change, so the count read after it is final
+    // and the message cannot name a stale number.
+    const gone = ended;
+    let saved = 0;
     try {
-      if ((JSON.parse(await readFile(join(dir, "results.json"), "utf8")) as ResultsFile).rows.length >= rows) break;
+      saved = (JSON.parse(await readFile(join(dir, "results.json"), "utf8")) as ResultsFile).rows.length;
     } catch {
       // not there yet
     }
-    await new Promise((r) => setTimeout(r, 5));
+    if (saved >= rows) break;
+    // A benchmark that ended before it saved enough runs will never save more: say why now, instead of after a minute of waiting.
+    if (gone || Date.now() > deadline) {
+      child.kill("SIGKILL");
+      throw new Error(`the benchmark ${gone ? "ended" : "never saved"} ${String(rows)} runs to results.json (${String(saved)} saved); its stderr: ${stderr.slice(-2000)}`);
+    }
+    // Not a tight loop: every read opens results.json, and on Windows a reader can hold the benchmark's rename of a new copy off.
+    await new Promise((r) => setTimeout(r, 50));
   }
   child.kill("SIGKILL");
   await exited;
