@@ -770,7 +770,7 @@ Four settings are on unless set to `false`, one is off unless set to `true`. All
 - **Justification**: a request cut in the middle of a sentence loses stated rules (the diagnosis found the cut inside Module 3 in 5 of 5 runs, and one author recorded a risky assumption about it), and the person cannot tell how much was lost. The cost is about 5,000 tokens in the spec stage for a request of this size (estimated, not measured on a provider), so no setting is added.
 - **Opt-out**: none. A request of 8,000 characters or less reads exactly as before.
 
-### Not yet measured (planning and intake changes above)
+#### Not yet measured (planning and intake changes above)
 
 Nothing here claims that splitting into many parts is safe or good in general. These are open:
 
