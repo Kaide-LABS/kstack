@@ -124,6 +124,60 @@ test("a probe that answers slowly cannot cause a stall: silence counts up to the
   });
 });
 
+// The same rule for the two no-progress windows (busyChildMs, churnChildMs): the evidence a slow round carries is as old as the round's start, so
+// the time its answer arrives must not count as silence. Round 3 here reads the same file evidence as round 2 and answers longer than a whole window
+// late while a child probe reports busy; files change again from round 4 on, so only the ceiling may end the run.
+for (const mode of ["cpu", "churn"] as const) {
+  test(`a slow round cannot trip the ${mode} no-progress window: the silence is counted to the round's start`, { timeout: 60_000 }, async () => {
+    await withTmp(async (dir) => {
+      const script = await writeScript(dir, "silent.mjs", silentAfterHello(60_000));
+      const windowMs = 1000;
+      let rounds = 0;
+      const file: ActivityProbe = {
+        kind: "file_change",
+        async sample() {
+          rounds += 1;
+          const fingerprint = rounds === 1 ? "A" : rounds <= 3 ? "B" : `C${String(rounds)}`;
+          if (rounds === 3) await new Promise((r) => setTimeout(r, windowMs + 500));
+          return { fingerprint, detail: `round ${String(rounds)}` };
+        },
+      };
+      const kids: ActivityProbe = { kind: "child_process", async sample() { return { busy: true, detail: "kids", childOnly: mode }; } };
+      const r = await runProcess({
+        command: process.execPath,
+        args: [script],
+        cwd: dir,
+        env: fakeEnv(),
+        timeoutMs: 6000,
+        activity: { stallMs: STALL_MS, pollMs: POLL_MS, probes: [file, kids], ...(mode === "cpu" ? { busyChildMs: windowMs } : { churnChildMs: windowMs }) },
+      });
+      assert.equal(r.stop?.reason, "ceiling", `round ${String(rounds)}: ${JSON.stringify(r.stop?.noProgress)}`);
+    });
+  });
+
+  // The window still does its job: busy children and no other sign of life stop the run at the window, long before the ceiling.
+  test(`a ${mode} child with no other sign of life is still stopped at its window`, { timeout: 60_000 }, async () => {
+    await withTmp(async (dir) => {
+      const script = await writeScript(dir, "silent.mjs", silentAfterHello(60_000));
+      const windowMs = 1000;
+      const file: ActivityProbe = { kind: "file_change", async sample() { return { fingerprint: "same", detail: "same" }; } };
+      const kids: ActivityProbe = { kind: "child_process", async sample() { return { busy: true, detail: "kids", childOnly: mode }; } };
+      const r = await runProcess({
+        command: process.execPath,
+        args: [script],
+        cwd: dir,
+        env: fakeEnv(),
+        timeoutMs: 20_000,
+        activity: { stallMs: STALL_MS, pollMs: POLL_MS, probes: [file, kids], ...(mode === "cpu" ? { busyChildMs: windowMs } : { churnChildMs: windowMs }) },
+      });
+      assert.equal(r.stop?.reason, "stall", JSON.stringify(r.stop));
+      assert.equal(r.stop?.noProgress?.cause, mode === "cpu" ? "cpu" : "child_activity");
+      const since = r.stop?.noProgress?.sinceMs ?? 0;
+      assert.ok(since >= windowMs && since < 10_000, `stopped after ${String(since)} ms`);
+    });
+  });
+}
+
 test("AC3: a growing session log keeps a silent provider alive; without the probe it stalls", { timeout: STRETCHED_TEST_MS }, async () => {
   const k0 = await loadScale();
   await withTmp(async (dir) => {

@@ -692,9 +692,10 @@ async function killTrackedPids(probes: readonly ActivityProbe[]): Promise<void> 
 
 /**
  * The monitored counterpart of {@link spawnOnce}: same argv discipline, same output caps, same stdin handling and the same Windows
- * `cmd.exe` relaunch, but instead of one fixed kill timer it runs a chain of probe rounds and stops the process only on a stall or at
- * the hard ceiling (`o.timeoutMs`). A stall is decided only at the end of a completed round, from the silence proven up to that round's
- * start, and activity is credited when it is detected, so a slow probe can delay a stop but never cause a false one. `startedAt` and the ceiling carry over to the relaunch.
+ * `cmd.exe` relaunch, but instead of one fixed kill timer it runs a chain of probe rounds and stops the process only on a stall, a
+ * no-progress window or at the hard ceiling (`o.timeoutMs`, a separate timer). The stall check and the two no-progress windows are made at the
+ * end of a completed round and measure the silence up to that round's start, not to the moment its answer arrived; activity is credited when it is
+ * detected. A slow probe can therefore delay such a stop by up to one round, but its answer time never counts as silence. `startedAt` and the ceiling carry over to the relaunch.
  */
 function spawnMonitored(
   o: RunProcessOptions,
@@ -932,16 +933,16 @@ function spawnMonitored(
       });
       if (blind) {
         lastBlindAt = now();
-        if (lastBlindAt - lastActivityAt >= a.stallMs) stallHeldBack = true;
+        if (roundStartedAt - lastActivityAt >= a.stallMs) stallHeldBack = true;
       } else if (!baselineTaken && roundStartedAt - Math.max(lastActivityAt, lastBlindAt ?? 0) >= (idleChildren ? idleChildMs : a.stallMs)) {
         stopProcess("stall");
         return;
       } else if (!baselineTaken && childRound !== null) {
         // The children are the only thing keeping the turn alive. Only real progress (or, for the CPU window, a command starting or ending) restarts
         // the clock they are measured on. With the CPU window off (0) a round of children that only use CPU is not bounded by the churn window either.
-        const at = now();
-        const cpuSince = at - Math.max(lastHardAt, lastChildChurnAt);
-        const anySince = at - lastHardAt;
+        // Measured to the round's start like the stall check: a slow answer does not lengthen the silence.
+        const cpuSince = roundStartedAt - Math.max(lastHardAt, lastChildChurnAt);
+        const anySince = roundStartedAt - lastHardAt;
         const stopped: Pick<NoProgressStop, "cause" | "setting" | "windowMs" | "sinceMs"> | null =
           busyChildMs !== null && childRound === "cpu" && cpuSince >= busyChildMs
             ? { cause: "cpu", setting: "providers.turnBusyChildMs", windowMs: busyChildMs, sinceMs: cpuSince }
