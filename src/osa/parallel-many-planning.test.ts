@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { declarationRules, FILES_DECLARATION_RULES, manyPartsLines, nextPhasePartLines, phaseShape } from "../dispatch/phase-shape.ts";
+import { declarationRules, FILES_DECLARATION_RULES, manyPartsLines, NOT_INDEPENDENT_LINE, nextPhasePartLines, phaseShape } from "../dispatch/phase-shape.ts";
 import { overlapReason, overlappingPairs, planPartSplit } from "../dispatch/part-split.ts";
 import { buildExecutorPrompt, specPartCount } from "../dispatch/prompt.ts";
 import { MAX_PARTS } from "../domain/part-limits.ts";
@@ -58,20 +58,15 @@ test("with two parts the declaration rules are the old constant, unchanged; with
   assert.deepEqual(nextPhasePartLines({ parts: 2, requireFiles: true }), nextPhasePartLines({ parts: 2, requireFiles: true, maxParts: 2 }));
 });
 
-test("with more than two parts the author is told one part per independent unit, and no longer 'two is the normal answer' or 'when in doubt, use fewer'", () => {
+test("with more than two parts the many-parts rule applies only to units that import nothing from each other AND need nothing shared, and 'fewest parts, when in doubt fewer' is back", () => {
   const rules = (max: number): string => declarationRules({ requireFiles: true, maxParts: max, balanced: true }).join("\n");
   for (const max of [3, 4, 5]) {
     const text = rules(max);
-    assert.doesNotMatch(text, /Two is the normal answer/);
-    assert.doesNotMatch(text, /When in doubt, use fewer parts/);
-    assert.doesNotMatch(text, /FEWEST/);
-    assert.match(text, new RegExp(`ONE PART PER UNIT, up to ${String(max)}`));
-    assert.match(text, /independent units \(modules, services, or files that each have their own tests\) that do not import each other/);
+    assert.match(text, /Use the fewest parts that stay correct; when in doubt use fewer\./);
+    assert.match(text, new RegExp(`MORE than two parts \\(one part per unit, up to ${String(max)}\\) only when`));
+    assert.match(text, /import NOTHING from each other\s+AND need NOTHING shared/);
     assert.match(text, /four such modules are four parts, not two/);
-    assert.match(text, /depend on one another, that share a file, or that are tiny stay together/);
     assert.match(text, /Never write a part for its own sake/);
-    assert.match(text, /Give each part its own files and its own tests/);
-    assert.match(text, /index or re-export file[^\n]*belongs to the LAST part and is declared once/);
     assert.match(text, /never lowers the number of parts/, "the equal-size rule does not push four units into two parts");
   }
   assert.doesNotMatch(declarationRules({ requireFiles: true, maxParts: 4 }).join("\n"), /never lowers the number of parts/, "no size rule, no size note");
@@ -80,23 +75,40 @@ test("with more than two parts the author is told one part per independent unit,
     const shape = { requireFiles: true, ...(max === undefined ? {} : { maxParts: max }) };
     assert.equal(declarationRules(shape), FILES_DECLARATION_RULES);
     assert.deepEqual(manyPartsLines(shape), []);
-    assert.doesNotMatch(declarationRules({ ...shape, balanced: true }).join("\n"), /NUMBER OF PARTS|ONE PART PER UNIT|never lowers the number of parts/);
+    assert.doesNotMatch(declarationRules({ ...shape, balanced: true }).join("\n"), /NUMBER OF PARTS|MORE than two parts|never lowers the number of parts/);
   }
+});
+
+test("a store plus add/list/remove commands (all through src/store.js) and an index/integration file: the planner prompt keeps it sequential or grouped, never one part per command", () => {
+  // The review's example: three commands that do not import each other but all read and write through one shared store, plus an index and integration test.
+  const text = declarationRules({ requireFiles: true, maxParts: 4, balanced: true }).join("\n");
+  assert.match(text, /need NOTHING shared: no module, store, config, helper or types file that more than one unit reads, writes or imports/);
+  assert.match(text, /Otherwise do NOT split into parallel parts/);
+  assert.match(text, /three commands that all read and write through one store/);
+  assert.ok(text.includes(`'${NOT_INDEPENDENT_LINE}' with its reason line so the work is built one part after another, or keep the shared module in the same part as every unit that uses it`));
+  assert.match(text, /index or integration file that imports several units[^\n]*\n[^\n]*Parts are not independent\./, "an index or integration file that imports several units means sequential");
+  assert.doesNotMatch(text, /belongs to the LAST part/, "the index file is no longer handed to the last parallel part");
+  assert.doesNotMatch(text, /ONE PART PER UNIT/);
+  // The order matters: the 'fewest parts' rule comes before the many-parts exception it limits.
+  assert.ok(text.indexOf("when in doubt use fewer") < text.indexOf("MORE than two parts"));
+  // The code-level safety net is not extended: planPartSplit compares file names only, so it still accepts the file lists of the review's example.
+  const spec = ["## Part A", "Files: src/store.js, test/store.test.js", "## Part B", "Files: src/commands/add.js, test/add.test.js", "## Part C", "Files: src/commands/list.js, test/list.test.js"].join("\n");
+  assert.equal(planPartSplit(spec).parallel, true, "documented limit: this is why the prompt, not the code, keeps a shared store out of a split");
 });
 
 test("the same count rule reaches the spec author and the next-phase spec (the final writer takes the same declarationRules), and neither says two is normal", () => {
   const shape = phaseShape({ level: "full", parallelEnabled: true, maxParts: 4, balanced: true });
   const base = { prdMarkdown: "prd", acceptanceCriteria: ["AC1"], reportMarkdown: "r", flaggedClaims: [], docs: { sources: [] } as never };
   const author = buildSpecPrompt({ ...base, shape });
-  assert.match(author, /ONE PART PER UNIT, up to 4/);
-  assert.match(author, /one per independent unit the request names, up to 4 parts in all/);
-  assert.doesNotMatch(author, /Two is the normal answer|When in doubt, use fewer|only where they are worth it/);
+  assert.match(author, /MORE than two parts \(one part per unit, up to 4\)/);
+  assert.match(author, /only where the number-of-parts rules allow it, up to 4 parts in all/);
+  assert.match(author, /when in doubt use fewer/);
   const next = nextPhasePartLines(shape).join("\n");
-  assert.match(next, /ONE PART PER UNIT, up to 4/);
-  assert.match(next, /one per independent unit as the rules below say/);
-  assert.doesNotMatch(next, /Two is the normal answer|When in doubt, use fewer/);
+  assert.match(next, /MORE than two parts \(one part per unit, up to 4\)/);
+  assert.match(next, /only where the rules below allow it/);
+  assert.match(next, /when in doubt use fewer/);
   const two = buildSpecPrompt({ ...base, shape: phaseShape({ level: "full", parallelEnabled: true, maxParts: 2, balanced: true }) });
-  assert.doesNotMatch(two, /ONE PART PER UNIT|NUMBER OF PARTS/);
+  assert.doesNotMatch(two, /MORE than two parts|NUMBER OF PARTS/);
 });
 
 test("the spec author's prompt for up to 3 parts has the count rule, and the one for two parts does not", () => {
