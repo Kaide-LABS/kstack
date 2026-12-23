@@ -422,10 +422,13 @@ const TestsConfig = z.strictObject({
 const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
 
 const BuildParallelConfig = z.strictObject({
-  /** Off by default. In this version `true` only adds a warning: the build still runs sequentially. */
+  /**
+   * Off by default. When true, a phase whose spec has independent parts (and passes the other checks in `decideParallel`) is built in parts at the same time in
+   * separate git worktrees and combined; otherwise, or when any check fails, the phase is built one part after another and the run says why.
+   */
   enabled: z.boolean().default(false),
   /**
-   * The most parts one phase may be split into and built at the same time (integer 1 to 5; default 2). The planner gets the many-parts rule (more than two parts only for units that import nothing from each other and share nothing) only when `enabled` is true, the process level is full and this
+   * The most parts one phase may be split into and built at the same time (integer 1 to 5; default 2). The planner gets the many-parts rule (three or more parts only for units that import nothing from each other and share nothing; a two-part split is judged by the old rules) only when `enabled` is true, the process level is full and this
    * is above 2; at 2 or below, or with `enabled` false, it gets the old two-part rules. It is told to use the fewest parts that stay correct and not to split work for its own sake. Parts beyond what `providers.pool` `maxConcurrent` lets run together wait for a free slot, and the run warns.
    */
   maxParts: z.number().int().min(1).max(MAX_PARTS).default(2),

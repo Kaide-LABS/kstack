@@ -61,6 +61,8 @@ export interface FakeRunOptions {
   readonly repoDir: string;
   /** The swarm's part limit (build.parallel.maxParts); default 2. The fake swarm makes as many parts as that, up to the task's independent units. */
   readonly maxParts?: number;
+  /** Scales the builder work (both builders' times) to model a small task, where the fixed cost of each part weighs more. Default 1; used by tests only. */
+  readonly workScale?: number;
 }
 
 /** Fills `repoDir` with the fixture plus the reference solution, and writes the run's record and events. Returns the run id. */
@@ -78,7 +80,8 @@ export async function fakeBuild(o: FakeRunOptions): Promise<string> {
   const swarmRuns = nParts >= 2;
   const setup = 3_000;
   const combine = 5_000;
-  const [wa, wb] = t.builderMs;
+  const scale = o.workScale ?? 1;
+  const [wa, wb] = [Math.round(t.builderMs[0] * scale), Math.round(t.builderMs[1] * scale)];
   const stagesBefore = 35_000;
   const buildStart = stagesBefore;
   // Builder spans: two for a sequential build (one after the other) and for a two-part swarm (side by side); more parts share the same total work.

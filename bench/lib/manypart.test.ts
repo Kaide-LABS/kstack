@@ -446,10 +446,10 @@ test("the runner records no parts at all for a run that left no measurement reco
 test("fake cost model: every part beyond the second costs a spec read, setup, combine, review and tokens, so more parts are not free", async () => {
   const { PART_COMBINE_MS, PART_REVIEW_MS, PART_SETUP_MS, PART_SPEC_READ_MS, PART_TOKEN_FRACTION } = await import("./fake.ts");
   const t = await fourmods();
-  const run = async (maxParts: number): Promise<{ wall: number; tokens: number; spans: number[]; review: number }> => {
+  const run = async (maxParts: number, workScale = 1): Promise<{ wall: number; tokens: number; spans: number[]; review: number }> => {
     let out = { wall: 0, tokens: 0, spans: [] as number[], review: 0 };
     await inTempDir(async (dir) => {
-      await fakeBuild({ task: t, variant: "swarm", repeat: 0, profile: "typical", seed: "s", repoDir: dir, maxParts });
+      await fakeBuild({ task: t, variant: "swarm", repeat: 0, profile: "typical", seed: "s", repoDir: dir, maxParts, workScale });
       const got = await collectRun(dir);
       assert.ok(got !== null);
       const runId = (await readdir(join(dir, ".osa", "runs")))[0] ?? "";
@@ -471,4 +471,11 @@ test("fake cost model: every part beyond the second costs a spec read, setup, co
   assert.ok(PART_COMBINE_MS > 0);
   // Not free: four parts must not be 'faster at no cost' by construction: wall gain is smaller than the plain division of the builder work.
   assert.ok(four.wall > two.wall / 2, `4 parts took ${String(four.wall)} ms against ${String(two.wall)} ms for 2`);
+  // A test that can fail: on a small task (builder work scaled to 20%, so the fixed cost of each extra part is large) 4 parts are NOT faster than 2.
+  // This fails if the extra-part costs are removed from the fake (then 4 parts would halve the builder spans and win).
+  const smallTwo = await run(2, 0.2);
+  const smallFour = await run(4, 0.2);
+  assert.ok(smallFour.wall >= smallTwo.wall, `small task: 4 parts took ${String(smallFour.wall)} ms, 2 parts ${String(smallTwo.wall)} ms`);
+  // While on the full-size task 4 parts still win somewhat in the fake: the model is a trade-off, not a fixed answer.
+  assert.ok(four.wall < two.wall, "full-size task: 4 parts are faster than 2 in the fake");
 });
