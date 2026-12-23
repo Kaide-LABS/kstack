@@ -166,3 +166,10 @@ The review accepted the `exec.ts`, parts-limits and `results.ts` work. Its defec
 
 ## R3.4 Documentation and nits
 - R2.5 and R2.4 corrected above. In `worktree.ts`: the check-then-act comment now says the branch was found absent just before and the name is per run and part; `AddWorktree`, `ADD_RACE` and `ADD_RACE_RETRIES` each have their own comment. In `worktree-concurrent.test.ts`: one blank line, imports grouped. `parts-limits.test.ts`: the comment says a two-part test cannot see a last-in-first-out queue (the scheduler's own tests do).
+
+## Round 3 proof and checks
+- Four files (`worktree-race-real`, `worktree-cancel`, `worktree-add-race`, `worktree-concurrent`) run together, 30 consecutive runs: node 22.24.0 30 of 30, node 24.24.0 30 of 30 (Linux). An earlier 30-run loop failed 4 and 1 times for two flaws in my own new tests (a quadratic "linear time" input, and demanding two adds for a 10 ms hold); both tests were corrected, the loops restarted from zero and the counts above are from the corrected tests.
+- Fail-before: the three new real-git and cancel tests were run on the round 2 code first: 20, 60, 150 ms, the long-hold test and the cancel test failed; 10 ms passed.
+- `npm run typecheck`: clean. `node scripts/test-tiers.mjs --check`: ok, 331 files after `--update`, which added exactly three entries (`worktree-add-race`, `worktree-cancel`, `worktree-race-real`, all fast) and changed none.
+- `npm test` (node 22, Linux): tests 3545, pass 3505, fail 2, skipped 38. The two failures are the known unrelated ones (`watch-e2e` needs a build; `no-progress-stop` spinning grandchild).
+- Not verified: everything on Windows.
