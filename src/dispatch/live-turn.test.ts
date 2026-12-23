@@ -94,7 +94,9 @@ test("no prompt text, file contents, command output or secrets reach the live fi
   h.onStdout(Buffer.from(`${"y".repeat(100)}-PLAIN-LEAK\n`));
   s.clock.t += 30_000;
   h.tick();
-  await flush();
+  // The live file is written in the background (a write is queued behind the one before it). Wait for the queued writes to land, not for a fixed
+  // 30 ms: on a slow Windows runner the file did not exist yet when it was read.
+  await flushLiveTurns();
   const text = (await readFile(liveTurnsPath(s.dir, "run-x"), "utf8")) + JSON.stringify(s.events.events);
   for (const leak of ["SECRETTOKEN123", "OUTPUT-LEAK", "PROMPT-LEAK", "FILE-CONTENT-LEAK", "PLAIN-LEAK", "Bearer"]) assert.equal(text.includes(leak), false, leak);
   assert.equal(h.snapshot().tool_calls, 2);
