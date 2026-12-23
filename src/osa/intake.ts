@@ -31,6 +31,8 @@ export interface IntakeInput {
   readonly quoteStatedRules?: boolean;
   /** Answers to recommended questions, keyed by the question text. When present, appended as clarifications. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** False when this is a second intake over the same request (after the person answered the recommended questions): the `request_cut` event was already emitted by the first. Default true. */
+  readonly announceCut?: boolean;
 }
 
 /** Collaborators of {@link runIntake}. */
@@ -292,6 +294,11 @@ export interface IntakeResult {
   readonly processAssessment: ProcessAssessment | null;
   /** Assumptions the model tagged `safe` that the deterministic backstop upgraded to `risky`. */
   readonly upgraded: readonly string[];
+  /**
+   * What the person must be told when their request was cut (see {@link requestCutNotice}), or null. It is not an assumption, so no assumption cap can drop it:
+   * the caller puts it in the run report's `warnings`. Set on every intake over the same request, also a second one; the caller shows it once.
+   */
+  readonly requestCutNotice: string | null;
 }
 
 /** Leading "1.", "2)", "-", "*" markers a model may put on list items; numbering/bullets are rendered, never stored. */
@@ -367,12 +374,12 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       const { prd: backstopped, upgraded } = applyRiskBackstop(normalisePlan(parsed, input.maxItems));
       const withReq = withRequest(backstopped, input.prompt);
       const cut = requestCutOf(input.prompt);
-      if (cut > 0) {
-        // The person is told at intake, not only inside the PRD's request section: an event, and a safe assumption in the plan they review.
+      if (cut > 0 && input.announceCut !== false) {
+        // The person is told at intake, not only inside the PRD's request section: an event here, and the notice in the run report's warnings (the caller).
         await deps.events.emit("request_cut", { dropped: cut, kept: REQUEST_MAX_CHARS, provider: deps.provider });
       }
       const tagged0 = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
-      const tagged = cut > 0 && tagged0.assumptions.length < 60 ? { ...tagged0, assumptions: [...tagged0.assumptions, { text: requestCutNotice(cut), risk: "safe" as const }] } : tagged0;
+      const tagged = tagged0;
 
       // Derive defaulted assumptions for unanswered recommended questions.
       const answeredQuestions = new Set(Object.keys(input.answers ?? {}));
@@ -390,7 +397,7 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
         upgradedByBackstop: upgraded.length,
         provider: deps.provider,
       });
-      return { prd: withDefaulted, upgraded, processAssessment: assessment };
+      return { prd: withDefaulted, upgraded, processAssessment: assessment, requestCutNotice: cut > 0 ? requestCutNotice(cut) : null };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       retryNote = retryNoteFor(lastError, call.outcome.text);

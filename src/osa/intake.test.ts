@@ -212,7 +212,7 @@ test("the request limit is 16000 characters: an 11000-character request is kept 
   assert.equal(r.prd.request, eleven.trim(), "through runIntake too");
 });
 
-test("a request cut at 16000 characters is reported at intake: a request_cut event with the count, and a safe assumption in the plan; a request within the limit gets neither", async () => {
+test("a request cut at 16000 characters is reported at intake: a request_cut event with the count, and the notice in the result (the run report's warning); a request within the limit gets neither", async () => {
   const long = "w".repeat(REQUEST_MAX_CHARS + 321);
   const events = new MemoryEventSink();
   const { call } = scriptedTextCall([JSON.stringify(samplePrd())]);
@@ -221,16 +221,22 @@ test("a request cut at 16000 characters is reported at intake: a request_cut eve
   assert.equal(cutEvents.length, 1);
   assert.equal(cutEvents[0]?.data["dropped"], 321);
   assert.equal(cutEvents[0]?.data["kept"], REQUEST_MAX_CHARS);
-  const note = r.prd.assumptions.find((a) => a.text === requestCutNotice(321));
-  assert.ok(note !== undefined && note.risk === "safe", "the person's plan lists it as an assumption");
-  assert.match(note?.text ?? "", /drops the last 321/);
+  assert.equal(r.requestCutNotice, requestCutNotice(321), "the result carries the notice for the run report's warnings");
+  assert.ok(!r.prd.assumptions.some((a) => a.text === requestCutNotice(321)), "it is no longer an assumption, so no assumption cap can drop it");
+  assert.match(r.requestCutNotice ?? "", /drops the last 321/);
+  // A second intake over the same request (announceCut false) emits no second event, and still carries the notice.
+  const again = new MemoryEventSink();
+  const { call: callAgain } = scriptedTextCall([JSON.stringify(samplePrd())]);
+  const r3 = await runIntake({ ...input, prompt: long, files: [], announceCut: false }, deps(callAgain, again));
+  assert.equal(again.events.filter((e) => e.event === "request_cut").length, 0);
+  assert.equal(r3.requestCutNotice, requestCutNotice(321));
   assert.equal(requestCutOf("a".repeat(REQUEST_MAX_CHARS)), 0);
   assert.equal(requestCutOf(`  ${"a".repeat(REQUEST_MAX_CHARS + 2)}\r\n`), 2, "counted the way the PRD cuts it, after trimming");
   const events2 = new MemoryEventSink();
   const { call: call2 } = scriptedTextCall([JSON.stringify(samplePrd())]);
   const r2 = await runIntake({ ...input, prompt: "w".repeat(REQUEST_MAX_CHARS), files: [] }, deps(call2, events2));
   assert.equal(events2.events.filter((e) => e.event === "request_cut").length, 0);
-  assert.ok(!r2.prd.assumptions.some((a) => /longer than/.test(a.text)));
+  assert.equal(r2.requestCutNotice, null);
 });
 
 test("stated requirements: only quotes that are really in the person's prompt are kept (a paraphrase is dropped), and each becomes an acceptance criterion 'exactly as stated'", () => {

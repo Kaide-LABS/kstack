@@ -1121,12 +1121,16 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (opts.fromDraft === true) {
     prd = parseBabyPrd(await readFile(prdAbs, "utf8"));
   } else {
+    let cutAnnounced = false;
     const intakeWith = async (answers: Readonly<Record<string, string>> | undefined): Promise<BabyPrd> => {
       const intake = await runIntake(
-        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
+        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, announceCut: !cutAnnounced, ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
         { textCall, provider: plannerSeatOf(config).provider, model: plannerSeatOf(config).model, cwd: opts.repoDir, timeoutMs: config.providers.textTimeoutMs, events },
       );
       assessment = intake.processAssessment;
+      // The cut request reaches the person in the report's warnings (the CLI prints them, osa_plan tells the agent to show them), once even when intake runs twice.
+      if (intake.requestCutNotice !== null && !cutAnnounced) warnings.push(intake.requestCutNotice);
+      cutAnnounced = true;
       return intake.prd;
     };
     let finalAnswers: Readonly<Record<string, string>> | undefined = opts.answers;
