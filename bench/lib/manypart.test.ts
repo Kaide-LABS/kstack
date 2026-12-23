@@ -132,7 +132,9 @@ test("fourindep: four modules with their own tests, no index file and no shared 
   assert.deepEqual(taskUnits(t).map((m) => m.name), [...MODULES]);
   for (const m of taskUnits(t)) assert.deepEqual(m.files, [`src/${m.name}.js`, `test/${m.name}.test.js`]);
   assert.doesNotMatch(t.goal, /src\/index\.js|\b(part [A-E]|builders?|parallel|swarm|split|worktree)\b/i, "no index file, and nothing about how to divide the work");
-  assert.match(t.goal, /no index or barrel file, no shared helper and no shared config/);
+  // Round 3: the goal only describes the modules; it must not recite the planner rule's own words, or a real run shows only that a model obeys the goal.
+  assert.doesNotMatch(t.goal, /never import|import each other|share nothing|no index|no shared|barrel|helper|shared config|independent/i, "the goal does not echo the planner's rule");
+  assert.match(t.goal, /four modules/);
   const files = (await readdir(join(t.dir, "reference"), { recursive: true })).filter((f) => f.endsWith(".js")).sort();
   assert.deepEqual(files, MODULES.flatMap((m) => [`src/${m}.js`, `test/${m}.test.js`]).sort(), "the reference has exactly the four modules and their tests");
   for (const f of files) {
