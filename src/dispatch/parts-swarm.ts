@@ -89,6 +89,8 @@ export interface PartsRunDeps {
   readonly dispatchDeps?: Omit<RunDispatchDeps, "suiteGate" | "scheduler" | "maxRunTokens" | "fallback" | "partLabel">;
   /** Tests only: passed to every part's worktree creation (see `runPart`). */
   readonly worktreeHooks?: { readonly afterIntent?: () => Promise<void> };
+  /** Tests only: wraps the run's scheduler before the parts share it (to record the order of slot requests and grants). Absent = the scheduler as it is. */
+  readonly wrapScheduler?: (inner: Scheduler) => Scheduler;
   /** Receives each part's install_step event (see `runPart`). Absent = no event. */
   readonly events?: EventSink;
 }
@@ -265,7 +267,8 @@ function clause(text: string): string {
 export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promise<PartsRunResult> {
   checkInput(input);
   const signal = deps.signal ?? new AbortController().signal;
-  const inner = createScheduler({ limits: deps.limits, ...(deps.maxRunTokens !== undefined ? { tokenCap: deps.maxRunTokens } : {}), signal });
+  const created = createScheduler({ limits: deps.limits, ...(deps.maxRunTokens !== undefined ? { tokenCap: deps.maxRunTokens } : {}), signal });
+  const inner = deps.wrapScheduler !== undefined ? deps.wrapScheduler(created) : created;
   const { scheduler, counts } = metered(inner, signal);
   const serialize = inOrder();
   const installShare: InstallShare | null =
