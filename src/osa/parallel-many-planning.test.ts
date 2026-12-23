@@ -65,7 +65,9 @@ test("with more than two parts the many-parts rule applies only to units that im
     assert.match(text, /Use the fewest parts that stay correct; when in doubt use fewer\./);
     assert.match(text, new RegExp(`THREE or more parts \\(one part per unit, up to ${String(max)}\\) only when`));
     assert.match(text, /import NOTHING from each other\s+AND share nothing/);
-    assert.match(text, /four such modules are four parts, not two/);
+    assert.match(text, new RegExp(`Then write one part per such unit, up to ${String(max)} parts\\.`), "the sentence uses the actual limit");
+    assert.doesNotMatch(text, /four such modules|four parts/, "no sentence names a count above the limit (impossible at maxParts 3)");
+    assert.match(text, /Two is the normal answer; the only exception is the three-or-more rule/, "the sentence order after 'two is normal' is consistent");
     assert.match(text, /Never write a part for its own sake/);
     assert.match(text, /never lowers the number of parts/, "the equal-size rule does not push four units into two parts");
   }
@@ -79,13 +81,16 @@ test("with more than two parts the many-parts rule applies only to units that im
   }
 });
 
-test("a store plus add/list/remove commands (all through src/store.js) and an index/integration file: the planner prompt keeps it sequential or grouped, never one part per command", () => {
+test("prompt text only (no model is run): the store example offers only answers that can be followed, and the index rule says sequential", () => {
   // The review's example: three commands that do not import each other but all read and write through one shared store, plus an index and integration test.
   const text = declarationRules({ requireFiles: true, maxParts: 4, balanced: true }).join("\n");
   assert.match(text, /share nothing: no module, store, config file or existing helper that you would have to list in more than one part's 'Files:' line/);
   assert.match(text, /do NOT write three or more parts: write two parts/);
   assert.match(text, /three commands that all read and write through one store/);
-  assert.ok(text.includes(`'${NOT_INDEPENDENT_LINE}' with its reason line so the work is built one part after another`));
+  assert.ok(text.includes(`'${NOT_INDEPENDENT_LINE}' with its reason line, so the work is built one part after another`));
+  assert.match(text, /store AND all the commands together in one part and a genuinely separate unit[^\n]*in the other/, "the two-part option keeps the store with its commands and needs a separate unit");
+  assert.match(text, /If there is no genuinely separate unit, answer 'Parts are not independent\.'/);
+  assert.doesNotMatch(text, /write two parts with the store in the same part as the commands that use it/, "the impossible option is gone");
   assert.match(text, /index or integration file that imports several units[^\n]*\n[^\n]*Parts are not independent\./, "an index or integration file that imports several units means sequential");
   assert.doesNotMatch(text, /belongs to the LAST part/, "the index file is no longer handed to the last parallel part");
   assert.doesNotMatch(text, /ONE PART PER UNIT/);
