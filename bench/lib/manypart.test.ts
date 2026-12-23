@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { toPosix } from "./posix.ts";
 import { compareRuns, renderComparison } from "./compare.ts";
 import { runAcceptance, runRepoTests } from "./evaluate.ts";
 import { fakeBuild } from "./fake.ts";
@@ -127,6 +128,11 @@ test("fourmods: 40 checks named by module; the reference passes all, an empty re
   });
 });
 
+test("toPosix: Windows-style separators from readdir become forward slashes, POSIX paths are unchanged (simulates the Windows listing on any OS)", () => {
+  assert.deepEqual(["src\\csv.js", "test\\csv.test.js", "src/x.js", "a.js"].map(toPosix), ["src/csv.js", "test/csv.test.js", "src/x.js", "a.js"]);
+  assert.equal(toPosix("a\\b\\c"), "a/b/c");
+});
+
 test("fourindep: four modules with their own tests, no index file and no shared helper; the reference passes all 38 checks, an empty repository fails all, a missing module fails only its group", async () => {
   const t = await loadTask("fourindep", LARGE_TASKS_DIR);
   assert.deepEqual(taskUnits(t).map((m) => m.name), [...MODULES]);
@@ -135,7 +141,7 @@ test("fourindep: four modules with their own tests, no index file and no shared 
   // Round 3: the goal only describes the modules; it must not recite the planner rule's own words, or a real run shows only that a model obeys the goal.
   assert.doesNotMatch(t.goal, /never import|import each other|share nothing|no index|no shared|barrel|helper|shared config|independent/i, "the goal does not echo the planner's rule");
   assert.match(t.goal, /four modules/);
-  const files = (await readdir(join(t.dir, "reference"), { recursive: true })).filter((f) => f.endsWith(".js")).sort();
+  const files = (await readdir(join(t.dir, "reference"), { recursive: true })).map((f) => toPosix(String(f))).filter((f) => f.endsWith(".js")).sort();
   assert.deepEqual(files, MODULES.flatMap((m) => [`src/${m}.js`, `test/${m}.test.js`]).sort(), "the reference has exactly the four modules and their tests");
   for (const f of files) {
     const imports = (await readFile(join(t.dir, "reference", f), "utf8")).split(/\r?\n/).flatMap((l) => (/^\s*(import|export)\b.*\bfrom\b\s*["']([^"']+)["']/.exec(l)?.[2] ?? []));
