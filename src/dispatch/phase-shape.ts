@@ -83,12 +83,12 @@ export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly st
   if (max === undefined || max <= 2) return [];
   return [
     `- NUMBER OF PARTS: write 2 parts, or up to ${String(max)} (${partsPhrase(max)}, in order from A with no gaps; a part after B is headed '## Part C (third agent)', '## Part D (fourth agent)', and so on).`,
-    "  Use the fewest parts that stay correct; when in doubt use fewer. Two is the normal answer.",
-    `  Use MORE than two parts (one part per unit, up to ${String(max)}) only when the request names units (modules, services, or files that each have their own tests) that import NOTHING from each other`,
-    "  AND need NOTHING shared: no module, store, config, helper or types file that more than one unit reads, writes or imports, and no index, barrel, re-export or integration file (or test) that",
+    "  A split into TWO parts is judged by rules (a) and (b) above, exactly as before; nothing below makes a two-part split harder. Use the fewest parts that stay correct; when in doubt use fewer. Two is the normal answer.",
+    `  Write THREE or more parts (one part per unit, up to ${String(max)}) only when the request names units (modules, services, or files that each have their own tests) that import NOTHING from each other`,
+    "  AND share nothing: no module, store, config file or existing helper that you would have to list in more than one part's 'Files:' line or that more than one unit must change, and no index, barrel, re-export or integration file (or test) that",
     "  imports several of the units. Then four such modules are four parts, not two. More such units than parts are grouped by what they are about; units that are tiny stay together.",
-    "  Otherwise do NOT split into parallel parts. When units all go through one shared module (for example three commands that all read and write through one store), write",
-    `  '${NOT_INDEPENDENT_LINE}' with its reason line so the work is built one part after another, or keep the shared module in the same part as every unit that uses it.`,
+    "  When the units are not like that, do NOT write three or more parts: write two parts (grouping the units that share something into the same part), or use (b). When units all go through one shared module",
+    `  (for example three commands that all read and write through one store), write two parts with the store in the same part as the commands that use it, or '${NOT_INDEPENDENT_LINE}' with its reason line so the work is built one part after another.`,
     "  The same applies when the request has an index or integration file that imports several units: a builder cannot write or test a file whose imports are not in its copy of the repository, and",
     "  the 'Files:' lines cannot say that a part depends on the others, so write 'Parts are not independent.' and do not give that file to a parallel part.",
     `  Never write a part for its own sake (to reach ${String(max)} parts or to keep more builders busy): every part is a builder that must read the whole spec, a reviewer and a seam in the`,
