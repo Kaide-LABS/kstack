@@ -8,7 +8,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareRuns, renderComparison } from "./compare.ts";
-import { runAcceptance } from "./evaluate.ts";
+import { runAcceptance, runRepoTests } from "./evaluate.ts";
 import { fakeBuild } from "./fake.ts";
 import { collectRun, maxConcurrent, partsMade } from "./measure.ts";
 import { realConfig } from "./real.ts";
@@ -123,6 +123,44 @@ test("fourmods: 40 checks named by module; the reference passes all, an empty re
       const failed = new Set(got.filter((c) => !c.pass).map((c) => checkModule(c.name)));
       assert.deepEqual([...failed].sort(), [m, "index"].sort(), `without ${m}.js only ${m} and index fail`);
       assert.equal(got.filter((c) => !c.pass).length, CHECKS_PER_GROUP[m] + CHECKS_PER_GROUP.index);
+    }
+  });
+});
+
+test("fourindep: four modules with their own tests, no index file and no shared helper; the reference passes all 38 checks, an empty repository fails all, a missing module fails only its group", async () => {
+  const t = await loadTask("fourindep", LARGE_TASKS_DIR);
+  assert.deepEqual(taskUnits(t).map((m) => m.name), [...MODULES]);
+  for (const m of taskUnits(t)) assert.deepEqual(m.files, [`src/${m.name}.js`, `test/${m.name}.test.js`]);
+  assert.doesNotMatch(t.goal, /src\/index\.js|\b(part [A-E]|builders?|parallel|swarm|split|worktree)\b/i, "no index file, and nothing about how to divide the work");
+  assert.match(t.goal, /no index or barrel file, no shared helper and no shared config/);
+  const files = (await readdir(join(t.dir, "reference"), { recursive: true })).filter((f) => f.endsWith(".js")).sort();
+  assert.deepEqual(files, MODULES.flatMap((m) => [`src/${m}.js`, `test/${m}.test.js`]).sort(), "the reference has exactly the four modules and their tests");
+  for (const f of files) {
+    const imports = (await readFile(join(t.dir, "reference", f), "utf8")).split(/\r?\n/).flatMap((l) => (/^\s*(import|export)\b.*\bfrom\b\s*["']([^"']+)["']/.exec(l)?.[2] ?? []));
+    assert.ok(imports.every((i) => i.startsWith("node:") || i === `../src/${f.replace(/^test\//, "").replace(".test", "")}`), `${f} imports only node: modules or its own module`);
+  }
+  await inTempDir(async (dir) => {
+    const full = join(dir, "full");
+    await cp(join(t.dir, "fixture"), full, { recursive: true });
+    await cp(join(t.dir, "reference"), full, { recursive: true });
+    const ok = await runAcceptance(t, full);
+    assert.ok(ok !== null);
+    assert.equal(ok.length, 38);
+    assert.deepEqual(ok.filter((c) => !c.pass).map((c) => c.name), []);
+    assert.ok(ok.every((c) => checkModule(c.name) !== "index"));
+    const own = await runRepoTests(full);
+    assert.ok(own.pass > 0 && own.fail === 0, "the reference's own tests pass");
+    const empty = join(dir, "empty");
+    await mkdir(empty);
+    const none = await runAcceptance(t, empty);
+    assert.ok(none !== null && none.length === 38 && none.every((c) => !c.pass));
+    for (const m of MODULES) {
+      const broken = join(dir, `without-${m}`);
+      await cp(full, broken, { recursive: true });
+      await rm(join(broken, "src", `${m}.js`));
+      const got = await runAcceptance(t, broken);
+      assert.ok(got !== null);
+      assert.deepEqual([...new Set(got.filter((c) => !c.pass).map((c) => checkModule(c.name)))], [m]);
     }
   });
 });
