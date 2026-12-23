@@ -58,7 +58,9 @@ With `--max-parts` the report gains, and only then:
 - When some acceptance check failed: a section `Failed checks by module` that counts failures per `<module>: ` prefix of the check names.
 - `results.json`: `parts_made`, `builders_overlapped` and `max_parts` on every row, and `max_parts` in the settings (a resume must use the same value).
 
-In fake mode the fake swarm makes as many parts as `--max-parts` allows, up to the task's modules (a task of two parts never makes more than two), so the new columns can be checked without a model.
+A run that dies before it builds (an error, and no parts made, or no measured build time) is reported as ERRORED: it is not a "did not split" and not in the parts range, its time, tokens and checks are left out of the medians and the defect count, and when a swarm run died and fewer than 2 swarm runs finished the verdict is INCONCLUSIVE, never PASS. A run that errored after it built is counted as before, with the warning line.
+
+In fake mode the fake swarm makes as many parts as `--max-parts` allows, up to the task's modules (a task of two parts never makes more than two), so the new columns can be checked without a model. Every part beyond the second is charged a fixed cost so more parts do not look free (the exact model is the comment above `PART_SPEC_READ_MS` in `bench/lib/fake.ts`: spec read 8 s and setup 4 s on each part's builder, 2.5 s in the combine, 6 s in the review, and 4% of the sequential tokens, each per extra part). The fake still ignores `--seats`.
 
 ## Saving results, and resuming
 
