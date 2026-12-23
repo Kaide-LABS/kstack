@@ -22,7 +22,7 @@ import { readPartsIndex } from "./parts-index.ts";
 import { runPart, type PartRunInput } from "./parts-run.ts";
 import { runParts, type PartsRunDeps, type PartsRunInput } from "./parts-swarm.ts";
 import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
-import { createScheduler } from "./scheduler.ts";
+import { createScheduler, type Lease, type Scheduler } from "./scheduler.ts";
 import { buildTakeoverNote, TAKEOVER_NOTE_MAX_CHARS, type TakeoverFacts } from "./takeover-note.ts";
 import { readTurnLedger } from "./turn-ledger.ts";
 import { readWorktreeRegistry } from "./worktree-registry.ts";
@@ -431,14 +431,36 @@ test("the token cap is one total for the parts: each part stays under it while t
   const { repoDir, baseSha, rootDir } = await makeRepo();
   try {
     const h = harness((part) => RUN_IDS[part] ?? RUN_A, (ctx, ok) => ok(sized(ctx.prompt, TURN_TOKENS)));
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP }));
-    // The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served: the part that got the slot
-    // first runs both its turns, the other runs one and its second is refused. Which part that is is a race, so the parts are named by it.
-    const first = h.log[0]?.part ?? "";
+    // The order in which the turns asked for the claude-code slot and the order in which the scheduler granted it, recorded around the real scheduler.
+    const requested: number[] = [];
+    const granted: number[] = [];
+    const wrapScheduler = (inner: Scheduler): Scheduler => ({
+      ...inner,
+      async acquire(provider, opts): Promise<Lease> {
+        const id = requested.length;
+        requested.push(id);
+        const lease = await inner.acquire(provider, opts);
+        granted.push(id);
+        return lease;
+      },
+    });
+    const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP, wrapScheduler }));
+    // With two parts and one slot at most one turn is ever waiting, so this test cannot see a last-in-first-out queue (the scheduler's own tests do);
+    // it sees a slot granted out of order. The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served. Which part gets the slot first
+    // is a race, and so is which part's second turn reaches the queue first: if the part that ran first is slow between its turns (a loaded runner),
+    // the other part's second turn is queued before it and wins the slot. Both outcomes are right, so the parts are named by the outcome. What is not
+    // a race is the link between the two: the slot is granted in the order it was asked for, so the part whose second turn asked first is the one whose
+    // second turn runs (it is the third turn run), and it is the built one; the other part's second turn asked later, was granted last and was refused.
+    assert.deepEqual(granted, requested, "the slot was granted in the order it was asked for");
+    assert.equal(requested.length, 4, "four turns asked for the slot: two first turns and two second turns");
+    const states = Object.fromEntries(out.parts.map((p) => [p.name, p.state]));
+    const first = out.parts.find((p) => p.state === "built")?.name ?? "";
     const second = first === "p1-a" ? "p1-b" : "p1-a";
     const byName = (name: string) => out.parts.find((p) => p.name === name);
-    assert.ok(first === "p1-a" || first === "p1-b", `a part ran first, got ${first}`);
-    assert.deepEqual(Object.fromEntries(out.parts.map((p) => [p.name, p.state])), { [first]: "built", [second]: "stopped" });
+    assert.ok(first === "p1-a" || first === "p1-b", `exactly one part was built, got ${JSON.stringify(states)}`);
+    assert.deepEqual(states, { [first]: "built", [second]: "stopped" });
+    assert.equal(h.log[2]?.part, first, "the third turn run is the built part's second turn: it asked for the slot before the other part's second turn");
+    assert.equal(h.log[2]?.n, 1, "that third turn is the built part's second");
     assert.equal(h.log.length, 3, "the first part's two turns and the other part's first turn ran; its second turn was refused");
     assert.equal(h.log.filter((c) => c.part === first).length, 2);
     assert.equal(h.log.filter((c) => c.part === second).length, 1);

@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { InternalError, RunCancelledError } from "../domain/errors.ts";
 import { ensureWorktreeRegistry, readWorktreeRegistry, recordWorktreeEntry } from "../dispatch/worktree-registry.ts";
 import type { WorktreeEntry, WorktreeState } from "../dispatch/worktree-registry.ts";
-import { currentRunCancelled, runProcess } from "../util/exec.ts";
+import { cancellableSleep, currentRunCancelled, runProcess } from "../util/exec.ts";
 import { defaultWorktreeRoot, worktreeRunPrefix } from "../util/paths.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -149,6 +149,10 @@ export async function createPartWorktree(
      * itself or makes one at a time.
      */
     readonly serialize?: <T>(fn: () => Promise<T>) => Promise<T>;
+    /** Tests only: runs `git worktree add` in place of the real one (to reproduce git's race with another creation). */
+    readonly runAdd?: AddWorktree;
+    /** Tests only: called with the length of each back-off sleep (ms) just before it starts, so a test can bound the product's own waiting without timing git. */
+    readonly onWait?: (ms: number) => void;
   } = {},
 ): Promise<CreateResult> {
   const locked = hooks.serialize ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
@@ -174,7 +178,7 @@ export async function createPartWorktree(
   await mkdir(resolved.root, { recursive: true });
   await locked(() => recordWorktreeEntry(input.repoDir, input.runId, entry(input.part, path, branch, input.baseSha, "intended", null)));
   if (hooks.afterIntent !== undefined) await hooks.afterIntent();
-  const added = await addWorktree(input.repoDir, branch, path, input.baseSha);
+  const added = await addWorktreeRetrying(input.repoDir, branch, path, input.baseSha, hooks.runAdd ?? addWorktree, hooks.onWait);
   if (added.exitCode !== 0 && currentRunCancelled()) return locked(() => recordCancelledCreation(input.repoDir, input.runId, input.part, path, branch, input.baseSha));
   if (added.exitCode !== 0) {
     const reason = `git worktree add failed: ${gitErrorLine(added.stderr)}`;
@@ -194,6 +198,83 @@ export async function createPartWorktree(
 async function addWorktree(repoDir: string, branch: string, path: string, baseSha: string): Promise<{ readonly exitCode: number | null; readonly stderr: string }> {
   try {
     return await git(repoDir, ["-c", "core.autocrlf=false", "worktree", "add", "-b", branch, path, baseSha]);
+  } catch (err) {
+    if (err instanceof RunCancelledError) return { exitCode: -1, stderr: err.message };
+    throw err;
+  }
+}
+
+type AddResult = { readonly exitCode: number | null; readonly stderr: string };
+export type AddWorktree = (repoDir: string, branch: string, path: string, baseSha: string) => Promise<AddResult>;
+
+/**
+ * What counts as git's race: it reads every other worktree's admin files (`.git/worktrees/<name>/commondir`) while it checks that a branch is not
+ * checked out twice, and a `git worktree add` that another part started at the same moment may not have written them yet: git then fails with
+ * "failed to read .git/worktrees/p1-a/commondir" (seen on a Windows runner). When the repository is itself a linked worktree git prints the path in
+ * full, and it may contain spaces; `.*?` is lazy and ends at the literal `worktrees`, so one start is scanned in linear time; each further `failed to read ` start adds a scan, so many starts make it quadratic (bounded by git's short stderr).
+ */
+export const ADD_RACE = /failed to read .*?worktrees[\\/][^\\/]+[\\/](commondir|gitdir|HEAD)\b/i;
+/** The wait budget of one creation: waits of 40, 80, 120 and 160 ms (400 ms in all), spent before the next add or inside the clean-up. */
+export const ADD_RACE_RETRIES = 4;
+
+/**
+ * Runs `runAdd`; when it fails with git's race message, removes the branch the failed add had already made and tries again. The clean-up's own git
+ * calls read the same admin files, so a failure of theirs that matches the race is waited out with the same back-off. Every wait draws on one
+ * budget (`ADD_RACE_RETRIES`): at most 5 adds run and the waits total at most 400 ms. Any other failure is returned at once. When the clean-up stops
+ * with the branch still there, for any reason (budget spent, `branch -D` refused for another reason), the error says that it is left behind. A run cancelled at any point (in a git call or in a wait) gets exit code -1,
+ * as `addWorktree` does, never a throw: the caller reads one shape.
+ */
+async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree, onWait?: (ms: number) => void): Promise<AddResult> {
+  let waits = 0;
+  const wait = async (): Promise<boolean> => {
+    if (waits >= ADD_RACE_RETRIES) return false;
+    waits += 1;
+    onWait?.(40 * waits);
+    await cancellableSleep(40 * waits);
+    return true;
+  };
+  // One clean-up round: "gone" (no branch now), "other" (a failure that is not the race), "race" (the race again: wait and repeat).
+  const dropBranch = async (): Promise<"gone" | "other" | "race" | "unknown"> => {
+    const made = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (made.exitCode === 1) return "gone";
+    const step = made.exitCode === 0 ? await git(repoDir, ["branch", "-D", branch]) : made;
+    if (step.exitCode === 0) return "gone";
+    if (ADD_RACE.test(step.stderr)) return "race";
+    return made.exitCode === 0 ? "other" : "unknown";
+  };
+  const giveUp = async (added: AddResult): Promise<AddResult> => {
+    const last = await dropBranch();
+    return last === "gone" ? added : stillThere(added, last);
+  };
+  // The one message for a clean-up that stops with the branch (possibly) still there. "unknown": rev-parse itself failed, so the branch may not exist.
+  const stillThere = (added: AddResult, how: "other" | "race" | "unknown"): AddResult => ({
+    exitCode: added.exitCode,
+    stderr:
+      how === "unknown"
+        ? `${gitErrorLine(added.stderr)} (whether the branch ${branch} made by the failed attempt is still there could not be checked)`
+        : `${gitErrorLine(added.stderr)} (the branch ${branch} made by the failed attempt could not be removed and is left behind)`,
+  });
+  const retryLoop = async (): Promise<AddResult> => {
+    for (;;) {
+      const added = await runAdd(repoDir, branch, path, baseSha);
+      if (added.exitCode === 0 || !ADD_RACE.test(added.stderr) || currentRunCancelled()) return added;
+      // A folder left behind is kept, as before. Only the branch of this call is removed: createPartWorktree found it absent just before, and its name
+      // is per run and part, so in practice nobody else makes it; `branch -D` also refuses a branch that is checked out.
+      if (await exists(path)) return added;
+      if (waits >= ADD_RACE_RETRIES) return giveUp(added);
+      let waited = false;
+      for (;;) {
+        const dropped = await dropBranch();
+        if (dropped === "gone") break;
+        if (dropped === "other" || dropped === "unknown") return stillThere(added, dropped);
+        if (!(await wait())) return giveUp(added);
+        waited = true;
+      }
+      if (!waited && !(await wait())) return giveUp(added);
+    }
+  };
+  try {
+    return await retryLoop();
   } catch (err) {
     if (err instanceof RunCancelledError) return { exitCode: -1, stderr: err.message };
     throw err;

@@ -389,6 +389,10 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   assert.ok(!("refusal" in carried) && carried.status === "started", JSON.stringify(carried));
   await waitForJobs();
 
+  // If the carry-on ended without calling a provider, say what the run reported, instead of a TypeError on `undefined` that hides the reason.
+  if (s.world.calls.length === 0) {
+    assert.fail(`the carry-on called no provider; the run says: ${JSON.stringify(await osaRunStatus({ repo_dir: s.repo, run_id: s.runId }).catch((e: unknown) => `(status unavailable: ${String(e)})`))}`);
+  }
   const first = s.world.calls[0] as Call;
   assert.equal(first.req.archetype, "executor");
   assert.equal(first.req.provider, "claude-code", "the first call on resume is the stalled turn");
