@@ -115,3 +115,5 @@ Only a real-model run can show whether the planner over- or under-splits. Nothin
 6. **README** says the default `--repeats 1` can only give INCONCLUSIVE or FAIL, and gives `node bench/run.ts --repeats 3` for a verdict.
 
 Numbers before the merge of main: `npm run typecheck` ok; tiers check ok (327 files); full `npm test` on node 22.24.0: 3552 tests, 3512 pass, 2 fail (the known `watch-e2e` needing a build, and `no-progress-stop` spinning grandchild), 38 skipped. The three changed test files (manypart, pipeline, parallel-many-planning) 20 runs each on node 22.24.0 and 24.24.0: 20/20 and 20/20.
+
+After merging origin/main (one conflict, `scripts/test-tiers.json`: kept both `bench/lib/manypart.test.ts` and `bench/lib/results-atomic.test.ts`; `--check` passed with no `--update`): typecheck ok; tiers manifest ok, 332 files; full `npm test` on node 22.24.0: 3586 tests, 3546 pass, 2 fail (same two known ones), 38 skipped. Changed tests 20/20 on node 22 and node 24; the merged bench files (results-atomic, resume, bench) 20/20 on both. No loop failure occurred.
