@@ -173,3 +173,26 @@ The review accepted the `exec.ts`, parts-limits and `results.ts` work. Its defec
 - `npm run typecheck`: clean. `node scripts/test-tiers.mjs --check`: ok, 331 files after `--update`, which added exactly three entries (`worktree-add-race`, `worktree-cancel`, `worktree-race-real`, all fast) and changed none.
 - `npm test` (node 22, Linux): tests 3545, pass 3505, fail 2, skipped 38. The two failures are the known unrelated ones (`watch-e2e` needs a build; `no-progress-stop` spinning grandchild).
 - Not verified: everything on Windows.
+
+# Round 4 (review of round 3: `origin/review/flaky-tests-3`, verdict YES-AFTER-FIXES)
+
+## R4.1 The long-hold test flaked when git was slow (test only)
+
+`worktree-race-real` "outlasts the whole back-off" held the file broken for a fixed 2000 ms and bounded the call by a fixed 1900 ms, so git's own run time (about 11 processes) counted. Now: `createPartWorktree` has a test-only `onWait` hook that reports each back-off sleep; the test asserts at most 4 waits totalling at most 400 ms, and no wall-clock bound. The file stays broken until the creation call has returned, and is then restored (no fixed hold). The restore write is failure-safe: a rejected write is returned as an error and fails the test with its cause instead of hanging to the 60 s timeout.
+
+Before/after, with a `git` wrapper on PATH that sleeps 150 ms before the real git: old test file: 4 passed, 1 failed (the long hold); new test file: 5 of 5 pass at 0, 150 and 300 ms per call. The 10, 20, 60 and 150 ms hold cases passed with the wrapper at 150 ms on the old test and still pass on the new one (and at 300 ms), so they needed no change.
+
+## R4.2 A clean-up that left the branch without saying so (`worktree.ts`)
+
+`addWorktreeRetrying` now returns through one message builder (`stillThere`) whenever the clean-up stops with the branch present, not only when the budget ends. New test in `worktree-concurrent.test.ts`: a scripted add makes the branch and checks it out in another worktree, so `branch -D` is refused; the reason must name the branch and say "is left behind". Fails on the round 3 code (reason had no such text), passes now.
+
+## R4.3 Nits
+
+The `ADD_RACE` comment now says the scan is quadratic with many `failed to read ` starts (no code change). When `rev-parse` itself fails for another reason the message says "whether the branch ... is still there could not be checked" instead of "is left behind".
+
+## Round 4 proof and checks
+
+- Four worktree files, 30 runs each: node 22.24.0 120/120 pass, node 24.24.0 120/120 pass. The same loop with the 150 ms git wrapper: 120/120 on both nodes.
+- `npm run typecheck`: exit 0. `node scripts/test-tiers.mjs --check`: manifest ok, 331 files; no new test files, so no manifest entry changed.
+- `npm test` (node 22): tests 3546, pass 3506, fail 2 (the known `watch-e2e` needing a build and `no-progress-stop` "spinning grandchild"), skipped 38.
+- Not verified: Windows (real race wording and process start time there); the slow git is simulated with a wrapper. CI on the new head was not read.
