@@ -93,6 +93,9 @@ async function runAndKill(args: readonly string[], dir: string, rows: number): P
   );
   const deadline = Date.now() + 60_000;
   for (;;) {
+    // Whether the benchmark had ended is read BEFORE results.json: once it has ended the file cannot change, so the count read after it is final
+    // and the message cannot name a stale number.
+    const gone = ended;
     let saved = 0;
     try {
       saved = (JSON.parse(await readFile(join(dir, "results.json"), "utf8")) as ResultsFile).rows.length;
@@ -101,9 +104,9 @@ async function runAndKill(args: readonly string[], dir: string, rows: number): P
     }
     if (saved >= rows) break;
     // A benchmark that ended before it saved enough runs will never save more: say why now, instead of after a minute of waiting.
-    if (ended || Date.now() > deadline) {
+    if (gone || Date.now() > deadline) {
       child.kill("SIGKILL");
-      throw new Error(`the benchmark ${ended ? "ended" : "never saved"} ${String(rows)} runs to results.json (${String(saved)} saved); its stderr: ${stderr.slice(-2000)}`);
+      throw new Error(`the benchmark ${gone ? "ended" : "never saved"} ${String(rows)} runs to results.json (${String(saved)} saved); its stderr: ${stderr.slice(-2000)}`);
     }
     // Not a tight loop: every read opens results.json, and on Windows a reader can hold the benchmark's rename of a new copy off.
     await new Promise((r) => setTimeout(r, 50));
