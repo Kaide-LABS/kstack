@@ -21,6 +21,21 @@ export function seeded(text: string): number {
   return createHash("sha256").update(text).digest().readUInt32BE(0) / 2 ** 32;
 }
 
+/**
+ * THE FAKE COST MODEL FOR EXTRA PARTS. A swarm of 2 parts is the baseline (its cost is in `setup`, `combine`, the review and the 1.05 token factor below).
+ * Every part beyond the second is charged what a real part costs, so more parts never look free:
+ *  - its builder reads the whole spec first: +{@link PART_SPEC_READ_MS} ms on that builder's span (and a fixed {@link PART_SETUP_MS} ms to set up its own copy),
+ *  - the combine step merges one more part: +{@link PART_COMBINE_MS} ms,
+ *  - the reviewer checks one more part: +{@link PART_REVIEW_MS} ms,
+ *  - tokens: +{@link PART_TOKEN_FRACTION} of the task's sequential tokens (spec read and review), per extra part.
+ * The builder work itself is still split evenly, so the total build work is the same; only the fixed costs grow with the part count.
+ */
+export const PART_SPEC_READ_MS = 8_000;
+export const PART_SETUP_MS = 4_000;
+export const PART_COMBINE_MS = 2_500;
+export const PART_REVIEW_MS = 6_000;
+export const PART_TOKEN_FRACTION = 0.04;
+
 export interface FakeTimes {
   readonly builderMs: readonly [number, number];
   readonly reviewMs: number;
@@ -67,13 +82,15 @@ export async function fakeBuild(o: FakeRunOptions): Promise<string> {
   const stagesBefore = 35_000;
   const buildStart = stagesBefore;
   // Builder spans: two for a sequential build (one after the other) and for a two-part swarm (side by side); more parts share the same total work.
-  const partMs = (i: number): number => (nParts === 2 ? (i === 0 ? wa : wb) : Math.round(((wa + wb) / nParts) * (0.9 + 0.2 * seeded(`${o.seed}|${task.id}|${String(o.repeat)}|part${String(i)}`))));
+  const extraParts = Math.max(0, nParts - 2);
+  const partFixedMs = extraParts > 0 ? PART_SPEC_READ_MS + PART_SETUP_MS : 0;
+  const partMs = (i: number): number => partFixedMs + (nParts === 2 ? (i === 0 ? wa : wb) : Math.round(((wa + wb) / nParts) * (0.9 + 0.2 * seeded(`${o.seed}|${task.id}|${String(o.repeat)}|part${String(i)}`))));
   let builders: [number, number][];
   let r: [number, number];
   if (swarmRuns) {
     builders = Array.from({ length: nParts }, (_, i) => [buildStart + setup, buildStart + setup + partMs(i)] as [number, number]);
-    const joined = Math.max(...builders.map((x) => x[1])) + combine;
-    r = [joined, joined + t.reviewMs];
+    const joined = Math.max(...builders.map((x) => x[1])) + combine + extraParts * PART_COMBINE_MS;
+    r = [joined, joined + t.reviewMs + extraParts * PART_REVIEW_MS];
   } else {
     const a: [number, number] = [buildStart, buildStart + wa];
     const b: [number, number] = [a[1], a[1] + wb];
@@ -82,7 +99,7 @@ export async function fakeBuild(o: FakeRunOptions): Promise<string> {
   }
   const buildEnd = r[1];
   const tokenFactor = variant === "swarm" ? (profile === "token-heavy" ? 1.4 : 1.05) : 1;
-  const tokens = Math.round(t.tokens * tokenFactor);
+  const tokens = Math.round(t.tokens * (tokenFactor + (swarmRuns ? Math.max(0, nParts - 2) * PART_TOKEN_FRACTION : 0)));
   const runId = randomUUID();
   const phaseRun = randomUUID();
   const stage = (name: string, from: number, to: number) => ({ stage: name, started_at: iso(from), ended_at: iso(to), wall_ms: to - from, outcome: "ok" as const });

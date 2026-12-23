@@ -300,3 +300,87 @@ test("without --max-parts a fake run records no part data: rows, settings and th
     assert.doesNotMatch(md, /parts made|builders at once|did not split|maxParts/);
   });
 });
+
+// ---- runs that die before the spec, and what an extra part costs in the fake
+
+const dead = (variant: Variant, o: Partial<RunRow> = {}): RunRow =>
+  row(variant, { error: "intake failed", build_wall_ms: variant === "swarm" ? 5_000 : null, tokens: 20_000, parallel_engaged: false, checks: [], ...(variant === "swarm" ? { parts_made: 0, builders_overlapped: 0, max_parts: 4 } : {}), ...o });
+
+test("a swarm run that died before the spec is ERRORED: not 'did not split', not in the parts range, and its time and tokens are not in the medians", () => {
+  const rows = [
+    row("sequential", { repeat: 0 }), row("swarm", { repeat: 0, build_wall_ms: 60_000, parts_made: 4, builders_overlapped: 4, max_parts: 4 }),
+    row("sequential", { repeat: 1 }), dead("swarm", { repeat: 1 }),
+    row("sequential", { repeat: 2 }), dead("swarm", { repeat: 2, build_wall_ms: 4_000, tokens: 10_000 }),
+  ];
+  const c = compareRuns(rows);
+  assert.deepEqual(c.didNotSplit, [], "an error is not a planner decision");
+  assert.equal(c.tasks[0]?.partsMin, 4);
+  assert.equal(c.tasks[0]?.partsMax, 4, "the parts range is 4, not 0-4");
+  assert.equal(c.tasks[0]?.swarmWallMs, 60_000, "the dead runs' 5 s and 4 s are not in the median");
+  assert.equal(c.tasks[0]?.swarmTokens, 100_000, "nor their tokens");
+  assert.equal(c.deadSwarm, 2);
+  assert.equal(c.finishedSwarm, 1);
+  assert.equal(c.overall, "INCONCLUSIVE", "one finished swarm run out of three is never a PASS");
+  const text = renderComparison(c);
+  assert.match(text, /ERRORED 2 run\(s\) died before building \(sequential 0, swarm 2\)/);
+  assert.doesNotMatch(text, /did not split/);
+  assert.doesNotMatch(text, /\| 0-4 \|/);
+  assert.match(text, /OVERALL INCONCLUSIVE/);
+  // All swarm runs dead: the parts cell says ERRORED, no number, and no verdict.
+  const all = compareRuns([row("sequential"), dead("swarm")]);
+  assert.match(renderComparison(all), /\| ERRORED \|/);
+  assert.equal(all.overall, "INCONCLUSIVE");
+  assert.equal(all.thresholds.every((t) => t.verdict === "NO DATA"), true);
+});
+
+test("two finished swarm runs beside a dead one still give a verdict, and a dead run's missing checks do not count as extra defects", () => {
+  const ok = (repeat: number): RunRow[] => [row("sequential", { repeat }), row("swarm", { repeat, build_wall_ms: 60_000, parts_made: 4, builders_overlapped: 4, max_parts: 4 })];
+  const c = compareRuns([...ok(0), ...ok(1), row("sequential", { repeat: 2 }), dead("swarm", { repeat: 2, checks: [] })]);
+  assert.equal(c.finishedSwarm, 2);
+  assert.equal(c.overall, "PASS");
+  assert.equal(c.extraDefects, 0);
+  assert.match(renderComparison(c), /ERRORED 1 run\(s\)/);
+});
+
+test("the runner records no parts at all for a run that left no measurement record (it died before building)", async () => {
+  const { runBench } = await import("./runner.ts");
+  const t = await fourmods();
+  const broken: TaskDef = { ...t, dir: join(tmpdir(), "osa-bench-no-such-task-dir") };
+  const rows = await runBench({ mode: "fake", tasks: [broken], repeats: 1, seed: "s", fakeProfile: "typical", providers: null, timeoutMs: 1000, layers: { maxParts: 4 } as never });
+  const swarm = rows.find((r) => r.variant === "swarm");
+  assert.ok(swarm?.error !== null && swarm?.error !== undefined);
+  assert.equal(swarm?.parts_made, undefined, "not 'made 0'");
+  assert.equal(swarm?.max_parts, 4);
+  assert.deepEqual(compareRuns(rows).didNotSplit, []);
+  assert.equal(compareRuns(rows).deadSwarm, 1);
+});
+
+test("fake cost model: every part beyond the second costs a spec read, setup, combine, review and tokens, so more parts are not free", async () => {
+  const { PART_COMBINE_MS, PART_REVIEW_MS, PART_SETUP_MS, PART_SPEC_READ_MS, PART_TOKEN_FRACTION } = await import("./fake.ts");
+  const t = await fourmods();
+  const run = async (maxParts: number): Promise<{ wall: number; tokens: number; spans: number[]; review: number }> => {
+    let out = { wall: 0, tokens: 0, spans: [] as number[], review: 0 };
+    await inTempDir(async (dir) => {
+      await fakeBuild({ task: t, variant: "swarm", repeat: 0, profile: "typical", seed: "s", repoDir: dir, maxParts });
+      const got = await collectRun(dir);
+      assert.ok(got !== null);
+      const runId = (await readdir(join(dir, ".osa", "runs")))[0] ?? "";
+      const rec = JSON.parse(await readFile(join(dir, ".osa", "runs", runId, "measurements.json"), "utf8")) as { turns: { archetype: string; wall_ms: number }[] };
+      out = { wall: got.measured.build_wall_ms ?? 0, tokens: got.tokens.tokens ?? 0, spans: rec.turns.filter((x) => x.archetype === "executor").map((x) => x.wall_ms), review: rec.turns.find((x) => x.archetype === "reviewer")?.wall_ms ?? 0 };
+    });
+    return out;
+  };
+  const two = await run(2);
+  const four = await run(4);
+  assert.equal(PART_SPEC_READ_MS + PART_SETUP_MS, 12_000);
+  // Tokens: 2 extra parts at 4% of the sequential tokens each (the same seed gives the same base).
+  assert.ok(Math.abs(four.tokens - two.tokens * (1 + (2 * PART_TOKEN_FRACTION) / 1.05)) < two.tokens * 0.002, `tokens ${String(four.tokens)} vs ${String(two.tokens)}`);
+  // Review: two extra parts add two part reviews.
+  assert.equal(four.review - two.review, 2 * PART_REVIEW_MS);
+  // Every one of the 4 builders carries the fixed cost: its span is at least spec read + setup + 0.9 of its even share (about 30 s of 2 x 65 s / 4).
+  assert.equal(four.spans.length, 4);
+  for (const s of four.spans) assert.ok(s >= PART_SPEC_READ_MS + PART_SETUP_MS + 25_000, `span ${String(s)}`);
+  assert.ok(PART_COMBINE_MS > 0);
+  // Not free: four parts must not be 'faster at no cost' by construction: wall gain is smaller than the plain division of the builder work.
+  assert.ok(four.wall > two.wall / 2, `4 parts took ${String(four.wall)} ms against ${String(two.wall)} ms for 2`);
+});

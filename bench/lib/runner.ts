@@ -110,7 +110,8 @@ async function oneRun(o: BenchOptions, task: TaskDef, variant: Variant, repeat: 
     osa_run_id: collected?.measured.osa_run_id ?? null,
     error,
     // Only a benchmark started with --max-parts records how the build was split; without it a row is exactly what it was before.
-    ...(o.layers?.maxParts !== undefined ? { parts_made: collected?.partInfo.parts_made ?? 0, builders_overlapped: collected?.partInfo.builders_overlapped ?? 0, max_parts: o.layers.maxParts } : {}),
+    // A run that left no measurement record died before it built anything: it records no parts at all (never "made 0"), so it cannot read as a planner decision.
+    ...(o.layers?.maxParts !== undefined ? (collected === null ? { max_parts: o.layers.maxParts } : { parts_made: collected.partInfo.parts_made, builders_overlapped: collected.partInfo.builders_overlapped, max_parts: o.layers.maxParts }) : {}),
   };
   // Fake folders are scratch; real ones are kept, so a person can look at what the agents built.
   if (o.mode === "fake" && repoDir !== "") await rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
