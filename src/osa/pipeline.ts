@@ -1118,6 +1118,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   void measurements.startStage("intake");
   let prd: BabyPrd;
   let assessment = null as ProcessAssessment | null;
+  // The request-cut notice, kept for the gate text: the person must see it before approving the build, not only in the final report.
+  let cutNoticeForGate: string | null = null;
   if (opts.fromDraft === true) {
     prd = parseBabyPrd(await readFile(prdAbs, "utf8"));
   } else {
@@ -1129,7 +1131,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       );
       assessment = intake.processAssessment;
       // The cut request reaches the person in the report's warnings (the CLI prints them, osa_plan tells the agent to show them), once even when intake runs twice.
-      if (intake.requestCutNotice !== null && !cutAnnounced) warnings.push(intake.requestCutNotice);
+      if (intake.requestCutNotice !== null && !cutAnnounced) {
+        warnings.push(intake.requestCutNotice);
+        cutNoticeForGate = intake.requestCutNotice;
+      }
       cutAnnounced = true;
       return intake.prd;
     };
@@ -1773,7 +1778,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   };
   void measurements.startStage("gate");
   // "Ready to build?" is a question: it is shown only when someone is asked. An unattended run asks nothing, so the same plan is headed as approved by the flag.
-  gateIo.show((opts.yes ? gateLines.map((l) => (l === "## Ready to build?" ? "## Plan (approved automatically by --yes, nothing is asked)" : l)) : gateLines).join("\n"));
+  // The cut notice comes first in what the person sees (it is also in the report's warnings and the request_cut event, never in the assumptions, so no cap can drop it).
+  const shownLines = [...(cutNoticeForGate === null ? [] : ["## Your request was cut", cutNoticeForGate, ""]), ...(opts.yes ? gateLines.map((l) => (l === "## Ready to build?" ? "## Plan (approved automatically by --yes, nothing is asked)" : l)) : gateLines)];
+  gateIo.show(shownLines.join("\n"));
 
   // Run the gate (confirms in interactive mode, or decides unattended). A carried-on build is not asked about the spec's items again.
   const gateOutcome = await runGate({

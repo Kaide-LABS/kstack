@@ -392,6 +392,28 @@ test("request cut: when intake runs again after the person answers the recommend
   assert.equal(events.events.filter((e) => e.event === "request_cut").length, 1);
 });
 
+test("request cut: an interactive gate SHOWS the notice before the person approves, once; 15999 and 16000 show nothing; warnings and the event stay once", async () => {
+  const run = async (len: number): Promise<{ shown: string[]; warnings: string[]; cutEvents: number }> => {
+    const repoDir = await tempGitRepo();
+    const events = new MemoryEventSink(RUN_ID);
+    const shown: string[] = [];
+    const gateIo: GateIO = { show: (t) => void shown.push(t), confirm: () => Promise.resolve(false) };
+    const report = await runOsaCommand({ prompt: "w".repeat(len), files: [], repoDir, yes: false, json: false, build: true }, deps({ textCall: fakeModel({ prd: samplePrd({ risky: false }) }).call, events, interactive: true, gateIo }));
+    return { shown, warnings: [...report.warnings], cutEvents: events.events.filter((e) => e.event === "request_cut").length };
+  };
+  const cut = await run(16_500);
+  assert.equal(cut.shown.filter((b) => CUT(500).test(b)).length, 1, "the notice is in exactly one gate block");
+  assert.ok(cut.shown.some((b) => /## Your request was cut/.test(b)), "under its own heading");
+  assert.equal(cutWarnings(cut.warnings).length, 1);
+  assert.equal(cut.cutEvents, 1);
+  for (const len of [15_999, 16_000]) {
+    const r = await run(len);
+    assert.ok(!r.shown.some((b) => /Your request was (longer|cut)/.test(b)), `${String(len)} characters show nothing`);
+    assert.equal(cutWarnings(r.warnings).length, 0);
+    assert.equal(r.cutEvents, 0);
+  }
+});
+
 // ---- Phase 2 (feature C): progress marks after each stage, and reuse of a complete spec on disk ----
 
 test("progress marks: a full spec run marks research, spec and agents on disk and emits the three progress_marked events in that order", async () => {
