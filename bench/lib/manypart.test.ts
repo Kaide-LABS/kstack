@@ -256,7 +256,7 @@ test("--max-parts from the command line: refused outside 1 to 5; fake runs recor
   }
   await inTempDir(async (dir) => {
     const out = join(dir, "four");
-    const r = await runCli(["--tasks", "fourmods", "--max-parts", "4", "--out", out]);
+    const r = await runCli(["--tasks", "fourmods", "--max-parts", "4", "--repeats", "2", "--out", out]);
     assert.equal(r.code, 0, r.stderr);
     const saved = JSON.parse(await readFile(join(out, "results.json"), "utf8")) as { settings: BenchSettings; rows: RunRow[] };
     assert.equal(saved.settings.max_parts, 4);
@@ -271,7 +271,7 @@ test("--max-parts from the command line: refused outside 1 to 5; fake runs recor
     assert.doesNotMatch(md, /did not split|Failed checks by module/);
 
     const lost = join(dir, "lost");
-    const d = await runCli(["--tasks", "fourmods", "--max-parts", "4", "--fake-profile", "defect", "--out", lost]);
+    const d = await runCli(["--tasks", "fourmods", "--max-parts", "4", "--fake-profile", "defect", "--repeats", "2", "--out", lost]);
     assert.equal(d.code, 1, d.stderr);
     const dmd = await readFile(join(lost, "results.md"), "utf8");
     assert.match(dmd, /## Failed checks by module\n\n- fourmods swarm run 1: recur 10\/10 failed, index 2\/2 failed\n/);
@@ -282,7 +282,7 @@ test("--max-parts from the command line: refused outside 1 to 5; fake runs recor
     assert.match(await readFile(join(flat, "results.md"), "utf8"), /NOTE {4}did not split: fourmods, the planner made fewer than 3 parts \(run 1 made 0\)/);
 
     // A resume with another limit is refused and writes nothing.
-    const other = await runCli(["--tasks", "fourmods", "--max-parts", "3", "--out", out, "--resume"]);
+    const other = await runCli(["--tasks", "fourmods", "--max-parts", "3", "--repeats", "2", "--out", out, "--resume"]);
     assert.equal(other.code, 2);
     assert.match(other.stderr, /different settings[\s\S]*max_parts: recorded 4, now 3/);
     assert.deepEqual((await readdir(out)).sort(), ["results.json", "results.md"]);
@@ -291,7 +291,7 @@ test("--max-parts from the command line: refused outside 1 to 5; fake runs recor
 
 test("without --max-parts a fake run records no part data: rows, settings and the report carry nothing new", async () => {
   await inTempDir(async (dir) => {
-    const r = await runCli(["--tasks", "fourmods", "--out", dir]);
+    const r = await runCli(["--tasks", "fourmods", "--repeats", "2", "--out", dir]);
     assert.equal(r.code, 0, r.stderr);
     const saved = JSON.parse(await readFile(join(dir, "results.json"), "utf8")) as { settings: Record<string, unknown>; rows: Record<string, unknown>[] };
     assert.ok(!("max_parts" in saved.settings));
@@ -304,19 +304,19 @@ test("without --max-parts a fake run records no part data: rows, settings and th
 // ---- runs that die before the spec, and what an extra part costs in the fake
 
 const dead = (variant: Variant, o: Partial<RunRow> = {}): RunRow =>
-  row(variant, { error: "intake failed", build_wall_ms: variant === "swarm" ? 5_000 : null, tokens: 20_000, parallel_engaged: false, checks: [], ...(variant === "swarm" ? { parts_made: 0, builders_overlapped: 0, max_parts: 4 } : {}), ...o });
+  row(variant, { error: "intake failed", build_wall_ms: null, tokens: 20_000, parallel_engaged: false, checks: [], ...(variant === "swarm" ? { parts_made: 0, builders_overlapped: 0, max_parts: 4 } : {}), ...o });
 
 test("a swarm run that died before the spec is ERRORED: not 'did not split', not in the parts range, and its time and tokens are not in the medians", () => {
   const rows = [
     row("sequential", { repeat: 0 }), row("swarm", { repeat: 0, build_wall_ms: 60_000, parts_made: 4, builders_overlapped: 4, max_parts: 4 }),
     row("sequential", { repeat: 1 }), dead("swarm", { repeat: 1 }),
-    row("sequential", { repeat: 2 }), dead("swarm", { repeat: 2, build_wall_ms: 4_000, tokens: 10_000 }),
+    row("sequential", { repeat: 2 }), dead("swarm", { repeat: 2, tokens: 10_000 }),
   ];
   const c = compareRuns(rows);
   assert.deepEqual(c.didNotSplit, [], "an error is not a planner decision");
   assert.equal(c.tasks[0]?.partsMin, 4);
   assert.equal(c.tasks[0]?.partsMax, 4, "the parts range is 4, not 0-4");
-  assert.equal(c.tasks[0]?.swarmWallMs, 60_000, "the dead runs' 5 s and 4 s are not in the median");
+  assert.equal(c.tasks[0]?.swarmWallMs, 60_000);
   assert.equal(c.tasks[0]?.swarmTokens, 100_000, "nor their tokens");
   assert.equal(c.deadSwarm, 2);
   assert.equal(c.finishedSwarm, 1);
@@ -340,6 +340,56 @@ test("two finished swarm runs beside a dead one still give a verdict, and a dead
   assert.equal(c.overall, "PASS");
   assert.equal(c.extraDefects, 0);
   assert.match(renderComparison(c), /ERRORED 1 run\(s\)/);
+});
+
+// ---- round 2: a run that built and then failed counts; the finished-run floor is per task and per variant
+
+const OK_CHECKS = Array.from({ length: 40 }, (_, i) => ({ name: `c${String(i)}`, pass: true }));
+const BAD_CHECKS = OK_CHECKS.map((c, i) => (i < 30 ? { ...c, pass: false } : c));
+
+test("round 2: a swarm run that built in sequence (parts_made 0) and then failed is NOT dead: its wall and failed checks count, so the verdict is FAIL", () => {
+  const seq = [0, 1, 2].map((repeat) => row("sequential", { repeat, build_wall_ms: 1_000_000, tokens: 100_000, checks: OK_CHECKS }));
+  const swarm = [
+    row("swarm", { repeat: 0, build_wall_ms: 100_000, tokens: 100_000, checks: OK_CHECKS, parts_made: 2, max_parts: 4 }),
+    row("swarm", { repeat: 1, build_wall_ms: 100_000, tokens: 100_000, checks: OK_CHECKS, parts_made: 2, max_parts: 4 }),
+    row("swarm", { repeat: 2, build_wall_ms: 3_000_000, tokens: 100_000, checks: BAD_CHECKS, parts_made: 0, max_parts: 4, parallel_engaged: false, error: "osa exited 1: phase 1 review failed" }),
+  ];
+  const c = compareRuns([...seq, ...swarm]);
+  assert.equal(c.deadSwarm, 0, "it built, so it did not die");
+  assert.equal(c.extraDefects, 30);
+  assert.equal(c.thresholds.find((t) => t.name === "extra defects")?.verdict, "FAIL");
+  assert.equal(c.overall, "FAIL");
+  // The same row without the error string already gave FAIL; the error string must not change it.
+  const noErr = compareRuns([...seq, ...swarm.slice(0, 2), { ...(swarm[2] as RunRow), error: null }]);
+  assert.equal(noErr.overall, "FAIL");
+  // A run with no build wall time and an error did die.
+  assert.equal(compareRuns([...seq, ...swarm.slice(0, 2), { ...(swarm[2] as RunRow), build_wall_ms: null }]).deadSwarm, 1);
+});
+
+test("round 2: the finished-run floor is per task: one task with a single finished swarm run makes the verdict INCONCLUSIVE", () => {
+  const mk = (task: string, repeat: number, variant: Variant, o: Partial<RunRow> = {}): RunRow => row(variant, { task, repeat, build_wall_ms: variant === "swarm" ? 60_000 : 100_000, ...o });
+  const rows = [
+    mk("fourmods", 0, "sequential"), mk("fourmods", 1, "sequential"), mk("fourmods", 2, "sequential"),
+    mk("fourmods", 0, "swarm"), mk("fourmods", 1, "swarm", { error: "x", build_wall_ms: null }), mk("fourmods", 2, "swarm", { error: "x", build_wall_ms: null }),
+    mk("t2", 0, "sequential"), mk("t2", 1, "sequential"), mk("t2", 0, "swarm"), mk("t2", 1, "swarm"),
+  ];
+  const c = compareRuns(rows);
+  assert.equal(c.finishedSwarm, 3, "3 finished over all tasks is not what counts");
+  assert.equal(c.tasks.find((t) => t.task === "fourmods")?.tooFewFinished, true);
+  assert.equal(c.tasks.find((t) => t.task === "t2")?.tooFewFinished, false);
+  assert.equal(c.overall, "INCONCLUSIVE");
+  assert.match(renderComparison(c), /NOTE {4}fourmods: 1 swarm and 3 sequential run\(s\) finished/);
+});
+
+test("round 2: the floor applies when nothing died (a single-run benchmark) and to the sequential arm (1 of 3 finished)", () => {
+  assert.equal(compareRuns([row("sequential"), row("swarm", { build_wall_ms: 60_000 })]).overall, "INCONCLUSIVE", "1 swarm run, 1 sequential run, nothing died");
+  const two = (v: Variant, r: number, o: Partial<RunRow> = {}): RunRow => row(v, { repeat: r, build_wall_ms: v === "swarm" ? 60_000 : 100_000, ...o });
+  const dead1 = { error: "intake failed", build_wall_ms: null };
+  const seqShort = compareRuns([two("sequential", 0), two("sequential", 1, dead1), two("sequential", 2, dead1), two("swarm", 0), two("swarm", 1), two("swarm", 2)]);
+  assert.equal(seqShort.tasks[0]?.finishedSequential, 1);
+  assert.equal(seqShort.overall, "INCONCLUSIVE");
+  // Two of each is enough.
+  assert.equal(compareRuns([two("sequential", 0), two("sequential", 1), two("swarm", 0), two("swarm", 1)]).overall, "PASS");
 });
 
 test("the runner records no parts at all for a run that left no measurement record (it died before building)", async () => {

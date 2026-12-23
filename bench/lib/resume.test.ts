@@ -190,11 +190,11 @@ test("every run, successful or failed, is saved as soon as it ends", async () =>
 });
 
 test("a complete report has its verdict and no partial banner", () => {
-  const rows = [row("a", "sequential"), row("a", "swarm", { build_wall_ms: 60_000 })];
-  const final = buildReport(rows, "t", [], { done: 2, planned: 2 });
+  const rows = [0, 1].flatMap((repeat) => [row("a", "sequential", { repeat }), row("a", "swarm", { repeat, build_wall_ms: 60_000 })]);
+  const final = buildReport(rows, "t", [], { done: 4, planned: 4 });
   assert.match(final.markdown, /OVERALL PASS/);
   assert.doesNotMatch(final.markdown, /PARTIAL/);
-  assert.match(buildReport(rows, "t", [], { done: 2, planned: 4 }).markdown, /PARTIAL REPORT: 2 of 4/);
+  assert.match(buildReport(rows, "t", [], { done: 4, planned: 8 }).markdown, /PARTIAL REPORT: 4 of 8/);
 });
 
 // ---- runs that ended in an error
@@ -226,11 +226,11 @@ test("an errored run's numbers carry an (error) mark in the runs table; numbers 
 });
 
 test("a pass that includes an errored run is marked, in the partial and the final text", () => {
-  const rows = [row("a", "sequential"), row("a", "swarm", { build_wall_ms: 60_000, error: "x" })];
+  const rows = [row("a", "sequential"), row("a", "swarm", { build_wall_ms: 60_000, error: "x" }), row("a", "sequential", { repeat: 1 }), row("a", "swarm", { repeat: 1, build_wall_ms: 60_000 })];
   const c = compareRuns(rows);
   assert.equal(c.overall, "PASS", "the verdict itself is unchanged");
-  assert.match(renderComparison(c, { done: 2, planned: 2 }), /OVERALL PASS \(WITH ERRORED RUNS/);
-  assert.match(renderComparison(c, { done: 2, planned: 6 }), /OVERALL NOT FINAL: 2 of 6 runs done \(WITH ERRORED RUNS/);
+  assert.match(renderComparison(c, { done: 4, planned: 4 }), /OVERALL PASS \(WITH ERRORED RUNS/);
+  assert.match(renderComparison(c, { done: 4, planned: 6 }), /OVERALL NOT FINAL: 4 of 6 runs done \(WITH ERRORED RUNS/);
 });
 
 // ---- resume
@@ -398,7 +398,7 @@ test("kill the benchmark part-way: the partial report is readable, --resume fini
 
 test("--resume on a folder with no results starts normally; a clean run exits 0 and a finished folder resumes to the same result", async () => {
   await inTempDir(async (dir) => {
-    const args = ["--tasks", "wordcount", "--out", dir, "--resume"];
+    const args = ["--tasks", "wordcount", "--repeats", "2", "--out", dir, "--resume"];
     const first = await runCli(args);
     assert.equal(first.code, 0, first.stderr);
     assert.match(first.stderr, /no recorded runs/);

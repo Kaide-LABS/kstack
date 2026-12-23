@@ -33,6 +33,10 @@ export interface TaskComparison {
   /** Runs of each variant that died before building (see {@link isDeadRun}); a subset of the errored runs, and left out of every number in this row. */
   readonly deadSequential: number;
   readonly deadSwarm: number;
+  /** Finished (not dead) runs of each variant; fewer than {@link MIN_FINISHED_RUNS} in either makes the task INCONCLUSIVE. */
+  readonly finishedSequential: number;
+  readonly finishedSwarm: number;
+  readonly tooFewFinished: boolean;
   /** Fewest and most parts the planner made over this task's swarm runs; null when no run recorded it (no --max-parts). */
   readonly partsMin: number | null;
   readonly partsMax: number | null;
@@ -60,7 +64,7 @@ export interface Comparison {
   /** Runs that died before building, per variant, over all tasks: ERRORED, kept out of the medians and the parts range. */
   readonly deadSequential: number;
   readonly deadSwarm: number;
-  /** Swarm runs that finished (not dead), over all tasks; none, or fewer than {@link MIN_FINISHED_SWARM_RUNS} when a swarm run died, makes the verdict INCONCLUSIVE. */
+  /** Swarm runs that finished (not dead), over all tasks; a task with fewer than {@link MIN_FINISHED_RUNS} finished runs of either variant makes the verdict INCONCLUSIVE. */
   readonly finishedSwarm: number;
   /** True when the runs say how many parts the planner made (a benchmark started with --max-parts); the parts column and the flag below exist only then. */
   readonly hasParts: boolean;
@@ -72,16 +76,16 @@ export interface Comparison {
 export const SPLIT_MIN_PARTS = 3;
 
 /**
- * A run that died before it built anything. It has an error and never ran two builders at once, and: for a swarm run that records its parts (a benchmark
- * started with --max-parts), it made no parts (no `parts.json`, `parts_made` 0); for any other run, it has no measured build time at all. It is reported as
- * ERRORED, never as a planner decision ("did not split"), and its wall time, tokens and checks are kept out of every median and defect count, because they
- * measure the failure, not the build. A run that errored after it built (it has a build time, or made parts) is not dead and is counted as before.
+ * A run that died before it built anything: it has an error and no measured build wall time (the build stage never started). It is reported as ERRORED,
+ * never as a planner decision ("did not split"), and its time, tokens and checks are kept out of every median and defect count, because they measure the
+ * failure, not the build. A run that built (it has a build wall time, even one that built in sequence with `parts_made` 0) and then failed is NOT dead: its
+ * wall, tokens and failed checks stay in the numbers. `parts_made` is deliberately not used: 0 also means "built in sequence".
  */
-export const isDeadRun = (r: RunRow): boolean =>
-  r.error !== null && !r.parallel_engaged && (r.variant === "swarm" && r.parts_made !== undefined ? r.parts_made === 0 : r.build_wall_ms === null);
+export const isDeadRun = (r: RunRow): boolean => r.error !== null && r.build_wall_ms === null;
 
-/** When some swarm run died, fewer finished swarm runs than this and the verdict cannot be a PASS (a benchmark that planned a single run and finished it is not affected). */
+/** Per task and per variant, fewer finished (not dead) runs than this makes the task, and so the benchmark, INCONCLUSIVE. */
 export const MIN_FINISHED_SWARM_RUNS = 2;
+export const MIN_FINISHED_RUNS = MIN_FINISHED_SWARM_RUNS;
 
 export function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
@@ -128,6 +132,9 @@ export function compareRuns(rows: readonly RunRow[]): Comparison {
       erroredSwarm: swarmAll.filter((r) => r.error !== null).length,
       deadSequential: seqAll.length - seq.length,
       deadSwarm: swarmAll.length - swarm.length,
+      finishedSequential: seq.length,
+      finishedSwarm: swarm.length,
+      tooFewFinished: seq.length < MIN_FINISHED_RUNS || swarm.length < MIN_FINISHED_RUNS,
       partsMin: parts.length === 0 ? null : Math.min(...parts),
       partsMax: parts.length === 0 ? null : Math.max(...parts),
     };
@@ -151,7 +158,7 @@ export function compareRuns(rows: readonly RunRow[]): Comparison {
   const notEngaged = tasks.filter((t) => t.engagedRuns === 0).map((t) => t.task);
   const anyFail = thresholds.some((t) => t.verdict === "FAIL");
   const anyNoData = thresholds.some((t) => t.verdict === "NO DATA");
-  const tooFewFinished = finishedSwarm === 0 || (tasks.some((t) => t.deadSwarm > 0) && finishedSwarm < MIN_FINISHED_SWARM_RUNS);
+  const tooFewFinished = tasks.length === 0 || tasks.some((t) => t.tooFewFinished);
   const overall = tooFewFinished ? "INCONCLUSIVE" : anyFail ? "FAIL" : anyNoData || notEngaged.length > 0 ? "INCONCLUSIVE" : "PASS";
   const erroredSequential = tasks.reduce((n, t) => n + t.erroredSequential, 0);
   const erroredSwarm = tasks.reduce((n, t) => n + t.erroredSwarm, 0);
@@ -190,7 +197,7 @@ export function renderComparison(c: Comparison, progress?: Progress): string {
   }
   const dead = c.deadSequential + c.deadSwarm;
   if (dead > 0) out.push(`ERRORED ${String(dead)} run(s) died before building (sequential ${String(c.deadSequential)}, swarm ${String(c.deadSwarm)}): no parts, an error. They are not a planner decision, and their time, tokens and checks are left out of every number above.`);
-  if (c.deadSwarm > 0 && c.finishedSwarm < MIN_FINISHED_SWARM_RUNS) out.push(`NOTE    only ${String(c.finishedSwarm)} swarm run(s) finished; fewer than ${String(MIN_FINISHED_SWARM_RUNS)} cannot give a verdict.`);
+  for (const t of c.tasks) if (t.tooFewFinished) out.push(`NOTE    ${t.task}: ${String(t.finishedSwarm)} swarm and ${String(t.finishedSequential)} sequential run(s) finished; fewer than ${String(MIN_FINISHED_RUNS)} of either cannot give a verdict.`);
   const errored = c.erroredSequential + c.erroredSwarm;
   if (errored > 0) {
     out.push(`WARNING ${String(errored)} run(s) ended in an error (sequential ${String(c.erroredSequential)}, swarm ${String(c.erroredSwarm)}). Runs that died before building are left out of the numbers above (ERRORED); a run that errored after building is counted as recorded and may not be a real timing. Read the error column of the runs table.`);
