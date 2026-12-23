@@ -20,7 +20,7 @@ async function git(cwd: string, args: readonly string[]) {
 }
 
 /** A repository with a second worktree `other`, a base commit, and a real `git worktree add` that empties `other`'s commondir on its first call. */
-async function setup(holdMs: number) {
+async function setup(holdMs: number | "until-told") {
   const repoDir = await tempGitRepo();
   const root = await mkdtemp(join(tmpdir(), "osa-wt-real-"));
   const baseSha = (await git(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
@@ -28,22 +28,36 @@ async function setup(holdMs: number) {
   const commondir = join(repoDir, ".git", "worktrees", "other", "commondir");
   const saved = await readFile(commondir, "utf8");
   let adds = 0;
-  let restored: Promise<void> = Promise.resolve();
+  // Settles when the file is back; the value is the write's error, if any, so a failed restore fails the test with its cause instead of hanging.
+  let restored: Promise<Error | undefined> = Promise.resolve(undefined);
+  const restore = (): Promise<Error | undefined> => writeFile(commondir, saved).then(() => undefined, (err: unknown) => (err instanceof Error ? err : new Error(String(err))));
+  const waits: number[] = [];
   const runAdd = async (dir: string, br: string, path: string, sha: string) => {
     adds += 1;
     if (adds === 1) {
       await writeFile(commondir, "");
-      restored = new Promise<void>((resolve) => setTimeout(() => void writeFile(commondir, saved).then(resolve), holdMs));
+      if (holdMs !== "until-told") restored = new Promise<Error | undefined>((resolve) => setTimeout(() => void restore().then(resolve), holdMs));
     }
     const done = await git(dir, ["-c", "core.autocrlf=false", "worktree", "add", "-b", br, path, sha]);
     return { exitCode: done.exitCode, stderr: done.stderr };
   };
   const cleanup = async (): Promise<void> => {
     await restored;
+    await restore();
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     await rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
-  return { repoDir, root, baseSha, runAdd, adds: () => adds, restored: () => restored, cleanup };
+  /** Restores the file now (the long-hold test) and reports a failed write. */
+  const restoreNow = async (): Promise<void> => {
+    restored = restore();
+    const err = await restored;
+    if (err !== undefined) throw new Error(`restoring commondir failed: ${err.message}`, { cause: err });
+  };
+  const awaitRestored = async (): Promise<void> => {
+    const err = await restored;
+    if (err !== undefined) throw new Error(`restoring commondir failed: ${err.message}`, { cause: err });
+  };
+  return { repoDir, root, baseSha, runAdd, onWait: (ms: number) => void waits.push(ms), waits, adds: () => adds, restored: awaitRestored, restoreNow, cleanup };
 }
 
 for (const holdMs of [10, 20, 60, 150]) {
@@ -65,18 +79,19 @@ for (const holdMs of [10, 20, 60, 150]) {
   });
 }
 
+// The file stays broken until createPartWorktree has RETURNED (there is no fixed hold), and only the product's own sleeps are bounded, from the wait hook:
+// git's run time (about 11 processes) is not part of any bound, so a slow git cannot fail this test.
 test("a real half-written commondir that outlasts the whole back-off: the part fails with the race message and nothing is silently left behind", { timeout: 60_000 }, async () => {
-  const t = await setup(2_000);
+  const t = await setup("until-told");
   try {
-    const started = Date.now();
-    const result = await createPartWorktree({ repoDir: t.repoDir, root: t.root, runId: RUN, part: "p1-b", baseSha: t.baseSha }, { runAdd: t.runAdd });
-    const waitedMs = Date.now() - started;
-    assert.equal(result.created, false);
+    const result = await createPartWorktree({ repoDir: t.repoDir, root: t.root, runId: RUN, part: "p1-b", baseSha: t.baseSha }, { runAdd: t.runAdd, onWait: t.onWait });
+    await t.restoreNow();
+    assert.equal(result.created, false, JSON.stringify(result));
     const reason = result.created ? "" : result.reason;
     assert.match(reason, /failed to read .*worktrees\/other\/commondir/);
     assert.ok(t.adds() <= ADD_RACE_RETRIES + 1, `adds: ${String(t.adds())}`);
-    assert.ok(waitedMs < 1_900, `the back-off is bounded: ${String(waitedMs)} ms`);
-    await t.restored();
+    assert.ok(t.waits.length <= ADD_RACE_RETRIES, `waits: ${t.waits.join(",")}`);
+    assert.ok(t.waits.reduce((a, b) => a + b, 0) <= 400, `the sleeps total at most 400 ms: ${t.waits.join(",")}`);
     const left = (await git(t.repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${BRANCH}`])).exitCode === 0;
     assert.ok(!left || /left behind/.test(reason), `a branch left behind must be said in the error: ${reason}`);
   } finally {
