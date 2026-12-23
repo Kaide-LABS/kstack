@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { InternalError, RunCancelledError } from "../domain/errors.ts";
 import { ensureWorktreeRegistry, readWorktreeRegistry, recordWorktreeEntry } from "../dispatch/worktree-registry.ts";
 import type { WorktreeEntry, WorktreeState } from "../dispatch/worktree-registry.ts";
-import { currentRunCancelled, runProcess } from "../util/exec.ts";
+import { cancellableSleep, currentRunCancelled, runProcess } from "../util/exec.ts";
 import { defaultWorktreeRoot, worktreeRunPrefix } from "../util/paths.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -219,14 +219,15 @@ export const ADD_RACE_RETRIES = 4;
  * Runs `runAdd`; when it fails with git's race message, removes the branch the failed add had already made and tries again. The clean-up's own git
  * calls read the same admin files, so a failure of theirs that matches the race is waited out with the same back-off. Every wait draws on one
  * budget (`ADD_RACE_RETRIES`): at most 5 adds run and the waits total at most 400 ms. Any other failure is returned at once. When the budget ends
- * with the branch still there, the error says that it is left behind.
+ * with the branch still there, the error says that it is left behind. A run cancelled at any point (in a git call or in a wait) gets exit code -1,
+ * as `addWorktree` does, never a throw: the caller reads one shape.
  */
 async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree): Promise<AddResult> {
   let waits = 0;
   const wait = async (): Promise<boolean> => {
     if (waits >= ADD_RACE_RETRIES) return false;
     waits += 1;
-    await new Promise<void>((r) => setTimeout(r, 40 * waits));
+    await cancellableSleep(40 * waits);
     return true;
   };
   // One clean-up round: "gone" (no branch now), "other" (a failure that is not the race), "race" (the race again: wait and repeat).
@@ -241,22 +242,30 @@ async function addWorktreeRetrying(repoDir: string, branch: string, path: string
     if ((await dropBranch()) === "gone") return added;
     return { exitCode: added.exitCode, stderr: `${gitErrorLine(added.stderr)} (the branch ${branch} made by the failed attempt could not be removed and is left behind)` };
   };
-  for (;;) {
-    const added = await runAdd(repoDir, branch, path, baseSha);
-    if (added.exitCode === 0 || !ADD_RACE.test(added.stderr) || currentRunCancelled()) return added;
-    // A folder left behind is kept, as before. Only the branch of this call is removed: createPartWorktree found it absent just before, and its name
-    // is per run and part, so in practice nobody else makes it; `branch -D` also refuses a branch that is checked out.
-    if (await exists(path)) return added;
-    if (waits >= ADD_RACE_RETRIES) return giveUp(added);
-    let waited = false;
+  const retryLoop = async (): Promise<AddResult> => {
     for (;;) {
-      const dropped = await dropBranch();
-      if (dropped === "gone") break;
-      if (dropped === "other") return added;
-      if (!(await wait())) return giveUp(added);
-      waited = true;
+      const added = await runAdd(repoDir, branch, path, baseSha);
+      if (added.exitCode === 0 || !ADD_RACE.test(added.stderr) || currentRunCancelled()) return added;
+      // A folder left behind is kept, as before. Only the branch of this call is removed: createPartWorktree found it absent just before, and its name
+      // is per run and part, so in practice nobody else makes it; `branch -D` also refuses a branch that is checked out.
+      if (await exists(path)) return added;
+      if (waits >= ADD_RACE_RETRIES) return giveUp(added);
+      let waited = false;
+      for (;;) {
+        const dropped = await dropBranch();
+        if (dropped === "gone") break;
+        if (dropped === "other") return added;
+        if (!(await wait())) return giveUp(added);
+        waited = true;
+      }
+      if (!waited && !(await wait())) return giveUp(added);
     }
-    if (!waited && !(await wait())) return giveUp(added);
+  };
+  try {
+    return await retryLoop();
+  } catch (err) {
+    if (err instanceof RunCancelledError) return { exitCode: -1, stderr: err.message };
+    throw err;
   }
 }
 
