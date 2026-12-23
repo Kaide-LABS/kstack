@@ -149,6 +149,8 @@ export async function createPartWorktree(
      * itself or makes one at a time.
      */
     readonly serialize?: <T>(fn: () => Promise<T>) => Promise<T>;
+    /** Tests only: runs `git worktree add` in place of the real one (to reproduce git's race with another creation). */
+    readonly runAdd?: AddWorktree;
   } = {},
 ): Promise<CreateResult> {
   const locked = hooks.serialize ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
@@ -174,7 +176,7 @@ export async function createPartWorktree(
   await mkdir(resolved.root, { recursive: true });
   await locked(() => recordWorktreeEntry(input.repoDir, input.runId, entry(input.part, path, branch, input.baseSha, "intended", null)));
   if (hooks.afterIntent !== undefined) await hooks.afterIntent();
-  const added = await addWorktree(input.repoDir, branch, path, input.baseSha);
+  const added = await addWorktreeRetrying(input.repoDir, branch, path, input.baseSha, hooks.runAdd ?? addWorktree);
   if (added.exitCode !== 0 && currentRunCancelled()) return locked(() => recordCancelledCreation(input.repoDir, input.runId, input.part, path, branch, input.baseSha));
   if (added.exitCode !== 0) {
     const reason = `git worktree add failed: ${gitErrorLine(added.stderr)}`;
@@ -197,6 +199,28 @@ async function addWorktree(repoDir: string, branch: string, path: string, baseSh
   } catch (err) {
     if (err instanceof RunCancelledError) return { exitCode: -1, stderr: err.message };
     throw err;
+  }
+}
+
+/**
+ * git reads every other worktree's admin files (`.git/worktrees/<name>/commondir`) while it checks that a branch is not checked out twice, and a
+ * `git worktree add` that another part started at the same moment may not have written them yet: git then fails with "failed to read
+ * .git/worktrees/p1-a/commondir" (seen on a Windows runner). The other creation finishes within milliseconds, so the same command is tried again.
+ */
+export type AddWorktree = (repoDir: string, branch: string, path: string, baseSha: string) => Promise<{ readonly exitCode: number | null; readonly stderr: string }>;
+const ADD_RACE = /failed to read\s+\S*worktrees[\\/][^\s\\/]+[\\/](commondir|gitdir|HEAD)\b/i;
+export const ADD_RACE_RETRIES = 4;
+
+async function addWorktreeRetrying(repoDir: string, branch: string, path: string, baseSha: string, runAdd: AddWorktree): Promise<{ readonly exitCode: number | null; readonly stderr: string }> {
+  for (let attempt = 1; ; attempt++) {
+    const added = await runAdd(repoDir, branch, path, baseSha);
+    if (added.exitCode === 0 || attempt > ADD_RACE_RETRIES || !ADD_RACE.test(added.stderr) || currentRunCancelled()) return added;
+    // Only a failure that left nothing of this creation but, at most, its own new branch is tried again: the branch did not exist before this call
+    // (it was checked above) and is named for this run and part, so removing it cannot touch anyone else's work. A folder left behind is kept as before.
+    if (await exists(path)) return added;
+    const made = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (made.exitCode === 0 && (await git(repoDir, ["branch", "-D", branch])).exitCode !== 0) return added;
+    await new Promise<void>((r) => setTimeout(r, 40 * attempt));
   }
 }
 

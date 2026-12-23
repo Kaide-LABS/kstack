@@ -8,6 +8,11 @@
       "seconds": 5.94,
       "reason": "measured"
     },
+    "bench/lib/results-atomic.test.ts": {
+      "tier": "fast",
+      "seconds": 0.28,
+      "reason": "measured"
+    },
     "bench/lib/resume.test.ts": {
       "tier": "slow",
       "seconds": 5.04,
@@ -1626,6 +1631,11 @@
     "src/verify/project-deps.test.ts": {
       "tier": "fast",
       "seconds": 0.14,
+      "reason": "measured"
+    },
+    "src/verify/worktree-concurrent.test.ts": {
+      "tier": "fast",
+      "seconds": 1.31,
       "reason": "measured"
     },
     "src/verify/worktree.test.ts": {
