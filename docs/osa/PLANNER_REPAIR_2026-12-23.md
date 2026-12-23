@@ -117,3 +117,11 @@ Only a real-model run can show whether the planner over- or under-splits. Nothin
 Numbers before the merge of main: `npm run typecheck` ok; tiers check ok (327 files); full `npm test` on node 22.24.0: 3552 tests, 3512 pass, 2 fail (the known `watch-e2e` needing a build, and `no-progress-stop` spinning grandchild), 38 skipped. The three changed test files (manypart, pipeline, parallel-many-planning) 20 runs each on node 22.24.0 and 24.24.0: 20/20 and 20/20.
 
 After merging origin/main (one conflict, `scripts/test-tiers.json`: kept both `bench/lib/manypart.test.ts` and `bench/lib/results-atomic.test.ts`; `--check` passed with no `--update`): typecheck ok; tiers manifest ok, 332 files; full `npm test` on node 22.24.0: 3586 tests, 3546 pass, 2 fail (same two known ones), 38 skipped. Changed tests 20/20 on node 22 and node 24; the merged bench files (results-atomic, resume, bench) 20/20 on both. No loop failure occurred.
+
+## Round 4 (after the fourth review, REVIEW_PLANNER_4.md)
+
+1. **A measured defect FAIL is never hidden** (`compareRuns`). The extra-defects threshold is FAIL whenever the measured extra defects are above 0 and at least one task has a finished pair; NO DATA only when no task has one. Wall time and tokens stay NO DATA when any task lacks a pair. Both reviewer cases (2 tasks 1 repeat with 3 extra; 3 repeats with 90 extra, t2 all dead) now give OVERALL FAIL. Test: manypart 27 fails on a5176c1, passes now. The whole `bench/lib` set: 68/68. The README example still gives FAIL, and one run with no defect is still INCONCLUSIVE.
+2. **Docs:** `DEFAULT_CHANGES.md` cut notice corrected (report warning plus gate block, no `request_cut` assumption); `fourindep` added to "Not yet measured"; `bench/README.md` lists the timeout-in-build wall-time limit and the corrected INCONCLUSIVE rule.
+3. **Merge check:** `git merge-tree --write-tree origin/main` on the branch: no conflicts.
+
+Numbers: typecheck ok; tiers manifest ok (332 files); full `npm test` on node 22.24.0: 3587 tests, 3547 pass, 2 fail (the known `watch-e2e` build one and the spinning grandchild), 38 skipped. The four bench test files 20/20 on node 22 and 20/20 on node 24.24.0. No loop failure occurred.
