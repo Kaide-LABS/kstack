@@ -479,3 +479,64 @@ test("fake cost model: every part beyond the second costs a spec read, setup, co
   // While on the full-size task 4 parts still win somewhat in the fake: the model is a trade-off, not a fixed answer.
   assert.ok(four.wall < two.wall, "full-size task: 4 parts are faster than 2 in the fake");
 });
+
+// ---- round 3: a run that started building is never dead; a measured FAIL is never hidden
+
+test("round 3: a swarm run killed by the timeout during its build (open build stage, build_wall_ms null) is NOT dead: 30 of 40 checks failed => FAIL, not PASS", () => {
+  const seq = [0, 1, 2].map((repeat) => row("sequential", { repeat, build_wall_ms: 1_000_000, tokens: 100_000, checks: OK_CHECKS }));
+  const good = [0, 1].map((repeat) => row("swarm", { repeat, build_wall_ms: 100_000, tokens: 100_000, checks: OK_CHECKS, parts_made: 2, max_parts: 4 }));
+  const timedOut = row("swarm", { repeat: 2, build_wall_ms: null, build_started: true, tokens: 9_000_000, checks: BAD_CHECKS, parts_made: 0, max_parts: 4, parallel_engaged: false, error: "osa exited 1" });
+  const c = compareRuns([...seq, ...good, timedOut]);
+  assert.equal(c.deadSwarm, 0, "it started its build, so it did not die before building");
+  assert.equal(c.extraDefects, 30);
+  assert.equal(c.overall, "FAIL");
+  // The same shape in a file written before `build_started` existed keeps the old behaviour (dead).
+  const { build_started: _drop, ...old } = timedOut;
+  assert.equal(compareRuns([...seq, ...good, old as RunRow]).deadSwarm, 1);
+  // A run that died before any build stage stays dead.
+  assert.equal(compareRuns([...seq, ...good, { ...timedOut, build_started: false }]).deadSwarm, 1);
+});
+
+test("round 3: a timed-out swarm run with no checks at all counts as a failure of that run (all the pair's passing checks are extra defects), never dead", () => {
+  const seq = [0, 1, 2].map((repeat) => row("sequential", { repeat, checks: OK_CHECKS }));
+  const good = [0, 1].map((repeat) => row("swarm", { repeat, build_wall_ms: 60_000, checks: OK_CHECKS }));
+  const c = compareRuns([...seq, ...good, row("swarm", { repeat: 2, build_wall_ms: null, build_started: true, checks: [], error: "osa exited 1" })]);
+  assert.equal(c.deadSwarm, 0);
+  assert.equal(c.extraDefects, 40);
+  assert.equal(c.overall, "FAIL");
+});
+
+test("round 3: measureRecord marks a record whose build stage is open as build_started with no wall time", async () => {
+  const { measureRecord } = await import("./measure.ts");
+  const base = { osa_run_id: "r", turns: [] } as unknown as Parameters<typeof measureRecord>[0];
+  const stage = (s: string, ended: string | null, wall: number | null) => ({ stage: s, started_at: "2026-01-01T00:00:00.000Z", ended_at: ended, wall_ms: wall });
+  const open = measureRecord({ ...base, stages: [stage("intake", "2026-01-01T00:00:01.000Z", 1000), stage("build", null, null)] } as never);
+  assert.equal(open.build_started, true);
+  assert.equal(open.build_wall_ms, null);
+  const none = measureRecord({ ...base, stages: [stage("intake", "2026-01-01T00:00:01.000Z", 1000)] } as never);
+  assert.equal(none.build_started, false);
+});
+
+test("round 3: a measured FAIL is not hidden by the finished-run floor: --fake-profile defect with 1 repeat reports OVERALL FAIL, a no-defect single run stays INCONCLUSIVE", async () => {
+  await inTempDir(async (dir) => {
+    const bad = await runCli(["--fake-profile", "defect", "--tasks", "wordcount", "--out", join(dir, "a")]);
+    assert.match(bad.stdout, /OVERALL FAIL/);
+    assert.equal(bad.code, 1);
+    const fine = await runCli(["--tasks", "wordcount", "--out", join(dir, "b")]);
+    assert.match(fine.stdout, /OVERALL INCONCLUSIVE/);
+    assert.doesNotMatch(fine.stdout, /OVERALL (PASS|FAIL)/);
+  });
+});
+
+test("round 3: FAIL over INCONCLUSIVE over PASS: a fully measured task that fails makes the overall FAIL and the thin task is named separately; fewer than 2 finished never PASS", () => {
+  const mk = (task: string, repeat: number, variant: Variant, o: Partial<RunRow> = {}): RunRow => row(variant, { task, repeat, build_wall_ms: variant === "swarm" ? 60_000 : 100_000, checks: OK_CHECKS, ...o });
+  const t1 = [0, 1, 2].flatMap((r) => [mk("t1", r, "sequential"), mk("t1", r, "swarm", { checks: BAD_CHECKS })]);
+  const t2 = [mk("t2", 0, "sequential"), mk("t2", 1, "sequential"), mk("t2", 2, "sequential"), mk("t2", 0, "swarm"), mk("t2", 1, "swarm", { error: "x", build_wall_ms: null }), mk("t2", 2, "swarm", { error: "x", build_wall_ms: null })];
+  const c = compareRuns([...t1, ...t2]);
+  assert.equal(c.overall, "FAIL");
+  assert.deepEqual(c.inconclusiveTasks, ["t2"]);
+  assert.match(renderComparison(c), /OVERALL FAIL[\s\S]*$/);
+  assert.match(renderComparison(c), /NOTE {4}INCONCLUSIVE tasks[^\n]*t2/);
+  // No failure anywhere: the thin task keeps the whole benchmark INCONCLUSIVE.
+  assert.equal(compareRuns([...[0, 1, 2].flatMap((r) => [mk("t1", r, "sequential"), mk("t1", r, "swarm")]), ...t2]).overall, "INCONCLUSIVE");
+});

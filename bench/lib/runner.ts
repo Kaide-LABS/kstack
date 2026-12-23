@@ -99,6 +99,7 @@ async function oneRun(o: BenchOptions, task: TaskDef, variant: Variant, repeat: 
     repeat,
     source: o.mode,
     build_wall_ms: collected?.measured.build_wall_ms ?? null,
+    build_started: collected?.measured.build_started ?? false,
     total_wall_ms: collected?.measured.total_wall_ms ?? null,
     tokens: collected?.tokens.tokens ?? null,
     token_source: collected?.tokens.source ?? "none",

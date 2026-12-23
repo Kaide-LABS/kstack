@@ -9,6 +9,8 @@ import { MeasurementRecord } from "../../src/osa/measurements.ts";
 export interface Measured {
   readonly osa_run_id: string;
   readonly build_wall_ms: number | null;
+  /** The record has a build stage (it started), whether or not it ended. */
+  readonly build_started: boolean;
   readonly total_wall_ms: number | null;
   readonly turns: number;
   readonly parallel_engaged: boolean;
@@ -135,6 +137,7 @@ export function measureRecord(record: MeasurementRecord): Measured {
   return {
     osa_run_id: record.osa_run_id,
     build_wall_ms: build?.wall_ms ?? null,
+    build_started: build !== undefined,
     total_wall_ms: starts.length > 0 && ends.length > 0 ? Math.max(...ends) - Math.min(...starts) : null,
     turns: record.turns.length,
     parallel_engaged: partsOverlapped(record),

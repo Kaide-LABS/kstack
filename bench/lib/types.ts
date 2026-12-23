@@ -38,6 +38,11 @@ export interface RunRow {
   readonly builders_overlapped?: number;
   /** Only with --max-parts: the build.parallel.maxParts the run was configured with. */
   readonly max_parts?: number;
+  /**
+   * True when the run's measurement record has a build stage (the build started, even if it never ended: timeout, crash). Absent in result files
+   * written before this field; then `build_wall_ms !== null` is used instead. See `isDeadRun`.
+   */
+  readonly build_started?: boolean;
   /** Why a run could not be measured or finished, or null. */
   readonly error: string | null;
 }
