@@ -432,13 +432,16 @@ test("the token cap is one total for the parts: each part stays under it while t
   try {
     const h = harness((part) => RUN_IDS[part] ?? RUN_A, (ctx, ok) => ok(sized(ctx.prompt, TURN_TOKENS)));
     const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP }));
-    // The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served: the part that got the slot
-    // first runs both its turns, the other runs one and its second is refused. Which part that is is a race, so the parts are named by it.
-    const first = h.log[0]?.part ?? "";
+    // The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served. Which part gets the slot first
+    // is a race, and so is which part's second turn reaches the queue first: if the part that ran first is slow between its turns (a loaded runner),
+    // the other part's second turn is queued before it and wins the slot. Either way the third turn crosses the cap and the fourth is refused, so
+    // exactly one part is built and the other stopped. The parts are named by that outcome, not by who started first.
+    const states = Object.fromEntries(out.parts.map((p) => [p.name, p.state]));
+    const first = out.parts.find((p) => p.state === "built")?.name ?? "";
     const second = first === "p1-a" ? "p1-b" : "p1-a";
     const byName = (name: string) => out.parts.find((p) => p.name === name);
-    assert.ok(first === "p1-a" || first === "p1-b", `a part ran first, got ${first}`);
-    assert.deepEqual(Object.fromEntries(out.parts.map((p) => [p.name, p.state])), { [first]: "built", [second]: "stopped" });
+    assert.ok(first === "p1-a" || first === "p1-b", `exactly one part was built, got ${JSON.stringify(states)}`);
+    assert.deepEqual(states, { [first]: "built", [second]: "stopped" });
     assert.equal(h.log.length, 3, "the first part's two turns and the other part's first turn ran; its second turn was refused");
     assert.equal(h.log.filter((c) => c.part === first).length, 2);
     assert.equal(h.log.filter((c) => c.part === second).length, 1);
