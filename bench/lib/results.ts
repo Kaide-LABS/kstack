@@ -27,6 +27,8 @@ export interface BenchSettings {
   readonly part_reviewers: boolean;
   readonly fake_profile: string;
   readonly seed: string;
+  /** build.parallel.maxParts, recorded only when --max-parts was given, so settings of a benchmark that did not use it are written as before. */
+  readonly max_parts?: number;
 }
 
 export interface ResultsFile {
@@ -92,9 +94,10 @@ export async function writeResults(outDir: string, rows: readonly RunRow[], repo
 /** Names of the settings that differ between `recorded` and `now`, with both values. Empty when they are the same. */
 export function settingsDifferences(recorded: BenchSettings, now: BenchSettings): string[] {
   const out: string[] = [];
-  for (const k of Object.keys(now) as (keyof BenchSettings)[]) {
+  // Keys of both sides: a setting only the recorded file has (--max-parts then, none now) is a difference too.
+  for (const k of new Set([...Object.keys(now), ...Object.keys(recorded)]) as Set<keyof BenchSettings>) {
     const a = JSON.stringify(recorded[k] ?? null);
-    const b = JSON.stringify(now[k]);
+    const b = JSON.stringify(now[k] ?? null);
     if (a !== b) out.push(`${k}: recorded ${a}, now ${b}`);
   }
   return out;

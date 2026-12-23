@@ -25,13 +25,43 @@ export function toTableRows(rows: readonly RunRow[]): TableRow[] {
   });
 }
 
+/** The module a check belongs to: the text before the first ": " of its name, or null when the name has none. */
+export const checkModule = (name: string): string | null => {
+  const at = name.indexOf(": ");
+  return at > 0 ? name.slice(0, at) : null;
+};
+
+/**
+ * Failed acceptance checks grouped by module, one line per run that has any, for tasks whose check names start with "<module>: " (fourmods does).
+ * Empty when nothing failed or no failing check names a module. Counts only; the names are in results.json.
+ */
+export function failedByModule(rows: readonly RunRow[]): string[] {
+  const lines: string[] = [];
+  for (const r of rows) {
+    const total = new Map<string, number>();
+    const failed = new Map<string, number>();
+    for (const c of r.checks) {
+      const m = checkModule(c.name);
+      if (m === null) continue;
+      total.set(m, (total.get(m) ?? 0) + 1);
+      if (!c.pass) failed.set(m, (failed.get(m) ?? 0) + 1);
+    }
+    if (failed.size > 0) lines.push(`- ${r.task} ${r.variant} run ${String(r.repeat + 1)}: ${[...failed].map(([m, n]) => `${m} ${String(n)}/${String(total.get(m) ?? n)} failed`).join(", ")}`);
+  }
+  return lines;
+}
+
 const sec = (ms: number | null): string => (ms === null ? "n/a" : (ms / 1000).toFixed(1));
 const int = (n: number | null): string => (n === null ? "n/a" : String(Math.round(n)));
 /** A number from a run that ended in an error is not an ordinary timing or count: say so next to it. */
 const flag = (text: string, errored: boolean): string => (errored && text !== "n/a" ? `${text} (error)` : text);
 
+/** True when any run carries how the build was split (a benchmark started with --max-parts); only then does the table show the parts columns. */
+export const hasPartData = (rows: readonly RunRow[]): boolean => rows.some((r) => r.parts_made !== undefined);
+
 export function renderTable(rows: readonly RunRow[]): string {
-  const head = ["task", "variant", "run", "build wall s", "total wall s", "tokens", "token source", "turns", "parts overlapped", "tests pass/fail", "acceptance", "extra defects", "error"];
+  const withParts = hasPartData(rows);
+  const head = ["task", "variant", "run", "build wall s", "total wall s", "tokens", "token source", "turns", "parts overlapped", ...(withParts ? ["parts made", "builders at once"] : []), "tests pass/fail", "acceptance", "extra defects", "error"];
   const lines = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
   for (const r of toTableRows(rows)) {
     lines.push(
@@ -45,6 +75,7 @@ export function renderTable(rows: readonly RunRow[]): string {
         r.token_source,
         String(r.turns),
         r.variant === "swarm" ? (r.parallel_engaged ? "yes" : "no") : "-",
+        ...(withParts ? (r.variant === "swarm" ? [r.parts_made === undefined ? "n/a" : String(r.parts_made), r.builders_overlapped === undefined ? "n/a" : String(r.builders_overlapped)] : ["-", "-"]) : []),
         `${String(r.tests_pass)}/${String(r.tests_fail)}`,
         `${String(r.checks_pass)}/${String(r.checks_total)}`,
         r.extra_defects === null ? "-" : String(r.extra_defects),

@@ -9,6 +9,8 @@ import { MeasurementRecord } from "../../src/osa/measurements.ts";
 export interface Measured {
   readonly osa_run_id: string;
   readonly build_wall_ms: number | null;
+  /** The record has a build stage (it started), whether or not it ended. */
+  readonly build_started: boolean;
   readonly total_wall_ms: number | null;
   readonly turns: number;
   readonly parallel_engaged: boolean;
@@ -47,6 +49,51 @@ export function spansOverlap(spans: readonly { readonly part: string; readonly f
     }
   }
   return false;
+}
+
+/**
+ * The most distinct builders (spans with different `key`, or every span when none is given) in flight at the same moment. Times are ms and half
+ * open: a span that ends when another starts does not overlap it. Two spans of one key never count twice. Pure.
+ */
+export function maxConcurrent(spans: readonly { readonly key?: string; readonly from: number; readonly to: number }[]): number {
+  const edges = spans.flatMap((s, i) => [{ at: s.from, d: 1, key: s.key ?? `#${String(i)}` }, { at: s.to, d: -1, key: s.key ?? `#${String(i)}` }]).sort((a, b) => a.at - b.at || a.d - b.d);
+  const active = new Map<string, number>();
+  let best = 0;
+  for (const e of edges) {
+    const n = (active.get(e.key) ?? 0) + e.d;
+    if (n === 0) active.delete(e.key);
+    else active.set(e.key, n);
+    best = Math.max(best, active.size);
+  }
+  return best;
+}
+
+/** The most executor turns of one phase of the record that were in flight at the same moment. */
+export function recordBuildersOverlapped(record: MeasurementRecord): number {
+  const byPhase = new Map<string, { from: number; to: number }[]>();
+  for (const t of record.turns) {
+    if (t.archetype !== "executor" || t.ended_at === null) continue;
+    const from = Date.parse(t.started_at);
+    const to = Date.parse(t.ended_at);
+    if (Number.isFinite(from) && Number.isFinite(to)) byPhase.set(t.phase_run_id, [...(byPhase.get(t.phase_run_id) ?? []), { from, to }]);
+  }
+  return Math.max(0, ...[...byPhase.values()].map(maxConcurrent));
+}
+
+/**
+ * How many parts the planner made: the most parts of any one phase in the run's `parts.json` (0 when there is no such file, as in a build that was
+ * not split; a file that cannot be read counts as 0 too, because this only reports and must never stop a benchmark).
+ */
+export async function partsMade(runDir: string): Promise<number> {
+  try {
+    const parsed = JSON.parse(await readFile(join(runDir, "parts.json"), "utf8")) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return 0;
+    const perPhase = new Map<unknown, Set<unknown>>();
+    for (const e of parsed.entries as { phase?: unknown; name?: unknown }[]) perPhase.set(e.phase, (perPhase.get(e.phase) ?? new Set()).add(e.name));
+    return Math.max(0, ...[...perPhase.values()].map((names) => names.size));
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -90,6 +137,7 @@ export function measureRecord(record: MeasurementRecord): Measured {
   return {
     osa_run_id: record.osa_run_id,
     build_wall_ms: build?.wall_ms ?? null,
+    build_started: build !== undefined,
     total_wall_ms: starts.length > 0 && ends.length > 0 ? Math.max(...ends) - Math.min(...starts) : null,
     turns: record.turns.length,
     parallel_engaged: partsOverlapped(record),
@@ -124,8 +172,8 @@ export function tokensFromEvents(jsonl: string): TokenCount {
   return { tokens: null, source: "none" };
 }
 
-/** Reads the newest run's record and token count from a repository folder; null when it has no parseable record. */
-export async function collectRun(repoDir: string): Promise<{ measured: Measured; tokens: TokenCount } | null> {
+/** Reads the newest run's record and token count from a repository folder; null when it has no parseable record. `partInfo` is what --max-parts reports. */
+export async function collectRun(repoDir: string): Promise<{ measured: Measured; tokens: TokenCount; partInfo: { readonly parts_made: number; readonly builders_overlapped: number } } | null> {
   const runsDir = join(repoDir, ".osa", "runs");
   let ids: string[];
   try {
@@ -152,6 +200,8 @@ export async function collectRun(repoDir: string): Promise<{ measured: Measured;
     /* no events: tokens unknown */
   }
   const measured = measureRecord(parsed.data);
-  const engaged = measured.parallel_engaged || spansOverlap(await partSpans(join(runsDir, best.id)));
-  return { measured: { ...measured, parallel_engaged: engaged }, tokens: tokensFromEvents(events) };
+  const spans = await partSpans(join(runsDir, best.id));
+  const engaged = measured.parallel_engaged || spansOverlap(spans);
+  const builders = Math.max(recordBuildersOverlapped(parsed.data), maxConcurrent(spans.map((x) => ({ key: x.part, from: x.from, to: x.to }))));
+  return { measured: { ...measured, parallel_engaged: engaged }, tokens: tokensFromEvents(events), partInfo: { parts_made: await partsMade(join(runsDir, best.id)), builders_overlapped: builders } };
 }

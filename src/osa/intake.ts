@@ -6,7 +6,7 @@
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
-import { BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings } from "../domain/intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings, requestCutMarker } from "../domain/intake.ts";
 import type { BabyPrd, PlanClamp, ProcessAssessment } from "../domain/intake.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -31,6 +31,8 @@ export interface IntakeInput {
   readonly quoteStatedRules?: boolean;
   /** Answers to recommended questions, keyed by the question text. When present, appended as clarifications. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** False when this is a second intake over the same request (after the person answered the recommended questions): the `request_cut` event was already emitted by the first. Default true. */
+  readonly announceCut?: boolean;
 }
 
 /** Collaborators of {@link runIntake}. */
@@ -187,7 +189,7 @@ export function extractJsonObject(text: string): unknown {
  */
 export function withRequest(prd: BabyPrd, prompt: string): BabyPrd {
   const text = prompt.replace(/\r\n?/g, "\n").trim();
-  const kept = text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS)}\n[... the rest of the request is not repeated here ...]` : text;
+  const kept = text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS)}\n${requestCutMarker(text.length - REQUEST_MAX_CHARS)}` : text;
   return { ...prd, request: kept };
 }
 
@@ -242,9 +244,47 @@ export function verifiedQuotes(prompt: string, quotes: readonly string[]): strin
  * longer be rewritten away by the model's summary without the final check noticing. Pure.
  */
 export function withStatedRequirements(prd: BabyPrd, quotes: readonly string[]): BabyPrd {
-  const room = Math.max(0, 40 - prd.acceptanceCriteria.length);
+  const room = Math.max(0, ACCEPTANCE_CRITERIA_MAX - prd.acceptanceCriteria.length);
   const extra = quotes.slice(0, room).map((q) => `The finished project satisfies this requirement from the request, exactly as stated: "${q}"`);
   return extra.length === 0 ? prd : { ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, ...extra] };
+}
+
+/** How many characters of the person's request the PRD's request section drops (0 when it keeps all of it). Counted as {@link withRequest} counts. Pure. */
+export function requestCutOf(prompt: string): number {
+  const length = prompt.replace(/\r\n?/g, "\n").trim().length;
+  return Math.max(0, length - REQUEST_MAX_CHARS);
+}
+
+/** What the person is told when their request was cut: it was read whole by intake, but the PRD's request section keeps only the first part. Pure. */
+export function requestCutNotice(dropped: number): string {
+  return `Your request was longer than ${String(REQUEST_MAX_CHARS)} characters: the PRD's request section keeps the first ${String(REQUEST_MAX_CHARS)} and drops the last ${String(dropped)}. Intake read all of it, but check that nothing in the dropped part is missing from the acceptance criteria.`;
+}
+
+/** How many acceptance criteria a model reply lists, or null when the reply has no readable list. Pure. */
+function criteriaCountOf(replyText: string): number | null {
+  try {
+    const json = extractJsonObject(replyText);
+    const list = typeof json === "object" && json !== null ? (json as Record<string, unknown>)["acceptanceCriteria"] : undefined;
+    return Array.isArray(list) ? list.length : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The note of the one re-ask: the validation problem as it is, and, when the reply had more acceptance criteria than the PRD may hold (the same
+ * mistake came back on the retry in real runs, because the note only said "expected array to have <=40 items"), the exact rule that failed and
+ * what to do about it. Never raises the limit. Pure.
+ */
+export function retryNoteFor(problem: string, replyText: string): string {
+  const count = criteriaCountOf(replyText);
+  if (count === null || count <= ACCEPTANCE_CRITERIA_MAX) return problem;
+  return [
+    problem,
+    "",
+    `The rule that failed: "acceptanceCriteria" may have at most ${String(ACCEPTANCE_CRITERIA_MAX)} items, and your reply had ${String(count)}.`,
+    `Merge related criteria into at most ${String(ACCEPTANCE_CRITERIA_MAX)} (one criterion may list several checks), and keep every rule the person stated inside some criterion. Do not drop requirements to get under the limit.`,
+  ].join("\n");
 }
 
 /** The result of {@link runIntake}. */
@@ -254,6 +294,11 @@ export interface IntakeResult {
   readonly processAssessment: ProcessAssessment | null;
   /** Assumptions the model tagged `safe` that the deterministic backstop upgraded to `risky`. */
   readonly upgraded: readonly string[];
+  /**
+   * What the person must be told when their request was cut (see {@link requestCutNotice}), or null. It is not an assumption, so no assumption cap can drop it:
+   * the caller puts it in the run report's `warnings`. Set on every intake over the same request, also a second one; the caller shows it once.
+   */
+  readonly requestCutNotice: string | null;
 }
 
 /** Leading "1.", "2)", "-", "*" markers a model may put on list items; numbering/bullets are rendered, never stored. */
@@ -328,7 +373,13 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       }
       const { prd: backstopped, upgraded } = applyRiskBackstop(normalisePlan(parsed, input.maxItems));
       const withReq = withRequest(backstopped, input.prompt);
-      const tagged = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
+      const cut = requestCutOf(input.prompt);
+      if (cut > 0 && input.announceCut !== false) {
+        // The person is told at intake, not only inside the PRD's request section: an event here, and the notice in the run report's warnings (the caller).
+        await deps.events.emit("request_cut", { dropped: cut, kept: REQUEST_MAX_CHARS, provider: deps.provider });
+      }
+      const tagged0 = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
+      const tagged = tagged0;
 
       // Derive defaulted assumptions for unanswered recommended questions.
       const answeredQuestions = new Set(Object.keys(input.answers ?? {}));
@@ -346,10 +397,10 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
         upgradedByBackstop: upgraded.length,
         provider: deps.provider,
       });
-      return { prd: withDefaulted, upgraded, processAssessment: assessment };
+      return { prd: withDefaulted, upgraded, processAssessment: assessment, requestCutNotice: cut > 0 ? requestCutNotice(cut) : null };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-      retryNote = lastError;
+      retryNote = retryNoteFor(lastError, call.outcome.text);
     }
   }
   throw new IntakeError(`Intake could not produce a valid baby PRD after 2 attempts: ${lastError}`, { provider: deps.provider });

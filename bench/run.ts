@@ -4,6 +4,7 @@
 //                                           real mode: prints an estimate, then refuses to start unless --confirm-spend is given
 // Options: --tasks a,b  --repeats N  --out DIR  --seed TEXT  --fake-profile typical|token-heavy|defect|no-engage
 //          --usd-per-mtok N  --timeout-min N (per OSA build, default 60; raise it for the larger tasks)  --proof (only the smallest task, once)
+//          --max-parts N (1 to 5: build.parallel.maxParts of the swarm; the part limit is only a limit, the planner may make fewer. Adds the parts columns to the report)
 //          --resume (continue the results already in --out: only the missing runs are done, and the settings must match)
 // results.json and results.md in --out are rewritten after every run, so a stopped benchmark leaves a readable partial report.
 // Larger tasks live in bench/tasks-large and run only when named, e.g. --tasks exprlang.
@@ -14,6 +15,7 @@ import { BENCH_DIR, LARGE_TASKS_DIR, loadAllTasks, smallestTask } from "./lib/ta
 import { FAKE_PROFILES } from "./lib/fake.ts";
 import type { FakeProfile } from "./lib/fake.ts";
 import { DEFAULT_USD_PER_MTOK, estimateSpend, parseProviders, renderEstimate } from "./lib/real.ts";
+import { MAX_PARTS } from "../src/domain/part-limits.ts";
 import { buildReport, runBench } from "./lib/runner.ts";
 import { ResumeError, assertNoPartialResults, loadResumable, writeResults } from "./lib/results.ts";
 import type { BenchSettings } from "./lib/results.ts";
@@ -37,6 +39,7 @@ const { values: v } = parseArgs({
     "overlap-review": { type: "boolean", default: false },
     "part-reviewers": { type: "boolean", default: false },
     seats: { type: "string", default: "1" },
+    "max-parts": { type: "string" },
     model: { type: "string" },
     resume: { type: "boolean", default: false },
   },
@@ -53,6 +56,9 @@ const repeats = Number(v.repeats);
 if (!Number.isInteger(repeats) || repeats < 1 || repeats > 20) fail("--repeats must be an integer from 1 to 20");
 const profile = v["fake-profile"] as FakeProfile;
 if (!FAKE_PROFILES.includes(profile)) fail(`--fake-profile must be one of: ${FAKE_PROFILES.join(", ")}`);
+
+const maxParts = v["max-parts"] === undefined ? undefined : Number(v["max-parts"]);
+if (maxParts !== undefined && (!Number.isInteger(maxParts) || maxParts < 1 || maxParts > MAX_PARTS)) fail(`--max-parts must be an integer from 1 to ${String(MAX_PARTS)}`);
 
 let tasks = await loadAllTasks();
 if (v.tasks !== undefined) {
@@ -84,7 +90,7 @@ if (mode === "real") {
 }
 
 const timeoutMin = Number(v["timeout-min"]);
-const layers = { research: v.research, premortem: v.premortem, overlapReview: v["overlap-review"], partReviewers: v["part-reviewers"], seats: Number(v.seats), ...(v.model !== undefined ? { providerModel: v.model } : {}) };
+const layers = { research: v.research, premortem: v.premortem, overlapReview: v["overlap-review"], partReviewers: v["part-reviewers"], seats: Number(v.seats), ...(v.model !== undefined ? { providerModel: v.model } : {}), ...(maxParts !== undefined ? { maxParts } : {}) };
 const settings: BenchSettings = {
   mode,
   providers,
@@ -99,6 +105,7 @@ const settings: BenchSettings = {
   part_reviewers: v["part-reviewers"],
   fake_profile: profile,
   seed: v.seed,
+  ...(maxParts !== undefined ? { max_parts: maxParts } : {}),
 };
 const out = v.out ?? join(BENCH_DIR, "results", mode);
 const planned = tasks.length * runs * 2;
@@ -119,7 +126,16 @@ try {
   fail(err instanceof ResumeError ? err.message : `cannot read ${out}: ${err instanceof Error ? err.message : String(err)}`);
 }
 
-const notes =
+const slotsNote =
+  maxParts === undefined
+    ? []
+    : [
+        `Part limit: build.parallel.maxParts is ${String(maxParts)} in both variants (a ceiling: the planner decides how many parts it makes; "parts made" and "builders at once" in the runs table are what happened).` +
+          (mode === "real" ? ` providers.pool maxConcurrent is ${String(layers.seats)} per provider.` : ""),
+        ...(mode === "real" && maxParts > layers.seats ? [`WARNING: ${String(maxParts)} parts are allowed but each provider runs ${String(layers.seats)} turn(s) at once (--seats), so parts beyond that wait for a free slot and do not overlap. Add --seats ${String(Math.min(maxParts, 4))} (the pool allows at most 4 per provider).`] : []),
+      ];
+if (mode === "real" && maxParts !== undefined && maxParts > layers.seats) process.stderr.write(`${slotsNote[1] ?? ""}\n`);
+const notes0 =
   mode === "fake"
     ? ["FAKE MODE: no model was called. Wall times and tokens are synthetic and say nothing about the swarm; this output only shows the harness works."]
     : [
@@ -127,6 +143,7 @@ const notes =
         `Stages around the build: research ${v.research ? "ON" : "OFF"}, pre-mortem ${v.premortem ? "ON" : "OFF"} (default off: the swarm is a build-layer feature, and the pre-mortem's fix phases run one after another).`,
         `${String(runs)} run(s) per variant per task. Fewer than 3 repeats is not enough for a claim (docs/osa/MEASURING.md).`,
       ];
+const notes = [...notes0, ...slotsNote];
 const title = mode === "fake" ? "Swarm benchmark (fake mode)" : "Swarm benchmark (real providers)";
 const save = async (rows: readonly RunRow[], progress: { done: number; planned: number }): Promise<ReturnType<typeof buildReport>> => {
   const report = buildReport(rows, title, notes, progress);

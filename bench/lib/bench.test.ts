@@ -40,10 +40,12 @@ function row(task: string, variant: Variant, o: Partial<RunRow> = {}): RunRow {
     ...o,
   };
 }
-const pairOf = (task: string, wallRatio: number, tokenRatio: number, swarm: Partial<RunRow> = {}): RunRow[] => [
-  row(task, "sequential"),
-  row(task, "swarm", { build_wall_ms: 100_000 * wallRatio, tokens: 100_000 * tokenRatio, ...swarm }),
-];
+// Two repeats of a pair: a task needs at least 2 finished runs of each variant before it can give a verdict.
+const pairOf = (task: string, wallRatio: number, tokenRatio: number, swarm: Partial<RunRow> = {}): RunRow[] =>
+  [0, 1].flatMap((repeat) => [
+    row(task, "sequential", { repeat }),
+    row(task, "swarm", { repeat, build_wall_ms: 100_000 * wallRatio, tokens: 100_000 * tokenRatio, ...swarm }),
+  ]);
 const verdicts = (rows: RunRow[]): string => compareRuns(rows).thresholds.map((t) => t.verdict).join(",");
 
 // ---- tasks
@@ -239,10 +241,10 @@ test("a swarm that never ran two parts at once is INCONCLUSIVE even when the num
 
 test("fake mode end to end: typical passes, token-heavy and defect fail on their own threshold, no-engage is inconclusive", async () => {
   const tasks = (await loadAllTasks()).slice(0, 2);
-  const base = { mode: "fake", tasks, repeats: 1, seed: "t", providers: null, timeoutMs: 60_000 } as const;
+  const base = { mode: "fake", tasks, repeats: 2, seed: "t", providers: null, timeoutMs: 60_000 } as const;
   const typical = await runBench({ ...base, fakeProfile: "typical" });
-  assert.equal(typical.length, 4);
-  assert.deepEqual(typical.map((r) => r.variant), ["sequential", "swarm", "sequential", "swarm"]);
+  assert.equal(typical.length, 8);
+  assert.deepEqual(typical.map((r) => r.variant), ["sequential", "swarm", "sequential", "swarm", "sequential", "swarm", "sequential", "swarm"]);
   assert.ok(typical.every((r) => r.error === null && r.tests_fail === 0 && r.tests_pass > 0 && r.checks.length >= 8 && r.checks.every((c) => c.pass)));
   const r1 = buildReport(typical, "t", ["n"]);
   assert.equal(r1.comparison.overall, "PASS");
@@ -295,11 +297,11 @@ function runCli(args: readonly string[]): Promise<{ code: number; stdout: string
 test("a larger task runs only when named: --tasks finds it in tasks-large, and an unknown id is still refused", async () => {
   const out = await realpath(await mkdtemp(join(tmpdir(), "osa-bench-out-")));
   try {
-    const r = await runCli(["--tasks", "exprlang", "--out", out]);
+    const r = await runCli(["--tasks", "exprlang", "--repeats", "2", "--out", out]);
     assert.equal(r.code, 0, r.stderr);
     const { readFile } = await import("node:fs/promises");
     const rows = (JSON.parse(await readFile(join(out, "results.json"), "utf8")) as { rows: { task: string }[] }).rows;
-    assert.deepEqual(rows.map((x) => x.task), ["exprlang", "exprlang"]);
+    assert.deepEqual(rows.map((x) => x.task), ["exprlang", "exprlang", "exprlang", "exprlang"]);
     const bad = await runCli(["--tasks", "nosuchtask", "--out", out]);
     assert.equal(bad.code, 2);
     assert.match(bad.stderr, /unknown task\(s\): nosuchtask; known: .*wordcount.*exprlang/);
@@ -330,12 +332,12 @@ test("real mode with --confirm-spend still refuses an unknown provider, or none,
 test("fake mode runs from the command line and writes results.md and results.json", async () => {
   const out = await realpath(await mkdtemp(join(tmpdir(), "osa-bench-out-")));
   try {
-    const r = await runCli(["--tasks", "wordcount", "--out", out]);
+    const r = await runCli(["--tasks", "wordcount", "--repeats", "2", "--out", out]);
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /FAKE MODE/);
     const { readFile } = await import("node:fs/promises");
     assert.match(await readFile(join(out, "results.md"), "utf8"), /OVERALL PASS/);
-    assert.equal((JSON.parse(await readFile(join(out, "results.json"), "utf8")) as { rows: unknown[] }).rows.length, 2);
+    assert.equal((JSON.parse(await readFile(join(out, "results.json"), "utf8")) as { rows: unknown[] }).rows.length, 4);
   } finally {
     await rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

@@ -351,6 +351,69 @@ test("nudge: a narrow request, --yes, and a plan that already has answers are ne
   assert.deepEqual(answered.asked, [], "answers already supplied (for example by an MCP client): nothing more to ask");
 });
 
+// ---- a request cut at 16000 characters reaches the person in the report's warnings
+
+const CUT = (n: number): RegExp => new RegExp(`Your request was longer than 16000 characters: .* drops the last ${String(n)}\\.`);
+const cutWarnings = (w: readonly string[]): string[] => w.filter((x) => /Your request was longer than/.test(x));
+
+test("request cut: 15999 and 16000 characters give no warning and no event; 16001 gives the warning and one request_cut event", async () => {
+  for (const len of [15_999, 16_000]) {
+    const repoDir = await tempGitRepo();
+    const events = new MemoryEventSink(RUN_ID);
+    const report = await runOsaCommand({ prompt: "w".repeat(len), files: [], repoDir, yes: true, json: false, build: false }, deps({ textCall: fakeModel().call, events }));
+    assert.deepEqual(cutWarnings(report.warnings), [], `${String(len)} characters`);
+    assert.equal(events.events.filter((e) => e.event === "request_cut").length, 0);
+  }
+  const repoDir = await tempGitRepo();
+  const events = new MemoryEventSink(RUN_ID);
+  const report = await runOsaCommand({ prompt: "w".repeat(16_001), files: [], repoDir, yes: true, json: false, build: false }, deps({ textCall: fakeModel().call, events }));
+  assert.equal(cutWarnings(report.warnings).length, 1);
+  assert.match(report.warnings.join("\n"), CUT(1));
+  assert.equal(events.events.filter((e) => e.event === "request_cut").length, 1);
+});
+
+test("request cut: with 60 assumptions in the plan the warning is still there", async () => {
+  const repoDir = await tempGitRepo();
+  const assumptions = Array.from({ length: 60 }, (_, i) => ({ text: `Assumption ${String(i)}`, risk: "safe" as const }));
+  const report = await runOsaCommand({ prompt: "w".repeat(17_000), files: [], repoDir, yes: true, json: false, build: false }, deps({ textCall: fakeModel({ prd: { ...samplePrd(), assumptions } }).call }));
+  assert.equal(report.assumptions.safe, 60);
+  assert.equal(cutWarnings(report.warnings).length, 1);
+  assert.match(report.warnings.join("\n"), CUT(1000));
+});
+
+test("request cut: when intake runs again after the person answers the recommended questions, the warning and the event happen once", async () => {
+  const repoDir = await tempGitRepo();
+  const model = fakeModel({ prd: samplePrd({ broad: true }) });
+  const events = new MemoryEventSink(RUN_ID);
+  const nudge = nudgeIo(["characters"]);
+  const report = await runOsaCommand({ prompt: "w".repeat(16_500), files: [], repoDir, yes: false, json: false, build: false }, deps({ textCall: model.call, events, interactive: true, io: io(["lock"]), nudgeIo: nudge.io }));
+  assert.equal(model.log.filter((l) => l.purpose === "intake").length, 2, "intake really ran twice");
+  assert.equal(cutWarnings(report.warnings).length, 1);
+  assert.equal(events.events.filter((e) => e.event === "request_cut").length, 1);
+});
+
+test("request cut: an interactive gate SHOWS the notice before the person approves, once; 15999 and 16000 show nothing; warnings and the event stay once", async () => {
+  const run = async (len: number): Promise<{ shown: string[]; warnings: string[]; cutEvents: number }> => {
+    const repoDir = await tempGitRepo();
+    const events = new MemoryEventSink(RUN_ID);
+    const shown: string[] = [];
+    const gateIo: GateIO = { show: (t) => void shown.push(t), confirm: () => Promise.resolve(false) };
+    const report = await runOsaCommand({ prompt: "w".repeat(len), files: [], repoDir, yes: false, json: false, build: true }, deps({ textCall: fakeModel({ prd: samplePrd({ risky: false }) }).call, events, interactive: true, gateIo }));
+    return { shown, warnings: [...report.warnings], cutEvents: events.events.filter((e) => e.event === "request_cut").length };
+  };
+  const cut = await run(16_500);
+  assert.equal(cut.shown.filter((b) => CUT(500).test(b)).length, 1, "the notice is in exactly one gate block");
+  assert.ok(cut.shown.some((b) => /## Your request was cut/.test(b)), "under its own heading");
+  assert.equal(cutWarnings(cut.warnings).length, 1);
+  assert.equal(cut.cutEvents, 1);
+  for (const len of [15_999, 16_000]) {
+    const r = await run(len);
+    assert.ok(!r.shown.some((b) => /Your request was (longer|cut)/.test(b)), `${String(len)} characters show nothing`);
+    assert.equal(cutWarnings(r.warnings).length, 0);
+    assert.equal(r.cutEvents, 0);
+  }
+});
+
 // ---- Phase 2 (feature C): progress marks after each stage, and reuse of a complete spec on disk ----
 
 test("progress marks: a full spec run marks research, spec and agents on disk and emits the three progress_marked events in that order", async () => {

@@ -63,6 +63,8 @@ export interface BenchLayers {
   readonly seats?: number;
   /** One provider on both seats: the one model both seats run (providers.pool allows one model per provider). Names it in the pool and in the seat plan. */
   readonly providerModel?: string;
+  /** build.parallel.maxParts for both variants (1 to 5). Absent = 2, the setting the benchmark has always used. Set only by --max-parts. */
+  readonly maxParts?: number;
 }
 
 export const BUILD_ONLY: BenchLayers = { research: false, premortem: false };
@@ -81,7 +83,7 @@ export function realConfig(variant: Variant, providers: readonly [ProviderId, Pr
     premortem: { mode: layers.premortem ? "on" : "off" },
     agents: { application: false },
     memory: { global: { capture: false, reuse: { enabled: false } } },
-    build: { parallel: { enabled: variant === "swarm", maxParts: 2, secondPass: "never", ...(variant === "swarm" && layers.overlapReview === true ? { overlapReview: true } : {}), ...(variant === "swarm" && layers.partReviewers === true ? { partReviewers: true } : {}) } },
+    build: { parallel: { enabled: variant === "swarm", maxParts: layers.maxParts ?? 2, secondPass: "never", ...(variant === "swarm" && layers.overlapReview === true ? { overlapReview: true } : {}), ...(variant === "swarm" && layers.partReviewers === true ? { partReviewers: true } : {}) } },
     tests: { command: ["node", "--test"] },
   });
 }

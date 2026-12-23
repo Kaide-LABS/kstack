@@ -8,7 +8,8 @@ export interface PhaseShape {
   readonly parts: 1 | 2;
   /**
    * The most parts the spec may have, set only when it is above 2 (`build.parallel.enabled` with `build.parallel.maxParts` 3 to 5, full level). The spec then
-   * has 2 to `maxParts` parts, and the author is told to use the fewest that fit. Absent = exactly the `parts` above, as before.
+   * has 2 to `maxParts` parts, and the author is told to use the fewest parts that stay correct, and more than two only for units that import nothing from each other and need nothing
+   * shared (no shared module, no index or integration file over several units). Absent = exactly the `parts` above, as before.
    */
   readonly maxParts?: number;
   /** Parallel parts are enabled and the level is not light: the spec must declare each part's files, or say the parts are not independent. */
@@ -71,18 +72,29 @@ function partsPhrase(maxParts: number): string {
 }
 
 /**
- * The part-count rule for a spec that may have 3 to 5 parts: the fewest that fit, and a part only for work that stands on its own. Empty when the shape
- * allows no more than two parts.
+ * The part-count rule for a spec that may have 3 to 5 parts. Safety first, split second: the fewest parts that stay correct is still the rule, and many parts are
+ * allowed only for units that import nothing from each other AND need nothing shared. A shared module (a store, config, helper or types file that more than one unit
+ * reads or writes) or an index/integration file that imports several units keeps the work sequential ('Parts are not independent.'), because
+ * `planPartSplit` can only compare file names, never imports, and has no way to mark one part as depending on the others. Empty when the shape allows no more than
+ * two parts.
  */
 export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly string[] {
   const max = shape.maxParts;
   if (max === undefined || max <= 2) return [];
   return [
     `- NUMBER OF PARTS: write 2 parts, or up to ${String(max)} (${partsPhrase(max)}, in order from A with no gaps; a part after B is headed '## Part C (third agent)', '## Part D (fourth agent)', and so on).`,
-    "  Use the FEWEST parts the work needs. Two is the normal answer. Add another part only when ALL of these hold: it has its own files and its own tests; it can be built",
-    "  without the other parts' code (only names in the contract are shared); and it is about as large as the others, because the build takes as long as the largest part.",
-    `  Never split work just to reach ${String(max)} parts or to keep more builders busy: every extra part is another builder that must read the whole spec, another reviewer and another seam in the`,
-    "  contract (every pair of parts that share a name needs it in the contract), so work that belongs together stays in one part. When in doubt, use fewer parts.",
+    "  A split into TWO parts is judged by rules (a) and (b) above, exactly as before; nothing below makes a two-part split harder. Use the fewest parts that stay correct; when in doubt use fewer. Two is the normal answer; the only exception is the three-or-more rule in the next sentence.",
+    `  Write THREE or more parts (one part per unit, up to ${String(max)}) only when the request names units (modules, services, or files that each have their own tests) that import NOTHING from each other`,
+    "  AND share nothing: no module, store, config file or existing helper that you would have to list in more than one part's 'Files:' line or that more than one unit must change, and no index, barrel, re-export or integration file (or test) that",
+    `  imports several of the units. Then write one part per such unit, up to ${String(max)} parts. More such units than that are grouped by what they are about; units that are tiny stay together.`,
+    "  When the units are not like that, do NOT write three or more parts: write two parts (grouping the units that share something into the same part), or use (b). When units all go through one shared module",
+    "  (for example three commands that all read and write through one store), the store and those commands cannot be separated from each other, so the only conforming answers are",
+    `  '${NOT_INDEPENDENT_LINE}' with its reason line, so the work is built one part after another, or two parts with the store AND all the commands together in one part and a genuinely separate unit (one that touches none of them) in the other.`,
+    `  If there is no genuinely separate unit, answer '${NOT_INDEPENDENT_LINE}'; never invent a part to have something for Part B.`,
+    "  When the request has an index or integration file that imports several units, the answer is sequential: a builder cannot write or test a file whose imports are not in its copy of the repository, and",
+    "  the 'Files:' lines cannot say that a part depends on the others, so write 'Parts are not independent.' and do not give that file to a parallel part.",
+    `  Never write a part for its own sake (to reach ${String(max)} parts or to keep more builders busy): every part is a builder that must read the whole spec, a reviewer and a seam in the`,
+    "  contract (every pair of parts that share a name needs it in the contract), so work that is not an independent unit of its own stays with the part it belongs to.",
   ];
 }
 
@@ -90,12 +102,17 @@ export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly st
  * The size rule for the parts of a spec (`build.parallel.similarSizedParts`). The build takes as long as its slowest part, so unequal parts waste the time of
  * the others; the rule says how to judge size, what to move, and when to stop, so that it never makes the author invent work or break independence.
  */
-export function balanceLines(): readonly string[] {
-  return [
+export function balanceLines(maxParts?: number): readonly string[] {
+  const lines = [
     "- PART SIZE: the build takes as long as its slowest part, so make the parts about the same size. Judge a part's size as the number of files it creates or changes plus the lines of code and",
     "  tests it needs (a rough count is enough). When the largest part is more than about 1.3 times the smallest, move a whole file, function or group of tests from the larger part to the smaller",
     "  one, but ONLY if that keeps every part's own 'Files:' and own tests, adds nothing to the contract, and needs no file that both parts change. If it cannot be done that way, keep the uneven split:",
     "  never add a part, split one file in two, or invent work just to even the parts out, and never turn independent parts into 'Parts are not independent.' for this reason.",
+  ];
+  if (maxParts === undefined || maxParts <= 2) return lines;
+  return [
+    ...lines,
+    "  This rule moves work between parts. It never lowers the number of parts: do not merge independent units into one part to even the sizes, and a part that is one whole unit may be smaller than the others.",
   ];
 }
 
@@ -106,7 +123,7 @@ export function balanceLines(): readonly string[] {
 export function declarationRules(shape: Pick<PhaseShape, "requireFiles" | "maxParts" | "balanced">): readonly string[] {
   if (!shape.requireFiles) return [];
   const many = manyPartsLines(shape);
-  const balance = shape.balanced === true ? balanceLines() : [];
+  const balance = shape.balanced === true ? balanceLines(shape.maxParts) : [];
   if (many.length === 0) return balance.length === 0 ? FILES_DECLARATION_RULES : [...FILES_DECLARATION_RULES, ...balance];
   const reword = (line: string): string =>
     line

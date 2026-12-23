@@ -4,11 +4,15 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { TaskDef } from "./types.ts";
 
+const TaskPartFile = z.strictObject({ name: z.string().min(1), files: z.array(z.string().min(1)).min(1) });
+
 const TaskFile = z.strictObject({
   id: z.string().regex(/^[a-z0-9]+$/),
   title: z.string().min(1),
   goal: z.string().min(1),
-  parts: z.array(z.strictObject({ name: z.string().min(1), files: z.array(z.string().min(1)).min(1) })).length(2),
+  parts: z.array(TaskPartFile).length(2),
+  /** Optional: the independent units of a task that is made of more than two (2 to 5). `parts` stays the two-way grouping the older tooling expects. */
+  modules: z.array(TaskPartFile).min(2).max(5).optional(),
   estimate: z.strictObject({ sequentialTokens: z.number().int().positive() }),
 });
 
@@ -22,6 +26,11 @@ export function smallestTask(tasks: readonly TaskDef[]): TaskDef {
   const first = sorted[0];
   if (first === undefined) throw new Error("no tasks");
   return first;
+}
+
+/** The independent units a task offers a planner: its `modules` when it has them, else its two `parts`. */
+export function taskUnits(task: TaskDef): readonly TaskDef["parts"][number][] {
+  return task.modules ?? task.parts;
 }
 
 export async function loadTask(id: string, tasksDir: string = TASKS_DIR): Promise<TaskDef> {

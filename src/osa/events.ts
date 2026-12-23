@@ -61,6 +61,7 @@ export const OSA_EVENT_NAMES = [
   "http_rate_limited",
   "run_finished",
   "plan_truncated",
+  "request_cut",
   "progress_marked",
   "spec_reused",
   "assumption_accepted",
