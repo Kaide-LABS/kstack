@@ -155,11 +155,13 @@ export function compareRuns(rows: readonly RunRow[]): Comparison {
   const finishedSwarm = tasks.reduce((n, t) => n + (t.runs - t.deadSwarm), 0);
   // A threshold is measured only when every task has at least one finished run in each arm.
   const noPairs = tasks.length === 0 || tasks.some((t) => t.finishedSwarm === 0 || t.finishedSequential === 0);
+  // Extra defects are measured as soon as one task has a finished pair: a measured defect is a FAIL even when another task has no data. Wall time and tokens need every task.
+  const anyPair = tasks.some((t) => t.finishedSwarm > 0 && t.finishedSequential > 0);
   const verdictOf = (r: number | null, max: number): Verdict => (noPairs || r === null ? "NO DATA" : r <= max ? "PASS" : "FAIL");
   const thresholds: ThresholdResult[] = [
     { name: "wall time", limit: `swarm <= ${pct(THRESHOLDS.wallRatioMax)} of sequential`, measured: pct(wallRatio), verdict: verdictOf(wallRatio, THRESHOLDS.wallRatioMax) },
     { name: "tokens", limit: `swarm <= ${pct(THRESHOLDS.tokenRatioMax)} of sequential`, measured: pct(tokenRatio), verdict: verdictOf(tokenRatio, THRESHOLDS.tokenRatioMax) },
-    { name: "extra defects", limit: `<= ${String(THRESHOLDS.extraDefectsMax)}`, measured: String(extra), verdict: noPairs ? "NO DATA" : extra <= THRESHOLDS.extraDefectsMax ? "PASS" : "FAIL" },
+    { name: "extra defects", limit: `<= ${String(THRESHOLDS.extraDefectsMax)}`, measured: String(extra), verdict: !anyPair ? "NO DATA" : extra > THRESHOLDS.extraDefectsMax ? "FAIL" : noPairs ? "NO DATA" : "PASS" },
   ];
   const notEngaged = tasks.filter((t) => t.engagedRuns === 0).map((t) => t.task);
   const anyFail = thresholds.some((t) => t.verdict === "FAIL");

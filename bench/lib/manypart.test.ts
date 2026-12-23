@@ -542,3 +542,23 @@ test("round 3: FAIL over INCONCLUSIVE over PASS: a fully measured task that fail
   // No failure anywhere: the thin task keeps the whole benchmark INCONCLUSIVE.
   assert.equal(compareRuns([...[0, 1, 2].flatMap((r) => [mk("t1", r, "sequential"), mk("t1", r, "swarm")]), ...t2]).overall, "INCONCLUSIVE");
 });
+
+// ---- round 4: a measured defect FAIL is never hidden by a task with no finished run in one arm
+
+test("round 4: extra defects measured in one task are a FAIL although another task has no finished swarm run (1 repeat, and 3 repeats)", () => {
+  const mk = (task: string, repeat: number, variant: Variant, o: Partial<RunRow> = {}): RunRow => row(variant, { task, repeat, build_wall_ms: variant === "swarm" ? 60_000 : 100_000, checks: OK_CHECKS, ...o });
+  const threeBad = OK_CHECKS.map((c, i) => (i < 3 ? { ...c, pass: false } : c));
+  const a = compareRuns([mk("t1", 0, "sequential"), mk("t1", 0, "swarm", { checks: threeBad }), mk("t2", 0, "sequential"), dead("swarm", { task: "t2", repeat: 0 })]);
+  assert.equal(a.extraDefects, 3);
+  assert.equal(a.thresholds.find((t) => t.name === "extra defects")?.verdict, "FAIL");
+  assert.equal(a.thresholds.find((t) => t.name === "wall time")?.verdict, "NO DATA");
+  assert.equal(a.overall, "FAIL");
+  const rows: RunRow[] = [];
+  for (const r of [0, 1, 2]) rows.push(mk("t1", r, "sequential"), mk("t1", r, "swarm", { checks: BAD_CHECKS }), mk("t2", r, "sequential"), dead("swarm", { task: "t2", repeat: r }));
+  const b = compareRuns(rows);
+  assert.equal(b.extraDefects, 90);
+  assert.equal(b.overall, "FAIL");
+  // No finished pair anywhere: still no data. One finished pair and no defect: not a PASS while the other task has none.
+  assert.equal(compareRuns([row("sequential"), dead("swarm")]).thresholds.find((t) => t.name === "extra defects")?.verdict, "NO DATA");
+  assert.equal(compareRuns([mk("t1", 0, "sequential"), mk("t1", 0, "swarm"), mk("t2", 0, "sequential"), dead("swarm", { task: "t2" })]).overall, "INCONCLUSIVE");
+});
