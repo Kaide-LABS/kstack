@@ -1,0 +1,23 @@
+// Is it old? A plain terminal run (no cap) as the MCP tools see it: while it works, and after it finished. Run with ROOT=<3c9d3da> and ROOT=<branch>.
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { Meter, RUN, check, config, deps, done, info, model, opts, session, world } from "./kit.ts";
+import { brief, control, mcp, pause } from "./kit2.ts";
+const { repo, w } = await world();
+const m = new Meter();
+const runsDir = join(repo, ".osa", "runs");
+const err = { write: () => undefined };
+const d = deps(w, config(null), model(m, { delayMs: 150 }), m);
+const run = control.runForeground({ runsDir, runId: RUN, pid: process.pid, host: hostname(), pollIntervalMs: 500, err, now: () => new Date(), run: () => session(opts(repo), d).then((s) => s.report) });
+while (!m.purposes.includes("spec")) await pause(20);
+const t = { ...d }; delete t.runId; delete t.gateIo;
+const look = async (label: string): Promise<any> => { const s = await mcp.osaRunStatus({ repo_dir: repo, run_id: RUN }, { pipeline: t }); info(`${label}: osa_status ${s.state ?? "refusal"}: ${brief(s.message ?? s.refusal, 200)}`); return s; };
+await look("terminal run working");
+await run;
+const s = await look("terminal run finished");
+const { readFileSync } = await import("node:fs");
+const sha = JSON.parse(readFileSync(join(repo, ".osa/runs", RUN, "plan-request.json"), "utf8")).plan_sha256;
+const a = await mcp.startOsaSpec({ repo_dir: repo, run_id: RUN, plan_sha256: sha, decision: "go" }, { pipeline: t });
+check("osa_spec does not start a finished terminal run again", a.refusal !== undefined, brief(a.refusal ?? a.status, 100));
+void s;
+done();
