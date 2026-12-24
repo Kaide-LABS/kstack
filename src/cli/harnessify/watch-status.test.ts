@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runHarnessify } from "./index.ts";
-import { capturingDeps, makeFakeRun } from "./fixtures.ts";
+import { capturingDeps, makeFakeRun } from "./fixtures.test-helper.ts";
 
 function lastLine(text: string): string {
   const lines = text.split("\n").filter((l) => l !== "");

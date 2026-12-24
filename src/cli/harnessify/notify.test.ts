@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runHarnessify } from "./index.ts";
-import { capturingDeps, makeFakeRun } from "./fixtures.ts";
+import { capturingDeps, makeFakeRun } from "./fixtures.test-helper.ts";
 import { NOTIFY_TIMEOUT_MS, WINDOWS_SCRIPT, MACOS_SCRIPT, defaultNotifier, notifyMessageFor, sendNotification } from "./notify.ts";
 import type { Exec, NotifyMessage } from "./notify.ts";
 import { readRunSnapshot } from "./run-store.ts";

@@ -14,7 +14,7 @@ import type { OsaError } from "../domain/errors.ts";
 import type { RawInvocationResult, TurnRequest } from "../domain/run.ts";
 import { type RunProcessOptions, runProcess } from "../util/exec.ts";
 import type { TextRequest } from "../ports/text-provider.ts";
-import { assertAdapterConformance } from "./conformance.ts";
+import { assertAdapterConformance } from "./conformance.test-helper.ts";
 import { KIRO_EFFORT_VALUES, KiroCliAdapter, parseKiroModelList } from "./kiro-cli.ts";
 
 const FAKE_KIRO = String.raw`

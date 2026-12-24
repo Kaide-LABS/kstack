@@ -10,7 +10,7 @@ import type { Archetype } from "../domain/roles.ts";
 import { MODEL_TIERS } from "../domain/tiers.ts";
 import type { RawInvocationResult, TurnRequest } from "../domain/run.ts";
 import { buildProviderPreflightReport, runPreflight } from "../verify/preflight.ts";
-import { assertAdapterConformance } from "./conformance.ts";
+import { assertAdapterConformance } from "./conformance.test-helper.ts";
 import { CLAUDE_EFFORT_VALUES, ClaudeCodeAdapter } from "./claude-code.ts";
 
 /** Only executor/reviewer are dispatched in V1 (PRD §6.3); no fixture needs any other archetype. */

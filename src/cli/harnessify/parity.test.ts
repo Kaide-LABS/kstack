@@ -10,7 +10,7 @@ import { runOsaCommand } from "../../osa/pipeline.ts";
 import type { OsaDeps } from "../../osa/pipeline.ts";
 import { fakeModel, researchFetch, tempGitRepo } from "../../osa/fixtures.test.ts";
 import { runHarnessify } from "./index.ts";
-import { capturingDeps } from "./fixtures.ts";
+import { capturingDeps } from "./fixtures.test-helper.ts";
 
 const ID_A = "11111111-1111-4111-8111-111111111111";
 const ID_B = "22222222-2222-4222-8222-222222222222";

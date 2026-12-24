@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRunSnapshot } from "./run-store.ts";
-import { makeFakeRun } from "./fixtures.ts";
+import { makeFakeRun } from "./fixtures.test-helper.ts";
 
 test("an unknown id returns null", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "harnessify-"));

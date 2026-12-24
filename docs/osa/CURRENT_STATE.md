@@ -77,7 +77,7 @@ Key mechanical guarantees (the "existing guarantees" Ground Rule 5 forbids weake
 ## 4. Source map (`src/`, ~9.5k lines non-test, ~54 test files)
 
 - `adapters/` -- `claude-code.ts`, `codex-cli.ts`, `antigravity-cli.ts` (each: `preflight`,
-  `resolveEffort`, pure `buildInvocation`, `interpretResult`), `registry.ts`, `conformance.ts` (shared
+  `resolveEffort`, pure `buildInvocation`, `interpretResult`), `registry.ts`, `conformance.test-helper.ts` (shared
   adapter contract tests). Only place concrete model names may appear (B7).
 - `ports/provider-adapter.ts` -- `ProviderAdapter`, `Invocation`, `PreflightReport`.
 - `domain/` -- zod schemas and pure types: `run.ts` (`RunConfig`, `TurnRequest`), `driver.ts`

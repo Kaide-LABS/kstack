@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RawInvocationResult, TurnRequest } from "../domain/run.ts";
 import { experimentalProviderWarnings, interpretCopilotAuthInputs } from "../verify/preflight.ts";
-import { assertAdapterConformance } from "./conformance.ts";
+import { assertAdapterConformance } from "./conformance.test-helper.ts";
 import { COPILOT_INSTRUCTION, CopilotCliAdapter } from "./copilot-cli.ts";
 
 function request(overrides: Partial<TurnRequest> = {}): TurnRequest {

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runHarnessify } from "./index.ts";
-import { capturingDeps, makeFakeRun } from "./fixtures.ts";
-import type { FakeRun } from "./fixtures.ts";
+import { capturingDeps, makeFakeRun } from "./fixtures.test-helper.ts";
+import type { FakeRun } from "./fixtures.test-helper.ts";
 
 const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false);
 

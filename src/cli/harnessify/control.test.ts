@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultCancel, makeKillTree, watchForCancel } from "./control.ts";
 import type { CancelDeps, ExecFileFn } from "./control.ts";
-import { makeFakeRun } from "./fixtures.ts";
+import { makeFakeRun } from "./fixtures.test-helper.ts";
 
 const sink = (): { write(c: string): void; text(): string } => {
   let s = "";
