@@ -400,8 +400,9 @@ export class TokenAccountant {
 
   /** Emits `token_breakdown` for a phase, or for the run (`phase: null`). */
   async emit(events: EventSink, phase: number | null): Promise<void> {
-    const b = this.breakdown(phase);
-    await events.emit("token_breakdown", { scope: phase === null ? "run" : `phase-${String(phase)}`, ...b });
+    const { reportedRuns, unreportedRuns, ...b } = this.breakdown(phase);
+    // The two counts qualify `reported`, so they are left out when nothing was reported.
+    await events.emit("token_breakdown", { scope: phase === null ? "run" : `phase-${String(phase)}`, ...b, ...(reportedRuns > 0 ? { reportedRuns, unreportedRuns } : {}) });
   }
 }
 
