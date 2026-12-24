@@ -86,7 +86,7 @@ const keyword = (s: string): string => s.trim().toLowerCase().replace(/[.!\s]+$/
 const REJECT = new Set(["reject", "rejected", "no", "n", "cancel", "decline", "stop"]);
 const APPROVE = new Set(["approve", "approved", "yes", "y", "approve and build"]);
 const APPROVE_RISKS = /^(?:approve|continue) (?:with|and accept)(?: all| the)? risks$/;
-const GO = new Set(["go", "go ahead", "yes", "y", "start", "continue"]);
+const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
 
 export type GateReply =
   | { readonly kind: "approve"; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }

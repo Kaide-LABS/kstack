@@ -71,9 +71,9 @@ class FakeWorld {
     ].join("\n"));
   }
 
-  /** Starts the silent child through the real process wrapper, as a provider CLI would be, and waits for it. */
+  /** Starts the silent child through the real process wrapper with the options a real call has, and waits for it. */
   hang(base: Partial<Parameters<typeof runProcess>[0]> = {}): Promise<RawInvocationResult> {
-    return runProcess({ cwd: this.s.dir, timeoutMs: 120_000, killTree: true, ...base, command: process.execPath, args: [this.hangScript, join(this.s.dir, "pids.txt")] });
+    return runProcess({ cwd: this.s.dir, timeoutMs: 120_000, ...base, command: process.execPath, args: [this.hangScript, join(this.s.dir, "pids.txt")] });
   }
 
   adapter(id: ProviderId): ProviderAdapter {

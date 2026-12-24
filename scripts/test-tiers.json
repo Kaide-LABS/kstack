@@ -23,6 +23,31 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "src/acp/client-kit.test.ts": {
+      "tier": "fast",
+      "seconds": 0.48,
+      "reason": "measured"
+    },
+    "src/acp/fakes.test.ts": {
+      "tier": "fast",
+      "seconds": 0.89,
+      "reason": "measured"
+    },
+    "src/acp/prompt.test.ts": {
+      "tier": "fast",
+      "seconds": 0.74,
+      "reason": "measured"
+    },
+    "src/acp/server-stop.test.ts": {
+      "tier": "slow",
+      "seconds": 26.41,
+      "reason": "measured"
+    },
+    "src/acp/server.test.ts": {
+      "tier": "slow",
+      "seconds": 21.1,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,

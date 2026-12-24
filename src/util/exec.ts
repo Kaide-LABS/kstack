@@ -57,6 +57,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { RunCancelledError } from "../domain/errors.ts";
+import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
 
 // ---- cancellation ----------------------------------------------------------------------------------------------------------------
@@ -113,7 +114,9 @@ export function cancellableSleep(ms: number): Promise<void> {
 
 /**
  * Stops a child and everything it started. On Windows the provider CLIs run under a `cmd.exe` shim, and `child.kill()` ends only the shim,
- * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere SIGKILL on the child.
+ * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere the child does not lead a group of its own, and a
+ * provider CLI can be a launcher too (npm's `codex` starts the real program as its child), so its descendants are read from the process table while
+ * they are still linked to it, and all of them get SIGKILL.
  */
 function killProcessTree(child: ChildProcess): void {
   if (process.platform === "win32" && child.pid !== undefined) {
@@ -124,7 +127,25 @@ function killProcessTree(child: ChildProcess): void {
     }
     return;
   }
-  child.kill("SIGKILL");
+  const root = child.pid;
+  if (root === undefined) {
+    child.kill("SIGKILL");
+    return;
+  }
+  void outsideCancelScope(listProcessTable)
+    .then((table) => ("rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []))
+    .catch((): number[] => [])
+    .then((pids) => {
+      // The child may have ended while the table was read; its number is then not ours to signal, but `child.kill` knows that.
+      child.kill("SIGKILL");
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    });
 }
 
 /** Options for {@link runProcess}. */
