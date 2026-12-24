@@ -808,6 +808,11 @@
       "seconds": 15.37,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-token-cap.test.ts": {
+      "tier": "fast",
+      "seconds": 2.67,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa.test.ts": {
       "tier": "slow",
       "seconds": 50.87,
@@ -1376,6 +1381,11 @@
     "src/osa/tldr.test.ts": {
       "tier": "fast",
       "seconds": 0.15,
+      "reason": "measured"
+    },
+    "src/osa/token-cap-run.test.ts": {
+      "tier": "slow",
+      "seconds": 9.4,
       "reason": "measured"
     },
     "src/osa/tokens.test.ts": {

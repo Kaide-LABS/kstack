@@ -1,17 +1,19 @@
 // Terminal control of a run: the cancel request, the foreground cancel watcher and wrapper, the default cancel and the default resume.
 // Child processes are started with execFile and an argument array only (never a shell).
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { isValidRunId } from "./route.ts";
-import { runProcess } from "../../util/exec.ts";
-import { CANCEL_REQUEST, CLI_FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, readRunSnapshot } from "./run-store.ts";
+import { CANCEL_REQUEST, CLI_FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
 import type { NotifyMessage } from "./notify.ts";
 import { recordRunLocation } from "./run-index.ts";
 import type { OsaToolDeps } from "../../mcp/tools/osa.ts";
-import { backfillPlanRequest } from "../../osa/plan-request.ts";
+import { PlanRequestFile, backfillPlanRequest, planRequestPath } from "../../osa/plan-request.ts";
+import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
+import { runCancelScope, runProcess } from "../../util/exec.ts";
+import type { OsaRunReport } from "../../osa/pipeline.ts";
 import { redactJson } from "../../util/redact.ts";
 
 export interface CancelRequest { runId: string; requestedAt: string }
@@ -129,7 +131,7 @@ export async function runForeground<R>(input: ForegroundInput<R>): Promise<R> {
   }
   const cancelled = abort.signal.aborted;
   try {
-    const body = { finished_at: input.now().toISOString(), report: cancelled ? null : report, error: cancelled ? null : error, cancelled };
+    const body = { finished_at: input.now().toISOString(), report: cancelled ? null : report, error: cancelled ? null : error, cancelled, ...(!cancelled && stoppedByCapBeforeBuild(report as Partial<OsaRunReport> | null, thrown?.e) ? { cap_stopped: true } : {}) };
     await writeFile(join(folder, CLI_FINAL_STATE), JSON.stringify(redactJson(body), null, 2) + "\n", "utf8");
   } catch (e) {
     input.err.write(`warning: could not write ${CLI_FINAL_STATE}: ${e instanceof Error ? e.message : String(e)}\n`);
@@ -338,6 +340,8 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
     err.write(`error: ${runId} is not a run id the carry-on can use.\n`);
     return 1;
   }
+  const folder = runFolder(runsDir, runId);
+  if (!(await hasEvent(folder, "build_started")) && stoppedByCapState(await readFinalState(folder))) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps);
   const filled = await backfillPlanRequest(repoDir, runId);
   if (!filled.ok) {
     err.write(filled.message + "\n");
@@ -365,4 +369,65 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   await mcp.waitForJobs();
   const snap = await readRunSnapshot(runsDir, runId);
   return snap?.status === "completed" ? 0 : 1;
+}
+
+/** Moves the terminal's result of a stopped run aside (never over an earlier one); false when there is none. */
+async function archiveCliResult(folder: string): Promise<boolean> {
+  for (let n = 1; ; n++) {
+    const target = join(folder, `cli-result.capped${n === 1 ? "" : `.${String(n)}`}.json`);
+    if (await stat(target).then(() => true, () => false)) continue;
+    return rename(join(folder, CLI_FINAL_STATE), target).then(() => true, () => false);
+  }
+}
+
+/**
+ * Carries on a run the token cap stopped before its build: the pipeline runs here from the saved plan (research that finished is reused), and the person
+ * is asked at the approval gate in this terminal. Every refusal comes before anything is changed.
+ */
+async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps): Promise<number> {
+  const refuse = (why: string): number => {
+    err.write(`error: ${why}\n`);
+    return 1;
+  };
+  let request: PlanRequestFile;
+  try {
+    request = PlanRequestFile.parse(JSON.parse(await readFile(planRequestPath(repoDir, runId), "utf8")));
+  } catch {
+    return refuse(`the plan record of run ${runId} (.osa/runs/${runId}/plan-request.json) is missing or unreadable, so it cannot be carried on. Nothing was changed.`);
+  }
+  if (!(toolDeps.pipeline?.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) {
+    return refuse(`carrying run ${runId} on reaches the approval gate, which asks you. Run \`harnessify resume ${runId}\` in an interactive terminal, or call osa_spec again for it from your AI tool. Nothing was changed.`);
+  }
+  const mcp = await import("../../mcp/tools/osa.ts");
+  const overCap = await mcp.tokenCapRefusal(repoDir, runId, toolDeps);
+  if (overCap !== null) return refuse(overCap);
+  // The record of the stop is kept under another name; taking it is what stops a second resume of the same run.
+  const fromMcp = await mcp.stoppedByCap(repoDir, runId);
+  if (fromMcp) await mcp.archiveResult(repoDir, runId, "capped");
+  if (!(await archiveCliResult(runFolder(runsDir, runId))) && !fromMcp) return refuse(`run ${runId} is already being carried on. Nothing was changed.`);
+  if (opts.acceptRisky) err.write("--accept-risky is not used here: you are asked at the approval gate.\n");
+
+  const { runOsaCommand, renderOsaRunReport } = await import("../../osa/pipeline.ts");
+  try {
+    const report = await runForeground({
+      runsDir,
+      runId,
+      pid: process.pid,
+      host: hostname(),
+      pollIntervalMs: DEFAULT_CANCEL_POLL_MS,
+      err,
+      now: () => new Date(),
+      run: (abort) =>
+        runCancelScope(abort.signal, () =>
+          runOsaCommand(
+            { prompt: request.prompt, files: request.files, repoDir, yes: false, json: false, build: true, fromDraft: true, ...(Object.keys(request.answers).length > 0 ? { answers: request.answers } : {}) },
+            { ...toolDeps.pipeline, runId },
+          ),
+        ),
+    });
+    err.write(renderOsaRunReport(report) + "\n");
+    return report.ok ? 0 : 1;
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
 }

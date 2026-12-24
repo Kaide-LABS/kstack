@@ -41,6 +41,8 @@ export interface ErroredBuildFacts {
    * because commits of a cut-off turn need a person's acceptance). Nothing was changed, so the build is exactly as resumable as before.
    */
   readonly resumeRefused?: boolean;
+  /** The build finished but the token cap stopped the final application check (report stage "verify", exit RUN_HALTED). Carrying on runs that check. */
+  readonly finalCheckNotRun?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export interface ErroredBuildFacts {
 export function classifyErroredBuild(facts: ErroredBuildFacts): { resumable: true } | { resumable: false; reason: string } {
   if (facts.cancelled) return { resumable: false, reason: "the run was cancelled, so it stays final" };
   if (facts.reportOk === true) return { resumable: false, reason: "the run finished successfully" };
+  if (facts.finalCheckNotRun === true && facts.buildStarted) return { resumable: true };
   if (facts.resumeRefused === true && facts.stage === "build" && facts.buildStarted) return { resumable: true };
   // A driver that halted before dispatching anything (a completion marker already at the repository root, for example) did no work at all:
   // once what stopped it is out of the way, the build starts from phase 1 on the spec the person approved.
