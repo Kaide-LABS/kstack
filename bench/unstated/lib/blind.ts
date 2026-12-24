@@ -40,11 +40,13 @@ export function plainLine(line: string): string {
 
 interface Section {
   readonly title: string;
+  /** One of the two sections OSA adds, told by its heading as written: plainLine would already have changed it. */
+  readonly added: boolean;
   readonly body: string[];
 }
 
 function sections(md: string): Section[] {
-  const out: Section[] = [{ title: "", body: [] }];
+  const out: Section[] = [{ title: "", added: false, body: [] }];
   let fenced = false;
   for (const line of md.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
@@ -52,7 +54,7 @@ function sections(md: string): Section[] {
       continue;
     }
     const h = fenced ? null : /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
-    if (h !== null) out.push({ title: plainLine(h[1] ?? ""), body: [] });
+    if (h !== null) out.push({ title: plainLine(h[1] ?? ""), added: ADDED.test((h[1] ?? "").trim()), body: [] });
     else out[out.length - 1]?.body.push(line);
   }
   return out;
@@ -82,7 +84,7 @@ export function judgedDocument(plan: BabyPrd, context: string, spec: string): Ju
   for (const md of [context, spec]) {
     let inAdded = false;
     for (const s of sections(md)) {
-      if (ADDED.test(s.title)) inAdded = true;
+      if (s.added) inAdded = true;
       else if (inAdded && !/^(?:additional acceptance criteria|explicitly out of scope|noted, no action)$/i.test(s.title)) inAdded = false;
       if (!inAdded) add("spec", s.title, s.body, /^spec assumptions$/i.test(s.title));
       else if (/out of scope/i.test(s.title)) extraOut.push(...s.body);
