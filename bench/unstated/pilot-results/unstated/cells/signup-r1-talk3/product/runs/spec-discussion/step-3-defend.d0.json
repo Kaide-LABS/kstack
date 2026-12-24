@@ -1,0 +1,169 @@
+{
+  "inputHash": "cdfaeb335367e4a3bf02799b59ff7cc2b807e5d4317bb1ad63fb00207950b73f",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A3-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "All functions are ESM named exports. `db` is the handle from openDb. Only createUser, verifyLogin and createSession are async. Errors that can be expected are returned as values, and only programmer or IO faults throw.\n\nSchema, owned by A. B never reads or writes it, and B never edits db.js:\n- users(id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)\n- sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL, in unix seconds)\n\nA's rules, which B must not reimplement:\n- Email: trimmed, lowercased, regex-checked, at most 254 characters.\n- Password: 8 to 1024 characters, never trimmed.\n- Name: trimmed, at most 100 characters. A blank name at sign-up becomes the email local part.\n- Session token: 32 random bytes as base64url (43 characters). Only its SHA-256 is stored.\n- verifyLogin always runs one scrypt comparison, using a dummy hash for an unknown email.\n- A UNIQUE violation is returned as email_taken.\n\nSession cookie: `sid` holds the raw opaque token. It is not signed, because the token has 256 bits of entropy and only its hash is stored. B sets it with HttpOnly, SameSite=Lax, Path=/, Max-Age=SESSION_TTL_SECONDS, plus Secure when secureCookies is true. B parses the Cookie header with the `cookie` package.\n\nCSRF, B only, with no A schema and no A function. csrf.js sets a second cookie `csrf` (HttpOnly, SameSite=Lax) holding a random nonce. The hidden form field `_csrf` is HMAC-SHA256(config.sessionSecret, nonce), base64url. A POST is accepted only if the field equals the HMAC of the cookie's nonce, compared in constant time. Otherwise the response is 403. This is where SESSION_SECRET is used, and it is B-only.\n\nUser-facing text is B-owned. A returns codes only. B maps them as follows:\n- invalid_email: 'Enter a valid email address.'\n- weak_[redacted:a credential assignment]\n- email_taken: 'An account with that email already exists.'\n- name_too_long and empty_name: 'Name must be 1 to 100 characters.'\n- login failure: 'Incorrect email or password.'\n\nStatus codes: 400 for validation errors, 401 for login failure, 403 for CSRF, 429 for rate limit.\n\nNode: package.json has engines.node >=22.13, and .npmrc sets engine-strict=true. `npm start` is `node src/server.js`. db.js uses top-level `await import('node:sqlite')` in a try/catch. On failure it throws 'Requires Node 22.13+ (node:sqlite)'. The ExperimentalWarning on stderr is harmless and the README mentions it. db.js exports `closeDb(db)`.",
+          "why": "B needs exact shapes, text, schema and the CSRF and cookie owner (AC2, AC3, AC5, AC9, AC11). AC13 needs a clear failure on an old Node.",
+          "invariant": "B never touches SQLite or the schema. A never emits HTML or sets cookies. CSRF uses config.sessionSecret and the `csrf` cookie, and is B-only.",
+          "proof": "http.test.js uses only contract names and asserts the exact error texts and statuses. A POST with a missing or tampered _csrf returns 403. A grep shows node:sqlite is imported only in db.js.",
+          "risk": "B guesses a different error text or status. This is mitigated by listing the texts and statuses here. A second risk is that B adds its own CSRF column, mitigated by saying the schema is closed.",
+          "contract": [
+            {
+              "name": "loadConfig",
+              "shape": "(env=process.env) => {port:number(3000), host:string('127.0.0.1'), dbPath:string('./data/app.db'), sessionSecret:string, secureCookies:boolean, trustProxy:boolean}. Reads PORT, HOST, DB_PATH, SESSION_SECRET, COOKIE_SECURE and TRUST_PROXY. Throws when SESSION_SECRET is missing or under 32 characters.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "openDb",
+              "shape": "(path:string) => db. Creates the parent directory and the tables users and sessions if missing. Sets WAL and foreign_keys. ':memory:' is allowed.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "closeDb",
+              "shape": "(db) => void. Closes the handle. Used by tests and by the restart check.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createUser",
+              "shape": "async (db,{email,password,name?}) => {ok:true,user:{id,email,name}} | {ok:false,error:'invalid_email'|'weak_password'|'email_taken'|'name_too_long'}",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "verifyLogin",
+              "shape": "async (db,email,password) => {id,email,name} | null. null covers an unknown email, a wrong password and malformed input.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "getUserById",
+              "shape": "(db,id:number) => {id,email,name} | null. Never returns the hash.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "updateName",
+              "shape": "(db,userId:number,rawName:string) => {ok:true,name:string} | {ok:false,error:'empty_name'|'name_too_long'}. Trims before saving.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createSession",
+              "shape": "(db,userId:number) => token:string (43-character base64url). Stores the SHA-256 only, with expiry now plus SESSION_TTL_SECONDS.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "getSessionUser",
+              "shape": "(db,token:string) => {id,email,name} | null. null for a missing, unknown or expired token. Deletes expired rows lazily.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "destroySession",
+              "shape": "(db,token:string) => void. Idempotent and never throws for an unknown token.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "SESSION_TTL_SECONDS",
+              "shape": "number 604800. B uses it as the cookie Max-Age.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "MIN_PASSWORD_LENGTH",
+              "shape": "number 8. B shows it in the form hint.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "SESSION_COOKIE_NAME",
+              "shape": "string 'sid'. B sets and reads the cookie under this name.",
+              "owner": "A",
+              "usedBy": "B"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A3-2",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A3-3",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A3-4",
+        "answer": "split",
+        "evidence": "The README.md/.gitignore overlap is not a conflict: A edits only .gitignore and B only README.md, so they never touch the same file. The dependency ownership gap is real.",
+        "revised": {
+          "point": "P1",
+          "approach": "Two parts, split along the data and security-primitive versus HTTP and UI line. The repo is greenfield, with only README.md, .gitignore and .osa metadata.\n\nPart A owns package.json and declares every runtime dependency up front: `express` and `cookie`. A also declares engines.node >=22.13, type module, and scripts start (`node src/server.js`) and test (`node --test`). A does not import them itself. They are declared for B, so A's package.json comment in the spec says so. A also owns .npmrc (engine-strict=true), .env.example, the .gitignore additions (.env and data/), src/config.js, src/db.js, src/passwords.js, src/users.js, src/sessions.js and test/data.test.js.\n\nPart B owns the Express app, server entry, views, csrf, ratelimit, test/http.test.js and the README. B uses only express, cookie and Node built-ins: express.urlencoded for form bodies, security headers set by hand, and no helmet. B never edits package.json. B continues from A's commits and imports across the seam only the P2 contract names.",
+          "why": "AC10, AC12 and AC14 live in the data layer. AC1-AC9 and AC11 are HTTP behaviour that needs only A's small function surface. A single package.json owner avoids edit conflicts.",
+          "invariant": "Only A's db.js, users.js and sessions.js touch SQLite. Only B's views.js emits HTML. B adds no dependency and does not edit A's files.",
+          "proof": "After A alone, `npm ci` works and `node --test test/data.test.js` is green. After B, `npm test` is green. `git diff` of B's commits shows no change to A's files. A grep shows node:sqlite is imported only in db.js.",
+          "risk": "B needs a library that A did not declare. The fix is the rule that B uses only express, cookie and built-ins. A second risk is B guessing return shapes, mitigated by P2.",
+          "parts": {
+            "A": "Data layer and security primitives: package.json with all dependencies, .npmrc, .env.example, .gitignore additions, config, db with node:sqlite and auto-created schema, scrypt passwords, users, sessions, and the data tests.",
+            "B": "HTTP layer: Express app and routes, server entry, HTML views with escaping, CSRF, login rate limiting, cookie handling, the HTTP tests and the full README. B adds no dependencies."
+          },
+          "files": {
+            "A": [
+              "package.json",
+              ".npmrc",
+              ".env.example",
+              ".gitignore",
+              "src/config.js",
+              "src/db.js",
+              "src/passwords.js",
+              "src/users.js",
+              "src/sessions.js",
+              "test/data.test.js"
+            ],
+            "B": [
+              "src/app.js",
+              "src/server.js",
+              "src/views.js",
+              "src/csrf.js",
+              "src/ratelimit.js",
+              "test/http.test.js",
+              "README.md"
+            ]
+          }
+        }
+      },
+      {
+        "attack": "A3-5",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "Each part owns the tests of its own files, run with `node --test` and no extra test dependencies. Tests use a temp directory or ':memory:' and never touch ./data. No test depends on order. The server restart smoke test must never skip silently. It picks a free port by listening on port 0, closing, and reusing that port, and it fails if the server does not answer. The likeliest failure is AC5 leaking through status, message or timing. Next are the concurrent duplicate sign-up and an escaping gap in an echoed value.",
+          "why": "Every AC1-AC14 maps to a named test. AC10, AC12 and AC14 are provable at the data layer, and the person-visible behaviour (AC4-AC8, AC11) sits in the HTTP tests.",
+          "invariant": "No test skips silently. Each test uses its own temp DB path and port.",
+          "proof": "`npm test` exits 0. Storing the plain password makes the AC10 test fail. Removing a CSRF check makes the CSRF test fail. Occupying the default port does not make the smoke test skip.",
+          "risk": "AC5 leaks through status, body or timing. A concurrent duplicate sign-up could create two rows. A response could be cached after logout, so /profile needs Cache-Control: no-store. An unescaped echoed value (the email attribute, an error text or the name) would break AC12.",
+          "tests": {
+            "A": "test/data.test.js:\n- AC1/AC3: valid sign-up succeeds. invalid_email, a 7-character password and an empty password fail.\n- AC2: `A@X.example` after `a@x.example` returns email_taken with one row. Two simultaneous identical sign-ups via Promise.all give one success and one row.\n- AC5: verifyLogin returns null for a wrong password and for an unknown email.\n- AC9: updateName('   ') returns empty_name and the stored name is unchanged. 101 characters returns name_too_long. Unicode and `<script>` are stored as text. A blank sign-up name becomes the email local part.\n- AC10: scan the raw DB file. The password appears in no column, the hash starts with `scrypt$`, and two users with the same password have different salts.\n- AC12: an email like `x' OR '1'='1` is harmless. A grep test asserts no SQL is built by concatenation or template literals in src/*.js, and no SQL keywords appear outside db.js, users.js and sessions.js, so app.js is included.\n- AC11: destroySession makes getSessionUser return null, and an expired session returns null.\n- AC14: closeDb, reopen the same file, and the user and session remain.\n- loadConfig throws on a missing or short secret.",
+            "B": "test/http.test.js: createApp on port 0 with a cookie jar and fetch with redirect:'manual'.\n- AC1: sign-up gives 302 to /profile and a `sid` cookie.\n- AC2/AC3: 400 with the exact texts from P2. The typed email is re-filled and the password is not.\n- AC4: log in, then GET /profile returns 200 with the name.\n- AC5: both failures give the same 401 and an identical body.\n- AC6: logged-out GET /profile gives 302 to /login with no name in the body.\n- AC7: two jars, and each sees only its own name.\n- AC8: edit the name, reload, log out, log in, and the new name shows.\n- AC9: whitespace name shows an error and the old name stays.\n- AC11: POST /logout, replay the old cookie, and get 302 to /login.\n- AC12 escaping: payloads `<img src=x onerror=1>`, `\"><script>` and `' onfocus=` are tested in each echo spot: the name on /profile, the re-filled email value attribute on /signup and /login, and the error text. Each must appear escaped and none raw.\n- CSRF: a missing or tampered `_csrf` on any of the four POST routes returns 403.\n- Rate limit: the 11th failed login returns 429.\n- Cookie flags HttpOnly, SameSite=Lax and Path=/, plus Secure when secureCookies is true. Cache-Control: no-store on /profile.\n- AC13/AC14: spawn `node src/server.js` with env vars on a freshly chosen free port. Expect 200 on GET /login, sign up, kill and restart, then log in with the same account. It fails rather than skips. The README is checked for the start command."
+          }
+        }
+      }
+    ]
+  },
+  "tokens": 11943,
+  "durationMs": 48218
+}

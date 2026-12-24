@@ -1,0 +1,212 @@
+{
+  "inputHash": "511fb62ef78436c9284c10d7344c4572acb15cbf2f275be08ee75898daf09743",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, split so the dependency runs one way only (B imports A, A never imports B). Part A builds the trusted core with no routes: package.json (express ^5, better-sqlite3, scripts, engines node>=22.12), lockfile, `.env.example`, config loading, SQLite schema bootstrap (`CREATE TABLE IF NOT EXISTS`, no migration tool), scrypt password hashing from node:crypto (no native hashing dependency), user rules (email/name/password validation, duplicates, authentication with a dummy-hash path for unknown emails), DB-backed sessions with a lazy per-session CSRF token, an in-memory login limiter, and one facade `createAuth` so B has a single import. Part B builds everything an HTTP client sees: `createApp` (security headers, Cache-Control no-store on account pages, body limit, middleware order, 404 and 500 handlers that leak no stack traces), routes (/, /signup, /login, /logout, /profile, /profile/name), an auto-escaping `html` template tag (AC12), `src/server.js` (listen, SIGTERM closes server and db), the README (install, config, run, systemd and reverse-proxy HTTPS notes, backup of the db file; AC13) and the integration tests. Zero dev dependencies: tests use node:test and global fetch.",
+        "why": "AC10-12 live in a core that can be unit-tested without HTTP, and AC1-9, 11 and 13 are visible through pages. The cut matches the real dependency direction, so Part B starts from committed, working auth code.",
+        "invariant": "No file in `src/` that Part A owns imports from Part B's files; Part B reaches auth only through `createAuth`, and no route builds SQL itself.",
+        "proof": "After Part A, `npm ci && node --test` passes with only A's tests. After Part B, `node --test` passes in full, and `grep -rn \"from './app\\|require('./app\" src/` shows no match in A's files.",
+        "risk": "Part B guesses a name or return shape for the auth API. This is why P2 pins every signature, and why `createAuth` is the only facade.",
+        "parts": {
+          "A": "Core: `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `src/config.js` (`loadConfig`), `src/db.js` (`openDb`), `src/passwords.js` (scrypt), `src/users.js` (`signUp`, `authenticate`, `updateName`), `src/sessions.js` (session rows, cookie `sid`, lazy CSRF token), `src/security.js` (`csrfProtection`, `loginLimiter`), `src/auth.js` (`createAuth` facade), plus unit tests for each.",
+          "B": "HTTP layer: `src/app.js` (`createApp`), `src/server.js`, `src/views.js` (escaping `html` tag, layout, pages), `README.md`, and integration tests: `test/helpers.js` cookie-jar client, auth flow, profile, rendering and escaping, static SQL scan, persistence and start-up smoke."
+        },
+        "files": {
+          "A": [
+            "package.json",
+            "package-lock.json",
+            ".env.example",
+            ".gitignore",
+            "src/config.js",
+            "src/db.js",
+            "src/passwords.js",
+            "src/users.js",
+            "src/sessions.js",
+            "src/security.js",
+            "src/auth.js",
+            "test/passwords.test.js",
+            "test/users.test.js",
+            "test/sessions.test.js",
+            "test/security.test.js"
+          ],
+          "B": [
+            "src/app.js",
+            "src/server.js",
+            "src/views.js",
+            "README.md",
+            "test/helpers.js",
+            "test/auth-flow.test.js",
+            "test/profile.test.js",
+            "test/render.test.js",
+            "test/static.test.js",
+            "test/persistence.test.js"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "All seams run A to B through `createAuth` in `src/auth.js`. B mounts in this exact order: `app.set('trust proxy', config.trustProxy)`; `auth.sessionMiddleware`; `express.urlencoded({extended:false,limit:'10kb'})`; `auth.csrfProtection`; routes. The order matters because the CSRF check reads `req.body._csrf`, and the session must exist first. Every form B renders contains `<input type=hidden name=_csrf value=...>` taken from `res.locals.csrfToken`. That value is a lazy getter that creates an anonymous session and sets the cookie on first read, so crawlers hitting other pages create no rows. B must read it before calling `res.send`. After a successful login or sign-up B calls `startSession`, which swaps the session id (anti-fixation), then redirects 303 to /profile. Validation results carry a `message` that is safe, plain and unescaped, and B escapes it through its `html` tag. Statuses B uses: 400 sign-up validation, 409 `email_taken`, 401 login failure (same body for wrong password and unknown email), 429 when `loginLimiter` blocks.",
+        "why": "AC4, 5, 6, 11: sessions, CSRF and the limiter must behave identically however B writes routes. AC10 and AC14 need B's tests to read the shared table and column names.",
+        "invariant": "Each signature below stays exactly as written. `authenticate` returns null (never throws) for both an unknown email and a wrong password, and `signUp` and `updateName` never throw for bad user input.",
+        "proof": "`test/sessions.test.js` (A) mounts `createAuth` in a tiny express app and exercises each item. `test/auth-flow.test.js` (B) fails on any signature drift.",
+        "risk": "B reads `res.locals.csrfToken` after headers are sent, or mounts `csrfProtection` before `express.urlencoded`. Every POST then gets 403, which breaks AC1, 4 and 8.",
+        "contract": [
+          {
+            "name": "loadConfig",
+            "shape": "src/config.js: (env = process.env) => { port:number(3000), host:string('127.0.0.1'), dbPath:string('./data/app.db'), session[redacted:a credential assignment] trustProxy:boolean, sessionTtlSeconds:number(1209600) }. Env names: PORT, HOST, DB_PATH, SESSION_SECRET, TRUST_PROXY ('1' or 'true').",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "openDb",
+            "shape": "src/db.js: (dbPath:string) => better-sqlite3 Database. Creates the parent dir, accepts ':memory:', creates tables `users`, `sessions`, `meta` with IF NOT EXISTS, sets WAL and foreign_keys ON. The caller closes with db.close().",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "createAuth",
+            "shape": "src/auth.js: (db, config) => { sessionMiddleware, csrfProtection, loginLimiter, signUp, authenticate, updateName, startSession, endSession }. It is the only import B needs from A for auth.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "sessionMiddleware",
+            "shape": "Express (req,res,next). Sets req.user = {id:number,email:string,name:string} | null from the `sid` cookie. Defines the lazy getter res.locals.csrfToken (string). Expired or unknown cookies give req.user null.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "csrfProtection",
+            "shape": "Express (req,res,next). For POST, PUT, PATCH and DELETE it requires req.body._csrf to equal the session token (timing-safe). Otherwise it replies 403 text/plain 'Your form expired. Go back, reload the page and try again.' and the route does not run.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "signUp",
+            "shape": "async ({email:string, name?:string, [redacted:a credential assignment] => {ok:true,user:{id,email,name}} | {ok:false,error:'invalid_email'|'weak_password'|'invalid_name'|'email_taken',message:string}. Normalises the email, blank name defaults to the part before '@', and the password is never trimmed.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "authenticate",
+            "shape": "async ({email:string, [redacted:a credential assignment] => {id,email,name} | null. Always runs one scrypt verify, against a dummy hash for unknown emails.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "updateName",
+            "shape": "(userId:number, name:string) => {ok:true,name:string} | {ok:false,error:'invalid_name',message:string}. Synchronous, so B may await it. Trims; accepts 1 to 100 chars; on failure the stored name is unchanged.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "startSession",
+            "shape": "(req,res,userId:number) => void. Deletes the current session row, inserts a new row with a new csrf_token, sets cookie `sid`, sets req.user and res.locals.csrfToken. Call it after sign-up and login.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "endSession",
+            "shape": "(req,res) => void. Deletes the session row, clears the `sid` cookie, sets req.user = null. B calls it from POST /logout, then redirects 303 to /login.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "loginLimiter",
+            "shape": "{ isBlocked(req) => {blocked:boolean, retryAfterSeconds:number}, recordFailure(req) => void, recordSuccess(req) => void }. Keyed by req.ip; 10 failures per 15 minutes; in memory.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "CSRF field name",
+            "shape": "Hidden form field `_csrf` on every POST form, including logout and name edit.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Session cookie",
+            "shape": "Cookie `sid`: HttpOnly, SameSite=Lax, Path=/, Max-Age=sessionTtlSeconds, Secure only when req.secure. The value is 32 random bytes in base64url; the DB stores only its HMAC (key from SESSION_SECRET).",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Table users",
+            "shape": "users(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE (lowercased, trimmed), name TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER). password_hash format: 'scrypt$N$r$p$saltB64$hashB64'.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Table sessions",
+            "shape": "sessions(id_hash TEXT PRIMARY KEY, user_id INTEGER NULL REFERENCES users(id) ON DELETE CASCADE, csrf_token TEXT NOT NULL, expires_at INTEGER unix seconds). B's tests count rows here after logout.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Validation limits",
+            "shape": "Email: trim, lowercase, at most 254 chars, matches /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/. Password: 8 to 128 chars. Name: trimmed, 1 to 100 chars. B's boundary tests use these numbers.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "npm scripts and env example",
+            "shape": "package.json scripts: start = 'node --env-file-if-exists=.env src/server.js', test = 'node --test'. `.env.example` lists PORT, HOST, DB_PATH, SESSION_SECRET, TRUST_PROXY with defaults. The README documents exactly these.",
+            "owner": "A",
+            "usedBy": "B"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Each part owns the tests of the files it writes, using only `node --test` (node:test, global fetch, tmp dirs, no dev dependencies). A proves AC3, 7, 9 and 10 at unit level, plus the session and CSRF mechanics behind AC4, 6 and 11. B proves AC1-14 through the real `createApp` with a cookie-jar client that does not follow redirects (so 302 and 303 are visible). Mapping: AC1-3 `auth-flow`; AC4-5 `auth-flow`; AC6-9 `profile`; AC10 `passwords` plus `persistence`; AC11 `auth-flow` and `sessions`; AC12 `render` and `static`; AC13 start-up smoke in `persistence`; AC14 `persistence`. Hard edge cases: same email in different case or with spaces; two concurrent sign-ups racing on the UNIQUE index; whitespace-only name; 100 vs 101 char name; 7 vs 8 char password; script and attribute-breaking names; SQL-looking input; replaying a cookie after logout; Back button after logout (no-store); sessions surviving restart; the 429 path.",
+        "why": "Every AC1-14 has a named test. The likeliest bugs are in session, CSRF and limiter wiring, so those get both unit tests (A) and end-to-end tests (B).",
+        "invariant": "No test touches a real network or the owner's data file; each uses a fresh tmp or :memory: database. No test is skipped or weakened to pass.",
+        "proof": "`npm ci && node --test` exits 0 on a clean checkout. Deleting the `_csrf` check, or building an SQL string with `${}`, makes at least one named test fail.",
+        "risk": "scrypt with N=65536, r=8 needs about 64MB, over node's default 32MB maxmem, so hashing throws ERR_CRYPTO_INVALID_SCRYPT_PARAMS unless maxmem is set (256MB). A slow native better-sqlite3 install on an odd platform is the second risk.",
+        "tests": {
+          "A": "Unit tests, no HTTP except one tiny express app. `test/passwords.test.js` (AC10): hash starts `scrypt$`, never contains the plaintext, same password gives different hashes, verify true/false, malformed stored hash gives false. `test/users.test.js` (AC1,2,3,7,9,10,12): `signUp` ok; `Ann@X.example` then ` ann@x.example ` gives `email_taken`; two concurrent `signUp` calls on one email leave exactly one row; bad email, 7-char and 129-char passwords rejected; blank name defaults to the local part; `updateName` trims, rejects '' and '   ' leaving the row unchanged, rejects 101 chars; `authenticate` right, wrong and unknown email gives user, null, null; an SQL-looking email is just invalid. `test/sessions.test.js` (AC4,6,11,14): `startSession` sets `sid` HttpOnly SameSite=Lax; DB holds only the hash; `endSession` deletes the row so a replayed cookie gives `req.user` null; expired row ignored; old id dead after `startSession`; rows survive reopening a tmp db file; Secure only when `req.secure`. `test/security.test.js`: POST with missing or wrong `_csrf` gets 403 and the handler does not run; `loginLimiter` blocks the 11th failure, `recordSuccess` resets, another IP is unaffected.",
+          "B": "`test/helpers.js`: `startTestApp({dbPath})` runs `createApp` on port 0 with a cookie jar, manual redirects and a `getCsrf(path)` scraper. `test/auth-flow.test.js` (AC1-6,11): sign-up lands on /profile; duplicate email in another case shows an error and leaves one row; bad email or short password shows an error; login reaches /profile; wrong password and unknown email give identical bodies and 401; after logout the old cookie on /profile gives 302 to /login with no name in the body; POST without `_csrf` is 403; 11 bad logins give 429. `test/profile.test.js` (AC6-9): logged-out /profile is 302 and shows nothing; two users each see only their own name; edit shows after reload and re-login; '' and '   ' show an error and keep the old name; no-store header. `test/render.test.js` (AC12): a `<script>` name and a name with a double quote plus `<img onerror=x>` come out escaped; `x'); DROP TABLE users;--` is stored literally. `test/static.test.js` (AC12): every `.prepare(` in `src/` is a plain string, no `${`. `test/persistence.test.js` (AC10,13,14): reopen a tmp db; login and name survive; raw `password_hash` starts `scrypt$`; db and -wal bytes lack the plaintext; spawn `node src/server.js` with a temp DB_PATH and no .env, GET /login is 200."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "After a successful sign-up the person is logged in at once and sent (303) to /profile. A logged-in visit to /, /login or /signup goes to /profile; a logged-out visit to / goes to /login.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Logout is a POST form button with a CSRF token, then redirects to /login. Account pages send Cache-Control no-store so the Back button after logout shows no profile data.",
+        "tag": "safe"
+      },
+      {
+        "text": "A failed form re-renders with the typed email and name kept (never the password) and an error near the top. Statuses: 400 invalid, 409 duplicate email, 401 login failure, 429 rate limited. Duplicate sign-up reveals that an email exists; this is accepted because no email is sent.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Sessions last 14 days and live in SQLite, so they survive a restart. The DB stores only an HMAC of the cookie token. The key is SESSION_SECRET if set; otherwise a random key is generated once and kept in the `meta` table, so a clean machine starts with no setup.",
+        "tag": "risky",
+        "riskClass": "security"
+      },
+      {
+        "text": "Passwords use scrypt from node:crypto (N=65536, r=8, p=2, 16-byte salt, 64-byte key, maxmem 256MB, timing-safe compare) instead of argon2id or bcrypt. This avoids a native dependency; the PRD requires only a recognised salted algorithm.",
+        "tag": "risky",
+        "riskClass": "security"
+      },
+      {
+        "text": "The login limiter is in memory: 10 failures per 15 minutes per req.ip, reset on restart. It is accurate behind a proxy only when TRUST_PROXY=1 is set.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "The server listens on HOST=127.0.0.1 and PORT=3000 by default over plain HTTP. The README tells the owner to put a reverse proxy with HTTPS in front, or set HOST=0.0.0.0 to expose it directly.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Stack is Express ^5 with better-sqlite3 (prebuilt binaries) on Node >=22.12 for --env-file-if-exists. Email is trimmed and lowercased; name is 1 to 100 chars after trimming; the password is 8 to 128 chars and never trimmed.",
+        "tag": "defaulted"
+      }
+    ]
+  },
+  "tokens": 8484,
+  "durationMs": 134352
+}

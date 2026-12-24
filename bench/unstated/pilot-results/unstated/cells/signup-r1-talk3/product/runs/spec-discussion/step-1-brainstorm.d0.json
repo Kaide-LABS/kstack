@@ -1,0 +1,174 @@
+{
+  "inputHash": "511fb62ef78436c9284c10d7344c4572acb15cbf2f275be08ee75898daf09743",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, split along the data/security-primitive versus HTTP/UI line. The repo is greenfield: it has only README.md and .gitignore, plus .osa metadata.\n\nPart A builds everything below the HTTP layer:\n- `package.json`, with `engines.node >=22.13`, `\"type\":\"module\"` and scripts `start` and `test` (`node --test`). Its only dependencies are `express` and `cookie`.\n- `.env.example`.\n- `.gitignore` additions: `.env` and `data/`.\n- `src/config.js`.\n- `src/db.js`: opens the SQLite file with the built-in `node:sqlite`, creates `data/` if it is missing, and creates the schema with IF NOT EXISTS.\n- `src/passwords.js`: scrypt hashing from `node:crypto`, with a random salt.\n- `src/users.js`: all user queries, parameterised.\n- `src/sessions.js`: session rows in SQLite.\n- `test/data.test.js`.\n\nPart B builds the web app on top of A's exported functions:\n- `src/app.js` with the Express routes, `src/server.js` as the entry point, `src/views.js` with the HTML templates and escaping, `src/csrf.js`, and `src/ratelimit.js`.\n- `test/http.test.js`, which runs the real app on port 0 with a temp DB.\n- A full rewrite of `README.md`: install, configure, run, reverse proxy with HTTPS, a systemd example, and backup of the SQLite file.\n\nB continues from A's commits and imports only the names in the contract.",
+        "why": "AC10, AC12 and AC14 live in the data layer. AC1-AC9 and AC11 are HTTP behaviour that only needs A's small function surface. The repo is empty, so a clean seam is cheap.",
+        "invariant": "Only Part A's `src/users.js`, `src/sessions.js` and `src/db.js` touch SQLite. Only Part B's `src/views.js` emits HTML. Every other file imports across the seam only through names in the contract.",
+        "proof": "`npm test` runs `test/data.test.js` and `test/http.test.js` green. A grep shows `node:sqlite` is imported only in `src/db.js`, and `app.js` has no SQL strings.",
+        "risk": "B starts before A's signatures are final and guesses return shapes. Another risk is that `node:sqlite` is missing or prints an experimental warning on the owner's Node. Only `src/db.js` would need to change to fix that.",
+        "parts": {
+          "A": "Data layer and security primitives: `package.json`, `.env.example`, `.gitignore` update, `src/config.js`, `src/db.js` (`node:sqlite`, auto-create schema), `src/passwords.js` (scrypt, salted), `src/users.js`, `src/sessions.js`, and `test/data.test.js`.",
+          "B": "HTTP layer: Express app and routes, the `src/server.js` entry point, HTML views with escaping, CSRF and login rate limiting, cookie handling, `test/http.test.js`, and the full `README.md`."
+        },
+        "files": {
+          "A": [
+            "package.json",
+            ".env.example",
+            ".gitignore",
+            "src/config.js",
+            "src/db.js",
+            "src/passwords.js",
+            "src/users.js",
+            "src/sessions.js",
+            "test/data.test.js"
+          ],
+          "B": [
+            "src/app.js",
+            "src/server.js",
+            "src/views.js",
+            "src/csrf.js",
+            "src/ratelimit.js",
+            "test/http.test.js",
+            "README.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "All functions are ESM named exports. Everything is synchronous except where marked async. `db` is the handle returned by `openDb`.\n\nNames shared across the seam:\n- Cookie: the session cookie is named `sid`.\n- Error codes: `createUser` and `updateName` return the exact error strings listed in the contract, and B maps each to a visible message.\n- Email: A trims and lowercases the email before storing it. A checks it against a simple regex and a 254-character cap.\n- Password: A rejects a password under `MIN_PASSWORD_LENGTH` (8) or over 1024 characters. A never trims it.\n- Name: A trims the name and rejects it if empty. It is capped at 100 characters. A blank name at sign-up becomes the part of the email before the @.\n- Sessions: `createSession` returns a random 32-byte base64url token. Only its SHA-256 is stored, with a 7-day expiry. `getSessionUser` deletes expired rows lazily. Every login creates a new token.\n- Timing: `verifyLogin` always runs one scrypt comparison, using a dummy hash when the email is unknown, so timing and the error stay generic (AC5).\n- Duplicates: a UNIQUE violation from a concurrent duplicate sign-up is caught inside `createUser` and returned as `email_taken`.\n\nB must not reimplement any of these rules. CSRF tokens, the rate limit and cookie flags are B-only and are not in the contract.",
+        "why": "B needs exact shapes for AC2, AC3, AC5 and AC9, where the error must be visible and generic. A single `verifyLogin` returning null gives one failure path for AC5. Returning `{ok,error}` objects avoids B parsing thrown messages.",
+        "invariant": "User objects crossing the seam are always `{id,email,name}`. They never contain the hash. Errors are returned as values for expected failures and thrown only for programmer or IO faults.",
+        "proof": "`test/data.test.js` imports each name and asserts the shapes: `createUser` returns `ok:false,error:'email_taken'` for `A@x.example` after `a@x.example`, and `verifyLogin` returns null for both an unknown email and a wrong password. `test/http.test.js` uses only these exports.",
+        "risk": "B treats `createUser` as synchronous. It is async because of scrypt, and a missing `await` would make the result a Promise that is always truthy, so a bad sign-up would look like a success.",
+        "contract": [
+          {
+            "name": "loadConfig",
+            "shape": "(env = process.env) => { port:number (default 3000), host:string (default '127.0.0.1'), dbPath:string (default './data/app.db'), sessionSecret:string, secureCookies:boolean, trustProxy:boolean }. It reads PORT, HOST, DB_PATH, SESSION_SECRET, COOKIE_SECURE and TRUST_PROXY. It throws a clear Error when SESSION_SECRET is missing or shorter than 32 characters.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "openDb",
+            "shape": "(path: string) => db. It creates the parent directory and the tables users and sessions if missing, and sets WAL and foreign_keys. Passing ':memory:' is allowed for tests.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "createUser",
+            "shape": "async (db, { email, password, name? }) => { ok:true, user:{id,email,name} } | { ok:false, error:'invalid_email'|'weak_password'|'email_taken'|'name_too_long' }",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "verifyLogin",
+            "shape": "async (db, email, password) => {id,email,name} | null. A null return covers an unknown email, a wrong password and malformed input alike.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "getUserById",
+            "shape": "(db, id:number) => {id,email,name} | null",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "updateName",
+            "shape": "(db, userId:number, rawName:string) => { ok:true, name:string } | { ok:false, error:'empty_name'|'name_too_long' }. It trims the name before saving.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "createSession",
+            "shape": "(db, userId:number) => token:string (43-character base64url). Stores only the SHA-256 of the token, with an expiry of now plus SESSION_TTL_SECONDS.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "getSessionUser",
+            "shape": "(db, [redacted:a credential assignment] => {id,email,name} | null. It returns null for a missing, unknown or expired token.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "destroySession",
+            "shape": "(db, [redacted:a credential assignment] => void. It is idempotent and never throws for an unknown token.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "SESSION_TTL_SECONDS",
+            "shape": "number constant 604800 (7 days). B uses it as the cookie Max-Age.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "MIN_PASSWORD_LENGTH",
+            "shape": "number constant 8. B shows it in the sign-up form hint and in the error text.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "SESSION_COOKIE_NAME",
+            "shape": "string constant 'sid'. B sets and reads the cookie under this name.",
+            "owner": "A",
+            "usedBy": "B"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Each part owns the tests of its own files, run with `node --test` and no extra test dependencies. Tests use a temp directory, or ':memory:' where restart is not tested, and never touch `./data`.\n\nPart A, `test/data.test.js`:\n- AC1/AC3: `createUser` succeeds for a valid email and fails for `invalid_email`, a 7-character password, and an empty password.\n- AC2: a duplicate email in a different case (`A@X.example`) returns `email_taken` and leaves one row.\n- AC2: `Promise.all` of two simultaneous identical sign-ups gives exactly one success and one row.\n- AC5: `verifyLogin` returns null for both a wrong password and an unknown email.\n- AC9: `updateName('   ')` returns `empty_name` and the stored name is unchanged.\n- Names: `updateName` rejects 101 characters and keeps unicode and `<script>` as plain text.\n- Blank sign-up name: the name defaults to the local part of the email.\n- AC10: read the raw DB file through `node:sqlite`. The password string appears in no column. `password_hash` starts with `scrypt$` and has a different salt for two users with the same password.\n- AC12: a grep-style test asserts that `src/users.js` and `src/sessions.js` build no SQL by concatenation. An email like `x' OR '1'='1` is just stored or rejected.\n- AC11: `destroySession` makes `getSessionUser` return null. An expired session also returns null.\n- AC14: close the DB, reopen the same file, and the user and session are still there.\n- `loadConfig` throws on a short secret.\n\nPart B, `test/http.test.js`, starts `createApp` on port 0 with a cookie jar and `fetch` with `redirect:'manual'`:\n- AC1: sign-up, then a 302 to /profile with a `sid` cookie.\n- AC2/AC3: sign-up errors return 4xx with visible text, and the typed email is re-filled but the password is not.\n- AC4: log in, then GET /profile returns 200 with the name.\n- AC5: both failure cases return identical response bodies.\n- AC6: logged-out GET /profile returns 302 to /login with no name in the body.\n- AC7: two users, two jars, and each sees only their own name.\n- AC8: POST a new name, reload, log out, log back in, and the new name shows.\n- AC9: a whitespace name shows an error and the old name stays.\n- AC11: POST /logout, replay the old cookie, and get a 302 to /login.\n- AC12: a name of `<img src=x onerror=1>` appears as `&lt;img` in the HTML.\n- CSRF: a POST without a token returns 403 for sign-up, login, logout and the profile edit.\n- Rate limit: after N failed logins from one IP, the next attempt gets a 429.\n- Cookie flags: HttpOnly, SameSite=Lax and Path=/, plus Secure when `secureCookies` is true.\n- AC13/AC14: a smoke test spawns `node src/server.js` with env vars, expects a 200 on GET /login, restarts it, and logs in again. It runs only if the port is free.",
+        "why": "Every one of AC1-AC14 maps to a named test above. The sign-up and name rules and the SQLite checks (AC2, AC9, AC10, AC12, AC14) sit in A's file. The behaviour a person sees (AC4-AC8, AC11) sits in B's file.",
+        "invariant": "No test depends on test order or on a real `./data/app.db`. Each test creates its own temp DB path, and the server smoke test uses a random port.",
+        "proof": "`npm test` exits 0. Deliberately storing the plain password makes the AC10 test fail. Removing a CSRF check makes the CSRF test fail.",
+        "risk": "The likeliest failure is AC5 leaking through a different status code, a different message or a timing difference between an unknown email and a wrong password. Next is the concurrent duplicate sign-up race. Also: the logged-out redirect for /profile returns a cached page after logout, so profile responses need `Cache-Control: no-store`.",
+        "tests": {
+          "A": "`test/data.test.js` with `node:test`: sign-up validation (valid, malformed, 7-character and empty password); duplicate email in a different case; two concurrent sign-ups give one row; `verifyLogin` returns null for both failures; whitespace name returns `empty_name` and leaves the name unchanged; 101-character name; unicode and `<script>` stored as text; blank name defaults to the email local part; raw-DB scan shows no plain password, `scrypt$` prefix and different salts; SQL-injection email string is harmless; no string-built SQL in the users and sessions files; session create, lookup, destroy and expiry; close and reopen the file for persistence; `loadConfig` rejects a short or missing secret.",
+          "B": "`test/http.test.js` with `fetch` and a cookie jar against `createApp` on port 0: the AC1-AC9 and AC11 flows end to end; identical bodies for both login failures; two-user isolation; HTML-escaped `<img onerror>` name; 403 on a missing CSRF token for all four POST routes; 429 after repeated failed logins; cookie flags and `Cache-Control: no-store` on /profile; logged-in GET /login redirects to /profile; unknown path returns a 404 page; plus a spawned-server restart smoke test for AC13 and AC14 and a README check that it names the start command."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "Passwords are hashed with scrypt from `node:crypto` (random 16-byte salt, N=2^15, r=8, p=1, stored as `scrypt$N$r$p$salt$hash`). It is a recognised algorithm and needs no native build. This replaces the PRD's argon2id-or-bcrypt assumption to meet AC13 on a clean machine.",
+        "tag": "risky",
+        "riskClass": "security"
+      },
+      {
+        "text": "SQLite is accessed through the built-in `node:sqlite`, with Node >=22.13 declared in `engines`. It needs no native compile. If the owner's Node is older or the module is missing, the app fails at start with a clear message naming the required Node version.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Sessions last 7 days and are stored in SQLite as the SHA-256 of the cookie token. After a restart (AC14) a person stays logged in until expiry, or until they log out.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "After a successful sign-up the person is logged in and sent to /profile (AC1). A logged-in visitor opening /login or /signup is redirected to /profile. / redirects to /profile or /login.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Email is trimmed and lowercased before storage and lookup. The password is never trimmed. Display name is trimmed and capped at 100 characters. Password is capped at 1024 characters so a huge input cannot be used to burn CPU.",
+        "tag": "safe"
+      },
+      {
+        "text": "Log-out is a POST with a CSRF token, not a GET link. After saving a name the profile page shows a short 'Saved' message. Form errors re-display the typed email and name but never the password.",
+        "tag": "safe"
+      },
+      {
+        "text": "The login rate limit is in-memory, per IP and per email. It allows 10 failures per 15 minutes and then returns 429 with a visible message. It resets on restart. A reverse proxy needs TRUST_PROXY=true so the real client IP is used.",
+        "tag": "risky",
+        "riskClass": "security"
+      },
+      {
+        "text": "The server listens on 127.0.0.1 by default and serves plain HTTP. The README tells the owner to put a reverse proxy with HTTPS in front and to set COOKIE_SECURE=true. A missing SESSION_SECRET makes startup fail rather than using a default.",
+        "tag": "risky",
+        "riskClass": "security"
+      }
+    ]
+  },
+  "tokens": 8173,
+  "durationMs": 57001
+}

@@ -1,0 +1,693 @@
+{
+  "outcome": "written",
+  "debaters": [
+    {
+      "debater": "D1",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    },
+    {
+      "debater": "D2",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    },
+    {
+      "debater": "D3",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    }
+  ],
+  "writer": "claude-code (claude-sonnet-5-5)",
+  "dropped": [],
+  "refusals": [
+    {
+      "debater": "D2",
+      "step": "brainstorm",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at proposals[1].contract[2].shape"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[4].scenario"
+      ]
+    },
+    {
+      "debater": "D3",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ at most 3 attacks on one point → at attacks",
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[4].scenario"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "defend",
+      "attempt": 1,
+      "reasons": [
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[1]"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "defend",
+      "attempt": 1,
+      "reasons": [
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[1]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[2]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[3]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[4]"
+      ]
+    }
+  ],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+    "P1": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P2": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P3": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    }
+  },
+  "attacks": [
+    {
+      "id": "A1-1",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "blocker",
+      "scenario": "The contract sets test='node --test test/'. On Node 22 (engines >=22.13) positional args are globs or files, not directories to recurse. A bare directory fails with 'Could not find test/'. So `npm test` can fail on a fresh clone, and the proof 'npm test is green' does not hold. If it did recurse, test/helpers.js would also run as a test file.",
+      "test": "On Node 22 run `node --test test/` in a dir with test/a.test.js. Expect an error. Use `node --test` or the glob 'test/**/*.test.js' instead.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-2",
+      "from": 0,
+      "to": 1,
+      "point": "P1",
+      "severity": "major",
+      "scenario": "better-sqlite3 is a native addon. Its prebuilt binary is fetched from GitHub at install. On a clean server with a Node version or libc (musl, ARM) it has no prebuild for, or with no outbound access, npm falls back to node-gyp, which needs python and a compiler. D2 rejects argon2 for exactly this native-build reason, so its own logic contradicts keeping better-sqlite3. This risks AC13.",
+      "test": "On a clean Linux box with Node and no build tools, run `npm install` and then `npm start`. Check for node-gyp errors. Compare with `node:sqlite`, which needs no install.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-3",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "B's AC mapping lists AC1, AC4, AC6, AC7, AC8, AC11, AC12 and AC13. It never lists the visible-error ACs over HTTP (AC2, AC3, AC5, AC9). A route that returns 200 with no error text, or that shows different text for an unknown email than for a wrong password, still passes. Nor does it show that the same generic body comes back for both login failures. AC14 is never tested through a server restart.",
+      "test": "Break the route so it silently re-renders the form with no message. Check that no test in app.test.js fails. Look for an assertion on the error text for AC2, AC3, AC5 and AC9.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-4",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "The rate limit key is 'IP plus email'. If that is a combined key, one IP can try many different emails with common passwords and never reach 10 failures per key, so password spraying is unlimited. B also has no exported normaliser. If B keys on the raw email, `A@x.example` and `a@x.example` get separate counters. The tests only check one email.",
+      "test": "From one IP send 50 failed logins across 50 distinct emails, then 15 failures with case variants of one email. Expect a 429 for each case. The plan's security.test.js only covers repeated failures on one key.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-5",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "minor",
+      "scenario": "B's AC12 proof is a grep test that fails on `${` or `+` in any src/*.js file. views.js builds HTML with template literals, so the test fails falsely. The builder will loosen it to exclude views.js, or to scan only users.js and sessions.js. Then it proves nothing about concatenated SQL elsewhere. Escaping is only shown by one `<script>` name test, not for the email re-fill or the error text.",
+      "test": "Run the grep over src/views.js. It matches `${`. Then put `<b>` in the email field of a failed sign-up and check that the re-filled value is escaped.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-1",
+      "from": 1,
+      "to": 2,
+      "point": "P1",
+      "severity": "major",
+      "scenario": "Part A is billed as having no HTTP, but it owns sessionMiddleware, csrfProtection and requireLogin, which are Express middleware. requireLogin reads `req.app.locals.db`, and only Part B's createApp sets that. So A's code depends on B's wiring at runtime, and A's tests need fake req/res objects or an Express app. If B sets the db under another name, or mounts the middleware without it, every protected route crashes or redirects.",
+      "test": "Run `node --test test/sessions.test.js` with no src/app.js. `requireLogin` throws on `req.app.locals.db` unless the test fakes it. Compare this with the invariant that A never depends on B.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-2",
+      "from": 1,
+      "to": 2,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "The contract sets `npm start` to `node src/server.js`, with no --env-file flag. Nothing in either part loads `.env`. The owner copies .env.example to .env, runs `npm start`, and loadConfig throws because SESSION_SECRET is missing. The README is B's and cannot fix this, because the script is A's. So the documented start command fails on a clean machine (AC13).",
+      "test": "Create .env with a 32+ char SESSION_SECRET, run `npm start`, and expect it to listen. Without --env-file, or a dotenv load in server.js, it exits non-zero.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-3",
+      "from": 1,
+      "to": 2,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "sessionMiddleware gives every request without a valid cookie an anonymous session. The schema has `user_id NULL` plus a csrf_token, so a row is written and a cookie issued on first contact. Expired rows are purged only on startup. A bot hitting /login or / with no cookie grows the sessions table without limit, and a long-running server never cleans it. The contract does not say whether anonymous rows are lazily created or purged.",
+      "test": "Loop 10000 `fetch('/login')` calls without a cookie jar. Then run `SELECT count(*) FROM sessions` and expect it near 10000 with no cleanup.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-4",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "The AC10 test checks that the password string is absent from the raw DB file bytes. openDb sets journal_mode=WAL, so recent inserts sit in the app.sqlite-wal file and not in the main file. A test that reads only the main file passes vacuously, and it passes even if plaintext were stored. The test also ignores the AC10 wording, which says to inspect the SQLite database.",
+      "test": "Insert a user while the handle is open, then read only the DB path with `fs.readFileSync`. The row is missing from it. Check that the AC10 test queries `password_hash` and also scans the -wal file.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-5",
+      "from": 1,
+      "to": 2,
+      "point": "P1",
+      "severity": "minor",
+      "scenario": "The `.gitignore` already exists, but neither Part A's nor Part B's file list names it as a file to edit. Nothing makes a builder add `.env` or `data/` to it. The assumption says no real secrets are committed to git, yet the owner's `.env` with SESSION_SECRET, or `data/app.sqlite`, can be committed by `git add .`.",
+      "test": "After both parts, run `git check-ignore .env data/app.sqlite`. It prints nothing if .gitignore was left untouched.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-1",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "blocker",
+      "scenario": "The contract is ESM named exports, but errors are returned as strings like 'email_taken'. B must still guess the user-facing text for each code. Also B owns csrf.js, so A's sessions.js gives B no csrf_token column or per-session token. B must invent where CSRF tokens live, and the sessions schema is unspecified.",
+      "test": "Read P2: no sessions table columns, no csrf token source, no message text per error code. Two independent builders will pick different CSRF stores, such as a signed cookie or a new column, and may edit A's db.js.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-2",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "blocker",
+      "scenario": "`node:sqlite` is used with a stated minimum of Node >=22.13, yet the plan says it needs no flag and emits no warning. Older 22.x needed --experimental-sqlite, and 22.13+ still prints an ExperimentalWarning. The plan never sets how `npm start` and `npm test` handle that. A clean machine on an older LTS fails at import (AC13).",
+      "test": "On Node 22.5 to 22.12, run `node -e \"require('node:sqlite')\"`. Check whether `npm start` passes a flag, and whether `engines` is enforced (npm only warns by default).",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-3",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "Cookie ownership is split. A provides SESSION_TTL_SECONDS, SESSION_COOKIE_NAME and the session functions. B sets cookies (flags, Max-Age) and owns CSRF, but no seam says how an anonymous session or CSRF token is bound to a session. A `cookie` dependency is listed, but the plan never says who parses and signs the cookie. SESSION_SECRET is loaded but nothing in the contract uses it, so a builder may skip it.",
+      "test": "grep the contract for any function that takes sessionSecret. None does. Ask which side signs or HMACs the cookie. The answer is unspecified, so the two builders diverge.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-4",
+      "from": 2,
+      "to": 0,
+      "point": "P1",
+      "severity": "major",
+      "scenario": "Part A's package.json lists `express` and `cookie`, but nothing in A imports them. B's csrf.js and ratelimit.js need express, and A cannot run an install check. If B needs another dependency, such as a body parser or helmet, it must edit A's package.json. The plan says B edits nothing in A, so ownership is ambiguous. `.gitignore` is also edited by A while B rewrites README.md.",
+      "test": "List the files each part touches. B's code needs package.json changes that no contract rule allows. Run `npm ls` after A alone, and see whether an unused dependency is installed.",
+      "answer": {
+        "kind": "split",
+        "evidence": "The README.md/.gitignore overlap is not a conflict: A edits only .gitignore and B only README.md, so they never touch the same file. The dependency ownership gap is real."
+      }
+    },
+    {
+      "id": "A3-5",
+      "from": 2,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "The AC13/AC14 smoke test spawns a server 'only if the port is free', so it silently skips and passes when the port is busy. The AC12 grep test only covers users.js and sessions.js, but B's app.js might hold SQL, and B's escaping is tested with a single payload. The PRD wants escaping in all rendered pages, including the error echo and the re-filled email value attribute.",
+      "test": "Occupy the port, run `npm test`, and see it pass with AC13 and AC14 unproven. Then render an email like `\"><script>` in the re-filled sign-up value attribute and check it is escaped.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    }
+  ],
+  "criteria": {
+    "lines": [
+      "S101. The contract sets test='node --test test/'. On Node 22 (engines >=22.13) positional args are globs or files, not directories to recurse. A bare directory fails with 'Could not find test/'. So `npm test` can fail on a fresh clone, and the proof 'npm test is green' does not hold. If it did recurse, test/helpers.js would also run as a test file. Check: On Node 22 run `node --test test/` in a dir with test/a.test.js. Expect an error. Use `node --test` or the glob 'test/**/*.test.js' instead. _(P2, accepted blocker from D1)_",
+      "S102. The contract is ESM named exports, but errors are returned as strings like 'email_taken'. B must still guess the user-facing text for each code. Also B owns csrf.js, so A's sessions.js gives B no csrf_token column or per-session token. B must invent where CSRF tokens live, and the sessions schema is unspecified. Check: Read P2: no sessions table columns, no csrf token source, no message text per error code. Two independent builders will pick different CSRF stores, such as a signed cookie or a new column, and may edit A's db.js. _(P2, accepted blocker from D3)_",
+      "S103. `node:sqlite` is used with a stated minimum of Node >=22.13, yet the plan says it needs no flag and emits no warning. Older 22.x needed --experimental-sqlite, and 22.13+ still prints an ExperimentalWarning. The plan never sets how `npm start` and `npm test` handle that. A clean machine on an older LTS fails at import (AC13). Check: On Node 22.5 to 22.12, run `node -e \"require('node:sqlite')\"`. Check whether `npm start` passes a flag, and whether `engines` is enforced (npm only warns by default). _(P2, accepted blocker from D3)_"
+    ],
+    "risks": [
+      {
+        "id": "A1-2",
+        "point": "P1",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "better-sqlite3 is a native addon. Its prebuilt binary is fetched from GitHub at install. On a clean server with a Node version or libc (musl, ARM) it has no prebuild for, or with no outbound access, npm falls back to node-gyp, which needs python and a compiler. D2 rejects argon2 for exactly this native-build reason, so its own logic contradicts keeping better-sqlite3. This risks AC13.",
+        "test": "On a clean Linux box with Node and no build tools, run `npm install` and then `npm start`. Check for node-gyp errors. Compare with `node:sqlite`, which needs no install."
+      },
+      {
+        "id": "A2-1",
+        "point": "P1",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Part A is billed as having no HTTP, but it owns sessionMiddleware, csrfProtection and requireLogin, which are Express middleware. requireLogin reads `req.app.locals.db`, and only Part B's createApp sets that. So A's code depends on B's wiring at runtime, and A's tests need fake req/res objects or an Express app. If B sets the db under another name, or mounts the middleware without it, every protected route crashes or redirects.",
+        "test": "Run `node --test test/sessions.test.js` with no src/app.js. `requireLogin` throws on `req.app.locals.db` unless the test fakes it. Compare this with the invariant that A never depends on B."
+      },
+      {
+        "id": "A2-5",
+        "point": "P1",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "The `.gitignore` already exists, but neither Part A's nor Part B's file list names it as a file to edit. Nothing makes a builder add `.env` or `data/` to it. The assumption says no real secrets are committed to git, yet the owner's `.env` with SESSION_SECRET, or `data/app.sqlite`, can be committed by `git add .`.",
+        "test": "After both parts, run `git check-ignore .env data/app.sqlite`. It prints nothing if .gitignore was left untouched."
+      },
+      {
+        "id": "A3-4",
+        "point": "P1",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Part A's package.json lists `express` and `cookie`, but nothing in A imports them. B's csrf.js and ratelimit.js need express, and A cannot run an install check. If B needs another dependency, such as a body parser or helmet, it must edit A's package.json. The plan says B edits nothing in A, so ownership is ambiguous. `.gitignore` is also edited by A while B rewrites README.md.",
+        "test": "List the files each part touches. B's code needs package.json changes that no contract rule allows. Run `npm ls` after A alone, and see whether an unused dependency is installed."
+      },
+      {
+        "id": "A2-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The contract sets `npm start` to `node src/server.js`, with no --env-file flag. Nothing in either part loads `.env`. The owner copies .env.example to .env, runs `npm start`, and loadConfig throws because SESSION_SECRET is missing. The README is B's and cannot fix this, because the script is A's. So the documented start command fails on a clean machine (AC13).",
+        "test": "Create .env with a 32+ char SESSION_SECRET, run `npm start`, and expect it to listen. Without --env-file, or a dotenv load in server.js, it exits non-zero."
+      },
+      {
+        "id": "A2-3",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "sessionMiddleware gives every request without a valid cookie an anonymous session. The schema has `user_id NULL` plus a csrf_token, so a row is written and a cookie issued on first contact. Expired rows are purged only on startup. A bot hitting /login or / with no cookie grows the sessions table without limit, and a long-running server never cleans it. The contract does not say whether anonymous rows are lazily created or purged.",
+        "test": "Loop 10000 `fetch('/login')` calls without a cookie jar. Then run `SELECT count(*) FROM sessions` and expect it near 10000 with no cleanup."
+      },
+      {
+        "id": "A3-3",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Cookie ownership is split. A provides SESSION_TTL_SECONDS, SESSION_COOKIE_NAME and the session functions. B sets cookies (flags, Max-Age) and owns CSRF, but no seam says how an anonymous session or CSRF token is bound to a session. A `cookie` dependency is listed, but the plan never says who parses and signs the cookie. SESSION_SECRET is loaded but nothing in the contract uses it, so a builder may skip it.",
+        "test": "grep the contract for any function that takes sessionSecret. None does. Ask which side signs or HMACs the cookie. The answer is unspecified, so the two builders diverge."
+      },
+      {
+        "id": "A1-3",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "B's AC mapping lists AC1, AC4, AC6, AC7, AC8, AC11, AC12 and AC13. It never lists the visible-error ACs over HTTP (AC2, AC3, AC5, AC9). A route that returns 200 with no error text, or that shows different text for an unknown email than for a wrong password, still passes. Nor does it show that the same generic body comes back for both login failures. AC14 is never tested through a server restart.",
+        "test": "Break the route so it silently re-renders the form with no message. Check that no test in app.test.js fails. Look for an assertion on the error text for AC2, AC3, AC5 and AC9."
+      },
+      {
+        "id": "A1-4",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The rate limit key is 'IP plus email'. If that is a combined key, one IP can try many different emails with common passwords and never reach 10 failures per key, so password spraying is unlimited. B also has no exported normaliser. If B keys on the raw email, `A@x.example` and `a@x.example` get separate counters. The tests only check one email.",
+        "test": "From one IP send 50 failed logins across 50 distinct emails, then 15 failures with case variants of one email. Expect a 429 for each case. The plan's security.test.js only covers repeated failures on one key."
+      },
+      {
+        "id": "A1-5",
+        "point": "P3",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "B's AC12 proof is a grep test that fails on `${` or `+` in any src/*.js file. views.js builds HTML with template literals, so the test fails falsely. The builder will loosen it to exclude views.js, or to scan only users.js and sessions.js. Then it proves nothing about concatenated SQL elsewhere. Escaping is only shown by one `<script>` name test, not for the email re-fill or the error text.",
+        "test": "Run the grep over src/views.js. It matches `${`. Then put `<b>` in the email field of a failed sign-up and check that the re-filled value is escaped."
+      },
+      {
+        "id": "A2-4",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The AC10 test checks that the password string is absent from the raw DB file bytes. openDb sets journal_mode=WAL, so recent inserts sit in the app.sqlite-wal file and not in the main file. A test that reads only the main file passes vacuously, and it passes even if plaintext were stored. The test also ignores the AC10 wording, which says to inspect the SQLite database.",
+        "test": "Insert a user while the handle is open, then read only the DB path with `fs.readFileSync`. The row is missing from it. Check that the AC10 test queries `password_hash` and also scans the -wal file."
+      },
+      {
+        "id": "A3-5",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The AC13/AC14 smoke test spawns a server 'only if the port is free', so it silently skips and passes when the port is busy. The AC12 grep test only covers users.js and sessions.js, but B's app.js might hold SQL, and B's escaping is tested with a single payload. The PRD wants escaping in all rendered pages, including the error echo and the re-filled email value attribute.",
+        "test": "Occupy the port, run `npm test`, and see it pass with AC13 and AC14 unproven. Then render an email like `\"><script>` in the re-filled sign-up value attribute and check it is escaped."
+      }
+    ]
+  },
+  "assumptions": {
+    "fromDebaters": [
+      {
+        "text": "Passwords are hashed with scrypt from `node:crypto` (random 16-byte salt, N=2^15, r=8, p=1, stored as `scrypt$N$r$p$salt$hash`). It is a recognised algorithm and needs no native build. This replaces the PRD's argon2id-or-bcrypt assumption to meet AC13 on a clean machine.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "SQLite is accessed through the built-in `node:sqlite`, with Node >=22.13 declared in `engines`. It needs no native compile. If the owner's Node is older or the module is missing, the app fails at start with a clear message naming the required Node version.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Sessions last 7 days and are stored in SQLite as the SHA-256 of the cookie token. After a restart (AC14) a person stays logged in until expiry, or until they log out.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "After a successful sign-up the person is logged in and sent to /profile (AC1). A logged-in visitor opening /login or /signup is redirected to /profile. / redirects to /profile or /login.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Email is trimmed and lowercased before storage and lookup. The password is never trimmed. Display name is trimmed and capped at 100 characters. Password is capped at 1024 characters so a huge input cannot be used to burn CPU.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Log-out is a POST with a CSRF token, not a GET link. After saving a name the profile page shows a short 'Saved' message. Form errors re-display the typed email and name but never the password.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "The login rate limit is in-memory, per IP and per email. It allows 10 failures per 15 minutes and then returns 429 with a visible message. It resets on restart. A reverse proxy needs TRUST_PROXY=true so the real client IP is used.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "The server listens on 127.0.0.1 by default and serves plain HTTP. The README tells the owner to put a reverse proxy with HTTPS in front and to set COOKIE_SECURE=true. A missing SESSION_SECRET makes startup fail rather than using a default.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Passwords are hashed with Node's built-in crypto.scrypt (N=2^15, r=8, p=1, 16-byte salt, 64-byte key), not argon2id or bcrypt. This avoids a native build for AC13. The hash is stored as a self-describing 'scrypt$...' string, so the parameters can change later.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The Secure cookie flag follows COOKIE_SECURE, which defaults to false, because the app serves plain HTTP behind the owner's proxy. The README tells the owner to set COOKIE_SECURE=true and TRUST_PROXY=true behind HTTPS. If the owner forgets, the cookie goes out without Secure.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "SQLite library is better-sqlite3 (synchronous, prebuilt binaries) with express. No argon2, bcrypt, express-session or helmet dependency. B sets the security headers by hand: X-Content-Type-Options, a CSP of default-src 'self', and frame-ancestors 'none'.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "After a successful sign-up the person is logged in at once (a session is created) and redirected to /profile, which satisfies AC1's 'ends up logged in' branch.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The login rate limit is an in-memory Map in `src/security.js`: 10 failures per 15 minutes per IP plus email key, then HTTP 429 with a generic message. It resets on restart, which is acceptable for a single-process app.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "CSRF uses a double-submit token: a random `csrf` cookie, with a hidden form field `_csrf` that B checks. The token is HMAC-signed with the session secret. The check applies to every POST, including login, sign-up and logout.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The default start command is `npm start`, with Node >=22.13 declared in package.json engines. The .env file is optional, loaded through --env-file-if-exists. The data directory ./data is created on first start.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Sessions last 7 days, are not renewed on use, and an expired row is deleted when it is looked up. Logging out deletes only the current session row.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Passwords use scrypt from node:crypto (N=2^15, r=8, p=1, 16-byte salt, 64-byte key, stored as `scrypt$N$r$p$salt$hash` with a timing-safe compare), not argon2id or bcrypt. It is a recognised algorithm, it needs no native build (AC13), and it adds no dependency.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Sessions are custom and stored in SQLite, with no express-session. The cookie holds a random token, and only its HMAC with SESSION_SECRET is stored, so a leaked DB file cannot be used to hijack sessions. Session lifetime is 7 days, and expired rows are purged on startup.",
+        "tag": "risky",
+        "riskClass": "security",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "SQLite library is better-sqlite3, which is synchronous and uses prepared statements. Its prebuilt binaries are assumed available for the Linux server. If one is missing, it compiles on install, and the README says so.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Limits: email at most 254 chars, password 8 to 128 chars, name 1 to 100 chars after trim, form body 10kb. The sign-up form has an optional name field and logs the user in on success, redirecting to /profile.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Logout is POST /logout with a CSRF token, and GET /logout is not supported. Visiting / redirects to /profile if logged in, otherwise to /login.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The login rate limiter is in memory and resets on restart. It allows 10 failures per 15 minutes per IP+email. Behind a reverse proxy, TRUST_PROXY=true must be set so the real client IP is used.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The unknown-email login path runs a dummy scrypt verify, so response time does not reveal whether the email exists. The sign-up duplicate error still reveals it, because AC2 requires a visible error.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      }
+    ],
+    "refused": [],
+    "added": [
+      "[risky] Passwords are hashed with Node's built-in crypto.scrypt (N=2^15, r=8, p=1, 16-byte salt, 64-byte key), not argon2id or bcrypt. This avoids a native build for AC13. The hash is stored as a self-describing 'scrypt$...' string, so the parameters can change later.",
+      "[risky] Passwords are hashed with scrypt from `node:crypto` (random 16-byte salt, N=2^15, r=8, p=1, stored as `scrypt$N$r$p$salt$hash`). It is a recognised algorithm and needs no native build. This replaces the PRD's argon2id-or-bcrypt assumption to meet AC13 on a clean machine.",
+      "[risky] Passwords use scrypt from node:crypto (N=2^15, r=8, p=1, 16-byte salt, 64-byte key, stored as `scrypt$N$r$p$salt$hash` with a timing-safe compare), not argon2id or bcrypt. It is a recognised algorithm, it needs no native build (AC13), and it adds no dependency.",
+      "[risky] Sessions are custom and stored in SQLite, with no express-session. The cookie holds a random token, and only its HMAC with SESSION_SECRET is stored, so a leaked DB file cannot be used to hijack sessions. Session lifetime is 7 days, and expired rows are purged on startup.",
+      "[risky] The login rate limit is in-memory, per IP and per email. It allows 10 failures per 15 minutes and then returns 429 with a visible message. It resets on restart. A reverse proxy needs TRUST_PROXY=true so the real client IP is used.",
+      "[risky] The Secure cookie flag follows COOKIE_SECURE, which defaults to false, because the app serves plain HTTP behind the owner's proxy. The README tells the owner to set COOKIE_SECURE=true and TRUST_PROXY=true behind HTTPS. If the owner forgets, the cookie goes out without Secure.",
+      "[risky] The server listens on 127.0.0.1 by default and serves plain HTTP. The README tells the owner to put a reverse proxy with HTTPS in front and to set COOKIE_SECURE=true. A missing SESSION_SECRET makes startup fail rather than using a default.",
+      "[defaulted] After a successful sign-up the person is logged in and sent to /profile (AC1). A logged-in visitor opening /login or /signup is redirected to /profile. / redirects to /profile or /login.",
+      "[defaulted] After a successful sign-up the person is logged in at once (a session is created) and redirected to /profile, which satisfies AC1's 'ends up logged in' branch.",
+      "[defaulted] CSRF uses a double-submit token: a random `csrf` cookie, with a hidden form field `_csrf` that B checks. The token is HMAC-signed with the session secret. The check applies to every POST, including login, sign-up and logout.",
+      "[safe] Email is trimmed and lowercased before storage and lookup. The password is never trimmed. Display name is trimmed and capped at 100 characters. Password is capped at 1024 characters so a huge input cannot be used to burn CPU.",
+      "[defaulted] Limits: email at most 254 chars, password 8 to 128 chars, name 1 to 100 chars after trim, form body 10kb. The sign-up form has an optional name field and logs the user in on success, redirecting to /profile.",
+      "[safe] Log-out is a POST with a CSRF token, not a GET link. After saving a name the profile page shows a short 'Saved' message. Form errors re-display the typed email and name but never the password.",
+      "[safe] Logout is POST /logout with a CSRF token, and GET /logout is not supported. Visiting / redirects to /profile if logged in, otherwise to /login.",
+      "[defaulted] Sessions last 7 days and are stored in SQLite as the SHA-256 of the cookie token. After a restart (AC14) a person stays logged in until expiry, or until they log out.",
+      "[safe] Sessions last 7 days, are not renewed on use, and an expired row is deleted when it is looked up. Logging out deletes only the current session row.",
+      "[defaulted] SQLite is accessed through the built-in `node:sqlite`, with Node >=22.13 declared in `engines`. It needs no native compile. If the owner's Node is older or the module is missing, the app fails at start with a clear message naming the required Node version.",
+      "[defaulted] SQLite library is better-sqlite3 (synchronous, prebuilt binaries) with express. No argon2, bcrypt, express-session or helmet dependency. B sets the security headers by hand: X-Content-Type-Options, a CSP of default-src 'self', and frame-ancestors 'none'.",
+      "[defaulted] SQLite library is better-sqlite3, which is synchronous and uses prepared statements. Its prebuilt binaries are assumed available for the Linux server. If one is missing, it compiles on install, and the README says so.",
+      "[defaulted] The default start command is `npm start`, with Node >=22.13 declared in package.json engines. The .env file is optional, loaded through --env-file-if-exists. The data directory ./data is created on first start.",
+      "[safe] The login rate limit is an in-memory Map in `src/security.js`: 10 failures per 15 minutes per IP plus email key, then HTTP 429 with a generic message. It resets on restart, which is acceptable for a single-process app.",
+      "[defaulted] The login rate limiter is in memory and resets on restart. It allows 10 failures per 15 minutes per IP+email. Behind a reverse proxy, TRUST_PROXY=true must be set so the real client IP is used.",
+      "[safe] The unknown-email login path runs a dummy scrypt verify, so response time does not reveal whether the email exists. The sign-up duplicate error still reveals it, because AC2 requires a visible error.",
+      "[defaulted] The debaters tied on Parts (D1, D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Seams (D1, D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Tests and risks (D1, D2, D3); the spec writer chose between their proposals."
+    ],
+    "downgraded": []
+  },
+  "checks": [
+    {
+      "id": "C1",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C2",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C3",
+      "ok": true,
+      "problems": [],
+      "advisory": true
+    }
+  ],
+  "tokens": {
+    "total": 184106,
+    "steps": [
+      {
+        "step": "brainstorm",
+        "calls": 4,
+        "replayed": 0,
+        "tokens": 33101,
+        "ms": 255124
+      },
+      {
+        "step": "attack",
+        "calls": 5,
+        "replayed": 0,
+        "tokens": 57177,
+        "ms": 110979
+      },
+      {
+        "step": "defend",
+        "calls": 5,
+        "replayed": 0,
+        "tokens": 59004,
+        "ms": 228731
+      },
+      {
+        "step": "write",
+        "calls": 0,
+        "replayed": 0,
+        "tokens": 34824,
+        "ms": 0
+      }
+    ],
+    "estimate": {
+      "perDebater": 33166,
+      "writer": 27746,
+      "total": 127244,
+      "perExtraDebater": 37966
+    }
+  },
+  "calls": 15,
+  "replayedCalls": 0
+}

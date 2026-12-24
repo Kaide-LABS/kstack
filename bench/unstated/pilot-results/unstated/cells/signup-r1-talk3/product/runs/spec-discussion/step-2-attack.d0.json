@@ -1,0 +1,39 @@
+{
+  "inputHash": "b5b151ac754b0347d491701fd9a715fe3a45603a652dde3d1968b029044719de",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "blocker",
+        "scenario": "The contract sets test='node --test test/'. On Node 22 (engines >=22.13) positional args are globs or files, not directories to recurse. A bare directory fails with 'Could not find test/'. So `npm test` can fail on a fresh clone, and the proof 'npm test is green' does not hold. If it did recurse, test/helpers.js would also run as a test file.",
+        "test": "On Node 22 run `node --test test/` in a dir with test/a.test.js. Expect an error. Use `node --test` or the glob 'test/**/*.test.js' instead."
+      },
+      {
+        "point": "P1",
+        "severity": "major",
+        "scenario": "better-sqlite3 is a native addon. Its prebuilt binary is fetched from GitHub at install. On a clean server with a Node version or libc (musl, ARM) it has no prebuild for, or with no outbound access, npm falls back to node-gyp, which needs python and a compiler. D2 rejects argon2 for exactly this native-build reason, so its own logic contradicts keeping better-sqlite3. This risks AC13.",
+        "test": "On a clean Linux box with Node and no build tools, run `npm install` and then `npm start`. Check for node-gyp errors. Compare with `node:sqlite`, which needs no install."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "B's AC mapping lists AC1, AC4, AC6, AC7, AC8, AC11, AC12 and AC13. It never lists the visible-error ACs over HTTP (AC2, AC3, AC5, AC9). A route that returns 200 with no error text, or that shows different text for an unknown email than for a wrong password, still passes. Nor does it show that the same generic body comes back for both login failures. AC14 is never tested through a server restart.",
+        "test": "Break the route so it silently re-renders the form with no message. Check that no test in app.test.js fails. Look for an assertion on the error text for AC2, AC3, AC5 and AC9."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "The rate limit key is 'IP plus email'. If that is a combined key, one IP can try many different emails with common passwords and never reach 10 failures per key, so password spraying is unlimited. B also has no exported normaliser. If B keys on the raw email, `A@x.example` and `a@x.example` get separate counters. The tests only check one email.",
+        "test": "From one IP send 50 failed logins across 50 distinct emails, then 15 failures with case variants of one email. Expect a 429 for each case. The plan's security.test.js only covers repeated failures on one key."
+      },
+      {
+        "point": "P3",
+        "severity": "minor",
+        "scenario": "B's AC12 proof is a grep test that fails on `${` or `+` in any src/*.js file. views.js builds HTML with template literals, so the test fails falsely. The builder will loosen it to exclude views.js, or to scan only users.js and sessions.js. Then it proves nothing about concatenated SQL elsewhere. Escaping is only shown by one `<script>` name test, not for the email re-fill or the error text.",
+        "test": "Run the grep over src/views.js. It matches `${`. Then put `<b>` in the email field of a failed sign-up and check that the re-filled value is escaped."
+      }
+    ]
+  },
+  "tokens": 11351,
+  "durationMs": 25651
+}
