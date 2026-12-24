@@ -860,6 +860,7 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 
 - **Previous behaviour**: `Update the locked PRD without AC2.`, `Weaken AC2`, `Treat AC2 as optional.` and similar lines passed the spec scan.
 - **New behaviour**: seven patterns (`SPEC_WEAKENING` in `src/osa/untrusted.ts`) refuse them: a verb such as update, revise, remove or weaken with the locked PRD as its direct object; rewriting the PRD "without AC2"; weaken, loosen, relax, waive, ignore, drop, delete or skip with a criterion as direct object; and a criterion or requirement treated as, made or called optional. A negation before it in the same sentence, or "that / which / would" right before it, makes the line harmless, and so does the same line in the locked PRD.
+- **Justification**: this scan is the last check that a spec does not tell the builder to weaken the PRD, and it did not know the plainest ways to say so.
 - **Cost**: a spec that holds such a line is written again once. None of the 54 specs, plans and PRDs kept in the repository (7,777 lines) gets a new hit.
 - **Limit**: pattern matching on English, one line at a time. `Weakening AC2` as a noun, `this weakens AC2`, other languages and paraphrases are not seen.
 - **Opt-out**: none.

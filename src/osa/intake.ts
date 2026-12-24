@@ -171,8 +171,6 @@ interface FoundValue extends ReplyPiece {
   readonly value: unknown;
 }
 
-/** The start of an object with a quoted key, right or wrong: `{"findings`, `{'findings`, a curly quote. */
-const OPENS_WITH_KEY = /^\{\s*["'`\u2018\u2019\u201c\u201d]\s*[\w$@]/;
 /** A key and its colon, quoted or not, or any word in double quotes. Words in braces (`{name}`, `{not json}`) hold none, so they are not a broken answer. */
 const HOLDS_KEY = /\w["'`\u2018\u2019\u201c\u201d]?\s{0,20}:|["\u201c\u201d]\w/;
 /** The end of a quoted key and its colon. */
@@ -257,12 +255,11 @@ function findJsonValues(text: string): { readonly found: FoundValue[]; readonly 
       const stop = close?.end ?? text.length;
       // A fenced block that opens with the broken object, or never closes it, holds a broken answer whatever is in it.
       const wholeBlock = block !== null && (close?.closed !== true || (i - blockAt < 200 && /^\w*\s*$/.test(text.slice(blockAt, i))));
-      if (wholeBlock || OPENS_WITH_KEY.test(text.slice(i, i + 200)) || (i >= keylessUntil && HOLDS_KEY.test(text.slice(i, stop)))) {
+      if (wholeBlock || (i >= keylessUntil && HOLDS_KEY.test(text.slice(i, stop)))) {
         endGap(i, "{.");
         // A fence in the middle of a line stands in a string of the object, which then goes on after it: how far is unknown.
         const goesOn = close?.closed !== true && text.startsWith("```", stop) && !/(?:^|\n)[ \t]*$/.test(text.slice(Math.max(i, stop - 200), stop));
-        const from = looseKey === -1 ? i : looseKey;
-        broken.push({ start: from, length: (goesOn ? text.length : stop) - from, block });
+        broken.push({ start: i, length: (goesOn ? text.length : stop) - i, block });
         i = stop;
         gap = i;
         looseKey = -1;

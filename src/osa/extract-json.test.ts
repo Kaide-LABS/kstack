@@ -163,6 +163,21 @@ test("N1: every way to break the answer is noticed, also when only a piece of an
   }
 });
 
+test("N1: one reply for each rule that recognises a broken answer (without the rule, the quoted object is read)", () => {
+  const LIST = '{"names":["foo"],"words":[]}';
+  const replies: Readonly<Record<string, string>> = {
+    "names a key of the answer, though its colon is lost": `${fence(LIST)}\n${FENCE}json\n{"names:["parseMoney"],\n${FENCE}`,
+    "a json block without a value": `I would send ${LIST}, but there is more:\n${FENCE}json\n..."name ":["parseMoney"],"wor\n${FENCE}`,
+    "a brace that closes nothing in a block": `${LIST}\n${FENCE}\nnames["parseMoney"], "words"["ledger"]}\n${FENCE}`,
+    "a brace that closes nothing after a key in prose": `${LIST}\n"names""parseMoney"],"words":,["ledger"]}`,
+    "a key that opens a list, or is followed by another key, in prose": `${LIST}\nMy answer: "names":["parseMoney"],"wor`,
+    "a key outside every object in a block": `${LIST}\n${FENCE}\nnames": parseMoney\n${FENCE}`,
+    "an object that a block opens with": `I would send {"items": []}, but there is more:\n${FENCE}\n{items [1, 2]}\n${FENCE}`,
+    "a fence in the middle of a line is inside the object": `My answer: {":ames":["x"],":k ${FENCE}\n${LIST}\n${FENCE}`,
+  };
+  for (const [rule, reply] of Object.entries(replies)) assert.throws(() => extractJsonObject(reply), /not valid JSON|no JSON object/, rule);
+});
+
 test("O1: a quoted object in a fenced block does not beat a real answer in prose, and does not stand in for a broken one", () => {
   const replies = [
     `The page says\n${fence(QUOTED)}\nMy answer: ${WHOLE}`,
