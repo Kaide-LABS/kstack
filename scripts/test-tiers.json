@@ -23,6 +23,21 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/versus/lib/checks.test.ts": {
+      "tier": "slow",
+      "seconds": 129.27,
+      "reason": "measured"
+    },
+    "bench/versus/lib/rule.test.ts": {
+      "tier": "fast",
+      "seconds": 2.02,
+      "reason": "measured"
+    },
+    "bench/versus/lib/versus.test.ts": {
+      "tier": "slow",
+      "seconds": 57.77,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,

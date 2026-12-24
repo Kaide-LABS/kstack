@@ -158,6 +158,11 @@ async function single(name: string, arm: Arm, plan: Record<string, unknown>, rea
   return runArm({ task: split, arm, repeat: 0, shared, limitMs: 90_000, keep: join(at, "keep", arm), checkNames: [], pretend: { env: { CLW_FAKE: file, CLAUDE_CONFIG_DIR: join(at, "claude") }, program: realKstack ? null : join(VERSUS_DIR, "fake", "kstack.mjs"), gradeCache: new Map() } });
 }
 
+test("a session that says it failed is a failure, whatever its exit code", linux, async () => {
+  const r = await single("soft", "plain", { behaviour: "soft-error" }, false);
+  assert.deepEqual([r.outcome, r.score, r.score_as_left], ["crashed", 0, 1]);
+});
+
 test("a usage limit pauses the test and is not held against the arm", linux, async () => {
   await assert.rejects(single("limit", "plain", { behaviour: "limit" }, false), /the account cannot go on/);
 });

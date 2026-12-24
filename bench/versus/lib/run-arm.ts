@@ -91,6 +91,8 @@ export async function runArm(o: RunOptions): Promise<Row> {
     await cp(osa, join(o.keep, "kstack"), { recursive: true }).catch(() => undefined);
     if (sessions.some((s) => s.limit_hit)) throw new AccountStopped(`the account cannot go on (seen while ${o.arm} worked on ${o.task.id})`);
 
+    if (!isKstack(o.arm) && ended.outcome === "finished" && sessions.at(-1)?.failed === true) ended = { ...ended, outcome: "crashed", note: "Claude Code reported that its session ended in an error" };
+
     const lines = await changesSinceStart(place.repo, join(o.keep, "changes.patch"));
     if (await anyFileHolds([join(o.keep, "transcripts"), join(o.keep, "sessions"), join(o.keep, "kstack")], await canaryOf(o.task))) {
       ended = { ...ended, outcome: "saw-checks", note: "the hidden checks appear in this run's transcript, so its result cannot count" };

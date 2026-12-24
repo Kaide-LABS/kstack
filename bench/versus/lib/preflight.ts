@@ -29,6 +29,7 @@ export async function checkMachine(root: string): Promise<{ readonly problems: s
   if (!atLeast(git, [2, 40])) problems.push(`git ${git} is too old or missing; 2.40 or later is needed`);
   if ((await findOnPath("setpriv")) === null) problems.push("setpriv is missing (package util-linux); without it a stopped session could go on spending");
   if (process.getuid?.() === 0 && process.env["IS_SANDBOX"] !== "1") problems.push("do not run this as root: Claude Code refuses to work without permission questions for root");
+  if (process.env["ANTHROPIC_API_KEY"] !== undefined && process.env["VERSUS_ALLOW_API_KEY"] !== "1") problems.push("ANTHROPIC_API_KEY is set, so every run would be billed to that key and not to your subscription; unset it, or set VERSUS_ALLOW_API_KEY=1 if you want that");
   const disk = await statfs(root).catch(() => null);
   if (disk !== null && disk.bavail * disk.bsize < 5e9) problems.push(`less than 5 GB is free under ${root}`);
   const claude = await findOnPath("claude");

@@ -131,6 +131,7 @@ export async function readSessions(arm: Arm, logDir: string, keepDir: string | n
         cost_usd: typeof cost === "number" ? cost : tokens === null ? 0 : listCost(tokens),
         cost_source: typeof cost === "number" ? "cli" : tokens === null ? "none" : "list",
         limit_hit: accountStop(result, stdout ?? ""),
+        failed: result?.["is_error"] === true,
       };
     }),
   );

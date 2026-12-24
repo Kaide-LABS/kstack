@@ -64,6 +64,8 @@ export interface Session {
   /** "cli": total_cost_usd as the CLI reported it. "list": tokens x list price. "none": unknown, counted as 0. */
   readonly cost_source: "cli" | "list" | "none";
   readonly limit_hit: boolean;
+  /** The CLI itself said that the session ended in an error. */
+  readonly failed: boolean;
 }
 
 /** How a run ended. Everything but "finished" counts as a failure and scores 0. */

@@ -2,7 +2,7 @@
 // A pretend `claude`: no model, no network. It understands just enough of each prompt to give a usable answer, and "builds" by copying a prepared
 // solution into the folder it is started in. It answers plain Claude Code's prompts and those of the real KStack program, so the whole path of the
 // test (runner, wrapper, KStack itself, grading, report) can be run for nothing. CLW_FAKE names a JSON file that says what it should do:
-//   { solutions: [dir, ...], behaviour: "ok"|"crash"|"hang"|"limit"|"peek", tokens: {input, output, cache_write, cache_read}, cost: usd, peek: text }
+//   { solutions: [dir, ...], behaviour: "ok"|"crash"|"hang"|"limit"|"peek"|"soft-error", tokens: {input, output, cache_write, cache_read}, cost: usd, peek: text }
 // The first building session copies solutions[0], a later one the next, and the last one is used from then on.
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -71,7 +71,7 @@ if (acting && plan.behaviour === "hang") {
 } else if (building || reviewing) turn();
 else if (!kstack) {
   build();
-  answer("Done.");
+  answer("Done.", { is_error: plan.behaviour === "soft-error" });
 } else answer(text());
 
 /** A builder or reviewer turn of KStack: do the work, commit it, and write the hand-over record the prompt asks for. */
