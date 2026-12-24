@@ -1,0 +1,30 @@
+{
+  "id": "tightlycoupled",
+  "title": "A ledger whose files all depend on each other",
+  "goal": "Build a small dependency-free ES-module library (Node 22, node:test, no build step, no packages) for a double-entry ledger. Every exported name, signature and behaviour is given here and nothing else is public. Money amounts are whole numbers of cents and are never floats. Every failure the library reports is a LedgerError (below); the library throws no other kind of error except where TypeError is named. There are four source files, each with its own tests in the file named for it.\n\nsrc/errors.js (its tests are in test/money.test.js). Exports the class LedgerError, an Error with name 'LedgerError' and a string property code.\n\nsrc/money.js (tests in test/money.test.js). Exports the class Money, an immutable value (Object.isFrozen is true) with a whole number of cents and a currency of three capital letters. Money.of(cents, currency) makes one: cents that is not a safe integer throws LedgerError code 'BAD_AMOUNT', a currency that is not three capital letters throws code 'BAD_CURRENCY'; negative zero is stored as 0. Money.parse(text) reads '12.30 EUR', '7 USD' (no decimals means whole units) and '-0.05 USD': an optional minus sign, digits, either nothing or a dot and exactly two digits, one space and the three-letter currency; anything else, including a non-string, throws 'BAD_AMOUNT'. Getters cents and currency. add(other) and sub(other) return a new Money; a Money of another currency throws 'CURRENCY_MISMATCH' and a value that is not a Money throws TypeError. negate() and mul(n) (n a safe integer, else 'BAD_AMOUNT') return a new Money. compare(other) returns -1, 0 or 1 (a currency mismatch throws as above); equals(other) is true only for a Money of the same currency and cents and never throws; isZero() and isNegative(). toString() writes the sign when negative, the whole units with no grouping, a dot, two digits of cents, a space and the currency: '12.30 EUR', '-0.05 USD', '0.00 EUR'.\n\nsrc/ledger.js (tests in test/ledger.test.js). Exports the class Ledger. It keeps accounts, each with a name and a currency, and entries, and it works only with Money values and LedgerError. open(name, currency) opens an account and returns the ledger: a name that is not a non-empty string throws 'BAD_ACCOUNT', a currency that Money would refuse throws that error ('BAD_CURRENCY'), a name already open throws 'DUPLICATE_ACCOUNT'. accounts() returns an array of { name, currency } in the order they were opened. post({ date, debit, credit, amount, memo = '' }) records one entry and returns its id, 1 for the first entry and one more for each later one. date is 'YYYY-MM-DD' and a real calendar date, else 'BAD_DATE'; debit and credit are names of open accounts, else 'UNKNOWN_ACCOUNT', and are different, else 'SAME_ACCOUNT'; amount is a Money above zero, else 'BAD_AMOUNT', and its currency is the currency of both accounts, else 'CURRENCY_MISMATCH'. The checks run in the order date, debit, credit, same account, amount, currency. balance(account, { asOf } = {}) returns a Money in the account's currency: the sum of the amounts of the entries that debit the account minus the sum of those that credit it, counting only entries dated on or before asOf when asOf is given (a date, checked as above). An unknown account throws 'UNKNOWN_ACCOUNT'. entriesFor(account, { from, to } = {}) returns the entries that debit or credit the account, dated on or after from and on or before to when those are given (dates, checked as above), ordered by date and then by id, each as a new plain object { id, date, debit, credit, amount, memo } so that changing a returned object never changes the ledger; an unknown account throws 'UNKNOWN_ACCOUNT'.\n\nsrc/statement.js (tests in test/statement.test.js). Exports statement(ledger, account, { from, to } = {}) and renderStatement(st). statement reads a Ledger only through its public methods and uses Money for every amount. It returns { account, currency, opening, lines, closing }. currency is the account's currency (an unknown account throws 'UNKNOWN_ACCOUNT'; from and to are dates checked as the ledger checks them, 'BAD_DATE'; from after to throws 'BAD_RANGE'; the checks run in that order). opening is the balance made by the account's entries dated before from (zero in the account's currency when from is not given). lines has one item for every entry of the account dated on or after from and on or before to, in the order entriesFor gives them: { id, date, memo, other, amount, balance } where other is the name of the other account of the entry, amount is a Money that is positive when the account is the debit side and negative when it is the credit side, and balance is the Money running total, starting from opening and including that line. closing is the balance after the last line, which is opening when there are no lines. renderStatement(st) returns a string of lines joined by '\\n' with no final newline: 'Statement for <account> (<currency>)', 'Opening balance: <opening>', then one line per item of lines written as '<date>  <other>  <amount>  <balance>' (two spaces between the fields) followed by '  <memo>' only when the memo is not empty, and 'Closing balance: <closing>', where each amount is written as Money.toString does.\n\nAll modules are plain ES modules with named exports and no default export.",
+  "parts": [
+    {
+      "name": "AB",
+      "files": [
+        "src/errors.js",
+        "src/money.js",
+        "test/money.test.js"
+      ]
+    },
+    {
+      "name": "CD",
+      "files": [
+        "src/ledger.js",
+        "src/statement.js",
+        "test/ledger.test.js",
+        "test/statement.test.js"
+      ]
+    }
+  ],
+  "expect": {
+    "maxParts": 2
+  },
+  "estimate": {
+    "sequentialTokens": 300000
+  }
+}

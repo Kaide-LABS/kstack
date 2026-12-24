@@ -23,6 +23,11 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/lib/tightlycoupled.test.ts": {
+      "tier": "slow",
+      "seconds": 5.6,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,

@@ -38,6 +38,8 @@ export interface RunRow {
   readonly builders_overlapped?: number;
   /** Only with --max-parts: the build.parallel.maxParts the run was configured with. */
   readonly max_parts?: number;
+  /** Only for a task that states `expect.maxParts`: the most parts a sensible plan makes for it. The report checks `parts_made` against it. */
+  readonly expect_max_parts?: number;
   /**
    * True when the run's measurement record has a build stage (the build started, even if it never ended: timeout, crash). Absent in result files
    * written before this field; then `build_wall_ms !== null` is used instead. See `isDeadRun`.
@@ -61,6 +63,8 @@ export interface TaskDef {
   /** The independent units of a task made of more than two; absent for two-part tasks. */
   readonly modules?: readonly TaskPart[] | undefined;
   readonly estimate: { readonly sequentialTokens: number };
+  /** The most parts a sensible plan makes for this task (task.json `expect.maxParts`); absent when the task states no expectation. */
+  readonly expectMaxParts?: number | undefined;
   /** Absolute folder of the task (task.json, fixture/, reference/, acceptance.mjs). */
   readonly dir: string;
 }

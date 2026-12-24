@@ -29,6 +29,8 @@ export interface BenchSettings {
   readonly seed: string;
   /** build.parallel.maxParts, recorded only when --max-parts was given, so settings of a benchmark that did not use it are written as before. */
   readonly max_parts?: number;
+  /** --fake-parts (fake mode only): how many parts the fake planner makes; recorded only when given. */
+  readonly fake_parts?: number;
 }
 
 export interface ResultsFile {

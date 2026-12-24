@@ -857,3 +857,9 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **New behaviour**: `PHASE_MAPPING_FORMAT_LINES` in `src/osa/criteria-map.ts` is built from the same table helper as `MAPPING_FORMAT_LINES` and is shown in both next-phase prompts: first cell the id only (or a range), second cell the phase number only, descriptions elsewhere, a two-row example, and what OSA checks. The context.md prompt text is byte-for-byte unchanged. `src/dispatch/next-spec-mapping-format.test.ts` parses the example in the prompt with the real checker.
 - **Cost**: about 700 characters more in each non-final-phase reviewer / hand-over spec prompt.
 - **Opt-out**: none. Not measured with a real model whether the table makes a later spec pass the mapping check more often.
+
+### Benchmark only: the `tightlycoupled` task and a part-count check in the benchmark report (no setting; `bench/` only)
+
+- **Previous behaviour**: nobody measured whether the planner splits work that should stay in one or two parts. The benchmark only flagged a run that made too FEW parts.
+- **New behaviour**: `bench/tasks-large/tightlycoupled` (29 checks; four files that import each other). A task may carry `expect.maxParts` in `task.json`; the report then shows the parts of each repeat and `PASS` or `FAIL` for "at most N parts" (a run that did not split counts as one part), `NO DATA` when the runs did not record parts or the part limit was not above N. A FAIL makes the overall verdict FAIL. Tasks with an expectation are left out of the wall time and token ratios. New fake-mode flag `--fake-parts N`. No task without `expect` reads differently.
+- **Nothing in `src/` changed.** No default changed. Never run with a real model: the command is in `bench/README.md`.
