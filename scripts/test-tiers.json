@@ -438,6 +438,11 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/dispatch/next-spec-mapping-format.test.ts": {
+      "tier": "fast",
+      "seconds": 0.19,
+      "reason": "measured"
+    },
     "src/dispatch/no-progress-settings.test.ts": {
       "tier": "fast",
       "seconds": 1.54,
