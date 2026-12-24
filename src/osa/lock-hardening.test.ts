@@ -10,11 +10,10 @@ import { PrdLockViolationError } from "../domain/errors.ts";
 import { defaultOsaConfig } from "../domain/osa-config.ts";
 import { MinIntervalLimiter } from "../research/net/http.ts";
 import { NoopTrimmer } from "../trim/trimmer.ts";
-import { parseBabyPrd, renderBabyPrd } from "./baby-prd.ts";
+import { renderBabyPrd } from "./baby-prd.ts";
 import { MemoryEventSink } from "./events.ts";
 import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "./fixtures.test.ts";
-import { assertPrdUnchanged, lockBabyPrd, prdLockRecordPath } from "./lock.ts";
-import type { LockChoice, LockIO } from "./lock.ts";
+import { assertPrdUnchanged, autoLockBabyPrd, prdLockRecordPath } from "./lock.ts";
 import { runOsaCommand } from "./pipeline.ts";
 import { sha256String } from "../util/hash.ts";
 
@@ -27,35 +26,6 @@ async function setup() {
   await writeFile(`${repoDir}/${prdPath}`, md, "utf8");
   return { repoDir, runId, prdPath, md, events: new MemoryEventSink(runId) };
 }
-const io = (choices: LockChoice[], onEdit?: (abs: string) => Promise<void>): LockIO => {
-  const q = [...choices];
-  return { show: () => undefined, choose: () => Promise.resolve(q.shift() ?? "cancel"), edit: async (abs) => void (await onEdit?.(abs)) };
-};
-
-test("Edit flow: the edited text is what gets locked, the NEW hash is logged (not the original), and the lock record matches the edited file", async () => {
-  const s = await setup();
-  const original = sha256String(s.md);
-  let edited = "";
-  const out = await lockBabyPrd({
-    ...s,
-    io: io(["edit", "lock"], async (abs) => {
-      const prd = parseBabyPrd(await readFile(abs, "utf8"));
-      edited = renderBabyPrd({ ...prd, inScope: [...prd.inScope, "Also print the longest word"] });
-      await writeFile(abs, edited, "utf8");
-    }),
-    unattended: false,
-    autoLockWhenNoRisky: true,
-  });
-  assert.equal(out.kind, "locked");
-  if (out.kind !== "locked") return;
-  assert.equal(out.record.sha256, sha256String(edited));
-  assert.notEqual(out.record.sha256, original, "the original hash is not what was locked");
-  assert.ok(out.prd.inScope.includes("Also print the longest word"), "the change is reflected in the locked PRD");
-  const logged = s.events.events.filter((e) => e.event === "prd_locked");
-  assert.equal(logged.length, 1);
-  assert.equal(logged[0]?.data["sha256"], sha256String(edited));
-  assert.match(await readFile(`${s.repoDir}/${s.prdPath}`, "utf8"), /Also print the longest word/);
-});
 
 test("any byte-level change to the locked PRD is a hard fail: a trailing newline, CRLF endings, a BOM, one changed character", async () => {
   const variants: Record<string, (md: string) => string> = {
@@ -66,7 +36,7 @@ test("any byte-level change to the locked PRD is a hard fail: a trailing newline
   };
   for (const [name, mutate] of Object.entries(variants)) {
     const s = await setup();
-    const out = await lockBabyPrd({ ...s, io: io(["lock"]), unattended: false, autoLockWhenNoRisky: true });
+    const out = await autoLockBabyPrd({ ...s, unattended: false });
     assert.equal(out.kind, "locked");
     await writeFile(`${s.repoDir}/${s.prdPath}`, mutate(s.md), "utf8");
     await assert.rejects(assertPrdUnchanged(s.repoDir, s.runId, name), PrdLockViolationError, name);
@@ -75,7 +45,7 @@ test("any byte-level change to the locked PRD is a hard fail: a trailing newline
 
 test("HOLE CLOSED: rewriting the PRD AND its lock record passes the on-disk check, but not the pinned one", async () => {
   const s = await setup();
-  const out = await lockBabyPrd({ ...s, io: io(["lock"]), unattended: false, autoLockWhenNoRisky: true });
+  const out = await autoLockBabyPrd({ ...s, unattended: false });
   assert.equal(out.kind, "locked");
   if (out.kind !== "locked") return;
   const pinned = { sha256: out.record.sha256, prd_path: out.record.prd_path };
@@ -97,7 +67,7 @@ test("HOLE CLOSED: rewriting the PRD AND its lock record passes the on-disk chec
 
 test("the pinned check also catches: a rewritten lock record alone, a record pointed at another file, a deleted record, and a PRD rewritten back to look untouched", async () => {
   const s = await setup();
-  const out = await lockBabyPrd({ ...s, io: io(["lock"]), unattended: false, autoLockWhenNoRisky: true });
+  const out = await autoLockBabyPrd({ ...s, unattended: false });
   if (out.kind !== "locked") throw new Error("not locked");
   const pinned = { sha256: out.record.sha256, prd_path: out.record.prd_path };
   const recPath = prdLockRecordPath(s.repoDir, s.runId);

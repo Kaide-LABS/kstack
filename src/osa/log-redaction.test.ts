@@ -13,7 +13,7 @@ import { renderRunSummary, writeRunSummary } from "./summary.ts";
 import type { RunSummaryInput } from "./summary.ts";
 import { readResumeState, writeResumeState, resumeStatePath } from "./resume-state.ts";
 import type { ResumeState } from "./resume-state.ts";
-import { makeTerminalGateIO, makeTerminalLockIO, makeTerminalNudgeIO } from "./terminal.ts";
+import { makeTerminalGateIO, makeTerminalNudgeIO } from "./terminal.ts";
 import { samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { writePremortemReport } from "../premortem/premortem.ts";
 import type { PremortemVerdict } from "../premortem/premortem.ts";
@@ -258,7 +258,7 @@ test("remote-suite redactSecrets keeps its own scrubs and also applies the share
   assert.ok(out.includes(SHA));
 });
 
-test("terminal output (the lock gate, the approval gate, the nudge) is redacted before it is printed", (t) => {
+test("terminal output (the approval gate, the nudge) is redacted before it is printed", (t) => {
   const written: string[] = [];
   const original = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: string | Uint8Array): boolean => {
@@ -268,7 +268,7 @@ test("terminal output (the lock gate, the approval gate, the nudge) is redacted 
   t.after(() => {
     process.stdout.write = original;
   });
-  makeTerminalLockIO(process.cwd()).show(`PRD says ${PW}\nrun ${RUN_ID} at ${SHA}`);
+  makeTerminalGateIO().show(`PRD says ${PW}\nrun ${RUN_ID} at ${SHA}`);
   makeTerminalGateIO().show(`TL;DR ${GH}`);
   makeTerminalNudgeIO().show(`Question about ${GH}`);
   process.stdout.write = original;

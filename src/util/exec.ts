@@ -1004,22 +1004,6 @@ function spawnMonitored(
   });
 }
 
-/**
- * Runs `commandLine` through the platform shell with the parent's stdio inherited, so an interactive
- * program (the operator's `$VISUAL`/`$EDITOR`) can take over the terminal. This is the one deliberate
- * exception to "stdin is never inherited" (PRD §9 FM7): that rule exists to stop *provider CLIs* from
- * hanging a headless run, whereas this is invoked only at OSA's lock prompt, which is itself interactive
- * by definition, and the command line is composed from the operator's own editor setting plus a path
- * OSA created. Resolves with the exit code (`null` if it could not be started).
- */
-export function runInteractive(commandLine: string, cwd: string): Promise<number | null> {
-  return new Promise((resolve) => {
-    const child = spawn(commandLine, { cwd, stdio: "inherit", shell: true });
-    child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code));
-  });
-}
-
 // ---- long-lived child (the codebase-memory-mcp stdio session) --------------------------------------------------------------
 
 /** Options of {@link startLongLived}. */

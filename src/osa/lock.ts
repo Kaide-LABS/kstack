@@ -1,12 +1,11 @@
-// The lock (OSA_DIRECTIVE.md WS2.3). The single human touchpoint: show the TL;DR + baby PRD, ask
-// Lock-and-run / Edit / Cancel, and on lock hash the PRD and record `prd_locked`. After that the PRD is
-// immutable for the run: later stages read it, never rewrite it, and any hash mismatch is a hard failure.
+// The lock (OSA_DIRECTIVE.md WS2.3). The PRD is locked automatically before research: hash it and record `prd_locked`. After that the PRD is
+// immutable for the run: later stages read it, never rewrite it, and any hash mismatch is a hard failure. The single human touchpoint is the
+// post-spec gate below.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ExitCode, IntakeError, PrdLockViolationError } from "../domain/errors.ts";
-import { hasRiskyAssumption } from "../domain/intake.ts";
 import type { Assumption, BabyPrd } from "../domain/intake.ts";
 import { sha256File } from "../util/hash.ts";
 import { osaDir, repoRelToAbs } from "../util/paths.ts";
@@ -40,18 +39,15 @@ export function prdLockRecordPath(repoDir: string, runId: string): string {
   return `${osaDir(repoDir)}/runs/${runId}/prd.lock.json`;
 }
 
-/** Options of {@link lockBabyPrd}. */
+/** Options of {@link autoLockBabyPrd}. */
 export interface LockOptions {
   readonly repoDir: string;
   readonly runId: string;
   /** Repo-relative path of the already-written `baby-prd.md`. */
   readonly prdPath: string;
-  readonly io: LockIO;
   readonly events: EventSink;
-  /** `--yes` / unattended: never prompt. */
+  /** `--yes` / unattended: recorded on the `prd_locked` event. */
   readonly unattended: boolean;
-  /** `intake.autoLockWhenNoRisky`. */
-  readonly autoLockWhenNoRisky: boolean;
 }
 
 /** The three ways the lock can end. */
@@ -90,67 +86,9 @@ async function lockNow(opts: LockOptions, prd: BabyPrd): Promise<LockOutcome> {
  * Locks the PRD already written at `opts.prdPath` with no prompt and no refusal: the lock before research is automatic, and the person's one
  * confirmation (which also decides on the risky assumptions) comes after the spec. The PRD hash, the lock record and `prd_locked` are the same.
  */
-export async function autoLockBabyPrd(opts: Omit<LockOptions, "io" | "autoLockWhenNoRisky">): Promise<LockOutcome> {
+export async function autoLockBabyPrd(opts: LockOptions): Promise<LockOutcome> {
   const markdown = await readFile(repoRelToAbs(opts.repoDir, opts.prdPath), "utf8");
-  return lockNow({ ...opts, io: { show: () => undefined, choose: () => Promise.resolve("lock"), edit: () => Promise.resolve() }, autoLockWhenNoRisky: true }, parseBabyPrd(markdown));
-}
-
-/**
- * Runs the lock flow against the PRD already written at `opts.prdPath`.
- *
- * - Interactive: shows the PRD, then loops on Lock / Edit / Cancel. Edit opens the file, re-parses it
- *   (a malformed edit is reported in plain language and the editor re-opens -- never a crash), and
- *   re-shows it. No other question is ever asked.
- * - Unattended (`--yes`): locks automatically **only** when `autoLockWhenNoRisky` and there are zero
- *   `risky` assumptions; otherwise stops at the lock and returns `refused` (exit 19) without dispatching.
- */
-export async function lockBabyPrd(opts: LockOptions): Promise<LockOutcome> {
-  const abs = repoRelToAbs(opts.repoDir, opts.prdPath);
-  const read = async (): Promise<{ markdown: string; prd: BabyPrd }> => {
-    const markdown = await readFile(abs, "utf8");
-    return { markdown, prd: parseBabyPrd(markdown) };
-  };
-
-  let current = await read();
-  opts.io.show(current.markdown);
-
-  if (opts.unattended) {
-    const risky = current.prd.assumptions.filter((a) => a.risk === "risky");
-    if (opts.autoLockWhenNoRisky && risky.length === 0) {
-      return lockNow(opts, current.prd);
-    }
-    const message = opts.autoLockWhenNoRisky
-      ? `Stopped at the lock: ${String(risky.length)} risky assumption(s) need a human look. Run again without --yes to review and lock, or edit ${opts.prdPath}.`
-      : "Stopped at the lock: intake.autoLockWhenNoRisky is false, so unattended runs never lock automatically.";
-    await opts.events.emit("prd_lock_refused", { risky: risky.map((a) => a.text), reason: message });
-    return { kind: "refused", risky, message };
-  }
-
-  for (;;) {
-    const choice = await opts.io.choose();
-    if (choice === "cancel") {
-      await opts.events.emit("prd_lock_cancelled", {});
-      return { kind: "cancelled" };
-    }
-    if (choice === "lock") {
-      return lockNow(opts, current.prd);
-    }
-    // edit
-    for (;;) {
-      await opts.io.edit(abs);
-      try {
-        current = await read();
-        break;
-      } catch (err) {
-        if (!(err instanceof IntakeError)) throw err;
-        opts.io.show(`\nThat edit can't be used: ${err.message}\nOpening the file again so you can fix it.\n`);
-      }
-    }
-    opts.io.show(current.markdown);
-    if (hasRiskyAssumption(current.prd)) {
-      opts.io.show("(There are still risky assumptions above -- they are listed first.)");
-    }
-  }
+  return lockNow(opts, parseBabyPrd(markdown));
 }
 
 /** The hash and path of the PRD as the running process saw them at lock time (never read back from disk). */
