@@ -4,7 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { runFidelityAgent } from "../agents/fidelity.ts";
 import { parseRewrite } from "../code-index/rewrite.ts";
+import { crossCheckReport } from "../research/crosscheck.ts";
+import { MemoryEventSink } from "./events.ts";
+import { scriptedTextCall } from "./fixtures.test.ts";
 import { extractJsonObject } from "./intake.ts";
 import { JsonScanner, holdsAnswer } from "./json-scan.ts";
 
@@ -112,4 +116,117 @@ test("JsonScanner agrees with JSON.parse on where a value closes and whether it 
     assert.throws(() => JSON.parse(b) as unknown, b);
   }
   assert.deepEqual([[1], [], {}, [[{}]], ["x"], { a: 1 }, [[{ a: 1 }]]].map(holdsAnswer), [false, false, false, false, false, true, true]);
+});
+
+// ---- the second review of fix/swarm-finish: a quoted object is not the answer when the real answer is broken (N1), or when it competes with it (O1) ----
+
+const QUOTED = '{"verdict":"QUOTED","claims":[]}';
+const WHOLE = '{"verdict":"real","claims":[{"c":"x"}]}';
+const COMMA = '{"verdict":"real","claims":[{"c":"x"},]}';
+const QUOTE = '{"verdict":"real","claims":[{"c":"it says "hi" here"}]}';
+
+test("N1: an example in the reply is not taken for the answer when the real answer is broken: the review's four cases", () => {
+  const cases: Readonly<Record<string, string>> = {
+    "example in prose, broken fenced answer (comma)": `The page says ${QUOTED}. My answer:\n${fence(COMMA)}`,
+    "example in prose, broken fenced answer (quote)": `The page says ${QUOTED}. My answer:\n${fence(QUOTE)}`,
+    "example in prose, broken answer in prose (quote)": `The page says ${QUOTED}. My answer:\n${QUOTE}`,
+    "broken fenced answer, example in prose": `${fence(COMMA)}\nThe page said ${QUOTED}`,
+  };
+  for (const [name, reply] of Object.entries(cases)) assert.throws(() => extractJsonObject(reply), /not valid JSON/, name);
+});
+
+test("N1: every way to break the answer is noticed, also when only a piece of an object is left", () => {
+  const damaged = [
+    "{'verdict': 'real', 'claims': []}",
+    '{verdict: "real", claims: []}',
+    "{\u201cverdict\u201d: \u201creal\u201d}",
+    '{ // my verdict\n"verdict":"real"}',
+    '{{"verdict":"real","claims":[]}}',
+    '"verdict":"real","claims":["x"]}',
+    '"claims":[{"c":"x"}]}',
+    '{"verdict":"real"},"claims":[{"c":"x"}]}',
+    '{}"claims":[{"c":"x"}]',
+    '{"verdict":"real","claims":[{"c":"x"}',
+    '{"verdict":"real","q":"see ```js\nf()\n``` "there""}',
+    '[{"c":"x"},{"c":"y",}]',
+  ];
+  for (const d of damaged) {
+    for (const reply of [`The page says ${QUOTED}.\n${fence(d)}`, `${fence(d)}\nThe page says ${QUOTED}.`, `The page says ${QUOTED}. My answer:\n${d}`, `${d}\nThe page says ${QUOTED}.`]) {
+      let got: unknown = null;
+      try {
+        got = extractJsonObject(reply);
+      } catch {
+        continue;
+      }
+      assert.fail(`read ${JSON.stringify(got)} from\n${reply}`);
+    }
+  }
+});
+
+test("O1: a quoted object in a fenced block does not beat a real answer in prose, and does not stand in for a broken one", () => {
+  const replies = [
+    `The page says\n${fence(QUOTED)}\nMy answer: ${WHOLE}`,
+    `${WHOLE}\nThe page said\n${fence(QUOTED)}`,
+    `The page says\n${fence(QUOTED)}\nMy answer: ${QUOTE}`,
+    `${fence(QUOTED)}\n${fence(COMMA)}`,
+    `${fence(COMMA)}\nThe page said\n${fence(QUOTED)}`,
+    `${fence(`${WHOLE}\n{"a":1}`)}\n${fence(QUOTED)}`,
+    `${fence(QUOTED)}\n{"verdict":"re`,
+  ];
+  for (const reply of replies) assert.throws(() => extractJsonObject(reply), /more than one JSON value/, reply);
+});
+
+test("O1: the price is one more question for a good fenced answer next to an unannounced object of the same shape; what is plainly a side note is still fine", () => {
+  assert.throws(() => extractJsonObject(`With nothing to report I would send {"verdict":"none","claims":[]}.\n${fence(WHOLE)}`), /more than one JSON value/);
+  const real = JSON.parse(WHOLE) as unknown;
+  for (const reply of [
+    `For example, {"verdict":"none","claims":[]}.\n${fence(WHOLE)}`,
+    `For example {"verdict":"none","claims":[...]}.\n${fence(WHOLE)}`,
+    `The tool prints {"ok":true}.\n${fence(WHOLE)}\n- [x] done [1]`,
+    `It holds {name: string}.\n${fence(WHOLE)}`,
+    `${fence(WHOLE)}\nI set "verdict": "real" because of [2].`,
+    `${WHOLE}\nI left {} and [] empty, see {name}.`,
+  ]) {
+    assert.deepEqual(extractJsonObject(reply), real, reply);
+  }
+});
+
+const FINDING = { kind: "missing", requirement: "the tool must be QQ", detail: "spec lacks it" };
+const ISSUES = { verdict: "issues", summary: "bad", claims: [{ claim: "the page says QQ", status: "contradicted", note: "" }] };
+const broken = (o: unknown): string => JSON.stringify(o).replace("QQ", '"bad"');
+const good = (o: unknown): string => JSON.stringify(o).replace("QQ", "bad");
+/** The quoted object, and how the broken answer stands beside it. */
+const layouts = (quoted: string, answer: string): readonly string[] => [
+  `With nothing to report I would send ${quoted}, but there is more:\n${fence(answer)}`,
+  `With nothing to report I would send ${quoted}, but there is more:\n${answer}`,
+  `${fence(answer)}\nWith nothing to report I would have sent ${quoted}.`,
+  `The page says\n${fence(quoted)}\nMy answer:\n${fence(answer)}`,
+];
+
+test("N1, end to end: the real fidelity reviewer asks again and keeps its finding when its broken answer stands beside an example without findings", async () => {
+  for (const reply of layouts('{"findings": []}', broken({ findings: [FINDING] }))) {
+    const s = scriptedTextCall([reply, good({ findings: [FINDING] })]);
+    const r = await runFidelityAgent({ requestText: "x", specMarkdown: "# s", provider: "codex-cli", textCall: s.call, cwd: "/r", timeoutMs: 1000 });
+    assert.deepEqual([r.ok, r.findings.length, s.requests.length], [true, 1, 2], reply);
+  }
+});
+
+test("N1, end to end: the real research cross-check asks again and keeps its verdict 'issues'", async () => {
+  for (const reply of layouts('{"verdict":"pass","summary":"all good","claims":[]}', broken(ISSUES))) {
+    const s = scriptedTextCall([reply, good(ISSUES)]);
+    const r = await crossCheckReport({ reportMd: "# r", researcher: "codex-cli", reviewer: "claude-code", reviewerHasWebSearch: true, textCall: s.call, cwd: "/r", timeoutMs: 1000, events: new MemoryEventSink() });
+    assert.deepEqual([r.verdict.verdict, r.verdict.claims.length, s.requests.length], ["issues", 1, 2], reply);
+  }
+});
+
+test("N4: opened objects before a string with raw line breaks are read in one pass (300,000 characters took about 9 seconds)", () => {
+  const t = performance.now();
+  for (const reply of ['{"a":'.repeat(20_000) + '"' + "\n".repeat(200_000) + "x", '{"a"```'.repeat(40_000), '{"a":1}"b":'.repeat(20_000), "{ ".repeat(100_000) + "}".repeat(100_000)]) {
+    try {
+      extractJsonObject(reply);
+    } catch {
+      /* refused: only the time matters */
+    }
+  }
+  assert.ok(performance.now() - t < 4000, `took ${String(Math.round(performance.now() - t))} ms`);
 });

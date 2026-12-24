@@ -923,6 +923,11 @@
       "seconds": 0.15,
       "reason": "measured"
     },
+    "src/osa/extract-json-search.test.ts": {
+      "tier": "fast",
+      "seconds": 0.87,
+      "reason": "measured"
+    },
     "src/osa/extract-json.test.ts": {
       "tier": "fast",
       "seconds": 0.21,

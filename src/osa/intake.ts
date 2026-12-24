@@ -4,7 +4,7 @@
 // providers' own CLIs (BYOA, no API key handled here).
 
 import { isDeepStrictEqual } from "node:util";
-import { holdsAnswer, JsonScanner } from "./json-scan.ts";
+import { braceExtents, holdsAnswer, JsonScanner } from "./json-scan.ts";
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
@@ -159,82 +159,125 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
   return lines.join("\n");
 }
 
-/** One JSON value found in a reply: where it is, and which fenced block holds it (`null` for the prose outside every fence). */
-interface FoundValue {
-  readonly value: unknown;
+/** A piece of a reply: where it is, and which fenced block holds it (`null` for the prose outside every fence). */
+interface ReplyPiece {
   readonly start: number;
   readonly length: number;
   readonly block: number | null;
 }
 
-/** What is left of a string escape or a scalar when a reply stops in the middle of one, then nothing (or, in a fenced block, the closing fence). */
-const CUT_OFF_TAIL = /^(?:\\u?[0-9a-fA-F]{0,3}|[-+.\w]*)\s*(?:$|(```))/;
+/** One complete JSON value of a reply. */
+interface FoundValue extends ReplyPiece {
+  readonly value: unknown;
+}
+
+/** The start of an object with a quoted key, right or wrong: `{"findings`, `{'findings`, a curly quote. */
+const OPENS_WITH_KEY = /^\{\s*["'`\u2018\u2019\u201c\u201d]\s*[\w$@]/;
+/** A key and its colon, quoted or not, or any word in double quotes. Words in braces (`{name}`, `{not json}`) hold none, so they are not a broken answer. */
+const HOLDS_KEY = /\w["'`\u2018\u2019\u201c\u201d]?\s{0,20}:|["\u201c\u201d]\w/;
+/** The end of a quoted key and its colon. */
+const QUOTED_KEY = /\S["'\u201c\u201d]\s{0,20}:/;
+/** The same, and it introduces a list or an object that is not empty, or a second key follows after a comma. */
+const KEY_IN_AN_OBJECT = /\S["'\u201c\u201d]\s{0,20}:\s{0,20}(?:[[{](?!\s{0,200}[\]}])|[^\n]{0,200},\s{0,40}["'\u201c\u201d][^"\n]{1,60}["'\u201c\u201d]\s{0,20}:)/;
 
 /**
- * Every JSON value of a reply, from left to right. A `{` in prose that is not JSON is skipped, but when the FIRST one of the prose or of a fenced
- * block is broken, that region gives no answer (`broken`): a complete object inside a broken one is a fragment, not the reply. `cutOff` is an
- * object that was started and not finished when the reply ended.
+ * Every JSON value of a reply from left to right, and every BROKEN object. That is one that was started and is not valid JSON, or a piece of one: a key
+ * outside every object. In a fenced block, which holds no prose, any such key, a brace that closes nothing, or a `json` block without a value is enough;
+ * in prose the key must introduce a list or an object, or be followed by a second key or by a brace that closes nothing.
+ *
+ * A broken object runs to the brace that closes it by plain counting, else to the end of its fenced block or stretch of prose. Nothing inside it is a
+ * value of its own: a complete object inside a broken one is a fragment.
  */
-function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: { readonly start: number } | null; readonly cutOff: { readonly start: number; readonly length: number } | null } {
+function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: ReplyPiece[] } {
   const scan = new JsonScanner(text);
+  const closes = braceExtents(text);
   const found: FoundValue[] = [];
-  let broken: { start: number } | null = null;
-  let cutOff: { start: number; length: number } | null = null;
+  const broken: ReplyPiece[] = [];
   let block: number | null = null;
   let blocks = 0;
+  let blockAt = 0;
   let proseStarted = false;
   let blockStarted = false;
+  /** Start of the text since the last value, brace or fence. */
+  let gap = 0;
+  /** Where a quoted key stands outside every object since the last brace or fence, or -1. */
+  let looseKey = -1;
+  /** Braces before this index were already seen to hold no key. */
+  let keylessUntil = 0;
+  /** Reads the text since the last value up to `end`. `next` is the start of the value that stands there, if one does. */
+  const endGap = (end: number, next = ""): void => {
+    const between = text.slice(gap, end);
+    if (QUOTED_KEY.test(between)) {
+      if (looseKey === -1) looseKey = gap;
+      if (block !== null || KEY_IN_AN_OBJECT.test(between + next)) broken.push({ start: gap, length: text.length - gap, block });
+    }
+    gap = end;
+  };
   let i = 0;
   while (i < text.length) {
     if (text.startsWith("```", i)) {
+      endGap(i);
+      if (block !== null && !blockStarted && broken.at(-1)?.block !== block && /^json\b\s*[^\s`]/i.test(text.slice(blockAt, i))) broken.push({ start: blockAt, length: i - blockAt, block });
       block = block === null ? blocks++ : null;
       blockStarted = false;
       i += 3;
+      blockAt = i;
+      gap = i;
+      looseKey = -1;
       continue;
     }
     const c = text[i];
-    const started = block === null ? proseStarted : blockStarted;
+    if (c === "}") {
+      endGap(i);
+      const start = looseKey === -1 ? i : looseKey;
+      if (block !== null || looseKey !== -1) broken.push({ start, length: text.length - start, block });
+      i++;
+      gap = i;
+      looseKey = -1;
+      continue;
+    }
     // Brackets before the first `{` are not an answer of their own: `[1] {...}` and `[{...}]` are read from the `{`.
-    if (c !== "{" && !(c === "[" && started)) {
+    if (c !== "{" && !(c === "[" && (block === null ? proseStarted : blockStarted))) {
       i++;
       continue;
     }
     const end = scan.endOf(i);
     if (end !== -1) {
-      found.push({ value: JSON.parse(text.slice(i, end + 1)) as unknown, start: i, length: end + 1 - i, block });
+      const value = JSON.parse(text.slice(i, end + 1)) as unknown;
+      endGap(i, holdsAnswer(value) || (Array.isArray(value) && value.length > 0) ? "{." : c === "{" ? "{}" : "[]");
+      found.push({ value, start: i, length: end + 1 - i, block });
       if (block === null) proseStarted = true;
       else blockStarted = true;
       i = end + 1;
+      gap = i;
       continue;
     }
     if (c === "{") {
-      const stop = scan.stopOf(i);
-      const tail = CUT_OFF_TAIL.exec(text.slice(stop, stop + 200));
-      const ended = tail !== null && (tail[1] !== undefined ? block !== null : text.slice(stop + tail[0].length).trim() === "");
-      if (ended && (cutOff === null || cutOff.start + cutOff.length < i) && /^\{\s*"/.test(text.slice(i, i + 200))) cutOff = { start: i, length: stop - i };
-      if (!started) {
-        if (block === null) {
-          broken = { start: i };
-          proseStarted = true;
-        } else {
-          const close = text.indexOf("```", i);
-          i = close === -1 ? text.length : close;
-          continue;
-        }
+      const close = closes.get(i);
+      const stop = close?.end ?? text.length;
+      // A fenced block that opens with the broken object, or never closes it, holds a broken answer whatever is in it.
+      const wholeBlock = block !== null && (close?.closed !== true || (i - blockAt < 200 && /^\w*\s*$/.test(text.slice(blockAt, i))));
+      if (wholeBlock || OPENS_WITH_KEY.test(text.slice(i, i + 200)) || (i >= keylessUntil && HOLDS_KEY.test(text.slice(i, stop)))) {
+        endGap(i, "{.");
+        // A fence in the middle of a line stands in a string of the object, which then goes on after it: how far is unknown.
+        const goesOn = close?.closed !== true && text.startsWith("```", stop) && !/(?:^|\n)[ \t]*$/.test(text.slice(Math.max(i, stop - 200), stop));
+        const from = looseKey === -1 ? i : looseKey;
+        broken.push({ start: from, length: (goesOn ? text.length : stop) - from, block });
+        i = stop;
+        gap = i;
+        looseKey = -1;
+        continue;
+      }
+      keylessUntil = Math.max(keylessUntil, stop);
+      if (close?.closed === true) {
+        i = stop;
+        continue;
       }
     }
     i++;
   }
-  return { found, broken, cutOff };
-}
-
-/** The one answer among `values`: null when there is none, "several" when two of them differ. The same object given twice is one answer. */
-function oneAnswer(values: readonly FoundValue[]): FoundValue | null | "several" {
-  const answers = values.filter((v) => holdsAnswer(v.value));
-  const first = answers[0];
-  if (first === undefined) return values.find((v) => !Array.isArray(v.value)) ?? null;
-  if (Array.isArray(first.value)) return "several";
-  return answers.every((v) => v === first || sameJson(v.value, first.value)) ? first : "several";
+  endGap(text.length);
+  return { found, broken };
 }
 
 /** Equal JSON values, whatever the order of the keys. Values nested too deeply to compare count as different. */
@@ -246,39 +289,49 @@ function sameJson(a: unknown, b: unknown): boolean {
   }
 }
 
+/** A key without its first quote, as `name":`. */
+const ANY_KEY = /[\w$-]+"(?=\s{0,20}:)/g;
+
+/** Words that end right before an object and say that it is an example. */
+const EXAMPLE_CUE = /\b(?:for example|for instance|e\.g\.|not like)[,:]?\s*[`"']?$/i;
+
+/**
+ * True when `piece` of the prose (an object, whole or broken) is plainly not another version of the fenced answer: it is shorter and names none of the
+ * answer's keys, at any depth (`The shape {"ok":true} is used.`), or it stands before the answer and is called an example.
+ */
+function isSideNote(text: string, piece: ReplyPiece, answer: FoundValue): boolean {
+  if (piece.block === answer.block) return false;
+  if (piece.start < answer.start && EXAMPLE_CUE.test(text.slice(Math.max(0, piece.start - 40), piece.start))) return true;
+  if (piece.length >= answer.length || typeof answer.value !== "object" || answer.value === null) return false;
+  const body = text.slice(piece.start, piece.start + piece.length).toLowerCase();
+  if (Object.keys(answer.value).some((key) => body.includes(key.toLowerCase()))) return false;
+  const keys = new Set(text.slice(answer.start, answer.start + answer.length).toLowerCase().match(ANY_KEY));
+  return !(body.match(ANY_KEY) ?? []).some((key) => keys.has(key));
+}
+
 /**
  * Extracts the one JSON object a model reply gives as its answer (tolerates code fences and surrounding prose). Each object is read up to where it
  * closes, so a string value may hold fences or braces, and brackets in the prose around the answer do not matter: citations (`[1]`), an empty `[]`
  * or `{}`, a checkbox, words in braces.
  *
- * - An object in a fenced block is the answer; objects in the prose around it are examples.
- * - Without one, the first object of the prose is the answer.
- * - Two DIFFERENT answers of the same kind (two fenced blocks, or two objects, or an array of objects, in the prose) are ambiguous and refused, never
- *   guessed at. The same object twice is one answer.
- * - A longer object that the end of the reply cut off after the answer means the answer is probably only a small first piece: refused.
+ * The answer is the object in a fenced block, or without one the object in the prose. It is only taken when nothing else in the reply may be the real
+ * answer. The reply is refused, so that the model is asked again, when it also holds
+ * - a DIFFERENT answer: another object, or an array of objects;
+ * - a BROKEN object: the model may have quoted an example and then made a typing error in its answer.
+ * Next to a fenced answer, an object in the prose that is plainly a side note ({@link isSideNote}) is left out of this. The same object twice is one answer.
  */
 export function extractJsonObject(text: string): unknown {
-  const { found, broken, cutOff } = findJsonValues(text);
-  const several = (where: string): IntakeError => new IntakeError(`The model reply held more than one JSON value${where}: reply with exactly ONE JSON object and nothing after it.`);
-  const blocks = new Map<number, FoundValue[]>();
-  for (const v of found) {
-    if (v.block === null) continue;
-    const list = blocks.get(v.block);
-    if (list === undefined) blocks.set(v.block, [v]);
-    else list.push(v);
-  }
-  const perBlock = [...blocks.values()].map(oneAnswer);
-  const fenced = oneAnswer(perBlock.filter((a): a is FoundValue => a !== null && a !== "several"));
-  if (fenced === "several") throw several("");
-  let answer = fenced;
-  if (answer === null || !holdsAnswer(answer.value)) {
-    if (perBlock.includes("several")) throw several(" in one block");
-    const prose = broken === null ? oneAnswer(found.filter((v) => v.block === null)) : null;
-    if (prose === "several") throw several("");
-    if (prose !== null && (answer === null || holdsAnswer(prose.value))) answer = prose;
-  }
-  if (answer !== null) {
-    if (cutOff !== null && cutOff.start > answer.start && cutOff.length > answer.length) throw new IntakeError("The model reply held more than one JSON value, and the last one was cut off: reply with exactly ONE complete JSON object and nothing after it.");
+  const { found, broken } = findJsonValues(text);
+  const answers = found.filter((v) => holdsAnswer(v.value));
+  const answer = answers.find((v) => v.block !== null) ?? answers[0] ?? found.find((v) => !Array.isArray(v.value));
+  if (answer !== undefined) {
+    const mayBeTheAnswer = (p: ReplyPiece): boolean => answer.block === null || !isSideNote(text, p, answer);
+    if (Array.isArray(answer.value) || answers.some((v) => v !== answer && !sameJson(v.value, answer.value) && (v.block !== null || mayBeTheAnswer(v)))) {
+      throw new IntakeError("The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.");
+    }
+    if (broken.some(mayBeTheAnswer)) {
+      throw new IntakeError("The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object.");
+    }
     return answer.value;
   }
   const first = text.indexOf("{");

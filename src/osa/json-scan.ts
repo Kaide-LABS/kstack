@@ -30,7 +30,7 @@ export class JsonScanner {
   }
 
   /** Where the scan of the broken container at `start` stopped. */
-  stopOf(start: number): number {
+  private stopOf(start: number): number {
     return this.stops.get(start) ?? start;
   }
 
@@ -111,6 +111,26 @@ export class JsonScanner {
       i = next;
     }
   }
+}
+
+/**
+ * For each `{` that is matched by plain counting (strings are not looked at, so this also works on text that is not JSON): the index after the `}` that
+ * closes it (`closed`), or the start of the next ``` fence when that comes first. A `{` that neither closes nor meets a fence is absent. Linear.
+ */
+export function braceExtents(text: string): Map<number, { readonly end: number; readonly closed: boolean }> {
+  const extents = new Map<number, { end: number; closed: boolean }>();
+  let open: number[] = [];
+  for (const m of text.matchAll(/[{}]|```/g)) {
+    if (m[0] === "{") open.push(m.index);
+    else if (m[0] === "}") {
+      const start = open.pop();
+      if (start !== undefined) extents.set(start, { end: m.index + 1, closed: true });
+    } else {
+      for (const start of open) extents.set(start, { end: m.index, closed: false });
+      open = [];
+    }
+  }
+  return extents;
 }
 
 /** True when a parsed value is an object with at least one key, or an array that holds one at any depth. Citations, `[]`, `{}` and `["x"]` are not. */
