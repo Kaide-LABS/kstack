@@ -21,3 +21,4 @@ used again from branch `review/token-cap`; `08` hangs on this code because the l
 | `21-cap-mid-build.ts` | the cap set at the gate stops, or no longer stops, the build turns |
 | `22-failed-carry-on.ts` | is "one failure ends the run" old? Run it on `3c9d3da` too |
 | `23-pid-collision.sh` | one way the Windows test can fail with nothing wrong in the product |
+| `24-by-hand.ts` | N-1: putting the record back by hand; an AI tool that fails in the middle of carrying on |
