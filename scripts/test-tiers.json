@@ -8,6 +8,11 @@
       "seconds": 5.94,
       "reason": "measured"
     },
+    "bench/lib/eval-score.test.ts": {
+      "tier": "fast",
+      "seconds": 0.35,
+      "reason": "measured"
+    },
     "bench/lib/manypart.test.ts": {
       "tier": "slow",
       "seconds": 5.5,
@@ -266,11 +271,6 @@
     "src/code-index/engine.test.ts": {
       "tier": "fast",
       "seconds": 0.68,
-      "reason": "measured"
-    },
-    "src/code-index/eval-score.test.ts": {
-      "tier": "fast",
-      "seconds": 0.35,
       "reason": "measured"
     },
     "src/code-index/fusion.test.ts": {

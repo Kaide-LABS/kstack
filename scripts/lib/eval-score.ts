@@ -4,9 +4,9 @@
 // did not flag it (not abstained, confidence not "low"). An engine that never assesses (grep, the raw lexical index, CBM as shipped) is never
 // flagged, so every wrong top hit counts against it.
 
-import { estimateTokens } from "../trim/trimmer.ts";
-import { rangesOverlap } from "./engine.ts";
-import type { EngineAnswer } from "./engine.ts";
+import { estimateTokens } from "../../src/trim/trimmer.ts";
+import { rangesOverlap } from "../../src/code-index/engine.ts";
+import type { EngineAnswer } from "../../src/code-index/engine.ts";
 
 export interface Expected {
   readonly path: string;

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregate, markdownTable, scoreQuery } from "./eval-score.ts";
-import type { Label } from "./eval-score.ts";
-import type { EngineAnswer } from "./engine.ts";
+import { aggregate, markdownTable, scoreQuery } from "../../scripts/lib/eval-score.ts";
+import type { Label } from "../../scripts/lib/eval-score.ts";
+import type { EngineAnswer } from "../../src/code-index/engine.ts";
 
 const label: Label = { id: "x-01", repo: "x", kind: "paraphrase", query: "q", expect: [{ path: "src/a.ts", startLine: 10, endLine: 20 }, { path: "src/b.ts", startLine: 1, endLine: 5 }] };
 const hit = (path: string, s = 1, e = 3) => ({ path, startLine: s, endLine: e, symbol: null, score: 1, snippet: "code" });

@@ -25,7 +25,7 @@ import { GrepEngine, LexicalEngine } from "../src/code-index/engine.ts";
 import { RANKED_PER_CHANNEL, RANKED_TUNING, TUNED_PER_CHANNEL, TUNED_TUNING } from "../src/code-index/fusion.ts";
 import { tableRewriter } from "../src/code-index/rewrite.ts";
 import type { QueryRewrite } from "../src/code-index/rewrite.ts";
-import type { Label } from "../src/code-index/eval-score.ts";
+import type { Label } from "./lib/eval-score.ts";
 import { OsaConfig } from "../src/domain/osa-config.ts";
 import { estimateTokens } from "../src/trim/trimmer.ts";
 import { resolveTrimmer } from "../src/trim/trim1.ts";
