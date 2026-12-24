@@ -115,7 +115,8 @@ class FakeWorld {
     await mkdir(dirname(join(dir, rel)), { recursive: true });
     await writeFile(join(dir, rel), content, "utf8");
     await git(dir, "add", "--", rel);
-    await git(dir, "commit", "-q", "-m", `write ${rel}`);
+    // A turn that is done again after a stop may write what is already committed: that is not an error of the tool.
+    await git(dir, "commit", "-q", "--allow-empty", "-m", `write ${rel}`);
     return { path: rel, sha256: await sha256File(join(dir, rel)) };
   }
 
