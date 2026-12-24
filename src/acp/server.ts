@@ -9,6 +9,7 @@
 // can be carried on), and a run waiting for approval simply keeps waiting on disk.
 
 import { randomUUID } from "node:crypto";
+import { write } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
@@ -138,19 +139,29 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
 }
 
 /**
- * On Windows Node makes writes to a stdout or stderr pipe wait for the reader. With an app that no longer reads, the whole process would stand still and could
- * not even see a Stop. Elsewhere such writes already wait in the background; this gives Windows the same. (Node has no public call for it.)
+ * On Windows Node writes to a stdout or stderr pipe synchronously (`makeSyncWrite` in its lib/net.js). With an app that no longer reads, the whole process would
+ * stand still and could not even see a Stop. Elsewhere such writes wait in the background; this gives Windows the same. The stream still sends one chunk at
+ * a time and reports a closed pipe as an error.
  */
-function neverBlockOn(stream: NodeJS.WriteStream): void {
-  if (process.platform !== "win32") return;
-  (stream as unknown as { readonly _handle?: { setBlocking?: (blocking: boolean) => unknown } })._handle?.setBlocking?.(false);
+function writeInBackground(stream: NodeJS.WriteStream, fd: number): void {
+  if (process.platform !== "win32" || stream.isTTY) return;
+  stream._write = (chunk: Buffer | string, encoding, done) => {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
+    const from = (offset: number): void => {
+      write(fd, bytes, offset, bytes.length - offset, null, (err, written) => {
+        if (err !== null || offset + written >= bytes.length) done(err);
+        else from(offset + written);
+      });
+    };
+    from(0);
+  };
 }
 
 /** Sends everything but the protocol to stderr, and returns the one way to write to the real stdout. */
 function claimStdout(): { readonly write: (bytes: Uint8Array) => Promise<void>; readonly failed: Promise<void> } {
   const out = process.stdout;
-  neverBlockOn(out);
-  neverBlockOn(process.stderr);
+  writeInBackground(out, 1);
+  writeInBackground(process.stderr, 2);
   const realWrite = out.write.bind(out) as (chunk: Uint8Array, cb: (err?: Error | null) => void) => boolean;
   out.write = process.stderr.write.bind(process.stderr) as typeof out.write;
   return {

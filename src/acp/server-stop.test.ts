@@ -123,6 +123,10 @@ test("Stop works when the client no longer reads what KStack writes", { timeout:
       await new Promise((r) => setTimeout(r, 15_000));
       throw new Error(`${String(err)}\n${first}\n${state()}`);
     });
+    // The app goes away altogether: KStack ends too.
+    h.child.stdin.end();
+    h.child.stdout.destroy();
+    await until("KStack has ended", () => h.child.exitCode !== null, 15_000);
   } finally {
     h.child.kill("SIGKILL");
     await h.exited;
