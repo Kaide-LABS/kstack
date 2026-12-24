@@ -10,7 +10,7 @@ import { defaultOsaConfig, OsaConfig } from "./osa-config.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { RunConfig } from "./run.ts";
 import { DriveConfig } from "./driver.ts";
-import { DEFAULT_TURN_CEILING_MS, DEFAULT_TURN_STALL_MS, derivePollMs, effectiveTurnLimits, resolveTurnLimits } from "./turn-limits.ts";
+import { DEFAULT_TURN_CEILING_MS, DEFAULT_TURN_STALL_MS, derivePollMs, resolveTurnLimits } from "./turn-limits.ts";
 import { buildPhaseRunConfig } from "../dispatch/driver-loop.ts";
 
 const MINIMAL_RUN = {
@@ -34,10 +34,13 @@ const MINIMAL_DRIVE = {
   executor_providers: ["claude-code", "codex-cli"],
 };
 
+/** The limits a parsed `providers` block gives. */
+const limitsOf = (p: { readonly turnTimeoutMs: number; readonly turnStallMs: number }) => resolveTurnLimits({ timeoutMs: p.turnTimeoutMs, stallMs: p.turnStallMs });
+
 test("AC7: the default config gives a 600000 ms stall window and a 7200000 ms hard ceiling", () => {
   assert.equal(DEFAULT_TURN_STALL_MS, 600_000);
   assert.equal(DEFAULT_TURN_CEILING_MS, 7_200_000);
-  assert.deepEqual(effectiveTurnLimits(defaultOsaConfig().providers), { ceilingMs: 7_200_000, stallMs: 600_000, pollMs: 5000 });
+  assert.deepEqual(limitsOf(defaultOsaConfig().providers), { ceilingMs: 7_200_000, stallMs: 600_000, pollMs: 5000 });
   const run = RunConfig.parse(MINIMAL_RUN);
   const limits = resolveTurnLimits({ timeoutMs: run.turn_timeout_ms, stallMs: run.turn_stall_ms });
   assert.equal(limits.ceilingMs, 7_200_000);
@@ -48,7 +51,7 @@ test("AC8: a config that sets only providers.turnTimeoutMs still loads; it is no
   const parsed = OsaConfig.safeParse({ providers: { turnTimeoutMs: 1_800_000 } });
   assert.equal(parsed.success, true);
   assert.ok(parsed.success);
-  const limits = effectiveTurnLimits(parsed.data.providers);
+  const limits = limitsOf(parsed.data.providers);
   assert.equal(limits.ceilingMs, 1_800_000);
   assert.equal(limits.stallMs, 600_000);
 

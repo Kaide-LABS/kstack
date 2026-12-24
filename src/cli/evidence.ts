@@ -78,7 +78,7 @@ export interface EvidenceCommandOptions {
  * wire schema requires. Throws {@link InternalError} on any other input -- unreachable given every
  * `AcceptanceEvidence.ac2.turnStatuses` entry is sourced from a real `HandoffRecord.status`, defended
  * anyway per this codebase's established "exhaustive-over-a-closed-set, defend at runtime" idiom
- * (`src/dispatch/plan.ts`'s `otherExecutorProvider`).
+ * (as in `src/dispatch/plan.ts`).
  */
 function narrowTurnStatus(status: string): "completed" | "blocked" | "halted" {
   if (status === "completed" || status === "blocked" || status === "halted") {

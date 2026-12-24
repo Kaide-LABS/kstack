@@ -51,7 +51,6 @@ import {
   checkWrittenSpec,
   chooseDebaterSeats,
   debaterLabel,
-  describeChecks,
   discussionCriteria,
   estimateDiscussionTokens,
   mergeDebaterAssumptions,

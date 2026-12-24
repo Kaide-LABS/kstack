@@ -490,11 +490,6 @@ export async function writeProcessLevel(repoDir: string, record: ProcessLevelRec
   await writeDurably(processLevelPath(repoDir, record.run_id), `${JSON.stringify(record, null, 2)}\n`);
 }
 
-/** The level a run is in force at: its record's level, or full when there is none. */
-export function levelOf(record: ProcessLevelRecord | null): ProcessLevel {
-  return record?.level ?? "full";
-}
-
 const SOURCE_TEXT: Record<ProcessLevelRecord["source"], string> = {
   classifier: "classifier",
   config: "config",

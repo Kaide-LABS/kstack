@@ -12,7 +12,6 @@
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm } from "node:fs/promises";
 import { posix, win32, join } from "node:path";
 import { constants } from "node:fs";
-import type { EventSink } from "../osa/events.ts";
 import { runProcess } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
 import { osaDir } from "../util/paths.ts";

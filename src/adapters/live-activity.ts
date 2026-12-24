@@ -194,11 +194,6 @@ export function liveParserFor(provider: ProviderId, repoDir?: string): LiveParse
   };
 }
 
-/** True for a provider whose events are understood well enough to show an action. */
-export function hasLiveParser(provider: ProviderId): boolean {
-  return provider === "codex-cli" || provider === "opencode-cli" || provider === "antigravity-cli";
-}
-
 /**
  * Splits a byte stream into lines with a bounded buffer. A line may end in `\n` or `\r\n`. A line longer than {@link MAX_LIVE_LINE_CHARS} keeps its
  * head and drops the rest, so memory stays bounded however large the stream is. Multi-byte characters split across chunks are decoded whole.

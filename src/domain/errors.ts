@@ -97,12 +97,6 @@ export class UsageError extends OsaError {
   readonly code = "USAGE";
 }
 
-/** Toolchain, git, or provider-CLI preflight failed (PRD §9 FM1 / FM9). */
-export class PreflightError extends OsaError {
-  readonly exitCode = ExitCode.PREFLIGHT_FAILED;
-  readonly code = "PREFLIGHT_FAILED";
-}
-
 /** A `HandoffRecord`'s `schema_version` did not match, or it failed zod parsing (PRD §9 FM5). */
 export class RelaySchemaError extends OsaError {
   readonly exitCode = ExitCode.RELAY_SCHEMA_INVALID;
@@ -153,12 +147,6 @@ export class LockHeldError extends OsaError {
   readonly code = "LOCK_HELD";
 }
 
-/** Boundary rule B7 specifically fired -- a concrete model name outside `src/adapters/**` (PRD §9 FM4). */
-export class TierWeldingError extends OsaError {
-  readonly exitCode = ExitCode.TIER_WELDING;
-  readonly code = "TIER_WELDING";
-}
-
 /**
  * A turn's child process ran past `TurnRequest.timeoutMs` and was killed (PRD §9 FM7). Distinct
  * from {@link InternalError}: a turn timeout is a modelled condition an adapter's
@@ -195,16 +183,6 @@ export class RunHaltedError extends OsaError {
 export class LooprArtifactBypassError extends OsaError {
   readonly exitCode = ExitCode.LOOPR_ARTIFACT_BYPASSED;
   readonly code = "LOOPR_ARTIFACT_BYPASSED";
-}
-
-/**
- * A genuine internal defect in the `setup` command path. Thrown only for a bug, never for a normal
- * registration failure -- the normal failure route is a non-zero `exit_code` returned inside
- * `{ report, exitCode }`, matching every other command in this project (PHASE_9_SPEC.md §1.6).
- */
-export class SetupError extends OsaError {
-  readonly exitCode = ExitCode.SETUP_FAILED;
-  readonly code = "SETUP_FAILED";
 }
 
 /** The locked baby PRD no longer matches the SHA-256 recorded at `prd_locked`. Hard fail; never retried (OSA WS2). */

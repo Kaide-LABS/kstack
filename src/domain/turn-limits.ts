@@ -43,11 +43,6 @@ export function resolveTurnLimits(i: { readonly timeoutMs: number; readonly stal
   return { ceilingMs: i.timeoutMs, stallMs, pollMs: derivePollMs(stallMs) };
 }
 
-/** The limits a parsed `OsaConfig.providers` block gives. */
-export function effectiveTurnLimits(p: { readonly turnTimeoutMs: number; readonly turnStallMs: number }): TurnLimits {
-  return resolveTurnLimits({ timeoutMs: p.turnTimeoutMs, stallMs: p.turnStallMs });
-}
-
 /** The no-progress windows of one turn, as the watchdog takes them: a window that is off is absent. */
 export interface NoProgressWindows {
   readonly busyChildMs?: number;

@@ -18,7 +18,7 @@ import type { AdapterRegistry } from "../ports/provider-adapter.ts";
 import type { DriveConfig, DriverLogEntry, DriverStateId } from "../domain/driver.ts";
 import { ExitCode, InternalError } from "../domain/errors.ts";
 import type { RunConfig, TestScope } from "../domain/run.ts";
-import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
+import type { RunResult } from "./run-loop.ts";
 import { runDispatch } from "./run-loop.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { runPreflight } from "../verify/preflight.ts";

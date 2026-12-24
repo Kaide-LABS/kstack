@@ -19,7 +19,6 @@ import { InternalError, LockHeldError } from "../domain/errors.ts";
 import type { KillProbeFn } from "./lock.ts";
 import {
   acquireRunLock,
-  isProcessAlive,
   processLivenessVerdict,
   readRunLock,
   reclaimIfStaleOrThrow,
@@ -51,11 +50,6 @@ async function writeLockFile(
   await writeFile(runLockPath(dir), JSON.stringify(info, null, 2) + "\n", "utf8");
 }
 
-test("isProcessAlive is true for the current process and false for an implausible pid", () => {
-  assert.equal(isProcessAlive(process.pid), true);
-  assert.equal(isProcessAlive(IMPLAUSIBLE_DEAD_PID), false);
-});
-
 test("processLivenessVerdict distinguishes alive, dead, and indeterminate", () => {
   // Real OS processes: this one, and its actual parent -- a genuinely different process.
   assert.equal(processLivenessVerdict(process.pid), "alive");
@@ -77,14 +71,6 @@ test("processLivenessVerdict distinguishes alive, dead, and indeterminate", () =
     }),
     "indeterminate",
   );
-});
-
-test("isProcessAlive fails safe: an indeterminate probe reads as alive, not dead", () => {
-  // The pid is one that genuinely does not exist -- the ONLY reason to answer true here is that
-  // the probe failed and so cannot be trusted to say otherwise.
-  assert.equal(isProcessAlive(IMPLAUSIBLE_DEAD_PID, killProbeFailingWith("EIO")), true);
-  assert.equal(isProcessAlive(IMPLAUSIBLE_DEAD_PID, killProbeFailingWith("EPERM")), true);
-  assert.equal(isProcessAlive(IMPLAUSIBLE_DEAD_PID, killProbeFailingWith("ESRCH")), false);
 });
 
 test("acquireRunLock creates a readable lock, then releaseRunLock removes it", async () => {

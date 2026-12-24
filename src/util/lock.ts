@@ -307,15 +307,3 @@ export function processLivenessVerdict(pid: number, killFn: KillProbeFn = defaul
     return "indeterminate";
   }
 }
-
-/**
- * True iff a process with `pid` is not known to be gone. A thin fail-safe wrapper over
- * {@link processLivenessVerdict}: only the definitive `"dead"` verdict returns `false`, so an
- * indeterminate probe reads as `true` ("can't tell" must never be actioned as "gone"). The two
- * verdicts this function already got right -- no throw or `EPERM` => `true`, `ESRCH` => `false` --
- * are unchanged. Callers needing to know *why* a pid was treated as alive should call
- * {@link processLivenessVerdict} directly.
- */
-export function isProcessAlive(pid: number, killFn: KillProbeFn = defaultKillProbe): boolean {
-  return processLivenessVerdict(pid, killFn) !== "dead";
-}

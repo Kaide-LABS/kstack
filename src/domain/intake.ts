@@ -107,11 +107,6 @@ export const ProcessAssessmentSchema = z.strictObject({
 });
 export type ProcessAssessment = z.infer<typeof ProcessAssessmentSchema>;
 
-/** True iff the PRD carries at least one `risky` assumption. */
-export function hasRiskyAssumption(prd: Pick<BabyPrd, "assumptions">): boolean {
-  return prd.assumptions.some((a) => a.risk === "risky");
-}
-
 /** One free-text plan field that was cut to its schema limit. */
 export interface PlanClamp {
   readonly field: string;

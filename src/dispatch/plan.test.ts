@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InternalError } from "../domain/errors.ts";
 import type { RunConfig } from "../domain/run.ts";
-import { otherExecutorProvider, planTurnSequence } from "./plan.ts";
+import { planTurnSequence } from "./plan.ts";
 
 function baseConfig(overrides: Partial<RunConfig> = {}): RunConfig {
   return {
@@ -24,25 +24,12 @@ function baseConfig(overrides: Partial<RunConfig> = {}): RunConfig {
   };
 }
 
-test("otherExecutorProvider returns the other member of this run's active pair", () => {
-  assert.equal(otherExecutorProvider(baseConfig(), "claude-code"), "codex-cli");
-  assert.equal(otherExecutorProvider(baseConfig(), "codex-cli"), "claude-code");
-});
-
 test("three known identities do not collapse an unpinned run's two executor slots", () => {
   const plan = planTurnSequence(baseConfig({ executor_providers: ["claude-code", "antigravity-cli"] }));
   assert.deepStrictEqual(plan.slice(0, 2), [
     { archetype: "executor", provider: "claude-code", reviewerReviewedOwnWork: false },
     { archetype: "executor", provider: "antigravity-cli", reviewerReviewedOwnWork: false },
   ]);
-});
-
-test("otherExecutorProvider throws InternalError for an unreachable input", () => {
-  assert.throws(
-    // @ts-expect-error -- deliberately calling with a value outside ProviderId to exercise the defensive branch.
-    () => otherExecutorProvider(baseConfig(), "not-a-real-provider"),
-    InternalError,
-  );
 });
 
 test("planTurnSequence produces the three-slot sequence in order, defaulting the reviewer to the non-second-executor provider", () => {

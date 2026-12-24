@@ -6,11 +6,10 @@
 // report schema, a function returning `{ report, exitCode }`, and never a call to `process.exit`.
 
 import { z } from "zod";
-import { MCP_SERVER_NAME } from "../domain/brand.ts";
 import { ExitCode, InternalError } from "../domain/errors.ts";
 import { IsoUtc } from "../domain/relay.ts";
 import { ServerSetupResult } from "../domain/setup.ts";
-import type { SetupOutcome, SetupServerId } from "../domain/setup.ts";
+import type { SetupOutcome } from "../domain/setup.ts";
 import { SETUP_SERVERS, probeLauncherFacts, resolveServerLaunch } from "../setup/servers.ts";
 import type { LauncherProbeFacts } from "../setup/servers.ts";
 import { decideServerOutcome, interpretMcpAddResult, interpretMcpGetResult, mcpAdd, mcpGet } from "../setup/registry.ts";

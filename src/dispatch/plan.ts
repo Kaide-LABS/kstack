@@ -41,17 +41,6 @@ export interface TurnPlan {
   readonly model?: string;
 }
 
-/**
- * [DET] The member of `config.executor_providers` that is not `id`; when both seats are the same provider (different models), that provider.
- * It intentionally does not consult the global provider identity registry (PHASE_11_SPEC.md §6.1).
- */
-export function otherExecutorProvider(config: RunConfig, id: ProviderId): ProviderId {
-  if (!config.executor_providers.includes(id)) {
-    throw new InternalError(`otherExecutorProvider: provider "${id}" is not in executor_providers`, { id });
-  }
-  return config.executor_providers.find((p) => p !== id) ?? id;
-}
-
 /** The fields of a {@link RunConfig} that decide who writes and who reviews. */
 export type TurnPlanInput = Pick<RunConfig, "executor_providers" | "seat_models" | "role_pins" | "reviewer_provider" | "builder_model" | "reviewer_model" | "process_level" | "builder_only" | "reviewer_only" | "part_plan">;
 
