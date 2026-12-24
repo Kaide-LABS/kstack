@@ -478,6 +478,11 @@
       "seconds": 0.22,
       "reason": "measured"
     },
+    "src/dispatch/part-waves.test.ts": {
+      "tier": "fast",
+      "seconds": 0.16,
+      "reason": "measured"
+    },
     "src/dispatch/parts-combine.test.ts": {
       "tier": "slow",
       "seconds": 16.57,
