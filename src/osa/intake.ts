@@ -356,7 +356,7 @@ export function explainFailedRules(error: z.ZodError, reply: unknown): string {
 /** The limits of the baby PRD, stated in the first prompt so the model does not learn them from a rejection. Pure. */
 export function limitsForPrompt(maxItems: number): string[] {
   return [
-    "Hard limits (a reply that breaks one is rejected, and nothing is silently cut for you):",
+    "Hard limits (a reply with too many or too few items, or with a key that is not in the shape, is rejected; a text over its limit is cut to it, with a visible marker, so its end is lost):",
     `- "tldr": 3 to 5 lines, each at most 300 characters. "problem" at most 1500 characters; "users" at most 800.`,
     `- "acceptanceCriteria": 1 to ${String(ACCEPTANCE_CRITERIA_MAX)} items, each at most 500 characters. If there are more than ${String(ACCEPTANCE_CRITERIA_MAX)} checks, merge related ones into one`,
     "  criterion (one criterion may list several checks). Never leave out a requirement the person stated to fit.",

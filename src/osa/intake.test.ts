@@ -49,6 +49,8 @@ test("the limit on acceptance criteria stays 40, and the FIRST intake prompt now
   assert.match(p, /merge related ones into one/);
   assert.match(p, /Never leave out a requirement the person stated/);
   assert.match(p, /ONE JSON object and nothing after it/);
+  assert.doesNotMatch(p, /silently cut/);
+  assert.match(p, /too many or too few items, or with a key that is not in the shape, is rejected; a text over its limit is cut to it, with a visible marker/);
   assert.ok(p.indexOf("Hard limits") < p.indexOf("JSON shape:"), "the limits come before the schema");
   assert.doesNotMatch(p, /YOUR PREVIOUS REPLY WAS REJECTED/);
 });
@@ -73,6 +75,17 @@ test("a reply with a valid PRD followed by prose is accepted by intake on the fi
   const r = await runIntake(input, deps(call));
   assert.equal(requests.length, 1);
   assert.equal(r.prd.acceptanceCriteria.length, samplePrd().acceptanceCriteria.length);
+});
+
+test("what the first prompt says about its limits is what intake does: a text that is too long is cut with a marker and accepted, one item too many is rejected", async () => {
+  const long = { ...samplePrd(), problem: "p".repeat(5000) };
+  const { call, requests } = scriptedTextCall([JSON.stringify(long)]);
+  const r = await runIntake(input, deps(call));
+  assert.equal(requests.length, 1, "not rejected");
+  assert.equal(r.prd.problem.length, 1500);
+  assert.doesNotMatch(r.prd.problem.slice(-20), /^p+$/, "the cut is marked");
+  const many = JSON.stringify({ ...samplePrd(), acceptanceCriteria: criteria(41) });
+  await assert.rejects(runIntake(input, deps(scriptedTextCall([many, many]).call)), IntakeError);
 });
 
 test("a valid PRD followed by citations, a checkbox or an empty list is accepted by intake in one call, as on main", async () => {
