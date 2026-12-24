@@ -107,6 +107,8 @@ class World {
   readonly aRefs = new Map<number, FileRef>();
   readonly bRefs = new Map<number, FileRef>();
   repo = "";
+  /** Set once a cut-off turn has made all its commits and files, so the repository has stopped changing under it. */
+  cutOffWorkDone = false;
   private ids = 0;
 
   readonly sessionIdFn = (format: "uuid" | "opencode"): string => {
@@ -180,6 +182,7 @@ class World {
       await this.commitFile(`a-p${p}.txt`, "a\nedited by the cut-off turn\n", `turn ${String(req.turnIndex)} edits a-p${p}.txt`);
       await this.commitFile(`half-p${p}.txt`, "half of the turn\n", `turn ${String(req.turnIndex)} part`);
       await writeFile(join(this.repo, `loose-p${p}.txt`), "uncommitted work of the cut-off turn\n", "utf8");
+      this.cutOffWorkDone = true;
       if (behaviour === "hang") return new Promise<RawInvocationResult>(() => undefined);
       return runProcess(withoutProcessTreeProbe({ ...o, command: process.execPath, args: ["-e", "setTimeout(() => undefined, 60000)"] }));
     }
@@ -257,7 +260,9 @@ async function buildTemplate(behave: (req: TurnRequest) => Behaviour, hang: bool
   const approved = await startOsaBuild({ repo_dir: repo, run_id: plan.run_id, spec_sha256: specSha, decision: "lock", accept_risky_assumptions: false }, deps);
   assert.ok(!("refusal" in approved) && approved.status === "started", JSON.stringify(approved));
   if (hang) {
-    for (const end = Date.now() + PIPELINE_WAIT_MS; Date.now() < end && !world.calls.some((c) => c.req.provider === "claude-code"); ) await new Promise((r) => setTimeout(r, 100));
+    // Not just until the call is made: the hung turn goes on to commit, and a copy taken meanwhile holds half its work or git's lock.
+    for (const end = Date.now() + PIPELINE_WAIT_MS; Date.now() < end && !world.cutOffWorkDone; ) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(world.cutOffWorkDone, "the hung turn never finished its work");
     // The server "died" while the turn ran: its jobs are gone, and the run lock names a process that no longer exists.
     forgetJobsAsIfRestarted();
   } else {
@@ -309,7 +314,8 @@ const copies: Started[] = [];
 async function copyOf(kind: Kind): Promise<Started> {
   const t = await templateOf(kind);
   const repo = await mkdtemp(join(tmpdir(), "osa-turn-resume-"));
-  await cp(t.repo, repo, { recursive: true });
+  // The hung template's live monitor is still ticking, so its temporary files come and go.
+  await cp(t.repo, repo, { recursive: true, filter: (path) => !path.endsWith(".tmp") });
   const world = new World();
   world.repo = repo;
   const copy = { repo, runId: t.runId, specSha: t.specSha, world, deps: world.deps() };
