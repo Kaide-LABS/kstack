@@ -124,6 +124,7 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
       return reply;
     })
     .onNotification(methods.agent.session.cancel, async ({ params }) => {
+      log("the client asked to stop");
       await sessions.get(params.sessionId)?.stop("cancel");
     })
     .connect(stream);

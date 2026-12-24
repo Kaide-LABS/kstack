@@ -116,7 +116,13 @@ test("Stop works when the client no longer reads what KStack writes", { timeout:
     await until("the pipe is full", () => h.child.stdin.writableLength === 0);
     await new Promise((r) => setTimeout(r, 1500));
     send({ method: "session/cancel", params: { sessionId } });
-    await until("every AI process is gone", () => pids.every((p) => !alive(p)), 10_000);
+    const t0 = Date.now();
+    const state = (): string => `after ${String(Date.now() - t0)} ms: ${String(pids.filter(alive).length)} of ${String(pids.length)} AI processes alive; KStack exit ${String(h.child.exitCode)} ${String(h.child.signalCode)}; not yet read by KStack ${String(h.child.stdin.writableLength)}, closed ${String(h.child.stdin.destroyed)}; not read from KStack ${String(h.child.stdout.readableLength)}; stderr: ${h.stderr().slice(-1500)}`;
+    await until("every AI process is gone", () => pids.every((p) => !alive(p)), 10_000).catch(async (err: unknown) => {
+      const first = state();
+      await new Promise((r) => setTimeout(r, 15_000));
+      throw new Error(`${String(err)}\n${first}\n${state()}`);
+    });
   } finally {
     h.child.kill("SIGKILL");
     await h.exited;
