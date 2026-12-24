@@ -1,0 +1,218 @@
+{
+ "key": "signup-r1-talk2",
+ "pass": 2,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Sign-up with email and password",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Log in with email and password, and log out",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "| GET /profile | When logged out, 302 to /login with no profile data in the body. When logged in, it shows the user's own name (escaped), an edit form and a logout form. |",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A small server-rendered website. Visitors sign up with email and password, log in and out, and see a profile page showing their name, which they can edit. It uses Node.js and a single SQLite file. It runs on the owner's own server with no external services. The locked PRD and its acceptance criteria are authoritative. The owner's original words were: \"a small website where people can sign up with their email and a password, log in, and see a profile page with their name on it that they can edit. Node, and SQLite for the data please. I want to run it on my own server.\"",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC2: Signing up with an email that is already registered is rejected with a visible error and does not create a second account",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Passwords are stored only as argon2id PHC strings. No plain-text or reversible storage anywhere, including logs and error pages.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "| GET /profile | When logged out, 302 to /login with no profile data in the body. When logged in, it shows the user's own name (escaped), an edit form and a logout form. |",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "The user id for profile reads and writes always comes from the server-side session, never from a request parameter or form field. Error pages repopulate email and name fields but never the password.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC5: Logging in with a wrong password or an unknown email shows the same generic error and does not log the person in",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC11: Logging out ends the session so that the profile page is no longer reachable without logging in again",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Every dynamic value in HTML goes through the escaping helper. No raw-HTML pass-through of user-derived data.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC14: Data persists across a server restart",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- invalid email: \"Enter a valid email address.\"",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- short password: \"Password must be at least 8 characters.\"",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [defaulted] Email normalisation: trim, then lowercase. Maximum length 254. It must match a simple pattern of one @, a non-empty local part, and a domain with at least one dot and no whitespace. It is stored lowercased with a UNIQUE constraint.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Login state is kept with a server-side session stored in SQLite and delivered in an HttpOnly, SameSite cookie, with a Secure flag when served over HTTPS.",
+   "where": "plan",
+   "assumption": true,
+   "by": "code",
+   "changed": null
+  },
+  {
+   "id": "U13",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "The user id for profile reads and writes always comes from the server-side session, never from a request parameter or form field. Error pages repopulate email and name fields but never the password.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- Social or third-party login",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- Roles and permissions",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- Avatars or file uploads",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.07035419999999999,
+ "wallMs": 5476
+}

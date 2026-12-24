@@ -1,0 +1,32 @@
+{
+  "request": "signup",
+  "repeat": 0,
+  "arm": "selfcheck",
+  "source": "real",
+  "status": "ok",
+  "error": null,
+  "fellBack": false,
+  "droppedDebaters": 0,
+  "stoppedEarly": null,
+  "calls": 8,
+  "usage": {
+    "input": 16,
+    "output": 74521,
+    "cacheRead": 33144,
+    "cacheWrite": 106023
+  },
+  "usd": 1.1726484,
+  "draftUsd": 0.8655672,
+  "wallMs": 545960,
+  "overlapMs": 545960,
+  "words": 7547,
+  "assumptions": {
+    "risky": 12,
+    "safe": 7,
+    "defaulted": 14,
+    "untagged": 0
+  },
+  "questionsInPlan": 0,
+  "questionsInSpec": 0,
+  "attempts": 1
+}

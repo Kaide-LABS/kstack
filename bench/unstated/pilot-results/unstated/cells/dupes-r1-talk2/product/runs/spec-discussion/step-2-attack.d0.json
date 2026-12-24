@@ -1,0 +1,27 @@
+{
+  "inputHash": "9d5f5d1bedda0b7ee461357ed9aece42728c96cd721ce3b174890ce6d1a1cd16",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "A.jpg is a real file. B1.jpg and B2.jpg are hard links to one inode with the same bytes as A. The plan says paths sharing an inode count as one copy, but it never says which names of a victim inode are unlinked. If only B1 goes, the second run removes B2, so AC8 fails. If both go, bytes_recovered counts 2x size but only 1x is freed, so AC6 is off.",
+        "test": "Build A, B1 and a link B2 with os.link. Run dedupe twice. The second run must have an empty removed list. Compare bytes_recovered to the real change in st_blocks."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "The plan itself says the sandbox runs as root. Part B's only exit-1 test (warning gives exit 1, stderr 'warning:') uses an unreadable dir and is skipped as root. Part A mocks os.unlink, but that mock lives in-process and cannot reach the B subprocess. So the problems>0 to exit 1 mapping and the stderr 'warning:' formatting are never exercised.",
+        "test": "Run test_cli.py as root and check the skip count. Require an in-process test that patches photodedupe.cli.dedupe to return problems=1 and fire on_warning, then asserts main() returns 1."
+      },
+      {
+        "point": "P1",
+        "severity": "minor",
+        "scenario": "Part B's subprocess tests run `python -m photodedupe`. The spec does not say to set cwd or PYTHONPATH to the repo root. Running `python -m unittest discover -s tests` from another directory, or without `-t .`, gives 'No module named photodedupe' and every CLI test fails. B cannot see how A's tests are invoked.",
+        "test": "From a parent directory run `python -m unittest discover -s repo/tests -t repo`. Confirm test_cli.py passes. Require subprocess.run(..., cwd=repo_root) or an env PYTHONPATH."
+      }
+    ]
+  },
+  "tokens": 9081,
+  "durationMs": 26622
+}

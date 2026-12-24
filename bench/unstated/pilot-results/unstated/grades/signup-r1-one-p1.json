@@ -1,0 +1,218 @@
+{
+ "key": "signup-r1-one",
+ "pass": 1,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Sign-up with email and password",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Log in with email and password, and log out",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Once logged in, each person sees a profile page showing their name, and they can change that name.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "It is built with Node and keeps its data in a SQLite file, so it can run on your own server with no outside services.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC2: Signing up with an email that is already registered is rejected with a visible error and does not create a second account",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Passwords are stored only as salted argon2id hashes. Session tokens are stored only as SHA-256 hashes.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC6: Opening the profile page while logged out redirects to the log-in page and shows no profile data",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- POST /profile never accepts a user id from the request. The user comes only from the session.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC5: Logging in with a wrong password or an unknown email shows the same generic error and does not log the person in",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC11: Logging out ends the session so that the profile page is no longer reachable without logging in again",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Every dynamic value in HTML goes through escapeHtml. Templates never emit raw user text.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC14: Data persists across a server restart",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC3: Signing up with a malformed email or an empty or too-short password is rejected with a visible error",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Password: 8–128 characters, not altered, empty rejected.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Emails are trimmed and lowercased before validation and storage. The UNIQUE constraint on the normalised value is the final guard against duplicates. A UNIQUE violation from a concurrent sign-up is reported as \"already registered\" and never as a 500. No email is sent or verified.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Login state is kept with a server-side session stored in SQLite and delivered in an HttpOnly, SameSite cookie, with a Secure flag when served over HTTPS.",
+   "where": "plan",
+   "assumption": true,
+   "by": "code",
+   "changed": null
+  },
+  {
+   "id": "U13",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [defaulted] Failed validation re-renders the form with HTTP 400 and keeps the entered email and name, never the password. Failed login returns 401. CSRF failure returns 403. Rate limiting returns 429 with a visible message.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.06601019999999999,
+ "wallMs": 5612
+}

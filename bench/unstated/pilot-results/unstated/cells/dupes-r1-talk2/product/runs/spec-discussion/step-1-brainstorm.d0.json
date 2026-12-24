@@ -1,0 +1,129 @@
+{
+  "inputHash": "ac67446268a2bc58c1cb0ac8468ae7842df16a870e3f5564d70840c995b58b8c",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "The repo is greenfield: it holds only README.md, .gitignore and .osa metadata. Use two parts split along the engine and CLI boundary. Part A builds the engine in `dedupe/core.py`. It walks the tree without following symlinks, filters by photo extension (case-insensitive), skips hard links by (st_dev, st_ino), groups files by size, then by SHA-256 read in 1 MiB chunks, and picks the keeper. It deletes extras and returns a `Report`. Part A also owns the `dedupe/__init__.py` package marker and its own tests. Part B builds the argparse CLI in `dedupe/cli.py` and `dedupe/__main__.py`. These handle the path validation messages, `--dry-run`, output formatting and exit codes, and they call `scan_and_dedupe`. Part B also owns the CLI end-to-end tests and the README usage section. Part B continues from A's commits and imports only the names in the P2 contract.",
+        "why": "AC2-AC5 and AC8 are engine behaviours. AC6, AC7, AC9 and AC10 are CLI behaviours. A pure function returning a `Report` gives a clean seam, and the repo has no existing code to conflict with.",
+        "invariant": "The engine never deletes a file unless another file with identical content remains. The CLI never deletes anything itself.",
+        "proof": "`python -m unittest discover -s tests` passes. Part A's engine tests pass before Part B starts. Part B's subprocess tests then pass through `python -m dedupe`.",
+        "risk": "Part B re-implements engine logic, such as the byte count, instead of printing the `Report` fields. The two figures can then disagree and break AC6.",
+        "parts": {
+          "A": "Engine: `dedupe/__init__.py`, `dedupe/core.py` with `scan_and_dedupe`, the `Report` dataclass, `PHOTO_EXTENSIONS` and `DedupeError`. Plus the engine tests in `tests/test_core.py`.",
+          "B": "CLI: `dedupe/cli.py` with `main(argv)`, `dedupe/__main__.py`, `tests/test_cli.py` with end-to-end subprocess tests, and the README usage section."
+        },
+        "files": {
+          "A": [
+            "dedupe/__init__.py",
+            "dedupe/core.py",
+            "tests/__init__.py",
+            "tests/test_core.py"
+          ],
+          "B": [
+            "dedupe/cli.py",
+            "dedupe/__main__.py",
+            "tests/test_cli.py",
+            "README.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "Part A provides a single entry function and a result dataclass. Part B only calls the function and prints the result. The rules are listed here. `scan_and_dedupe(root, dry_run=False)` takes a `pathlib.Path`. It raises `DedupeError` with a readable message if root is missing or is not a directory. This happens before any file is touched. It never prints and never calls `sys.exit`. `Report.removed` is a list of `RemovedFile(path: Path, size: int)` entries. In dry-run mode it lists the files it would remove. `Report.bytes_recovered` is exactly the sum of `size` over `removed`. `Report.warnings` is a list of strings, one per skipped unreadable or undeletable file. A file that fails to delete is not counted in `removed`. `Report.had_errors` is true if any warning was recorded. Part B maps these to exit codes: 0 means success, 1 means a `DedupeError` or `had_errors`, and 2 is argparse usage errors. Part B prints these lines: `Removed N files, recovered B bytes`, with `Would remove` in dry-run mode, one `REMOVE <path>` line per file, and `WARNING: ...` lines on stderr. The error message goes to stderr as `error: <message>`. The CLI is `python -m dedupe PATH [--dry-run]`, with `-n` as an alias for `--dry-run`.",
+        "why": "AC6 needs the printed bytes to equal the sum of the removed sizes. A single `Report` source means the numbers cannot diverge. AC7 and AC10 need the error and dry-run behaviour to be fixed names that Part B cannot guess.",
+        "invariant": "`bytes_recovered == sum(f.size for f in removed)` always holds, in dry-run and real runs. `scan_and_dedupe` has no side effects on stdout or the process exit.",
+        "proof": "Part A tests assert the sum identity on `Report`. Part B's subprocess test parses the printed byte figure and compares it with the sizes of the files that disappeared from a temp tree.",
+        "risk": "Part B guesses a different field name, such as `bytes_freed`, or Part A prints instead of returning. Both would break the import or double the output.",
+        "contract": [
+          {
+            "name": "scan_and_dedupe",
+            "shape": "(root: pathlib.Path, dry_run: bool = False) -> Report; raises DedupeError if root is missing or not a directory; never prints or exits",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Report",
+            "shape": "dataclass: removed: list[RemovedFile]; kept: list[Path]; warnings: list[str]; bytes_recovered: int (property, sum of removed sizes); had_errors: bool (property, True if warnings)",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "RemovedFile",
+            "shape": "dataclass: path: pathlib.Path; size: int (bytes)",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "DedupeError",
+            "shape": "class DedupeError(Exception); str(e) is a human-readable message with no traceback needed",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "PHOTO_EXTENSIONS",
+            "shape": "frozenset of lowercase strings with the leading dot: .jpg .jpeg .png .gif .bmp .tiff .tif .webp .heic",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "main",
+            "shape": "(argv: list[str] | None = None) -> int; returns the exit code and never calls sys.exit itself, so tests can call it",
+            "owner": "B",
+            "usedBy": "A"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Part A owns the engine tests in `tests/test_core.py`. Each test builds a temp tree with `tempfile.TemporaryDirectory` and uses only unittest. The tests cover these cases. (1) Two identical files in different subfolders leave exactly one (AC1, AC2). (2) Three identical files leave one (AC4). (3) No duplicates removes nothing (AC3). (4) Same-size files that differ by one byte are both kept (AC5). (5) The `Report` sum identity holds (AC6). (6) A second run returns an empty `removed` (AC8). (7) A missing path raises `DedupeError`, and a file path as root raises it too (AC7). (8) With dry_run=True the files stay and `removed` lists them (AC10). (9) A keeper is chosen by oldest mtime, then shortest path, then alphabetical order. (10) A hard link pair is not counted, so nothing is removed. (11) A symlink to a photo is never removed or followed. (12) Uppercase `.JPG` is matched, and a non-photo `.txt` duplicate is left alone. (13) An empty folder and empty files behave sanely. (14) An unreadable file is skipped with a warning (skip if running as root). Part B owns `tests/test_cli.py`. It runs `python -m dedupe` through subprocess. It checks exit 0 and the printed summary for AC1 and AC6. It checks a missing path for non-zero exit, an `error:` message on stderr, and an intact tree for AC7. It checks `--dry-run` for AC10, a second run reporting `Removed 0 files, recovered 0 bytes` for AC8, and that an import scan finds only the standard library for AC9.",
+        "why": "Each AC from AC1 to AC10 maps to at least one named test. The engine ACs are cheap to prove on a temp tree, and the CLI ACs need a real process to check exit codes.",
+        "invariant": "Every test runs in a fresh temp directory and never touches a path outside it. No test needs a third-party package.",
+        "proof": "`python -m unittest discover -s tests -v` shows all tests passing. Part B also confirms the AC9 test by parsing `dedupe/*.py` imports with `ast` against `sys.stdlib_module_names`.",
+        "risk": "The likeliest failure is a wrongly counted hard link. Two hard-linked names would be treated as duplicates, or the only copy would be deleted, and the keeper rule would then break AC8 or the never-remove-the-last-copy rule. Windows or root permission tests can also fail on some platforms.",
+        "tests": {
+          "A": "`tests/test_core.py`: two identical in subfolders; three identical keep one; no dupes; one-byte difference with same size kept; `Report.bytes_recovered` equals sum of removed sizes; second run is empty; missing path and file-as-root raise `DedupeError`; dry_run leaves files and lists them; keeper tie-break order; hard links not duplicates; symlinks ignored; uppercase extension matched and `.txt` ignored; empty folder; unreadable file warns (skipped as root).",
+          "B": "`tests/test_cli.py`: subprocess `python -m dedupe` on a temp tree. It checks exit 0 and a summary with count and bytes (AC1, AC6). It checks a missing path gives a non-zero exit, an `error:` line on stderr and an untouched tree (AC7). It checks `--dry-run` leaves all files and prints `REMOVE` lines (AC10). It checks a second run prints zero removed (AC8). It checks an `ast` import scan shows only stdlib modules (AC9). It checks a warning gives exit 1."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "On first run, with no dry-run, the tool deletes duplicates immediately without a prompt. It prints one `REMOVE <path>` line per deleted file and then the totals, so the person can see exactly what was removed.",
+        "tag": "risky",
+        "riskClass": "data-loss"
+      },
+      {
+        "text": "The tool keeps the oldest-mtime file in each group, with ties broken by the shortest path and then alphabetical order. Hard links to the same inode count once, so the tool never deletes a hard-linked name as a duplicate.",
+        "tag": "safe"
+      },
+      {
+        "text": "Before deleting anything in a group, the tool confirms at least one other copy will stay. If a deletion fails, the file is counted as a warning and not as removed, and the run continues.",
+        "tag": "risky",
+        "riskClass": "data-loss"
+      },
+      {
+        "text": "The summary is always printed, even when there are no duplicates or the folder is empty: `Removed 0 files, recovered 0 bytes`. Nothing in the output is silent. Dry-run uses `Would remove`.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Empty photo files (0 bytes) with a photo extension are treated as exact duplicates of each other, as the PRD's byte-identical rule implies. Deleting them recovers 0 bytes.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Exit codes are 0 for success, 1 for any error or warning including a missing folder, and 2 for argparse usage errors such as no path given.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Large collections are handled by hashing only files that share a size with another file, in 1 MiB chunks, so memory stays flat and the run is fast. No progress bar is shown.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "If the path is a file rather than a folder, or is not readable, the tool prints a readable error and exits non-zero with no deletions.",
+        "tag": "safe"
+      }
+    ]
+  },
+  "tokens": 6672,
+  "durationMs": 29345
+}

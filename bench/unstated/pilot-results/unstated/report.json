@@ -2,7 +2,7 @@
   "schema_version": 1,
   "mode": "real",
   "complete": false,
-  "runs_done": 0,
+  "runs_done": 4,
   "runs_planned": 12,
   "decision": {
     "outcome": "too-early",
@@ -10,99 +10,99 @@
     "conditions": [
       {
         "name": "serious unstated requirements covered, against one writer",
-        "value": "no data",
+        "value": "+0.0 points",
         "limit": "at least +10.0 points, and the low end above 0",
         "result": "NO DATA"
       },
       {
         "name": "the same, against one writer with the same budget",
-        "value": "no data",
+        "value": "+0.0 points",
         "limit": "at least +5.0 points, and the low end above 0",
         "result": "NO DATA"
       },
       {
         "name": "extra list price per additional serious requirement",
-        "value": "no data",
+        "value": "money spent, nothing gained",
         "limit": "at most $1.00",
-        "result": "NO DATA"
+        "result": "FAIL"
       },
       {
         "name": "extra minutes per spec (debaters side by side)",
-        "value": "no data",
+        "value": "1.4",
         "limit": "at most 15.0",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra over-building per spec",
-        "value": "no data",
+        "value": "0.00",
         "limit": "at most 0.50",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra stated requirements lost per spec",
-        "value": "no data",
+        "value": "0.00",
         "limit": "at most 0.10",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra failed runs",
-        "value": "no data",
+        "value": "0%",
         "limit": "at most 5%",
-        "result": "NO DATA"
+        "result": "PASS"
       }
     ],
     "bigConditions": [
       {
         "name": "serious unstated requirements covered, against one writer",
-        "value": "no data",
+        "value": "+0.0 points",
         "limit": "at least +10.0 points, and the low end above 0",
         "result": "NO DATA"
       },
       {
         "name": "the same, against one writer with the same budget",
-        "value": "no data",
+        "value": "+0.0 points",
         "limit": "at least +5.0 points, and the low end above 0",
         "result": "NO DATA"
       },
       {
         "name": "extra list price per additional serious requirement",
-        "value": "no data",
+        "value": "money spent, nothing gained",
         "limit": "at most $1.00",
-        "result": "NO DATA"
+        "result": "FAIL"
       },
       {
         "name": "extra minutes per spec (debaters side by side)",
-        "value": "no data",
+        "value": "1.4",
         "limit": "at most 15.0",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra over-building per spec",
-        "value": "no data",
+        "value": "0.00",
         "limit": "at most 0.50",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra stated requirements lost per spec",
-        "value": "no data",
+        "value": "0.00",
         "limit": "at most 0.10",
-        "result": "NO DATA"
+        "result": "PASS"
       },
       {
         "name": "extra failed runs",
-        "value": "no data",
+        "value": "0%",
         "limit": "at most 5%",
-        "result": "NO DATA"
+        "result": "PASS"
       }
     ],
-    "selfcheckAdvice": "No data on the self-checking writer.",
-    "thirdAdvice": "The arm with 3 debaters was not run."
+    "selfcheckAdvice": "The self-checking writer does not clearly beat today's writer at an acceptable price (+0.0 points).",
+    "thirdAdvice": "3 debaters against 2: +0.0 points, on 1 request(s) only. Too few to say anything."
   },
   "agreement": {
-    "answers": 0,
-    "same": 0,
-    "share": null,
-    "kappa": null
+    "answers": 80,
+    "same": 80,
+    "share": 1,
+    "kappa": 1
   },
   "human": null,
   "proof": {
@@ -115,8 +115,233 @@
       "PASS  the long spec that misses the point scores low, whatever its length"
     ]
   },
-  "scores": [],
+  "scores": [
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "one",
+      "big": true,
+      "serious": 1,
+      "seriousItems": 6,
+      "all": 1,
+      "overbuilt": 0,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.5833333333333334,
+      "marked": 0.21428571428571427,
+      "failed": false,
+      "fellBack": false,
+      "usd": 0.5993858,
+      "draftUsd": 0.3563146,
+      "tokens": 115202,
+      "minutes": 5.032533333333333,
+      "overlapMinutes": 5.032533333333333,
+      "words": 5127,
+      "risky": 11,
+      "questions": 0
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "selfcheck",
+      "big": true,
+      "serious": 1,
+      "seriousItems": 6,
+      "all": 1,
+      "overbuilt": 0,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.75,
+      "marked": 0,
+      "failed": false,
+      "fellBack": false,
+      "usd": 1.1726484,
+      "draftUsd": 0.8655672,
+      "tokens": 213704,
+      "minutes": 9.099333333333334,
+      "overlapMinutes": 9.099333333333334,
+      "words": 7547,
+      "risky": 12,
+      "questions": 0
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "talk2",
+      "big": true,
+      "serious": 1,
+      "seriousItems": 6,
+      "all": 1,
+      "overbuilt": 0,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.5,
+      "marked": 0.07142857142857142,
+      "failed": false,
+      "fellBack": true,
+      "usd": 1.2766217,
+      "draftUsd": 1.0888068,
+      "tokens": 278238,
+      "minutes": 10.177866666666667,
+      "overlapMinutes": 6.419433333333333,
+      "words": 5258,
+      "risky": 13,
+      "questions": 0
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "talk3",
+      "big": true,
+      "serious": 1,
+      "seriousItems": 6,
+      "all": 1,
+      "overbuilt": 0,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.8333333333333334,
+      "marked": 0,
+      "failed": false,
+      "fellBack": false,
+      "usd": 2.4210940000000005,
+      "draftUsd": 2.0233905,
+      "tokens": 524972,
+      "minutes": 14.842783333333333,
+      "overlapMinutes": 7.498883333333334,
+      "words": 7038,
+      "risky": 13,
+      "questions": 0
+    }
+  ],
   "rows": [
+    {
+      "request": "dupes",
+      "repeat": 0,
+      "arm": "one",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 5,
+      "usage": {
+        "input": 10,
+        "output": 24455,
+        "cacheRead": 20715,
+        "cacheWrite": 51781
+      },
+      "usd": 0.4537655,
+      "draftUsd": 0.17218429999999998,
+      "wallMs": 190135,
+      "overlapMs": 190135,
+      "words": 4551,
+      "assumptions": {
+        "risky": 9,
+        "safe": 1,
+        "defaulted": 8,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "dupes",
+      "repeat": 0,
+      "arm": "talk2",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": true,
+      "droppedDebaters": 1,
+      "stoppedEarly": null,
+      "calls": 15,
+      "usage": {
+        "input": 34,
+        "output": 58059,
+        "cacheRead": 84235,
+        "cacheWrite": 158889
+      },
+      "usd": 1.2246375000000003,
+      "draftUsd": 0.9486680000000001,
+      "wallMs": 438161,
+      "overlapMs": 289282,
+      "words": 4224,
+      "assumptions": {
+        "risky": 7,
+        "safe": 2,
+        "defaulted": 7,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "one",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 6,
+      "usage": {
+        "input": 12,
+        "output": 39258,
+        "cacheRead": 24858,
+        "cacheWrite": 51074
+      },
+      "usd": 0.5993858,
+      "draftUsd": 0.3563146,
+      "wallMs": 301952,
+      "overlapMs": 301952,
+      "words": 5127,
+      "assumptions": {
+        "risky": 11,
+        "safe": 3,
+        "defaulted": 10,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "selfcheck",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 8,
+      "usage": {
+        "input": 16,
+        "output": 74521,
+        "cacheRead": 33144,
+        "cacheWrite": 106023
+      },
+      "usd": 1.1726484,
+      "draftUsd": 0.8655672,
+      "wallMs": 545960,
+      "overlapMs": 545960,
+      "words": 7547,
+      "assumptions": {
+        "risky": 12,
+        "safe": 7,
+        "defaulted": 14,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
     {
       "request": "signup",
       "repeat": 0,

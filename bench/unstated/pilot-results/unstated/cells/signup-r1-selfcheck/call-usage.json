@@ -1,0 +1,98 @@
+[
+ {
+  "kind": "self-list",
+  "ms": 18840,
+  "exit": 0,
+  "cost": 0.0509003,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 6458,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2465
+  }
+ },
+ {
+  "kind": "self-draft",
+  "ms": 176748,
+  "exit": 0,
+  "cost": 0.2720583,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 8800,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 23644
+  }
+ },
+ {
+  "kind": "self-critique",
+  "ms": 67408,
+  "exit": 0,
+  "cost": 0.15118430000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17499,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 8077
+  }
+ },
+ {
+  "kind": "self-revise",
+  "ms": 203545,
+  "exit": 0,
+  "cost": 0.39142429999999995,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 19544,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 31283
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 18637,
+  "exit": 0,
+  "cost": 0.0407923,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 4771,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2129
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 14287,
+  "exit": 0,
+  "cost": 0.0355623,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 4846,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1576
+  }
+ },
+ {
+  "kind": "decision",
+  "ms": 3560,
+  "exit": 0,
+  "cost": 0.0947623,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 22666,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 368
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 41596,
+  "exit": 0,
+  "cost": 0.13596429999999998,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 21439,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 4979
+  }
+ }
+]

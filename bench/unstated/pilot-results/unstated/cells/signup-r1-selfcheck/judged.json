@@ -1,0 +1,2986 @@
+{
+ "lines": [
+  {
+   "text": "## Plan: what is wanted",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A small website where visitors can create an account with an email and password, then log in and out.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Once logged in, each person sees a profile page showing their name, and they can change that name.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "It is built with Node and keeps its data in a SQLite file, so it can run on your own server with no outside services.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "You will know it works when you can sign up, log out, log back in, edit your name, and still see the new name after logging in again.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "The owner wants a minimal self-hosted website with user accounts: people register with email and password, log in, and manage a profile page with an editable name.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: in scope",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Sign-up with email and password",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Log in with email and password, and log out",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Profile page showing the logged-in user's name",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Editing the name from the profile page",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Node.js server application",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- SQLite database for all persistent data",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Runs on the owner's own server, with no managed or cloud-only services",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Short README covering install, configuration and running on a server",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: out of scope",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Password reset and forgot-password email",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Email verification",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Social or third-party login",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Admin dashboard and user management",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Avatars or file uploads",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Roles and permissions",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Account deletion",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Docker, CI and deployment automation",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Payment features",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: acceptance criteria",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC1: Submitting the sign-up form with a new valid email and a password creates an account and the person ends up logged in or is sent to log in",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC2: Signing up with an email that is already registered is rejected with a visible error and does not create a second account",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC3: Signing up with a malformed email or an empty or too-short password is rejected with a visible error",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC4: Logging in with the correct email and password reaches the profile page",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC5: Logging in with a wrong password or an unknown email shows the same generic error and does not log the person in",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC6: Opening the profile page while logged out redirects to the log-in page and shows no profile data",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC7: The profile page shows the logged-in user's own name and never another user's",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC8: Submitting a new name on the profile page saves it, and the new name is shown after a reload and after logging out and back in",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC9: Submitting an empty or whitespace-only name is rejected with a visible error and the saved name is unchanged",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC10: Inspecting the SQLite database shows no plain-text passwords; only salted hashes are stored",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC11: Logging out ends the session so that the profile page is no longer reachable without logging in again",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC12: All database access uses parameterised queries, and user-supplied text is escaped when rendered in pages",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC13: The app starts with a documented command on a clean machine with Node installed, using a SQLite file, and without any external service",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC14: Data persists across a server restart",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: constraints",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Node.js backend",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- SQLite for storage",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Must be self-hostable on the owner's own server",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Passwords stored only as salted hashes using a recognised password hashing algorithm",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Small project: few dependencies and a simple structure",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: assumptions",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- [risky] Passwords are hashed with argon2id (or bcrypt if native builds are a problem), and a minimum password length of 8 characters is enforced.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Login state is kept with a server-side session stored in SQLite and delivered in an HttpOnly, SameSite cookie, with a Secure flag when served over HTTPS.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Forms are protected against cross-site request forgery with tokens, and login attempts are rate-limited to slow guessing.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Email addresses are treated as case-insensitive and unique; no email is ever sent, so addresses are not verified.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The session secret and port come from environment variables, with an example file provided and no real secrets committed to git.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The database file is created automatically on first start from a schema in the code, with no separate migration tool.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The app serves plain HTTP and the owner puts it behind a reverse proxy for HTTPS; the README explains this but does not set it up.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The 'name' on the profile is a separate display name field, entered at sign-up or defaulting to the part of the email before the @ if left blank.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The site is server-rendered HTML pages with plain forms and minimal styling, not a single-page app.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Express is used as the web framework, with a SQLite library chosen after checking the current Node LTS (better-sqlite3 or the built-in node:sqlite).",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Targets the current Node.js LTS release on Linux; the owner's server operating system is not specified.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## What is being built",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A server-rendered website. Visitors sign up with email and password and log in and out. A logged-in user sees a profile page with their display name and can edit it. All data lives in one SQLite file. The app runs on the owner's own Linux server with no outside services. The owner's original request: \"a small website where people can sign up with their email and a password, log in, and see a profile page with their name on it that they can edit. Node, and SQLite for the data please. I want to run it on my own server.\"",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Stack and why",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Node.js LTS (>=22.12) and Express 5. Small and familiar, and async handler errors reach the error middleware.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- better-sqlite3. Synchronous API, WAL support, prebuilt binaries for common platforms. node:sqlite is the allowed fallback behind src/db.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- argon2 (argon2id). A recognised password hash with the salt and parameters embedded in the stored string. Parameters are set explicitly in code.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- EJS. Autoescaping templates. User data goes only through <%= %>.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Helmet. Security headers and a CSP that blocks inline script.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- cookie-parser. Reads cookies only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Hand-written modules. Session store (SQLite), CSRF, rate limiter and hash-concurrency cap. This keeps dependencies few and the behaviour exact.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests. node:test plus global fetch against the real app on an ephemeral port.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Repo layout",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "package.json package-lock.json .env.example .gitignore README.md",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "public/style.css",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/server.js start(), installShutdown(), purge timer; runs when invoked directly",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/app.js createApp({...}) factory (never listens)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/config.js loadConfig(env, logger)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/db.js openDb(path, logger), schema, pragmas, user_version guard, file modes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/users.js user queries (parameterised only)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/sessions.js SQLite session store",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/csrf.js token compute/verify and cookie issue",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/rateLimit.js limiter interface and no-op limiter (Part A); real limiter (Part B)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/validation.js email/password/name rules",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/password.js argon2id service with explicit params and concurrency cap",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/routes/{home,auth,profile}.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "src/views/*.ejs layout, home, signup, login, profile, error",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "test/*.test.js, test/helpers.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Conventions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- CommonJS or ESM, chosen once and used throughout. 2-space indent. No build step.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Every SQL statement is a plain string literal (or a same-file const bound to one) with ? or named bound parameters. No template-literal interpolation or concatenated SQL.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Per-user data is keyed only by the session's user ID. No user ID or email from a URL or form field ever selects a profile.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Config is read only in config.js from an env object passed in. Tests pass explicit config and never touch the real .env or data/.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Logs never contain passwords, request bodies, cookies or the session secret.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never commit .env or data/. The lockfile is committed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Agents run the tests for the files they change and for modules that depend on them. OSA runs the full suite once per code state.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Glossary",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Normalised email: trimmed and lowercased.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- SID: random 32-byte session identifier (base64url) in the sid cookie. The database stores only its SHA-256 hex (id_hash).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Flash: one-time message shown on the next profile render.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Generic login error: the one identical message for unknown email, wrong password, and malformed or empty login input.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Pair key: client IP key plus normalised email, used by the login limiter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- IP key: the client IP (IPv6 reduced to its /64), used by the login limiter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Research digest",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "No research was performed. The report is empty and lists no documentation URLs. Technology choices rely on general knowledge of the Node ecosystem: argon2id as the recommended password hash, better-sqlite3 as the common synchronous SQLite driver, and Express with server-rendered templates for a small site. Agents must verify choices against the installed package versions and bundled docs, and must not assume facts that cannot be checked in the repo.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Phase plan",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Phase 1 (the only phase): the complete app. It covers config, schema, sign-up, login, logout, profile view and edit, session-bound CSRF, login rate limiting, hash-concurrency cap, security headers, error pages, graceful shutdown, tests for all 14 acceptance criteria, and the README. Part A builds the working core, shutdown, purge timer, a README skeleton and core tests. Part B adds the limiter, the edge-case and security test suites, and completes the README. The PRD is narrow and the pieces are too coupled to split further.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A single Express process with one SQLite file matches the \"no external services, self-hostable, few dependencies\" constraints. createApp({config, db, logger, now, rateLimit, passwords}) builds the app without listening, so tests run the real HTTP stack against a temporary database with an injected clock. Each module owns one concern (validation, hashing, sessions, CSRF, limiter, user queries) and routes only orchestrate them. SQLite access is synchronous and only hashing is asynchronous. Two concurrent sign-ups are the only real race, and the UNIQUE constraint on the normalised email resolves it: the loser gets the \"already registered\" error, not a 500. Argon2 uses at least 19 MiB per operation, so a small concurrency cap with a bounded queue turns a burst into a 503 instead of exhausting memory.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Sessions are server-side rows in SQLite. This gives real logout (the row is deleted) and survival across restarts (AC11, AC14). The cookie is HttpOnly and SameSite=Lax and carries only a random ID. Its hash is stored, so a leaked database file holds no live credentials. CSRF uses a signed double-submit token because logged-out forms (sign-up and login) have no session to bind to. Once a session exists the token is also bound to the session ID hash. A token pair planted on a victim, for example by cookie tossing, therefore cannot forge profile edits or logout. The csrf cookie is rotated on login, sign-up and logout. State changes are POST-only, and SameSite=Lax adds a second layer.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Login throttling is in-memory and keyed by IP+email pair plus a looser per-IP cap. There is deliberately no standalone per-email counter, so a stranger cannot lock the owner out. Table caps fail closed rather than evicting an attacker's own blocked entries. The reset on restart and the lack of protection against many-IP attacks on a single email are accepted for a single-instance app and documented. Alternatives rejected: express-session with a third-party SQLite store, and csurf (deprecated or extra unverified dependencies); JWT sessions (no real logout); an ORM or migration tool (unneeded for two tables); a SPA (the PRD wants plain forms); Redis or any external store (violates self-hosting). The main risks are native module installs (argon2, better-sqlite3), handled by documented fallbacks, and proxy misconfiguration (IP limiter, Secure cookies), handled by TRUST_PROXY, COOKIE_SECURE, startup warnings and README text.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| Criterion | Phase |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC1 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC2 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC3 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC4 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC5 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC6 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC7 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC8 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC9 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC10 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC11 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC12 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC13 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC14 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Architecture decision",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "An independent reviewer proposed: Stateless signed-cookie sessions; Reverse-proxy auth with thin app; Hashing in worker threads.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Chosen: the planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Why: The planned design is the better fit for the locked PRD. Server-side session rows in SQLite give real per-session logout (AC11) and survive restarts (AC14). They also leave a leaked database file or session secret without usable credentials. Alternative 1 saves one table, but logout would sign the user out on every device, and a leaked secret would let an attacker forge sessions. Hand-rolled signed cookies are also a known source of mistakes. Alternative 2 makes the app depend on a correctly configured proxy for throttling. That breaks the \"self-hostable, no outside services\" constraint and the PRD's login-throttling assumption. It also replaces Express with hand-written routing, form parsing and CSRF, and swaps argon2id for scrypt. Alternative 3 adds worker-thread complexity that the PRD's \"simple structure\" constraint argues against. argon2 already runs on the libuv thread pool, and the planned concurrency cap and bounded queue already limit memory use. The reviewer also leaned toward keeping the plan.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Goal",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Deliver the whole app. Visitors can sign up, log in and out, view their profile and edit their display name. Data is in SQLite with safe defaults. The owner can start it with a documented command on a clean machine with Node installed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Scope",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Everything in the PRD \"In scope\" list, defined below and split between two agents. Both agents must:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Run only the tests for the files they change, plus tests of modules that depend on them. OSA runs the full suite once per code state.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Finish with at least one real commit.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never read, print or commit the real .env or data/.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Treat the repo state at the start as given. Part B continues from Part A's commits.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Routes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| Method and path | Behaviour |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| GET / | Logged out: landing page linking to /signup and /login. Logged in: 302 to /profile. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| GET /signup, GET /login | Form page. Logged in: 302 to /profile. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| POST /signup | Fields email, password, name (optional), _csrf. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| POST /login | Fields email, password, _csrf. There is never a next parameter. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| POST /logout | Needs a CSRF token. Deletes the session row, clears the sid cookie (same attributes, Max-Age 0), rotates the csrf cookie and 303s to /login. With no session it still 303s to /login after a valid CSRF check. GET /logout is 404 and does not log out. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| GET /profile | No valid session: 302 to /login with no profile data in the body. Otherwise shows the user's own name and email, an edit form, a logout form and any flash message. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| POST /profile | Field name, _csrf. Order: auth gate (no session gives 302 to /login, even without a token), then CSRF, then validation. Success updates the name, sets the flash \"Name updated.\" and 303s to /profile. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| GET /static/* | Serves public/ only, with no directory listing. |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Every other route returns the friendly 404 page.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "POST /signup order:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. A logged-in user gets 303 to /profile and the body is not processed. This runs before CSRF.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. CSRF.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. Validate email, then password, then name. Only the first error is shown.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "4. If the normalised email exists, return 409.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "5. Hash the password (503 if the hash queue is full).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "6. Insert. A UNIQUE violation also gives 409.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "7. Delete any session row named by an incoming sid cookie, create a new session, set the cookie, rotate the csrf cookie and 303 to /profile.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "POST /login order:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. A logged-in user gets 303 to /profile and nothing is processed. This runs before CSRF.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. CSRF (403, not counted).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. Limiter check (429 with Retry-After, not counted). It uses the IP key and, when the normalised email is non-empty and well-formed, the pair key. If the email is empty or malformed, only the IP key is checked.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "4. If the email is malformed or empty, or the password is empty: return the generic error, and count one failure against the IP key only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "5. Look up the user by email only, with a bound parameter. Unknown email: verifyDummy, then count a failure against the pair and the IP, and return the generic error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "6. Wrong password: the same counting and the same generic error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "7. Success: clear that pair's counter (the IP counter is untouched), delete any session row named by an incoming sid, create a new session, rotate the csrf cookie and 303 to /profile.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A 503 busy response is never counted. Part A wires these steps to a limiter seam with a no-op limiter. Part B supplies the real one.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Data shapes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "users(id INTEGER PRIMARY KEY AUTOINCREMENT,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "email TEXT NOT NULL UNIQUE CHECK (email = lower(email)),",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "password_hash TEXT NOT NULL,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "name TEXT NOT NULL,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "created_at INTEGER NOT NULL)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "sessions(id_hash TEXT PRIMARY KEY, -- sha256 hex of SID",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "created_at INTEGER NOT NULL,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "expires_at INTEGER NOT NULL, -- epoch ms",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "flash TEXT)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "INDEX on sessions(expires_at). PRAGMA user_version = 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Pragmas on every open: journal_mode=WAL, busy_timeout=5000, foreign_keys=ON, synchronous=NORMAL.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Module interfaces",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "type Result<T> = { ok: true; value: T } | { ok: false; error: string };",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "interface Logger { info(m: string): void; warn(m: string): void; error(m: string, err?: unknown): void }",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// config.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "interface Config { nodeEnv: string; host: string; port: number; dbPath: string;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "sessionSecret: string; trustProxy: false | number;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "cookieSecure: 'auto' | boolean; // from COOKIE_SECURE",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "hashConcurrency: number; hashQueueMax: number; // defaults 2 and 16",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "sessionTtlMs: number /* 7 days */ }",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "loadConfig(env: Record<string,string|undefined>, logger?: Logger): Config // throws ConfigError",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// db.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "openDb(path: string, logger?: Logger): Database // ':memory:' allowed",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class DbVersionError extends Error {}",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// validation.js (non-string input is treated as \"\")",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "normalizeEmail(raw: unknown): string",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "validateEmail(normalized: string): Result<string>",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "validatePassword(raw: unknown): Result<string> // never trims",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "validateName(raw: unknown): Result<string> // returns the trimmed value",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "defaultNameFromEmail(normalized: string): string",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// password.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "const ARGON2_PARAMS = { memoryCost: 19456, timeCost: 2, parallelism: 1 } // argon2id",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "interface PasswordService {",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "hash(plain: string): Promise<string>; // argon2id encoded string",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "verify(hash: string, plain: string): Promise<boolean>; // false on malformed hash",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "verifyDummy(plain: string): Promise<void>; // same params, lazily built, same queue",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "}",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "createPasswordService(opts?: { concurrency?: number; maxQueue?: number }): PasswordService",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class BusyError extends Error { code: 'HASH_BUSY' } // thrown when running + queued is full",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// users.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "interface User { id: number; email: string; name: string; passwordHash: string; createdAt: number }",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "findByEmail(db, normalizedEmail): User | undefined",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "findById(db, id): User | undefined",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "create(db, u: { email: string; passwordHash: string; name: string; now: number }): User // throws DuplicateEmailError",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "updateName(db, id: number, name: string): void",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// sessions.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "createSession(db, userId, now, ttlMs): { sid: string; idHash: string; expiresAt: number }",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "getSession(db, sid, now): { userId: number; idHash: string; flash: string | null } | null",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "setFlash(db, sid, msg): void",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "takeFlash(db, sid): string | null",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "destroySession(db, sid): void",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "purgeExpired(db, now): number",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// csrf.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "computeCsrfToken(secret: string, csrfCookie: string, sessionIdHash: string | null): string",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// null => \"anon\" context; otherwise \"session\" context. The two use distinct domain-separation prefixes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// rateLimit.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "interface RateLimiter {",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "check(ip: string, email: string | null): { allowed: true } | { allowed: false; retryAfterSec: number };",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "recordFailure(ip: string, email: string | null): void; // email null => IP key only",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "clearPair(ip: string, email: string): void;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "}",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "createNoopLimiter(): RateLimiter // Part A",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "createRateLimiter(o: { max: number; ipMax: number; windowMs: number; maxEntries: number;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "now: () => number }): RateLimiter // Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "ipKey(ip: string): string // IPv6 -> /64; ::ffff:a.b.c.d -> a.b.c.d",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// app.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "createApp(opts: { config: Config; db: Database; logger?: Logger; now?: () => number;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "rateLimit?: { max?: number; ipMax?: number; windowMs?: number; maxEntries?: number };",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "passwords?: PasswordService }): express.Express",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "// server.js",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "start(config: Config, deps?: { logger?: Logger; now?: () => number; passwords?: PasswordService }):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Promise<{ server: http.Server; db: Database; close(): Promise<void> }>",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "installShutdown(handle: { close(): Promise<void> },",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "opts?: { logger?: Logger; exit?: (code: number) => void; forceMs?: number; proc?: NodeJS.Process }):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "(signal: string) => Promise<void>",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Validation rules",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Email: trim, then lowercase. At most 254 characters, with exactly one @, a non-empty local part, and a domain containing a dot with no empty labels. No code point in \\p{Z}, \\p{Cc}, \\p{Cf} or \\p{Default_Ignorable_Code_Point}. No deliverability check. Quotes and + are allowed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Password: 8 to 128 code points. Spaces and Unicode are allowed, and it is never trimmed or truncated.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Name: trim, then in this order:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. No visible character gives \"Name is required.\" A visible character is one that is not in \\p{Z}, \\p{Cc}, \\p{Cf}, \\p{Default_Ignorable_Code_Point} and is not U+2800.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. More than 100 code points gives the length error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. Any \\p{Cc} or bidi control (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) gives \"Name contains invalid characters.\"",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- ZWJ and ZWNJ next to visible text are allowed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- At sign-up, a name that fails only with \"Name is required.\" falls back to defaultNameFromEmail: the local part truncated to 100 code points, or \"User\" if that fails name validation. On the profile edit form the same input is an error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Message strings (exact; tests assert them)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Enter a valid email address.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Password must be at least 8 characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Password must be at most 128 characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "That email is already registered.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Name is required.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Name must be 100 characters or fewer.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Name contains invalid characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Incorrect email or password. (identical for unknown email, wrong password, malformed or empty input)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Too many attempts. Please try again later. (429, with Retry-After seconds)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Your form expired or was invalid. Go back and try again. (403)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "The server is busy. Please try again shortly. (503, Retry-After: 5)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Name updated.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Status codes and form behaviour",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Validation errors and bad credentials return 422 with the form re-rendered. Duplicate email returns 409. CSRF failure returns 403. A body over 10 KB returns 413. Hash queue full returns 503. All are friendly HTML pages, never raw JSON.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A missing or non-urlencoded body is treated as empty fields. Repeated fields (arrays) are treated as \"\".",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Email and name inputs are repopulated. The password input never is.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Forms use <label>, required, type=email or password, and autocomplete of email, new-password (sign-up) or current-password (log-in).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Pages have <title>, a viewport meta tag and the shared /static/style.css.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On a failed profile edit the heading still shows the saved name and the input holds the submitted value.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Security behaviour",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Session cookie: name sid, HttpOnly, SameSite=Lax, Path=/, Max-Age 604800, absolute expiry. The SID is 32 random bytes, base64url. A new SID is issued on every login and sign-up. An expired session, or one whose user no longer exists, counts as logged out.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- CSRF cookie: csrf, random value, HttpOnly, SameSite=Lax, Path=/, Max-Age 604800. It is set on any page that renders a form if absent, and rotated on sign-up, login and logout. The hidden _csrf field is computeCsrfToken(secret, cookie, sessionIdHash or null). Authenticated requests use the session-bound form and logged-out requests use the anon form. Comparison is constant-time. Sign-up, login, logout and profile POSTs all verify it.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Secure flag (both cookies): when cookieSecure is 'auto' it equals req.secure. Otherwise it equals the configured boolean. In production with trustProxy=false and cookieSecure='auto', loadConfig logs a warning saying cookies will not be Secure behind an HTTPS proxy unless TRUST_PROXY or COOKIE_SECURE=true is set. A production COOKIE_SECURE=false also logs a warning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Headers: Helmet defaults with a CSP that blocks inline script. upgrade-insecure-requests and HSTS are disabled. Cache-Control: no-store goes on all dynamic responses. x-powered-by is disabled. trust proxy comes from config. Body parsing is express.urlencoded({extended:false, limit:'10kb'}) only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Hashing: explicit ARGON2_PARAMS with argon2id. Hash, verify and dummy verify share one concurrency cap and queue.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Database file: on POSIX, openDb creates a missing parent directory as 0700 and a missing file as 0600. It does not change the permissions of existing paths, and it warns if an existing file is group- or world-readable. openDb reads user_version first, throws DbVersionError if it is above 1 without writing anything, and only then sets pragmas and creates the schema.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Config warnings: outside production a missing SESSION_SECRET gives a random per-process secret and a logged warning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Errors: the 500 page shows no stack trace or SQL. The server logs the error message but never request bodies, cookies or secrets.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Part A (first agent)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Build the working core, shutdown handling, a README skeleton and the core tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Deliverables",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. package.json with engines.node >=22.12.0, scripts start (node --env-file-if-exists=.env src/server.js) and test (node --test). Dependencies: express, better-sqlite3, argon2, ejs, helmet, cookie-parser. The lockfile is committed. Also .gitignore (node_modules, .env, data/, *.db*) and .env.example with placeholders only (SESSION_SECRET=replace-with-a-long-random-string, PORT, HOST, DB_PATH, NODE_ENV, TRUST_PROXY, COOKIE_SECURE, HASH_CONCURRENCY, HASH_QUEUE_MAX).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. config.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Defaults are PORT 3000, HOST 127.0.0.1 and DB_PATH ./data/app.db.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- PORT must be an integer from 1 to 65535.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- TRUST_PROXY is unset, false, 0 or a positive integer. Anything else is an error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- COOKIE_SECURE is auto, true or false.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- HASH_CONCURRENCY and HASH_QUEUE_MAX are positive integers.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- In production a missing, short (<32) or placeholder SESSION_SECRET throws a ConfigError naming SESSION_SECRET.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The warnings described under Security behaviour.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. db.js with the user_version guard and file modes. users.js and sessions.js per the contracts. create surfaces a UNIQUE violation as DuplicateEmailError.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "4. validation.js and password.js per the contracts. ARGON2_PARAMS is explicit, and the dummy hash is built with the same parameters. The service has a concurrency cap and a bounded queue, and throws BusyError when full. If bcrypt is substituted, document it.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "5. csrf.js and the app.js stack: Helmet, cookie-parser, body parser, no-store, static, session loader, CSRF. Then routes/ following the POST orders above, and EJS views with minimal public/style.css. User data is output only with <%= %>. rateLimit.js contains the RateLimiter interface and createNoopLimiter, and the login route calls the limiter at the specified steps. BusyError maps to the 503 page.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "6. Error handling: friendly 404, 403, 413, 500 and 503 pages through error.ejs, with no internals leaked.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "7. server.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- start() opens the database and listens. It runs purgeExpired once at startup and then on an unref'd hourly timer.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- close() stops accepting connections, closes idle connections, clears the timer and closes the database.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- installShutdown handles SIGTERM and SIGINT by calling handle.close(). It exits 0 on success, and also exits 0 if the database close error is logged. A forced exit after forceMs (default 10000) logs a message and exits with code 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The module runs start and installShutdown when invoked directly, and logs the listening address.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "8. README.md skeleton with:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Requirements: the Node version, and build tools only if no prebuilt binary exists for argon2 or better-sqlite3.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Install steps.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The config variables table, including SESSION_SECRET generation advice.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The exact start command.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The database file location.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Part A tests",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- helpers.js starts the app on port 0 with a temp-dir SQLite file and an explicit test config with a fixed secret. It provides a fetch client with a cookie jar (redirect:'manual', using getSetCookie()), a form-token extractor, an optional X-Forwarded-For setter and a cleanup function.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Unit tests:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- config: defaults, production refusal naming SESSION_SECRET, invalid PORT, TRUST_PROXY, COOKIE_SECURE and HASH_* values, the non-production random-secret warning, and the production no-trust-proxy Secure warning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- validation:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Email at 254/255 characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Password at 7/8/128/129 code points.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Name at 100/101.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Whitespace-only, control-character and array-valued input.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Invisible-only names (U+200B, U+3164, U+2800, U+202E alone, and mixes of them) give \"Name is required.\".",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A bidi control mixed with visible text gives \"Name contains invalid characters.\".",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A ZWJ/ZWNJ name with visible text passes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- defaultNameFromEmail fallback to \"User\".",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- password:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The hash starts with $argon2id$.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- m, t and p parsed from the encoded hash equal ARGON2_PARAMS, for both a real hash and the dummy hash.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two hashes of one password differ.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- verify returns false on a malformed hash.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- With concurrency 1 and maxQueue 1, the third simultaneous call rejects with BusyError, and later calls work again.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- sessions: create, get, expire, destroy and purge with an injected clock.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- db:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Schema idempotence when called twice on one file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- user_version is 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A file with user_version 2 throws DbVersionError and is not modified.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On POSIX, a created directory is 0700 and a created file is 0600, and existing permissions are untouched.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- shutdown.test.js: installShutdown with injected exit and small forceMs:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A normal close exits 0.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A close that never resolves exits 1 with a logged message.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A close that throws is logged and exits 0.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- csrf.test.js (AC1-AC4, AC8, AC11 safety):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- For each of the four POST routes, a missing, tampered or other-cookie token gives 403 with the friendly page and no side effect.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An authenticated POST /profile or /logout using a valid logged-out (anon) token and matching cookie gives 403.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A token from another session gives 403.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The csrf cookie has Max-Age 604800 and its value changes after login, sign-up and logout.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A logged-in POST to /login or /signup gives 303 to /profile without a token and has no side effect.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- auth-flow.test.js (happy paths over HTTP):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Sign-up logs in and lands on /profile (AC1).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Log out, then /profile redirects to /login (AC6, AC11).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Log in reaches /profile (AC4).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Edit the name and reload (AC8).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Log out and in again, and the new name persists (AC8).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two users each see only their own name (AC7).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A blank sign-up name defaults to the email local part.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Part B (second agent)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Continue from Part A's commits. Add the real limiter, test the edge cases and finish the docs.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Deliverables",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. rateLimit.js: createRateLimiter and ipKey, wired as the default limiter in createApp (overridable via opts.rateLimit, with the shared injectable clock).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Counters are fixed windows that start at the first failure.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Defaults: pair 10 failures, IP 50 failures, 15-minute window, 10,000 entries per table.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A key at or over its limit gives allowed:false with retryAfterSec of at least 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- There is no standalone per-email key.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- recordFailure with a null email counts the IP key only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- clearPair removes only the pair counter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- When a table is full: drop expired entries first, then drop the oldest entries still below the limit. If every entry is at or over the limit, check for an unseen key returns not allowed until an entry expires (fail closed). Never evict a blocked entry to make room.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- ipKey maps IPv6 to its /64 prefix and IPv4-mapped IPv6 to the IPv4 address.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Wiring: a 429 returns the message and a Retry-After header without verifying the password.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. README.md completion, adding to Part A's skeleton:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Reverse proxy and HTTPS: TRUST_PROXY, COOKIE_SECURE and the Secure cookie, the warning that a missing TRUST_PROXY makes all clients share one IP so the limiter can lock everyone out, and setting HSTS at the proxy. Include a sample systemd unit and a Caddy or nginx snippet as text only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Persistence and backup: one SQLite file in WAL mode. Back up while the app is stopped and copy the -wal and -shm files too, or use VACUUM INTO or the sqlite3 shell's .backup for an online copy. Verify the chosen method against the installed SQLite. Say the data directory is created 0700 and the file 0600. Say WAL needs a local filesystem, not NFS.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Limiter: per IP+email and per IP only, in memory, reset on restart, single-instance only. Many-IP attacks on one email are only slowed by argon2, and this is deliberate.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Other notes:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A double-click on sign-up can show \"already registered\" even though the account was created.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- There is no password reset, email verification or account deletion.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The hash concurrency cap returns 503 when busy.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Any library substitution made.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. Fix anything found while writing the tests below.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Part B tests (AC IDs noted)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- rateLimit.test.js (unit, injected clock):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Fixed window and expiry.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Pair and IP independence.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Null email counts IP only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- clearPair leaves the IP counter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- ipKey for IPv6 /64 and IPv4-mapped.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- With a tiny maxEntries, expired entries are evicted first, below-limit entries are evicted oldest first, blocked entries are never evicted, and a full table of blocked entries denies unseen keys.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- signup.test.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A duplicate email in a different case with surrounding spaces gives 409 with \"That email is already registered.\" and one DB row (AC2).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two concurrent identical sign-ups give one 303 and one 409, never a 500, and one row (AC2).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A malformed email, a 7-character password, an empty password and a 129-character password each give 422 with the right message and no row (AC3).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A bad email and a short password together show only the email error, and a bad password and a bad name together show only the password error (AC3).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Repeated form fields do not cause a 500 (AC3).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A blank or invisible-only sign-up name falls back to the email local part.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A full hash queue gives 503 with Retry-After, using an injected small PasswordService (AC13 robustness).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- login.test.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Wrong password and unknown email give identical status and message and no sid cookie (AC5).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Malformed or empty input gives the same generic error.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A wrong-password login does not grant /profile access (AC5).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An unknown-email login calls verifyDummy, checked with an injected spying PasswordService.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Limiter tests use TRUST_PROXY=1 and X-Forwarded-For to fake IPs:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- After the configured failures from one IP for one email, the next attempt gets 429 with Retry-After even with the correct password, and the password is not verified.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- After 10 bad guesses from IP X against an email, that email's real owner can still log in from IP Y.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The per-IP cap (small ipMax) blocks one IP using many emails.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Malformed or empty emails count against the IP only and never against a pair.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- CSRF failures and 503s are not counted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A success clears that pair's counter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An injected clock expires the window.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- profile.test.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A logged-out GET /profile and POST /profile redirect to /login with no name or email in the body (AC6).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The user ID and email cannot be forced via query string or form fields (AC7).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Empty, whitespace-only, invisible-only (U+200B, U+3164, U+202E), 101-character and control-character names return 422. The saved name is unchanged, verified by reload and by DB, and the heading still shows the saved name (AC9).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A reload after a successful edit does not resubmit it (303, then a GET with the flash shown once) (AC8).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A deleted user with a live session is treated as logged out (AC6).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- logout.test.js (AC11):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- After POST /logout the old cookie value fails on /profile.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The session row is gone.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- GET /logout is 404 and does not log out.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A missing CSRF token on logout gives 403.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Authenticated responses have Cache-Control: no-store.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Session expiry: after an injected 7 days plus 1 ms the session is rejected and /profile redirects to /login.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- security.test.js:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A name of <script>alert(1)</script> and one of \"><img src=x onerror=alert(1)> appear escaped in the body, <title> and the input attribute, never raw (AC12).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The CSP header is present, and no template contains an inline <script> (AC12).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Static SQL scan (AC12): the scan walks src//*.js and extracts the complete argument expression of every .prepare(, .exec( and .pragma( call, including multi-line ones. It fails unless the argument is a single plain string literal (a template literal without ${ counts), or an identifier bound by a same-file const to such a literal.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Runtime injection check (AC12): sign up with o'brien+x@example.com and log in with ' OR 1=1 --. Check that the tables are intact and the login is rejected.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Cookie flags: HttpOnly; SameSite=Lax; Max-Age=604800 on both cookies. Secure appears only when req.secure (TRUST_PROXY=1 plus X-Forwarded-Proto: https), or when COOKIE_SECURE=true. Nothing is Secure under COOKIE_SECURE=false.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The SID is regenerated at login: a pre-set sid value is not reused, and its session row is deleted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- db-inspection.test.js (AC10, AC14):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- After sign-up with a sentinel password, users.password_hash starts with $argon2id$. Neither the DB file, nor the -wal file, nor captured log output contains the sentinel.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- There is no plain-text password column.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two users with the same password get different hashes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The sessions table never contains the raw cookie value.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- VACUUM INTO on a temporary database produces an openable copy containing the user rows, which verifies the README's backup claim.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Restart persistence (AC14): sign up, edit the name, then call close(). Start again on the same file with a new app. The user and their old session cookie still work, and the name is the edited one.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- startup.test.js (AC13):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- start() on a nonexistent DB_PATH parent directory creates the file and schema.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A production config with a missing secret fails with a message naming SESSION_SECRET.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- start() on a database with user_version 2 rejects with DbVersionError and leaves the file unchanged.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A non-production start without a secret logs the random-secret warning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A forced DB failure (closed database) gives a 500 page without stack or SQL, and the logged error contains no request body.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A real SIGTERM test: a spawned src/server.js process using a temp DB and an explicit port exits with code 0 and releases the port.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- .env and data/ appear in .gitignore, .env.example holds no real secret, and README.md contains the start command and the proxy, backup and limiter sections.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC1: Part A sign-up flow and auth-flow test; Part A csrf test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC2: Part A UNIQUE constraint and duplicate pre-check; Part B duplicate and concurrent sign-up tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC3: Part A validation and unit tests; Part B signup.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC4: Part A login route and flow test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC5: Part A login route with dummy verify; Part B login.test.js and limiter.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC6: Part A auth gate; Part B profile.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC7: Part A session-keyed profile and two-user test; Part B profile.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC8: Part A profile edit and flow test; Part B PRG test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC9: Part A name validation including invisible-character rules; Part B profile.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC10: Part A argon2id with explicit parameters; Part B db-inspection.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC11: Part A logout; Part B logout.test.js, including the 7-day session expiry test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC12: Part A parameterised queries and autoescaped views; Part B security.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC13: Part A npm start, .env.example, config.js and README skeleton; Part B README completion and startup.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC14: Part A SQLite-backed users and sessions; Part B restart persistence test in db-inspection.test.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Documentation sources",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- None. The research report listed no documentation URLs. Agents rely on the installed packages' bundled README files and type definitions and must not invent or fetch URLs.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Out of scope for this phase",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "Password reset or forgot-password email, email verification, social or third-party login, admin dashboard or user management, avatars or file uploads, roles and permissions, account deletion, Docker, CI or deployment automation, payment features, a migration tool, a session-management UI, a sign-up rate limit, protection against distributed many-IP guessing of one account, client-side JavaScript (including a double-submit guard), and any outside service. Production HTTPS setup is documented only, not automated.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Spec assumptions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Gaps found while writing this spec were resolved as follows (nobody was asked):",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The research report is empty. Library choices (Express 5, better-sqlite3, argon2, EJS, Helmet, cookie-parser) come from general knowledge, not verified research. Agents must check each against its installed version and bundled docs or types. They must record any substitution in the README.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Passwords use argon2id with explicit parameters in password.js: memoryCost 19456 KiB, timeCost 2, parallelism 1. A unit test parses the parameters from the encoded hash. The dummy hash uses the same parameters. If the native argon2 install fails, bcrypt with cost 12 or more is allowed. The maximum password length is then 72 bytes, the README records the change, and the tests are adapted.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Concurrent hash and verify operations are capped, by default 2 running and 16 queued. When the queue is full the request gets 503 with Retry-After: 5 and is not counted as a login failure. Both numbers are configurable through HASH_CONCURRENCY and HASH_QUEUE_MAX.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] CSRF uses an HMAC-signed double-submit token. Logged-out forms use HMAC(secret, \"anon\" context + csrf cookie). Authenticated forms use HMAC(secret, \"session\" context + csrf cookie + session ID hash). This stops a token pair planted on a victim from working against POST /profile and POST /logout.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The csrf cookie has Max-Age 7 days and is rotated (a new random value) on sign-up, login and logout. It is not rotated otherwise. If it expires while a form is open, the user gets the friendly 403 page.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Login throttling counts credential failures per client IP plus normalised email pair (default 10 per 15 minutes) and per IP alone (default 50 per 15 minutes). It uses fixed windows and keeps counters in memory, and a restart resets them. There is deliberately NO standalone per-email counter, so an attacker cannot lock the owner out from a different IP. The cost is that a botnet using many IPs against one email is only slowed by argon2 cost. This is documented.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Limiter tables are capped (default 10,000 entries each). When full, the limiter drops expired entries, then the oldest entries still below the limit. If every entry is at or over the limit, it fails closed: unseen keys get 429 until an entry expires. IPv6 clients are keyed by their /64 prefix. IPv4-mapped IPv6 addresses are keyed as IPv4.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] If the app is behind a reverse proxy and TRUST_PROXY is not set, all clients share one IP and the per-IP limiter can lock everyone out. The README warns about this prominently.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Sessions have an absolute 7-day lifetime with no sliding renewal. Only the SHA-256 of the session ID is stored in SQLite.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] In production (NODE_ENV=production) the app refuses to start if SESSION_SECRET is unset, shorter than 32 characters, or equal to the .env.example placeholder. Outside production it uses a random per-process secret and logs a warning. Open forms then fail CSRF after a restart, which is acceptable in development.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The Secure flag on cookies comes from COOKIE_SECURE (auto by default, or true or false). auto follows req.secure, which depends on TRUST_PROXY. In production with TRUST_PROXY unset and COOKIE_SECURE=auto, the app logs a startup warning. COOKIE_SECURE=true over plain HTTP makes browsers drop the cookies, and the README says so. An invalid value is a startup error.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The schema is created from code with CREATE TABLE IF NOT EXISTS and PRAGMA user_version = 1, with no migration tool. If the file reports a user_version above 1, openDb refuses to start and writes nothing, so it cannot damage newer data.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] On POSIX, openDb creates a missing parent directory with mode 0700 and a missing database file with mode 0600. It never changes the permissions of an existing directory or file. It logs a warning if an existing file is group- or world-readable. The README warns that WAL mode needs a local filesystem, not NFS.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The sign-up \"already registered\" error reveals that an email exists. AC2 requires this. Login errors stay generic. There is no sign-up rate limit, and the hash-concurrency cap is the only abuse guard. A double-click on sign-up can show a false \"already registered\" error. The README acknowledges this, and no JavaScript is added.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The app does not send HSTS, so plain-HTTP use works. The README tells the owner to set it at the proxy once HTTPS works.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] HOST defaults to 127.0.0.1, PORT to 3000 and DB_PATH to ./data/app.db. TRUST_PROXY accepts unset, false, 0 or a positive integer, and anything else is a startup error.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] engines.node is >=22.12.0, and npm start runs node --env-file-if-exists=.env src/server.js.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Express 5 with EJS views, node:test with global fetch (no supertest), cookie-parser, and hand-written session store, CSRF and limiter (no express-session, no csurf).",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Status codes: 422 for validation errors and bad credentials, 409 for a duplicate email, 403 for CSRF failure, 413 for an oversized body, 429 for rate limiting, 503 for hash queue full, and 404 and 500 for the error pages. Successful POSTs and the logged-in redirect on POST /login and /signup use 303. GET redirects use 302.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The order for POST /login is fixed. Already logged in (303 to /profile, nothing processed), then CSRF, then the limiter check, then input validation and verification, then failure counting. Only real credential failures (unknown email or wrong password) count against the IP+email pair and the IP. Malformed or empty input gets the generic error and counts against the IP only. CSRF failures, 429s and 503s are not counted.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Sign-up validates in the order email, password, name and shows only the first error. The duplicate-email check comes after validation, and it also runs before hashing to save CPU. A UNIQUE violation at insert is also mapped to 409.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Password length is counted in code points, 8 to 128, and is never trimmed. At login any non-empty password string is verified, with no length rule. Names are trimmed and 1 to 100 code points.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] A name needs at least one visible character. A visible character is not \\p{Z}, \\p{Cc}, \\p{Cf}, \\p{Default_Ignorable_Code_Point} or U+2800. Bidi control characters (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) and \\p{Cc} are rejected anywhere in a name. Joiners such as ZWJ and ZWNJ are allowed next to visible text. An invisible-only name gives \"Name is required.\" and is treated as blank at sign-up.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Emails reject any \\p{Z}, \\p{Cc}, \\p{Cf} or default-ignorable code point. defaultNameFromEmail falls back to \"User\" if the local part does not pass name validation.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Shutdown on SIGTERM or SIGINT exits 0. If closing the database throws, the error is logged and the exit is still 0. If the 10-second forced exit fires, a message is logged and the exit code is 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Sessions exist only for logged-in users. Flash messages live in a column of the session row.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The profile page also shows the user's own email.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] If better-sqlite3 cannot be installed on the environment's Node, node:sqlite may be substituted behind src/db.js. The README records this.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Cache-Control: no-store is sent on every dynamic response.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Emails are lowercased with toLowerCase() with no IDN or Unicode normalisation. Sign-up and login have no next redirect parameter.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The README names two backup methods in prose, VACUUM INTO and the sqlite3 shell's .backup. A test verifies that VACUUM INTO works on a temporary database with the installed SQLite.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Rate-limit tests fake client IPs with TRUST_PROXY=1 and an X-Forwarded-For header.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The parameterised-query static test accepts only a plain string literal, or a same-file const bound to a plain literal, as the SQL argument. The injection runtime test is the real check.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## Further criteria",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- README.md states that TRUST_PROXY must only be set when the app is reachable solely through the reverse proxy, for example by keeping the default HOST=127.0.0.1. It also states that the proxy must overwrite, not append to, X-Forwarded-For. Otherwise clients can spoof IPs and bypass the login limiter. The sample Caddy or nginx snippet shows the header being set by the proxy, and the sample systemd unit and .env.example keep HOST at 127.0.0.1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- README.md has a short 'Abuse and capacity' note. It says that sign-up is not rate limited, that a flood of sign-ups or logins can make the app return 503 to everyone and grow the database, and that the owner should rate-limit POST /signup and POST /login at the reverse proxy. Sign-up rate limiting stays out of scope for the app itself.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- An exception thrown by purgeExpired at startup or in the hourly timer is caught and logged with no secrets. The server keeps serving requests and the timer keeps running. A test injects a failing purge, or a closed or locked DB, and shows the process stays up and a later request still succeeds.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Future schema changes need a new user_version guard and migration code added by hand. Because of the DbVersionError guard, downgrading the app against a database that a newer version has upgraded is unsupported.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Further points out of scope",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Out of scope: protection against a distributed many-IP attack that fills the limiter tables with blocked entries. Under it, unseen keys are denied until entries expire, and the README's limiter section says so.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  }
+ ]
+}

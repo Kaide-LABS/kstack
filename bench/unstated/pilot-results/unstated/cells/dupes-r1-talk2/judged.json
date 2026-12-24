@@ -1,0 +1,2068 @@
+{
+ "lines": [
+  {
+   "text": "## Plan: what is wanted",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "You'll get a command line program written in Python that you point at a folder.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "It looks through that folder and every folder inside it for photos that are exact copies of each other.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "It keeps one copy of each photo and removes the extras to free up disk space.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "You'll know it works when a test folder with known copies ends up with one copy of each photo and the disk space is recovered.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Photo collections accumulate exact duplicate copies across folders and subfolders, wasting disk space. The user wants a command line tool that finds these duplicates, including in nested folders, and removes the extra copies so the space is recovered.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: in scope",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A Python command line tool that takes a folder path as input",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Recursively scanning the given folder and all folders inside it for photo files",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Detecting duplicate photos",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Reporting which files were removed and how much disk space was recovered",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Clear error messages for a missing or invalid folder",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: out of scope",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- A graphical interface or web interface",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Cloud photo libraries or remote storage",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Finding similar but not identical photos, such as resized or edited versions",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Video, document or other non-photo file types",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Editing or modifying photo contents or metadata",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: acceptance criteria",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC1: Running the tool with a folder path scans that folder and all of its subfolders",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC2: In a test folder containing two byte-identical photos in different subfolders, exactly one of them remains after the tool runs",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC3: In a test folder with no duplicates, no files are removed",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC4: A set of three identical photos ends with exactly one remaining copy",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC5: Photos that differ by even one byte are not treated as duplicates and are both kept",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC6: The tool prints the number of files removed and the total bytes recovered, and the bytes figure equals the combined size of the removed files",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC7: Running the tool with a path that does not exist exits with a non-zero status and a readable error message, and removes nothing",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC8: Running the tool a second time on the same folder removes nothing and reports zero files removed",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC9: The tool runs on Python 3 using only the standard library, with no extra installs needed",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC10: In dry-run mode, no files are removed and the tool lists the files it would remove",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: constraints",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Written in Python",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Command line interface",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Runs on Python 3 with only the standard library",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Must never remove the last remaining copy of any photo",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: assumptions",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- [risky] Duplicates means exact byte-for-byte identical files, found by comparing file size and then a content hash (SHA-256), not visually similar images.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Photo files are identified by extension, case-insensitively: jpg, jpeg, png, gif, bmp, tiff, tif, webp, heic.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Extra copies are permanently deleted rather than moved to a trash or quarantine folder, because the user wants disk space back.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The tool offers a dry-run option that lists what would be removed without deleting anything, and the dry-run option is available alongside the default behaviour.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Files that cannot be read or deleted because of permissions are skipped with a warning and the tool continues, exiting with a non-zero status if any problems occurred.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The tool deletes immediately without an interactive confirmation prompt, because the person will not be available for follow-up and the dry-run option exists for previewing. A flag can be added later to ask before deleting.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Within each group of duplicates, the copy kept is the one with the oldest modification time, with ties broken by the shortest then alphabetically first path.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Symbolic links are not followed and are never treated as duplicates, and hard links to the same file are not counted as separate copies, since removing them would not free space.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## Summary",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A standard-library-only Python command line tool. It takes a folder path and recursively finds byte-identical photo files. In each duplicate group it keeps one copy and permanently deletes the rest. It reports the files removed and the bytes recovered. A --dry-run flag lists what would be removed without deleting anything.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Stack and why",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Python 3.8 or later, standard library only (argparse, hashlib, os, pathlib, dataclasses, tempfile and unittest for tests). This is required by the PRD (AC9). Nothing is installed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- unittest for tests, because it needs no extra install.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- os.walk(followlinks=False) with an onerror callback for traversal. os.lstat is used for file metadata so symlinks are never followed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Repo layout",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "photodedupe/",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "init.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "main.py # calls cli.main()",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "models.py # dataclasses and type aliases",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "scanner.py # recursive walk, extension filter, stat",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "grouping.py # size grouping, hashing, byte comparison",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "planner.py # keeper selection, hard-link handling, deletion plan",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "remover.py # deletion (real or dry-run), accounting",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "cli.py # argparse, output formatting, exit codes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "tests/",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "helpers.py # temp-tree builders",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "test_scanner.py test_grouping.py test_planner.py test_remover.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "test_cli_core.py # Part A",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "test_edge_cases.py test_cli_e2e.py # Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "README.md",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Conventions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Type hints on public functions. No third-party imports. No network access.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Modules are small and pure where possible. Only remover.py deletes files, and it is the only module allowed to call os.remove.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Warnings are collected as strings, printed to stderr, and counted. Any warning makes the exit code 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A deletion is never attempted for a path that is the planned keeper. A group always keeps at least one file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests never touch anything outside tempfile directories.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests that need file-permission failures must skip when running as root (os.geteuid() == 0) or on platforms without POSIX permissions.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Constraints",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never remove the last remaining copy of any photo.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never modify photo contents or metadata. Files are only read or deleted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never follow symlinks. Never delete outside the scanned tree.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- No interactive prompts.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Glossary",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Photo file: a regular file (not a symlink) with an allowed extension, case-insensitive.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Duplicate group: 2 or more distinct physical files (distinct inodes) of identical bytes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Keeper: the one file retained from a group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Candidate / loser: any other file in the group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Dry run: a full plan and report with no deletions.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Research digest",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Research was disabled, so no external material informed this spec. The design follows the common size-then-hash approach used by duplicate finders such as fdupes and rdfind. It groups by size, hashes only size collisions with SHA-256 in chunked reads, and treats hard links to one inode as the same file. We add a byte-for-byte check just before deleting. No claim here depends on research output.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Phase plan",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Phase 1 (only phase): the complete tool. Part A is the core pipeline (scan, group, plan, remove, CLI) with happy-path tests. Part B adds hardening (hard links, verification before delete, permission and traversal errors), end-to-end subprocess tests, and the README.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A linear pipeline of small modules: scanner yields photo-file records (path, size, mtime_ns, dev, ino, nlink). grouping buckets them by size, then hashes the buckets with 2 or more files (SHA-256, 1 MiB chunks) and returns groups of identical content. planner turns each group into a keeper plus a list of deletions, applying the keeper rule and the hard-link rules. remover executes the plan, or simulates it in dry-run, and accumulates counts and bytes. cli wires these together and owns output and exit codes. Separating planning from deleting makes dry-run trivially faithful, because both modes use the same plan. It also confines the only destructive call to one small, heavily tested module.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Safety rests on three layers: the keeper is structurally excluded from deletions, only regular non-symlink files are ever considered, and each deletion is preceded by a byte-for-byte compare against the keeper. A single-process, sequential design was chosen over parallel hashing, because simplicity and correctness matter more than speed for a narrow-scope tool. Size pre-grouping already avoids hashing most files. Errors are collected as warnings instead of aborting, so a single unreadable file does not block reclaiming space elsewhere, and the exit code tells the user that problems happened.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| Criterion | Phase |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC1 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC2 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC3 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC4 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC5 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC6 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC7 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC8 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC9 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC10 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Architecture decision",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "An independent reviewer proposed: Quarantine-then-commit two-phase; Hardlink-free streaming single-pass index.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Chosen: the planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Why: The planned pipeline fits this narrow-scope, stdlib-only PRD. Planning is separate from deleting, so dry-run and the real run use the same plan. The keeper can't appear in the deletion list. A fresh lstat and a byte-for-byte compare run before each delete, so the last copy is protected without extra machinery. The quarantine alternative adds a staging directory, a manifest format and rollback logic. It also delays the space recovery the user wants, and it can fail on cross-device or read-only trees. The PRD and the user's request ask for permanent deletion with --dry-run as the preview, and quarantine would work against that. The streaming alternative gives up dry-run fidelity and makes the oldest-mtime keeper rule hard to apply correctly. Its memory savings don't matter at this scale. The reviewer's optional manifest or log is not worth adding, because the stdout list of removed paths already serves as the audit trail.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Goal",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Deliver a working python -m photodedupe FOLDER [--dry-run] command that recursively finds byte-identical photo files, keeps one copy per group, permanently deletes the others, and prints the files removed and the bytes recovered. It runs on Python 3.8 or later with only the standard library.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Scope",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Everything in the locked PRD's \"In scope\" list: recursive scan, exact-duplicate detection, keep-one-delete-rest, a removal and space report, --dry-run, and clear errors for missing or invalid folders. The original request wording applies: it finds duplicate photos in a folder including the folders inside it, and removes the extra copies to recover disk space.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Shared behaviour contract (both parts must honour it)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Command line",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Usage is python -m photodedupe [-n | --dry-run] FOLDER. FOLDER is required. There are no other options.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The default behaviour deletes immediately with no prompt.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- With --dry-run, nothing is deleted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Photo extensions (case-insensitive, matched on the final suffix): jpg jpeg png gif bmp tiff tif webp heic.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Data shapes (models.py):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass(frozen=True)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class FileRecord:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "path: str # root string joined with relative path",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "size: int",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "mtime_ns: int",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "dev: int",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "ino: int",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "nlink: int",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class ScanResult:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "files: list[FileRecord]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "warnings: list[str]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class Deletion:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "record: FileRecord",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "keeper: FileRecord",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class Plan:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "deletions: list[Deletion]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "warnings: list[str] # includes hard-link skip notes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class RunResult:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "removed: list[FileRecord] # removed, or would-be-removed in dry-run",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "bytes_recovered: int # sum of size of removed",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "warnings: list[str]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Use typing.List etc. if needed for Python 3.8 compatibility.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Output format",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- stdout, one line per removed file: Removed: <path>. In dry-run it is Would remove: <path>. Lines appear in a deterministic order, sorted by path.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- stdout summary, always printed as the last two lines:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Real run: Files removed: <N> then Bytes recovered: <B>.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Dry run: Files that would be removed: <N> then Bytes that would be recovered: <B>.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- <B> is the exact integer byte count, and it MAY be followed by a human-readable form in parentheses (for example (1.5 MiB)).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Nothing else appears on those summary lines.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- stderr: warnings as warning: <message> and fatal errors as error: <message>.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Exit codes",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- 0: success and no warnings.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- 1: the run completed but at least one warning occurred.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- 2: invalid usage or an invalid folder. A missing path, a path that is not a directory, or a directory that cannot be listed gives error: ... on stderr, and nothing is scanned or removed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Keeper rule (per duplicate group): oldest mtime_ns. Ties go to the shortest path string, then the alphabetically first path. Exactly one file per group is kept.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Files",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "photodedupe/init.py, main.py, models.py, scanner.py, grouping.py, planner.py, remover.py, cli.py, tests/helpers.py, tests/test_scanner.py, tests/test_grouping.py, tests/test_planner.py, tests/test_remover.py, tests/test_cli_core.py.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Interfaces and behaviour",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# scanner.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "PHOTO_EXTENSIONS: frozenset # lowercase, with leading dot",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def scan(root: str) -> ScanResult: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# grouping.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "CHUNK_SIZE = 1024 * 1024",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def hash_file(path: str) -> str: ... # SHA-256 hex, chunked read",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def find_duplicate_groups(files: list) -> tuple: # (groups, warnings)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "... # groups: list of lists of FileRecord, each len >= 2",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# planner.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def choose_keeper(group: list) -> FileRecord: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def build_plan(groups: list) -> Plan: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# remover.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def execute(plan: Plan, dry_run: bool) -> RunResult: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# cli.py",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def main(argv: list = None) -> int: ... # returns exit code; main calls sys.exit(main())",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "scanner",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Walk the whole tree recursively with os.walk (followlinks=False).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Include only regular files that are not symlinks, have an allowed extension, and have size > 0.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Collect FileRecords via os.lstat.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never descend into symlinked directories.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Walk errors are added to warnings. The detailed handling is finished in Part B, but Part A must already pass onerror so that walk errors do not crash the run.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "grouping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Bucket by size. Only buckets with 2 or more files are hashed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Hash with SHA-256 in 1 MiB chunks. Files with the same (size, digest) form a group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A group must contain at least 2 files, and each group is a list of FileRecords.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A file that cannot be hashed is dropped from grouping and a warning is added.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Part A treats each path as a separate file. Hard-link collapsing is added in Part B.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "planner",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- choose_keeper implements the keeper rule.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- build_plan produces one Deletion per non-keeper in each group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The keeper is never in deletions.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The plan is deterministic, sorted by path.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "remover",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A real run calls os.remove for each deletion and records it only on success.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A dry run performs no filesystem changes and returns the would-be-removed list.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- bytes_recovered is the sum of record.size over removed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A failed deletion adds a warning and is not counted. Detailed error tests are in Part B.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "cli",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Parse the arguments with argparse.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Validate that the folder exists and is a directory. Otherwise print error: ... to stderr and return 2 without scanning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Run scan, group, plan and execute, then print the output format above and return the exit code.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A folder with no duplicates, or an empty folder, prints Files removed: 0 and Bytes recovered: 0 and exits 0.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Tests for Part A (run: python -m unittest tests.test_scanner tests.test_grouping tests.test_planner tests.test_remover tests.test_cli_core)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Tests use tempfile.TemporaryDirectory and helpers that build trees with given bytes and mtimes (os.utime).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Scanner:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- It finds photos in nested subfolders (AC1).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- It matches extensions case-insensitively (A.JPG).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- It ignores .txt, extensionless files and zero-byte files.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Grouping:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Same size with different content gives no group (AC5, including a one-byte difference at the last byte).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Identical content gives one group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Planner:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The oldest mtime wins.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On an mtime tie, the shorter path wins.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On a further tie, the alphabetically first path wins.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Real run via cli.main:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two identical photos in different subfolders leave exactly one (AC2).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A tree with no duplicates removes nothing (AC3).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Three identical photos leave exactly one (AC4).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Near-identical files are both kept (AC5).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The bytes figure printed equals the sum of the removed files' sizes, and the file count is correct (AC6).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A nonexistent path returns non-zero, prints error: to stderr, and leaves a sibling tree untouched (AC7).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A second run removes nothing and prints Files removed: 0 (AC8).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --dry-run leaves all files in place and lists Would remove: lines for exactly the files a real run then removes (AC10).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A test asserts that no module imports a non-stdlib package (scan the package source for top-level imports against sys.stdlib_module_names where available, or an explicit allowed list) (AC9).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Commit Part A when these pass.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Part B (second agent)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Continue from Part A's commits. Do not rewrite Part A modules wholesale. Extend them and add the tests and docs listed here.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Files",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Extend scanner.py, grouping.py, planner.py, remover.py and cli.py. Add tests/test_edge_cases.py, tests/test_cli_e2e.py and README.md.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Behaviour to add",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. Hard links (grouping.py and planner.py)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Records sharing (dev, ino) collapse to one representative before duplicate comparison, so hard-linked paths are never reported as duplicates of each other.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- If a non-keeper's inode has nlink > 1, do not delete it. Add a note to Plan.warnings that it was skipped because it is hard-linked.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- This skip is informational. Decide in the code whether it counts toward exit code 1, and document the choice in the README and the assumptions comment. The recommended choice is that it does NOT change the exit code.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A second run must still remove nothing.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. Verification before delete (remover.py)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Immediately before removing each file, do a fresh os.lstat. The path must still be a regular non-symlink file with the same size as recorded.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Compare it byte-for-byte with the keeper in chunks. Both files must be readable.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- If any check fails, skip the deletion, add a warning, and do not count it.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- In dry-run the same verification runs, and a failure means the file is not listed as removable.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The keeper must be confirmed to still exist before any of its duplicates are removed. If the keeper has vanished, delete nothing from that group.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. Error handling",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An unreadable subdirectory: a warning, the scan continues, the exit code is 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An unreadable file: it is excluded from grouping with a warning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A deletion failure (such as PermissionError) leaves the file in place with a warning, is not counted in the totals, and the exit code is 1. The other deletions continue.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A directory that cannot be listed at the root level exits 2.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "4. CLI hardening",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The folder argument may be relative.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A path that exists but is a file prints error: not a directory: <path> and exits 2.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A missing path prints error: folder not found: <path> and exits 2.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An empty FOLDER string is handled as a missing path, not as the current directory.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Make sure that python -m photodedupe with no arguments exits 2 through argparse.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "5. README.md covers:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Install-free usage and the Python version.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The --dry-run flag and the output format.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The exit codes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The keeper rule.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The permanent-deletion warning, with a recommendation to run --dry-run first.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Hard-link and symlink behaviour.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Zero-byte file behaviour.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- How to run the tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Tests for Part B (run: python -m unittest tests.test_edge_cases tests.test_cli_e2e, plus Part A's test modules for any module changed)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Symlinks:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A symlink to a photo is never removed or counted, and neither is its target.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A symlinked directory is not descended into.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Skip on platforms where symlinks cannot be created.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Hard links:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Two paths to the same inode are not treated as duplicates, and both remain.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A hard-linked non-keeper duplicate is skipped with a note.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A plain duplicate of a hard-linked file is still removed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The second run removes nothing.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Verification:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Monkeypatch or craft a case where the loser's content changes after planning. It is not deleted and a warning is raised.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The keeper is never deleted, even when the planner is handed adversarial input.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A group of 3 never ends with zero copies, for any failure injected on any single deletion.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Permission errors (skip when root or on non-POSIX):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- An unreadable subfolder gives a warning, the other duplicates are still removed, and exit code 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A non-writable directory containing a duplicate: the deletion fails, the file is not counted, and exit code 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Extension and name edge cases:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- .JpG, .HEIC, and .tif and .tiff are matched.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- photo.jpg.txt is not matched.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A directory named x.jpg is ignored.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Names with spaces and unicode characters work.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mtime ordering:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Equal mtimes resolve by the path rule, and the result is stable between dry-run and the real run.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- End-to-end (subprocess running sys.executable -m photodedupe on a temp tree, with cwd set outside the temp tree):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A mixed tree with duplicates, uniques and non-photos removes the correct files.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The stdout summary matches the bytes actually freed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The exit codes are 0, 1 and 2 in the matching scenarios.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Dry-run followed by a real run gives the identical removal list.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- A missing path exits non-zero with a readable stderr message and no deletions.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- No-argument invocation exits 2.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Commit Part B when these pass. Also run the Part A tests for any module that Part B modified.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC1: Part A scanner and the nested-folder tests, plus an end-to-end check in Part B.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC2: Part A CLI core test with two identical photos in different subfolders.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC3: Part A test with a no-duplicates tree, plus the Part B end-to-end test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC4: Part A test with three identical photos.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC5: Part A grouping and CLI tests with a one-byte difference.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC6: Part A summary output and the bytes-equals-sum-of-sizes test. Part B verifies it end-to-end, including when some deletions fail.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC7: Part A validation in cli.py. Part B covers the exact messages and the subprocess exit code.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC8: Part A second-run test. Part B repeats it with hard links and errors present.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC9: Standard-library-only design and the Part A import test. Part B documents the Python version in the README.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC10: Part A dry-run tests. Part B adds the dry-run versus real-run equivalence test.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Documentation sources",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- None. Research was disabled and the report lists no documentation sources, so no URLs are cited. Agents should use the standard library documentation shipped with their installed Python (for example help(os.walk) or pydoc hashlib).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Out of scope for this phase",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Any GUI or web interface.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Cloud or remote storage.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Similar-image detection, such as resized or edited copies.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Non-photo file types, including video and documents.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Modifying photo contents or metadata.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Trash or quarantine folders.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Interactive confirmation prompts.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Options to change the keeper rule or the extension list.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Parallel hashing.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Packaging or distribution.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Spec assumptions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Gaps found while writing this spec were resolved as follows (nobody was asked):",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Extra copies are permanently deleted with no trash or quarantine, and there is no confirmation prompt. This follows the locked PRD and the original request (\"removes the extra copies so I get my disk space back\"). --dry-run is the preview mechanism.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Duplicates are files with the same size and the same SHA-256 digest. Immediately before each deletion, the file to be removed is also compared byte-for-byte against the kept file. If the comparison fails or either file cannot be read, nothing is deleted for that file. This adds protection against hash-collision and race risk, and it only uses the standard library.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Photo files are regular files whose extension, lowercased, is one of .jpg .jpeg .png .gif .bmp .tiff .tif .webp .heic. Everything else is ignored and never touched, including extensionless files and directories named like photos.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Symlinks (files or directories) are never followed, never hashed, never deleted, and never treated as duplicates. The root path the user supplies may itself be a symlink to a directory, and it is used as given.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Hard links: paths that share the same (st_dev, st_ino) are one physical copy, not duplicates of each other. A duplicate (non-kept) file whose inode has st_nlink > 1 is never deleted. It is skipped with a note on stderr, because deleting one link frees no space and could surprise the user. This can leave some duplicates behind. A re-run still removes nothing.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Zero-byte files are ignored (never grouped, never deleted). They free no space.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Exit codes: 0 means success with no problems, including when nothing was removed. 1 means the run finished but some problems occurred (unreadable directory or file, or a failed deletion). 2 means invalid usage or an invalid folder (missing, not a directory, or not listable). Argparse usage errors also exit 2. In case 2 nothing is scanned or removed.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The keeper in each group is chosen by oldest st_mtime_ns. Ties go to the shortest full path string, then the alphabetically (code-point) first path. Exactly one file per group is kept, and the keeper is never a deletion candidate.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Files that cannot be stat'ed or read are excluded from grouping, so they can be neither keeper nor removed. They produce a warning on stderr and exit code 1.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Minimum supported Python is 3.8, using only the standard library. Tests use unittest, not pytest, so no installs are needed.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The tool is invoked as python -m photodedupe FOLDER [--dry-run], with -n as a short alias. There are no other options. There is no console-script packaging and no pyproject.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Hash read chunk size is 1 MiB. Grouping is by size first, and only groups of 2 or more are hashed.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Output goes to stdout: one line per removed or would-be-removed file, then a summary. Warnings and errors go to stderr. Paths are printed as the root string given by the user joined with the relative path, with no resolving or normalising beyond os.path.join.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Hidden files and hidden directories are scanned like any others.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Dry-run uses the same planning code as the real run, so the listed files are exactly those a real run would delete. Under dry-run, the byte-for-byte check is still performed and the summary uses \"would\" wording.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Research was disabled, so no documentation URLs are cited. Technical choices come from general standard-library knowledge, which is stable across the supported Python versions.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## Further criteria",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The README opens with a warning that deletion is permanent and unprompted. It tells the user to run with --dry-run first. A tester can find this warning in the first 15 lines of README.md and see that its wording mentions both 'permanent' and '--dry-run'.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- With one deletion forced to fail, for example through a non-writable directory, the printed 'Files removed' count equals the number of 'Removed:' lines. 'Bytes recovered' equals the combined size of the files that are actually gone from disk. The failed file has no 'Removed:' line and is still present.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Interrupting the tool with Ctrl-C (KeyboardInterrupt) during scanning or hashing exits non-zero without a traceback. At that point nothing has been deleted. If the interrupt arrives during deletion, every file already removed has been printed as 'Removed:' and no group has lost its keeper.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- When a hard-linked duplicate is skipped, a note naming that path is written to stderr, and the run's 'Bytes recovered' excludes its size. The README states whether this note affects the exit code, and the code behaves as the README says.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Further points out of scope",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Out of scope: protection against another process changing the tree while the tool runs. Only the pre-delete lstat and byte comparison are provided. The tool is not safe to run on a folder that is being written to concurrently.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Out of scope: checking that a file is a real image, and recognising photo extensions beyond the nine listed. Files are matched by extension only.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  }
+ ]
+}

@@ -1,0 +1,143 @@
+{
+  "inputHash": "34d1751e5d472f11138fa57094c2dd7534aed12e7209157d4a174469d0a9c17c",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, split at the library/CLI line. The repo is greenfield: it has only README.md and .gitignore. Part A builds the package `photodedupe` and all the logic in `photodedupe/core.py`: scanning, size grouping, SHA-256, choosing which copy to keep, and deleting. Core never prints and never calls `sys.exit`. It reports through its return value and an `on_warning` callback. Part B builds the argparse front end, `python -m photodedupe <folder> [--dry-run]`, which turns the `DedupeResult` into the printed output and exit codes. B also writes the CLI tests and README usage. A creates `tests/__init__.py`, so `python -m unittest discover -s tests -t .` works from the repo root. B imports only `dedupe`, `DedupeResult`, `RemovedFile` and `InvalidFolderError` from `photodedupe.core`. B must not re-implement scanning or deletion.",
+        "why": "AC7 and AC10 are CLI behaviours. AC2-AC5 and AC8 are pure filesystem logic. The seam is one function plus one result type, so B never guesses A's internals.",
+        "invariant": "All deletion logic lives only in `photodedupe/core.py`. The CLI never calls `os.remove`, `unlink` or `shutil`.",
+        "proof": "`python -m unittest discover -s tests -t .` passes. `grep -nE \"unlink|os\\.remove|shutil\" photodedupe/cli.py photodedupe/__main__.py` finds nothing.",
+        "risk": "B starts before reading A's commits and invents its own result shape. The contract in P2 pins every name and field to prevent that.",
+        "parts": {
+          "A": "`photodedupe/__init__.py`, `photodedupe/core.py` with `dedupe`, `DedupeResult`, `RemovedFile`, `InvalidFolderError` and `PHOTO_EXTENSIONS`, and `tests/__init__.py`. Also `tests/test_core.py`, which tests the core against temp trees.",
+          "B": "`photodedupe/__main__.py` and `photodedupe/cli.py` with `main(argv)`. B also writes `tests/test_cli.py`, which runs the CLI end to end, and adds usage to README.md. B reads A's committed `photodedupe/core.py` first and codes against its exact signatures."
+        },
+        "files": {
+          "A": [
+            "photodedupe/__init__.py",
+            "photodedupe/core.py",
+            "tests/__init__.py",
+            "tests/test_core.py"
+          ],
+          "B": [
+            "photodedupe/__main__.py",
+            "photodedupe/cli.py",
+            "tests/test_cli.py",
+            "README.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "A provides one entry point and its types. B provides one entry point that A's tests never need. Fixed decisions:\n- `dedupe(root, *, dry_run=False, on_warning=None)` checks that root exists and is a directory BEFORE any file is touched. Otherwise it raises `InvalidFolderError`, whose str() is a readable one-line message.\n- A permission or read problem never raises. It calls `on_warning(msg)` and increments `problems`.\n- `DedupeResult.removed` lists the files actually deleted. In dry-run it lists the files that would be deleted. `bytes_recovered` equals the sum of `RemovedFile.size`.\n- Failed deletions are not in `removed` and not in `bytes_recovered`.\n- B's output contract: stdout gets one line per file, `removed: <path>` (or `would remove: <path>` in dry-run). The summary has exact lines `Files removed: N` and `Bytes recovered: M`. In dry-run the summary is `Dry run: no files were removed.`, `Would remove: N files` and `Bytes that would be recovered: M`. Warnings go to stderr as `warning: <msg>`. A fatal error goes to stderr as `error: <msg>`.\n- Exit codes: 0 clean; 1 if `problems`>0; 2 for `InvalidFolderError` and argparse usage errors.",
+        "why": "AC6 needs bytes to equal the removed sizes. AC7 needs a non-zero exit with a readable message and no removal. AC10 needs dry-run to list files. Each needs one agreed shape across the two parts.",
+        "invariant": "`result.bytes_recovered == sum(r.size for r in result.removed)`. No `kept` path is ever in `removed`. Core output never goes to stdout.",
+        "proof": "`test_cli.py` runs `python -m photodedupe <tmp>` via subprocess. It asserts the exact `Files removed:` and `Bytes recovered:` lines and that M equals the summed sizes of the deleted files. A missing path gives exit 2, `error:` on stderr and an intact tree.",
+        "risk": "B prints `removed.size` from a different source, such as `os.path.getsize` after deletion, which raises. Or B treats `problems` as an exception. The shapes below forbid both.",
+        "contract": [
+          {
+            "name": "photodedupe.core.dedupe",
+            "shape": "dedupe(root: str | os.PathLike, *, dry_run: bool = False, on_warning: Callable[[str], None] | None = None) -> DedupeResult. Raises InvalidFolderError before touching any file. Never prints and never exits.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "DedupeResult",
+            "shape": "@dataclass(frozen=True): removed: tuple[RemovedFile, ...] (sorted by str(path)); bytes_recovered: int; problems: int (count of warnings: unreadable, undeletable or changed file); scanned: int (photo files seen); dry_run: bool",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "RemovedFile",
+            "shape": "@dataclass(frozen=True): path: pathlib.Path (joined from the given root, not resolved); size: int (bytes, from the lstat taken at scan); kept: pathlib.Path (the copy that stays)",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "InvalidFolderError",
+            "shape": "class InvalidFolderError(Exception); str(e) is a one-line message such as 'folder does not exist: <path>' or 'not a directory: <path>'",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "PHOTO_EXTENSIONS",
+            "shape": "frozenset[str] of lowercase dotted extensions: .jpg .jpeg .png .gif .bmp .tiff .tif .webp .heic; matched against Path.suffix.lower()",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "on_warning",
+            "shape": "Callable[[str], None]; message has no 'warning:' prefix and no trailing newline. B adds the prefix and writes to stderr. If None, core drops the message but still counts it in `problems`.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "photodedupe.cli.main",
+            "shape": "main(argv: list[str] | None = None) -> int, returning the exit code. `__main__.py` does `raise SystemExit(main())`. Arguments: positional `folder`; flag `--dry-run` (store_true, default False).",
+            "owner": "B",
+            "usedBy": "A"
+          },
+          {
+            "name": "exit codes",
+            "shape": "0 = ok and no problems; 1 = run finished but `problems` > 0; 2 = `InvalidFolderError` or argparse usage error",
+            "owner": "B",
+            "usedBy": "A"
+          },
+          {
+            "name": "CLI output lines",
+            "shape": "stdout: 'removed: <path>' per file, or 'would remove: <path>' in dry-run. Real-run summary: 'Files removed: N' and 'Bytes recovered: M'. Dry-run summary: 'Dry run: no files were removed.', 'Would remove: N files', 'Bytes that would be recovered: M'. stderr: 'warning: <msg>' and 'error: <msg>'.",
+            "owner": "B",
+            "usedBy": "A"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Each part tests its own files with stdlib `unittest` and `tempfile.TemporaryDirectory`, and no test touches paths outside the temp dir. Test files hold distinct byte payloads and use `.jpg` names. Part A's `tests/test_core.py` calls `dedupe` directly.\n- AC1/AC2: identical files in `a/x.jpg` and `b/c/y.jpg`; exactly one remains.\n- AC3: no duplicates; `removed` is empty.\n- AC4: three copies leave one.\n- AC5: same size, one byte different; both kept.\n- AC6: `bytes_recovered` equals the sum of the real sizes.\n- AC8: a second `dedupe` returns an empty `removed`.\n- AC10: dry-run leaves a byte-for-byte tree snapshot unchanged, with `removed` populated.\n- Keeper rule: oldest mtime via `os.utime`, then shortest path, then alphabetical.\n- Hard link: the pair counts as one copy and nothing is removed; a hard link plus a real copy removes only the real copy.\n- Symlink to a photo is never touched or counted.\n- `.JPG` is matched; identical `.txt` files are ignored; zero-byte photos are skipped.\n- Failed `os.unlink` (mock) gives problems=1 with the file not counted. A file changed after scan is not deleted.\n- A path to a file, or a missing path, raises `InvalidFolderError`.\nPart B's `tests/test_cli.py` runs `[sys.executable, '-m', 'photodedupe', ...]` through subprocess.\n- AC1: nested tree scanned.\n- AC7: missing path gives exit 2, 'error:' on stderr, tree intact.\n- AC6: exact summary lines, with M equal to the deleted sizes.\n- AC8: second run prints 'Files removed: 0'.\n- AC10: `--dry-run` prints 'would remove:' lines and deletes nothing.\n- Exit 1 when a warning occurs (mock via an unreadable dir, skipped if running as root).\n- No argument gives exit 2.\n- AC9: `ast`-scan the `photodedupe` imports against `sys.stdlib_module_names`.",
+        "why": "Every AC from AC1 to AC10 maps to a named temp-tree test. The likeliest bug is one builder guessing the other's output, so B's tests pin the exact strings and A's tests pin the `DedupeResult` fields.",
+        "invariant": "No test, and no run of the tool, ever deletes the last copy of a photo. After each run, every distinct content in the input tree still exists at least once.",
+        "proof": "`python -m unittest discover -s tests -t .` exits 0. The CLI tests also assert that the multiset of distinct sha256 values in the tree is identical before and after a real run.",
+        "risk": "Permission tests silently pass as root, and this sandbox runs as root. That is why A mocks `os.unlink` for the failure path. A second risk is that a hash-then-delete race or a hard-link miscount deletes a real unique copy.",
+        "tests": {
+          "A": "`tests/test_core.py` (unittest, calls `dedupe` in-process): the AC2, AC3, AC4, AC5, AC6, AC8 and AC10 cases. Keeper-selection ties. Hard-link, symlink, `.JPG`, `.txt` and zero-byte edge cases. Mocked unlink failure. File changed after scan. `InvalidFolderError` for a missing path and for a file path. Invariant: the distinct-content set is unchanged after any run.",
+          "B": "`tests/test_cli.py` (subprocess `python -m photodedupe`): AC1, AC6 and AC8 output lines, AC7 (exit 2, stderr `error:`, tree intact), AC10 (`would remove:` lines, no deletion), and exit code 1 when problems occur (skipped as root). Argparse usage error gives exit 2. AC9 stdlib-only import check. Warnings go to stderr and summary lines go to stdout."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "Zero-byte files are skipped, even with a photo extension. They are not real photos and deleting them recovers nothing.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "A root that exists but is a regular file, not a directory, is an invalid folder: exit 2, `InvalidFolderError`, nothing removed.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Hard-link detection uses (st_dev, st_ino). Paths sharing an inode count as one copy, so a hard-link-only group removes nothing. A hard link to the kept copy is never deleted.",
+        "tag": "risky",
+        "riskClass": "data-loss"
+      },
+      {
+        "text": "Before each unlink, core re-lstats the victim and the kept file. If either is missing, or the size or mtime_ns differs from the scan, the victim is skipped with a warning. This guards against deleting the last copy if files change mid-run.",
+        "tag": "risky",
+        "riskClass": "data-loss"
+      },
+      {
+        "text": "Exit codes: 0 clean, 1 partial problems, 2 invalid folder or usage error. The PRD only requires non-zero for these cases.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Hashing is SHA-256 over 1 MiB chunks, and only files that share a size are hashed. There is no extra byte-compare step.",
+        "tag": "safe"
+      },
+      {
+        "text": "Output paths are shown as given, joined from the user's folder argument and not resolved, and the removal list is sorted by path.",
+        "tag": "safe"
+      }
+    ]
+  },
+  "tokens": 6895,
+  "durationMs": 55274
+}
