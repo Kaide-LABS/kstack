@@ -8,6 +8,11 @@
       "seconds": 5.94,
       "reason": "measured"
     },
+    "bench/lib/builders-at-once.test.ts": {
+      "tier": "fast",
+      "seconds": 2.41,
+      "reason": "measured"
+    },
     "bench/lib/manypart.test.ts": {
       "tier": "slow",
       "seconds": 5.5,

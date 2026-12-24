@@ -59,6 +59,13 @@ const flag = (text: string, errored: boolean): string => (errored && text !== "n
 /** True when any run carries how the build was split (a benchmark started with --max-parts); only then does the table show the parts columns. */
 export const hasPartData = (rows: readonly RunRow[]): boolean => rows.some((r) => r.parts_made !== undefined);
 
+/** Builders at once, or "unknown": the run has no harness times, or its row was written when a run in parts was counted from times the models typed. */
+function buildersText(r: RunRow): string {
+  if (r.builders_overlapped === undefined) return "n/a";
+  const typed = r.builders_clock !== "harness" && (r.parts_made ?? 0) > 0;
+  return r.builders_overlapped === null || typed ? "unknown" : String(r.builders_overlapped);
+}
+
 export function renderTable(rows: readonly RunRow[]): string {
   const withParts = hasPartData(rows);
   const head = ["task", "variant", "run", "build wall s", "total wall s", "tokens", "token source", "turns", "parts overlapped", ...(withParts ? ["parts made", "builders at once"] : []), "tests pass/fail", "acceptance", "extra defects", "error"];
@@ -74,8 +81,8 @@ export function renderTable(rows: readonly RunRow[]): string {
         flag(int(r.tokens), r.error !== null),
         r.token_source,
         String(r.turns),
-        r.variant === "swarm" ? (r.parallel_engaged ? "yes" : "no") : "-",
-        ...(withParts ? (r.variant === "swarm" ? [r.parts_made === undefined ? "n/a" : String(r.parts_made), r.builders_overlapped === undefined ? "n/a" : String(r.builders_overlapped)] : ["-", "-"]) : []),
+        r.variant === "swarm" ? (r.parallel_engaged === null ? "unknown" : r.parallel_engaged ? "yes" : "no") : "-",
+        ...(withParts ? (r.variant === "swarm" ? [r.parts_made === undefined ? "n/a" : String(r.parts_made), buildersText(r)] : ["-", "-"]) : []),
         `${String(r.tests_pass)}/${String(r.tests_fail)}`,
         `${String(r.checks_pass)}/${String(r.checks_total)}`,
         r.extra_defects === null ? "-" : String(r.extra_defects),

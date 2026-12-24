@@ -23,8 +23,8 @@ export interface RunRow {
   readonly token_source: "reported" | "estimated" | "none";
   /** Provider attempts in the turn ledger (builder and reviewer). */
   readonly turns: number;
-  /** True when two builder turns of one phase overlapped in time, that is, the swarm really ran parts at once. */
-  readonly parallel_engaged: boolean;
+  /** True when two builder turns of one phase overlapped in time, that is, the swarm really ran parts at once. Null when the run does not say. */
+  readonly parallel_engaged: boolean | null;
   readonly tests_pass: number;
   readonly tests_fail: number;
   readonly checks: readonly CheckResult[];
@@ -34,8 +34,13 @@ export interface RunRow {
    * sequential build or a swarm that did not split). Absent otherwise, so results written before this field read as before.
    */
   readonly parts_made?: number;
-  /** Only with --max-parts: the most builder turns that were in flight at the same moment (parts or executor turns of one phase). */
-  readonly builders_overlapped?: number;
+  /**
+   * Only with --max-parts: the most builder turns that were in flight at the same moment (parts or executor turns of one phase), or null when the run does
+   * not hold the harness's own times for every builder. `builders_clock` marks a row counted that way: without it the number of a run in parts came from
+   * times the builder models typed, and the report says "unknown".
+   */
+  readonly builders_overlapped?: number | null;
+  readonly builders_clock?: "harness";
   /** Only with --max-parts: the build.parallel.maxParts the run was configured with. */
   readonly max_parts?: number;
   /**

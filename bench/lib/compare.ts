@@ -27,6 +27,8 @@ export interface TaskComparison {
   readonly extraDefects: number;
   /** How many swarm runs had two parts overlap in time. */
   readonly engagedRuns: number;
+  /** Swarm runs that do not say whether two parts ran at once. */
+  readonly engagedUnknown: number;
   /** Runs of each variant that ended in an error. Their numbers are still in the medians above; this only says how many there were. */
   readonly erroredSequential: number;
   readonly erroredSwarm: number;
@@ -132,7 +134,8 @@ export function compareRuns(rows: readonly RunRow[]): Comparison {
       swarmTokens: swarmTok,
       tokenRatio: ratio(swarmTok, seqTok),
       extraDefects: defects,
-      engagedRuns: swarm.filter((r) => r.parallel_engaged).length,
+      engagedRuns: swarm.filter((r) => r.parallel_engaged === true).length,
+      engagedUnknown: swarm.filter((r) => r.parallel_engaged === null).length,
       erroredSequential: seqAll.filter((r) => r.error !== null).length,
       erroredSwarm: swarmAll.filter((r) => r.error !== null).length,
       deadSequential: seqAll.length - seq.length,
@@ -208,6 +211,7 @@ export function renderComparison(c: Comparison, progress?: Progress): string {
   const dead = c.deadSequential + c.deadSwarm;
   if (dead > 0) out.push(`ERRORED ${String(dead)} run(s) died before building (sequential ${String(c.deadSequential)}, swarm ${String(c.deadSwarm)}): no parts, an error. They are not a planner decision, and their time, tokens and checks are left out of every number above.`);
   for (const t of c.tasks) if (t.tooFewFinished) out.push(`NOTE    ${t.task}: ${String(t.finishedSwarm)} swarm and ${String(t.finishedSequential)} sequential run(s) finished; fewer than ${String(MIN_FINISHED_RUNS)} of either cannot give a verdict.`);
+  for (const t of c.tasks) if (t.engagedRuns === 0 && t.engagedUnknown > 0) out.push(`NOTE    ${t.task}: whether two parts ran at once is not known for ${String(t.engagedUnknown)} swarm run(s), which hold no harness times for every builder; they are counted as not shown, not as "never".`);
   if (c.overall === "FAIL" && c.inconclusiveTasks.length > 0) out.push(`NOTE    INCONCLUSIVE tasks (too few finished runs, not part of any PASS): ${c.inconclusiveTasks.join(", ")}. The FAIL above is measured and stands.`);
   const errored = c.erroredSequential + c.erroredSwarm;
   if (errored > 0) {

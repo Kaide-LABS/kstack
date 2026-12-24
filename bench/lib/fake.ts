@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { balanceReport, type PartBalanceInput } from "../../src/dispatch/part-balance.ts";
 import { NOT_OBSERVABLE, MeasurementRecord } from "../../src/osa/measurements.ts";
 import { taskUnits } from "./tasks.ts";
 import type { TaskDef, Variant } from "./types.ts";
@@ -141,9 +142,16 @@ export async function fakeBuild(o: FakeRunOptions): Promise<string> {
   await mkdir(runDir, { recursive: true });
   await writeFile(join(runDir, "measurements.json"), JSON.stringify(record, null, 2));
   const event = { schema_version: 1, at: iso(buildEnd), run_id: runId, event: "token_breakdown", data: { scope: "run", total: tokens, reported: { inputTokens: Math.round(tokens * 0.8), outputTokens: Math.round(tokens * 0.2), cacheReadTokens: 0, cacheCreationTokens: 0 } } };
-  await writeFile(join(runDir, "events.jsonl"), `${JSON.stringify(event)}\n`);
+  const balance = { schema_version: 1, at: iso(buildEnd), run_id: runId, event: "parts_balance", data: { phase: 1, ...balanceReport(builders.map((span, i) => fakePartRow(i, span))) } };
+  await writeFile(join(runDir, "events.jsonl"), [...(swarmRuns ? [balance] : []), event].map((e) => `${JSON.stringify(e)}\n`).join(""));
   if (swarmRuns) await writePartRecords(runDir, runId, phaseRun, builders);
   return runId;
+}
+
+/** What the harness records about one fake part: its one builder turn had a slot and a process for the whole of `span`. */
+function fakePartRow(i: number, span: readonly [number, number]): PartBalanceInput {
+  const [from, to] = [BASE + span[0], BASE + span[1]];
+  return { part: `p1-${String.fromCharCode(97 + i)}`, state: "built", size: null, startedAt: from, endedAt: to, builderStartedAt: from, reviewMs: null, builderTurns: [{ turn_index: 0, slot_granted_at: iso(span[0]), process_ended_at: iso(span[1]) }] };
 }
 
 /** The parts index and each part's executor hand-over record, in the shape a real swarm run leaves them (`parts.json`, `parts/<name>/handoff/1/`). */

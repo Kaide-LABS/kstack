@@ -196,8 +196,8 @@ test("partsMade is the most parts of any one phase in parts.json, and 0 when the
 
 test("the fake executor makes as many parts as the limit allows, up to the task's modules, and reads back the same way a real run is read", async () => {
   const t = await fourmods();
-  const read = async (variant: Variant, maxParts: number | undefined, profile: "typical" | "no-engage" = "typical"): Promise<{ parts: number; builders: number } | null> => {
-    let out: { parts: number; builders: number } | null = null;
+  const read = async (variant: Variant, maxParts: number | undefined, profile: "typical" | "no-engage" = "typical"): Promise<{ parts: number; builders: number | null } | null> => {
+    let out: { parts: number; builders: number | null } | null = null;
     await inTempDir(async (dir) => {
       await fakeBuild({ task: t, variant, repeat: 0, profile, seed: "s", repoDir: dir, ...(maxParts !== undefined ? { maxParts } : {}) });
       const got = await collectRun(dir);
@@ -218,12 +218,23 @@ test("the fake executor makes as many parts as the limit allows, up to the task'
 test("the runs table has the parts columns only when a run carries part data; sequential rows show a dash", () => {
   const plain = renderTable([row("sequential"), row("swarm")]);
   assert.doesNotMatch(plain, /parts made|builders at once/);
-  const rows = [row("sequential", { parts_made: 0, builders_overlapped: 1, max_parts: 4 }), row("swarm", { parts_made: 4, builders_overlapped: 3, max_parts: 4 })];
+  const rows = [row("sequential", { parts_made: 0, builders_overlapped: 1, max_parts: 4 }), row("swarm", { parts_made: 4, builders_overlapped: 3, builders_clock: "harness", max_parts: 4 })];
   const lines = renderTable(rows).split("\n");
   assert.match(lines[0] as string, /\| parts overlapped \| parts made \| builders at once \| tests pass\/fail \|/);
   assert.match(lines[2] as string, /\| - \| - \| - \| 6\/0 \|/);
   assert.match(lines[3] as string, /\| yes \| 4 \| 3 \| 6\/0 \|/);
   assert.equal(lines[0]?.split("|").length, lines[3]?.split("|").length, "every line has the same number of cells");
+});
+
+test("builders at once is unknown, never a number, for a run without the harness's times and for a row counted from typed times", () => {
+  const cell = (o: Partial<RunRow>): string => (renderTable([row("swarm", { max_parts: 4, ...o })]).split("\n")[2] as string).split(" | ").slice(8, 11).join(" ");
+  assert.equal(cell({ parts_made: 4, builders_overlapped: null, builders_clock: "harness", parallel_engaged: null }), "unknown 4 unknown");
+  assert.equal(cell({ parts_made: 4, builders_overlapped: 2 }), "yes 4 unknown", "a results file written before the harness clock");
+  assert.equal(cell({ parts_made: 0, builders_overlapped: 1, parallel_engaged: false }), "no 0 1", "a run that was not split was always on the harness clock");
+
+  const unknown = compareRuns([0, 1].flatMap((repeat) => [row("sequential", { repeat }), row("swarm", { repeat, build_wall_ms: 60_000, parallel_engaged: null })]));
+  assert.equal(unknown.overall, "INCONCLUSIVE", "a swarm that is not shown to have run at once gives no PASS");
+  assert.match(renderComparison(unknown), /fourmods: whether two parts ran at once is not known for 2 swarm run\(s\)/);
 });
 
 test("the comparison has a parts column, and flags a swarm run that made fewer than 3 parts when 3 or more were allowed", () => {

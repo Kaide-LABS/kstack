@@ -10,7 +10,7 @@ import { NOT_OBSERVABLE, MeasurementRecord } from "../../src/osa/measurements.ts
 import { compareRuns, median, renderComparison, THRESHOLDS } from "./compare.ts";
 import { parseChecks, parseTapCounts, runAcceptance, runRepoTests } from "./evaluate.ts";
 import { fakeBuild, fakeTimes, seeded } from "./fake.ts";
-import { measureRecord, partSpans, partsOverlapped, spansOverlap, tokensFromEvents } from "./measure.ts";
+import { measureRecord, partClock, partsOverlapped, spansOverlap, tokensFromEvents } from "./measure.ts";
 import { estimateSpend, parseProviders, realCommand, realConfig, renderEstimate } from "./real.ts";
 import { buildReport, cliResultError, runBench } from "./runner.ts";
 import { extraDefects, renderTable, toTableRows } from "./table.ts";
@@ -343,22 +343,48 @@ test("fake mode runs from the command line and writes results.md and results.jso
   }
 });
 
-test("overlap of build parts is read from the part hand-over records, not only the measurement turns", async () => {
+test("spansOverlap: two parts in flight at the same moment", () => {
   assert.equal(spansOverlap([{ part: "a", from: 10, to: 20 }, { part: "b", from: 15, to: 30 }]), true);
   assert.equal(spansOverlap([{ part: "a", from: 10, to: 20 }, { part: "b", from: 20, to: 30 }]), false);
   assert.equal(spansOverlap([{ part: "a", from: 10, to: 20 }, { part: "a", from: 15, to: 30 }]), false, "two turns of one part are not an overlap");
+});
+
+test("the builders of parts are timed by the harness: the last parts_balance of each phase, and anything missing makes it incomplete", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "osa-bench-parts-")));
   try {
     const { mkdir, writeFile } = await import("node:fs/promises");
-    for (const [part, from, to] of [["p1-a", "2026-12-08T08:21:19Z", "2026-12-08T08:21:46Z"], ["p1-b", "2026-12-08T08:21:14Z", "2026-12-08T08:25:00Z"]] as const) {
-      const d = join(dir, "parts", part, "handoff", "1");
-      await mkdir(d, { recursive: true });
-      await writeFile(join(d, "000-executor-x.json"), JSON.stringify({ role: "executor", started_at: from, completed_at: to }));
-    }
-    const spans = await partSpans(dir);
-    assert.equal(spans.length, 2);
-    assert.equal(spansOverlap(spans), true);
-    assert.deepEqual(await partSpans(join(dir, "missing")), []);
+    const turn = (from: string | null, to: string | null) => ({ turn_index: 0, slot_granted_at: from, process_ended_at: to });
+    const T = (s: number): string => `2026-12-08T08:21:${String(s).padStart(2, "0")}.000Z`;
+    const balance = (phase: number, parts: Record<string, unknown>): string => `${JSON.stringify({ event: "parts_balance", data: { phase, parts: Object.entries(parts).map(([part, builder_turns]) => (builder_turns === undefined ? { part } : { part, builder_turns })) } })}\n`;
+    const index = (...names: string[]): Promise<void> => writeFile(join(dir, "parts.json"), JSON.stringify({ entries: names.map((name) => ({ phase: 1, name })) }));
+    const a = [turn(T(10), T(20))];
+    const b = [turn(T(12), T(40))];
+
+    assert.deepEqual(await partClock(dir, ""), { spans: [], complete: true }, "a run without parts has nothing to know");
+    await index("p1-a", "p1-b");
+    // What a builder model typed in its hand-over record is not a time.
+    await mkdir(join(dir, "parts", "p1-a", "handoff", "1"), { recursive: true });
+    await writeFile(join(dir, "parts", "p1-a", "handoff", "1", "000-executor-x.json"), JSON.stringify({ role: "executor", started_at: T(1), completed_at: T(59) }));
+    assert.deepEqual(await partClock(dir, ""), { spans: [], complete: false }, "parts, but no parts_balance (a run cut off while they were built)");
+
+    const good = await partClock(dir, balance(1, { "p1-a": a, "p1-b": b }));
+    assert.equal(good.complete, true);
+    assert.deepEqual(good.spans.map((s) => [s.part, s.to - s.from]), [["p1-a", 10_000], ["p1-b", 28_000]]);
+    assert.deepEqual(await partClock(dir, balance(1, { "p1-a": a, "p1-b": null }) + balance(1, { "p1-a": a, "p1-b": b })), good, "a resumed phase records itself again, complete");
+    assert.equal((await partClock(dir, balance(1, { "p1-a": a, "p1-b": [] }))).complete, true, "a part whose builder never ran is known");
+
+    const incomplete: readonly [string, string][] = [
+      ["an event of an older harness", balance(1, { "p1-a": undefined, "p1-b": undefined })],
+      ["a ledger that could not be read", balance(1, { "p1-a": a, "p1-b": null })],
+      ["a turn with no end", balance(1, { "p1-a": a, "p1-b": [turn(T(12), null)] })],
+      ["a turn from an older ledger", balance(1, { "p1-a": a, "p1-b": [turn(null, null)] })],
+      ["a clock that went backwards", balance(1, { "p1-a": a, "p1-b": [turn(T(40), T(12))] })],
+      ["a part that is missing", balance(1, { "p1-a": a })],
+      ["a line that was cut off", balance(1, { "p1-a": a, "p1-b": b }).slice(0, -20)],
+    ];
+    for (const [name, events] of incomplete) assert.equal((await partClock(dir, events)).complete, false, name);
+    await writeFile(join(dir, "parts.json"), "{ not json");
+    assert.equal((await partClock(dir, balance(1, { "p1-a": a, "p1-b": b }))).complete, false, "a parts index that cannot be read");
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
