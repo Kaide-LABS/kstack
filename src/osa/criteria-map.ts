@@ -32,17 +32,28 @@ export type CoverageResult =
       readonly missingSection: ("context" | number)[];
     };
 
+/** The table every prompt shows for a mapping section: one definition, so no prompt can describe a different shape than the others. */
+function mappingTable(rows: readonly (readonly [string, number])[]): string[] {
+  return ["  | Criterion | Phase |", "  |---|---|", ...rows.map(([id, phase]) => `  | ${id} | ${String(phase)} |`)];
+}
+
 /**
  * The exact format of the context.md mapping section, for every prompt that asks a writer for it. The first cell holds only the id and the second only the
  * phase number; descriptions and notes belong in the spec's own sections.
  */
 export const MAPPING_FORMAT_LINES: readonly string[] = [
   "context.md's '## Acceptance-criteria mapping' section is a table. The first cell of each row holds ONLY the criterion id (AC1, or a range such as AC1-AC3) and the second cell holds ONLY the phase number. Put descriptions and notes in the spec's own sections, not in this table. Example for a project with 3 criteria and 2 phases:",
-  "  | Criterion | Phase |",
-  "  |---|---|",
-  "  | AC1 | 1 |",
-  "  | AC2 | 1 |",
-  "  | AC3 | 2 |",
+  ...mappingTable([["AC1", 1], ["AC2", 1], ["AC3", 2]]),
+];
+
+/**
+ * The same format for the '## Acceptance-criteria mapping' section of a later phase's own spec (the prompt that asks a reviewer for the next phase's spec). The
+ * check reads the id in the first cell of each row of that section (`parseMappingSection(text, "phase")`); the phase cell is not read there, but it is shown in
+ * the same shape as above so that the two prompts describe one table. A test parses the example below with the real check.
+ */
+export const PHASE_MAPPING_FORMAT_LINES: readonly string[] = [
+  "The next phase's spec has its own '## Acceptance-criteria mapping' section, as a table in the same format as context.md's: the first cell of each row holds ONLY a criterion id (AC1, or a range such as AC1-AC3) of a criterion that phase covers, and the second cell holds ONLY that phase's number. Put descriptions and notes in the spec's own sections, not in this table. OSA checks that every criterion of the locked PRD is listed by a phase spec already written or mapped to a later phase in context.md. Example for the spec of phase 2, which covers AC3 and AC4:",
+  ...mappingTable([["AC3", 2], ["AC4", 2]]),
 ];
 
 export function criterionIds(count: number): string[] {

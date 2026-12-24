@@ -28,6 +28,8 @@ export interface BenchOptions {
   readonly timeoutMs: number;
   /** Real mode only: stages around the build that stay on. Default: none (build layer only). */
   readonly layers?: BenchLayers;
+  /** Fake mode only: how many parts the fake planner makes in a swarm run (at most the part limit). Lets a test show how the report reads a 1, 2 or 4 part plan. */
+  readonly fakeParts?: number;
   readonly onProgress?: (line: string) => void;
   /** Runs finished in an earlier start of the same benchmark (--resume). They are kept as they are and not run again, failed ones included. */
   readonly doneRows?: readonly RunRow[];
@@ -76,7 +78,7 @@ async function oneRun(o: BenchOptions, task: TaskDef, variant: Variant, repeat: 
   try {
     if (o.mode === "fake") {
       repoDir = await mkdtemp(join(tmpdir(), `osa-bench-${task.id}-${variant}-`));
-      await fakeBuild({ task, variant, repeat, profile: o.fakeProfile, seed: o.seed, repoDir, ...(o.layers?.maxParts !== undefined ? { maxParts: o.layers.maxParts } : {}) });
+      await fakeBuild({ task, variant, repeat, profile: o.fakeProfile, seed: o.seed, repoDir, ...(o.layers?.maxParts !== undefined ? { maxParts: o.layers.maxParts } : {}), ...(o.fakeParts !== undefined ? { fakeParts: o.fakeParts } : {}) });
     } else {
       if (o.providers === null) throw new Error("real mode needs two providers");
       const r = await realBuild(task, variant, o.providers, o.timeoutMs, o.layers);
@@ -110,6 +112,7 @@ async function oneRun(o: BenchOptions, task: TaskDef, variant: Variant, repeat: 
     checks,
     osa_run_id: collected?.measured.osa_run_id ?? null,
     error,
+    ...(task.expectMaxParts !== undefined ? { expect_max_parts: task.expectMaxParts } : {}),
     // Only a benchmark started with --max-parts records how the build was split; without it a row is exactly what it was before.
     // A run that left no measurement record died before it built anything: it records no parts at all (never "made 0"), so it cannot read as a planner decision.
     ...(o.layers?.maxParts !== undefined ? (collected === null ? { max_parts: o.layers.maxParts } : { parts_made: collected.partInfo.parts_made, builders_overlapped: collected.partInfo.builders_overlapped, builders_clock: "harness" as const, max_parts: o.layers.maxParts }) : {}),

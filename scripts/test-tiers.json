@@ -28,6 +28,11 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/lib/tightlycoupled.test.ts": {
+      "tier": "slow",
+      "seconds": 5.6,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,
@@ -441,6 +446,11 @@
     "src/dispatch/live-turn.test.ts": {
       "tier": "fast",
       "seconds": 3.44,
+      "reason": "measured"
+    },
+    "src/dispatch/next-spec-mapping-format.test.ts": {
+      "tier": "fast",
+      "seconds": 0.19,
       "reason": "measured"
     },
     "src/dispatch/no-progress-settings.test.ts": {
@@ -928,6 +938,11 @@
       "seconds": 0.15,
       "reason": "measured"
     },
+    "src/osa/extract-json-search.test.ts": {
+      "tier": "fast",
+      "seconds": 0.87,
+      "reason": "measured"
+    },
     "src/osa/extract-json.test.ts": {
       "tier": "fast",
       "seconds": 0.21,
@@ -1396,6 +1411,11 @@
     "src/osa/turn-resume-e2e.test.ts": {
       "tier": "slow",
       "seconds": 10.02,
+      "reason": "measured"
+    },
+    "src/osa/untrusted-prd-mention.test.ts": {
+      "tier": "fast",
+      "seconds": 1.63,
       "reason": "measured"
     },
     "src/osa/untrusted.test.ts": {

@@ -427,13 +427,23 @@ test("two parts run one after the other when the pool allows one turn at a time 
   }
 });
 
-test("the token cap is one total for the parts: each part stays under it while the total passes it, and the turn that waits for a slot after the cap is refused, so the run stops halted and resumable", { timeout: 120_000 }, async () => {
+/**
+ * Two parts, one slot, a cap that the third turn crosses. The fourth turn is refused in one of two places, and both are right: when it already waits for
+ * the slot as the cap is crossed, it is refused once it gets the slot (four requests); when its part is slow to start it, it is refused before it asks
+ * (three requests). `holdForWaiter` keeps the crossing turn running until the fourth request is in, so the first case is certain; without it, timing decides.
+ */
+async function tokenCapIsOneTotal(holdForWaiter: boolean): Promise<void> {
   const { repoDir, baseSha, rootDir } = await makeRepo();
   try {
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, (ctx, ok) => ok(sized(ctx.prompt, TURN_TOKENS)));
     // The order in which the turns asked for the claude-code slot and the order in which the scheduler granted it, recorded around the real scheduler.
     const requested: number[] = [];
     const granted: number[] = [];
+    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => {
+      // Both first turns are in the queue before the first one ends, so one part cannot run both its turns before the other has asked at all.
+      if (ctx.n === 0) await until(async () => requested.length >= 2, "both parts' first turns to ask for the slot");
+      if (holdForWaiter && ctx.n === 1) await until(async () => requested.length === 4, "the other part's second turn to ask for the slot");
+      return ok(sized(ctx.prompt, TURN_TOKENS));
+    });
     const wrapScheduler = (inner: Scheduler): Scheduler => ({
       ...inner,
       async acquire(provider, opts): Promise<Lease> {
@@ -452,7 +462,8 @@ test("the token cap is one total for the parts: each part stays under it while t
     // a race is the link between the two: the slot is granted in the order it was asked for, so the part whose second turn asked first is the one whose
     // second turn runs (it is the third turn run), and it is the built one; the other part's second turn asked later, was granted last and was refused.
     assert.deepEqual(granted, requested, "the slot was granted in the order it was asked for");
-    assert.equal(requested.length, 4, "four turns asked for the slot: two first turns and two second turns");
+    if (holdForWaiter) assert.equal(requested.length, 4, "four turns asked for the slot: two first turns and two second turns");
+    else assert.ok(requested.length === 3 || requested.length === 4, `the refused turn asked for the slot or was refused before it, got ${String(requested.length)} requests`);
     const states = Object.fromEntries(out.parts.map((p) => [p.name, p.state]));
     const first = out.parts.find((p) => p.state === "built")?.name ?? "";
     const second = first === "p1-a" ? "p1-b" : "p1-a";
@@ -481,7 +492,11 @@ test("the token cap is one total for the parts: each part stays under it while t
   } finally {
     await cleanup(repoDir, rootDir);
   }
-});
+}
+
+test("the token cap is one total for the parts: each part stays under it while the total passes it, and the turn that waits for a slot after the cap is refused, so the run stops halted and resumable", { timeout: 120_000 }, () => tokenCapIsOneTotal(true));
+
+test("the token cap is one total for the parts, with free timing: the last turn is refused whether it already waited for the slot or had not asked yet", { timeout: 120_000 }, () => tokenCapIsOneTotal(false));
 
 test("four parts on one provider with a limit of one: the first turn crosses the cap, the three turns that were waiting start nothing, and the result reports the true overshoot", { timeout: 120_000 }, async () => {
   const { repoDir, baseSha, rootDir } = await makeRepo();

@@ -46,3 +46,10 @@ test("validateSpecReply: a planted directive is rejected and logged as injection
   await assert.rejects(validateSpecReply(planted, input({ events })), (e: unknown) => e instanceof StageError && /directive/.test(e.message));
   assert.ok(events.events.some((e) => e.event === "injection_flagged"));
 });
+
+test("validateSpecReply: a spec that ends with an empty out-of-scope heading does not cover the first line of context.md", async () => {
+  const phrase = "- Any change to the locked PRD.";
+  const reply = `${FAKE_SPEC_REPLY.replace("# Context\n", `${phrase}\n\n# Context\n`)}\n\n## Out of scope`;
+  await assert.rejects(validateSpecReply(reply, input()), (e: unknown) => e instanceof StageError && /directive/.test(e.message));
+  await validateSpecReply(`${FAKE_SPEC_REPLY}\n\n## Out of scope\n${phrase}`, input());
+});

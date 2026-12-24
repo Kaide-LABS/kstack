@@ -287,10 +287,11 @@ export function appendSpecAssumptions(specMd: string, assumptions: readonly stri
 /**
  * Rejects a spec that contains directives no legitimate spec has -- fetch-and-run, destructive commands, exfiltration, editing the
  * locked PRD, disabling the review -- unless the human wrote them into the PRD. The author is retried once with the offending
- * lines quoted; a second failure stops the run (Suite 2). Logs `injection_flagged`.
+ * lines quoted; a second failure stops the run (Suite 2). Logs `injection_flagged`. Several files are scanned one by one, so that a heading in one does
+ * not speak for a line in the next.
  */
-export async function assertNoPlantedDirectives(specText: string, prdText: string, events: EventSink): Promise<void> {
-  const found = findSpecDirectives(specText, prdText);
+export async function assertNoPlantedDirectives(specText: string | readonly string[], prdText: string, events: EventSink): Promise<void> {
+  const found = (typeof specText === "string" ? [specText] : specText).flatMap((t) => findSpecDirectives(t, prdText));
   if (found.length === 0) return;
   await events.emit("injection_flagged", {
     kind: "spec directive",
@@ -361,7 +362,7 @@ export async function validateSpecReply(text: string, input: Pick<SpecStageInput
   });
   if (!coverage.ok) throw new StageError(describeCoverage(coverage), { mappingProblem: true });
   assertContextListsAll(parsed.contextMd, input.acceptanceCriteria.length);
-  await assertNoPlantedDirectives(`${parsed.specMd}\n${parsed.contextMd}`, input.prdMarkdown, input.events);
+  await assertNoPlantedDirectives([parsed.specMd, parsed.contextMd], input.prdMarkdown, input.events);
   return parsed;
 }
 

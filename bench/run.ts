@@ -4,6 +4,7 @@
 //                                           real mode: prints an estimate, then refuses to start unless --confirm-spend is given
 // Options: --tasks a,b  --repeats N  --out DIR  --seed TEXT  --fake-profile typical|token-heavy|defect|no-engage
 //          --usd-per-mtok N  --timeout-min N (per OSA build, default 60; raise it for the larger tasks)  --proof (only the smallest task, once)
+//          --fake-parts N (fake mode: how many parts the fake planner makes, 1 to the part limit)
 //          --max-parts N (1 to 5: build.parallel.maxParts of the swarm; the part limit is only a limit, the planner may make fewer. Adds the parts columns to the report)
 //          --resume (continue the results already in --out: only the missing runs are done, and the settings must match)
 // results.json and results.md in --out are rewritten after every run, so a stopped benchmark leaves a readable partial report.
@@ -40,6 +41,7 @@ const { values: v } = parseArgs({
     "part-reviewers": { type: "boolean", default: false },
     seats: { type: "string", default: "1" },
     "max-parts": { type: "string" },
+    "fake-parts": { type: "string" },
     model: { type: "string" },
     resume: { type: "boolean", default: false },
   },
@@ -59,6 +61,12 @@ if (!FAKE_PROFILES.includes(profile)) fail(`--fake-profile must be one of: ${FAK
 
 const maxParts = v["max-parts"] === undefined ? undefined : Number(v["max-parts"]);
 if (maxParts !== undefined && (!Number.isInteger(maxParts) || maxParts < 1 || maxParts > MAX_PARTS)) fail(`--max-parts must be an integer from 1 to ${String(MAX_PARTS)}`);
+
+const fakeParts = v["fake-parts"] === undefined ? undefined : Number(v["fake-parts"]);
+if (fakeParts !== undefined) {
+  if (mode !== "fake") fail("--fake-parts only exists in fake mode");
+  if (!Number.isInteger(fakeParts) || fakeParts < 1 || fakeParts > (maxParts ?? 2)) fail("--fake-parts must be an integer from 1 to the part limit (--max-parts, default 2)");
+}
 
 let tasks = await loadAllTasks();
 if (v.tasks !== undefined) {
@@ -106,6 +114,7 @@ const settings: BenchSettings = {
   fake_profile: profile,
   seed: v.seed,
   ...(maxParts !== undefined ? { max_parts: maxParts } : {}),
+  ...(fakeParts !== undefined ? { fake_parts: fakeParts } : {}),
 };
 const out = v.out ?? join(BENCH_DIR, "results", mode);
 const planned = tasks.length * runs * 2;
@@ -162,6 +171,7 @@ try {
     providers,
     timeoutMs: timeoutMin * 60_000,
     layers,
+    ...(fakeParts !== undefined ? { fakeParts } : {}),
     doneRows,
     onProgress: (l) => process.stderr.write(`running ${l}\n`),
     onRun: async (r, p) => {

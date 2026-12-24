@@ -62,6 +62,8 @@ export interface FakeRunOptions {
   readonly repoDir: string;
   /** The swarm's part limit (build.parallel.maxParts); default 2. The fake swarm makes as many parts as that, up to the task's independent units. */
   readonly maxParts?: number;
+  /** What the fake planner decides: the number of parts of a swarm run, at most `maxParts`. Absent: as many as the limit and the task's units allow. */
+  readonly fakeParts?: number;
   /** Scales the builder work (both builders' times) to model a small task, where the fixed cost of each part weighs more. Default 1; used by tests only. */
   readonly workScale?: number;
 }
@@ -77,7 +79,8 @@ export async function fakeBuild(o: FakeRunOptions): Promise<string> {
     if (lost !== undefined) await rm(join(repoDir, lost), { force: true });
   }
   const t = fakeTimes(task, o.repeat, o.seed);
-  const nParts = variant === "swarm" && profile !== "no-engage" ? Math.min(o.maxParts ?? 2, taskUnits(task).length) : 0;
+  const limit = o.maxParts ?? 2;
+  const nParts = variant === "swarm" && profile !== "no-engage" ? (o.fakeParts !== undefined ? Math.min(o.fakeParts, limit) : Math.min(limit, taskUnits(task).length)) : 0;
   const swarmRuns = nParts >= 2;
   const setup = 3_000;
   const combine = 5_000;

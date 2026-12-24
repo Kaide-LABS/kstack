@@ -44,6 +44,21 @@ export interface TaskComparison {
   readonly partsMax: number | null;
 }
 
+/**
+ * The part-count check of a task that states `expect.maxParts`: every finished swarm run must have made at most that many parts. A run that did not split
+ * (parts_made 0) is one part. `NO DATA` when no run recorded its parts (no --max-parts), or the part limit was not above the expectation, so the planner could
+ * not have over-split and a PASS would prove nothing.
+ */
+export interface PartsCheck {
+  readonly task: string;
+  readonly max: number;
+  /** One entry per finished swarm run, in repeat order: the parts the plan had (1 when it was not split). */
+  readonly runs: readonly { readonly run: number; readonly parts: number }[];
+  readonly verdict: Verdict;
+  /** Why the verdict is NO DATA; empty otherwise. */
+  readonly reason: string;
+}
+
 /** How far a benchmark got: runs recorded out of runs planned. A report with done < planned is partial and has no final verdict. */
 export interface Progress {
   readonly done: number;
@@ -72,6 +87,8 @@ export interface Comparison {
   readonly finishedSwarm: number;
   /** True when the runs say how many parts the planner made (a benchmark started with --max-parts); the parts column and the flag below exist only then. */
   readonly hasParts: boolean;
+  /** One check per task that states `expect.maxParts` (task.json); empty for every other benchmark. A FAIL makes the overall FAIL, a NO DATA makes it INCONCLUSIVE. */
+  readonly partsChecks: readonly PartsCheck[];
   /** Swarm runs where the planner made fewer than 3 parts although 3 or more were allowed ("did not split"). Empty without --max-parts. */
   readonly didNotSplit: readonly { readonly task: string; readonly run: number; readonly parts: number }[];
 }
@@ -104,6 +121,21 @@ const ratio = (a: number | null, b: number | null): number | null => (a === null
 const pct = (r: number | null): string => (r === null ? "n/a" : `${(r * 100).toFixed(1)}%`);
 
 const partCounts = (rows: readonly RunRow[]): number[] => rows.flatMap((r) => (r.parts_made === undefined ? [] : [r.parts_made]));
+
+function partsCheckOf(task: string, rows: readonly RunRow[]): PartsCheck | null {
+  const swarm = rows.filter((r) => r.task === task && r.variant === "swarm" && !isDeadRun(r));
+  const max = rows.find((r) => r.task === task && r.expect_max_parts !== undefined)?.expect_max_parts;
+  if (max === undefined) return null;
+  const runs = swarm.flatMap((r) => (r.parts_made === undefined ? [] : [{ run: r.repeat + 1, parts: Math.max(1, r.parts_made) }])).sort((a, b) => a.run - b.run);
+  const noData = (reason: string): PartsCheck => ({ task, max, runs, verdict: "NO DATA", reason });
+  if (swarm.length > 0 && runs.length === 0) return noData("the runs did not record their parts: start the benchmark with --max-parts");
+  if (runs.length === 0) return noData("no swarm run finished");
+  // A plan above the expectation is a FAIL however the limit was set; a PASS is only meaningful when the planner was allowed to over-split.
+  if (runs.some((r) => r.parts > max)) return { task, max, runs, verdict: "FAIL", reason: "" };
+  const limit = Math.min(...swarm.map((r) => r.max_parts ?? 0));
+  if (limit <= max) return noData(`the part limit (--max-parts ${String(limit)}) was not above ${String(max)}, so the planner could not have over-split: use --max-parts ${String(max + 2 > 5 ? 5 : max + 2)}`);
+  return { task, max, runs, verdict: "PASS", reason: "" };
+}
 
 export function compareRuns(rows: readonly RunRow[]): Comparison {
   const ids = [...new Set(rows.map((r) => r.task))];
@@ -152,32 +184,46 @@ export function compareRuns(rows: readonly RunRow[]): Comparison {
     const v = tasks.map(pick);
     return v.length > 0 && v.every((x) => x !== null) ? (v as number[]).reduce((a, b) => a + b, 0) : null;
   };
-  const wallRatio = ratio(all((t) => t.swarmWallMs), all((t) => t.seqWallMs));
-  const tokenRatio = ratio(all((t) => t.swarmTokens), all((t) => t.seqTokens));
+  // A task that states `expect.maxParts` is judged by how it was split, not by speed: a right plan for it (one or two parts) is no faster, so it stays out of the wall time and token ratios.
+  const expecting = new Set(rows.filter((r) => r.expect_max_parts !== undefined).map((r) => r.task));
+  const speedTasks = tasks.filter((t) => !expecting.has(t.task));
+  const speedNA = tasks.length > 0 && speedTasks.length === 0;
+  const allSpeed = (pick: (t: TaskComparison) => number | null): number | null => {
+    const v = speedTasks.map(pick);
+    return v.length > 0 && v.every((x) => x !== null) ? (v as number[]).reduce((a, b) => a + b, 0) : null;
+  };
+  const wallRatio = ratio(allSpeed((t) => t.swarmWallMs), allSpeed((t) => t.seqWallMs));
+  const tokenRatio = ratio(allSpeed((t) => t.swarmTokens), allSpeed((t) => t.seqTokens));
   const extra = tasks.reduce((n, t) => n + t.extraDefects, 0);
   const finishedSwarm = tasks.reduce((n, t) => n + (t.runs - t.deadSwarm), 0);
   // A threshold is measured only when every task has at least one finished run in each arm.
   const noPairs = tasks.length === 0 || tasks.some((t) => t.finishedSwarm === 0 || t.finishedSequential === 0);
+  const speedNoPairs = speedTasks.length === 0 || speedTasks.some((t) => t.finishedSwarm === 0 || t.finishedSequential === 0);
   // Extra defects are measured as soon as one task has a finished pair: a measured defect is a FAIL even when another task has no data. Wall time and tokens need every task.
   const anyPair = tasks.some((t) => t.finishedSwarm > 0 && t.finishedSequential > 0);
-  const verdictOf = (r: number | null, max: number): Verdict => (noPairs || r === null ? "NO DATA" : r <= max ? "PASS" : "FAIL");
+  const verdictOf = (r: number | null, max: number): Verdict => (speedNoPairs || r === null ? "NO DATA" : r <= max ? "PASS" : "FAIL");
+  const speedMeasured = (r: number | null): string => (speedNA ? "n/a (every task is judged by its part count, not by speed)" : pct(r));
   const thresholds: ThresholdResult[] = [
-    { name: "wall time", limit: `swarm <= ${pct(THRESHOLDS.wallRatioMax)} of sequential`, measured: pct(wallRatio), verdict: verdictOf(wallRatio, THRESHOLDS.wallRatioMax) },
-    { name: "tokens", limit: `swarm <= ${pct(THRESHOLDS.tokenRatioMax)} of sequential`, measured: pct(tokenRatio), verdict: verdictOf(tokenRatio, THRESHOLDS.tokenRatioMax) },
+    { name: "wall time", limit: `swarm <= ${pct(THRESHOLDS.wallRatioMax)} of sequential`, measured: speedMeasured(wallRatio), verdict: verdictOf(wallRatio, THRESHOLDS.wallRatioMax) },
+    { name: "tokens", limit: `swarm <= ${pct(THRESHOLDS.tokenRatioMax)} of sequential`, measured: speedMeasured(tokenRatio), verdict: verdictOf(tokenRatio, THRESHOLDS.tokenRatioMax) },
     { name: "extra defects", limit: `<= ${String(THRESHOLDS.extraDefectsMax)}`, measured: String(extra), verdict: !anyPair ? "NO DATA" : extra > THRESHOLDS.extraDefectsMax ? "FAIL" : noPairs ? "NO DATA" : "PASS" },
   ];
-  const notEngaged = tasks.filter((t) => t.engagedRuns === 0).map((t) => t.task);
+  const partsChecks = ids.flatMap((task) => partsCheckOf(task, rows) ?? []);
+  // A task with a part-count expectation is about how the work was split, not whether it overlapped: a correct one-part plan never overlaps.
+  const notEngaged = tasks.filter((t) => t.engagedRuns === 0 && !expecting.has(t.task)).map((t) => t.task);
   const anyFail = thresholds.some((t) => t.verdict === "FAIL");
-  const anyNoData = thresholds.some((t) => t.verdict === "NO DATA");
+  const anyNoData = thresholds.some((t) => t.verdict === "NO DATA" && !(speedNA && t.name !== "extra defects"));
   const tooFewFinished = tasks.length === 0 || tasks.some((t) => t.tooFewFinished);
   // A measured FAIL is never hidden: FAIL over INCONCLUSIVE over PASS. Fewer than 2 finished runs per arm still can never give PASS.
-  const overall = anyFail ? "FAIL" : tooFewFinished || anyNoData || notEngaged.length > 0 ? "INCONCLUSIVE" : "PASS";
+  const partsFail = partsChecks.some((p) => p.verdict === "FAIL");
+  const partsNoData = partsChecks.some((p) => p.verdict === "NO DATA");
+  const overall = anyFail || partsFail ? "FAIL" : tooFewFinished || anyNoData || partsNoData || notEngaged.length > 0 ? "INCONCLUSIVE" : "PASS";
   const inconclusiveTasks = tasks.filter((t) => t.tooFewFinished).map((t) => t.task);
   const erroredSequential = tasks.reduce((n, t) => n + t.erroredSequential, 0);
   const erroredSwarm = tasks.reduce((n, t) => n + t.erroredSwarm, 0);
   // Flagged only when 3 or more parts were allowed: with a limit of 2 (or 1) a run of 2 parts did what it was asked to.
-  const didNotSplit = rows.flatMap((r) => (r.variant === "swarm" && !isDeadRun(r) && r.parts_made !== undefined && r.parts_made < SPLIT_MIN_PARTS && (r.max_parts === undefined || r.max_parts >= SPLIT_MIN_PARTS) ? [{ task: r.task, run: r.repeat + 1, parts: r.parts_made }] : []));
-  return { tasks, wallRatio, tokenRatio, extraDefects: extra, thresholds, notEngaged, overall, inconclusiveTasks, erroredSequential, erroredSwarm, deadSequential: tasks.reduce((n, t) => n + t.deadSequential, 0), deadSwarm: tasks.reduce((n, t) => n + t.deadSwarm, 0), finishedSwarm, hasParts: hasPartData(rows), didNotSplit };
+  const didNotSplit = rows.flatMap((r) => (r.variant === "swarm" && !isDeadRun(r) && r.parts_made !== undefined && !expecting.has(r.task) && r.parts_made < SPLIT_MIN_PARTS && (r.max_parts === undefined || r.max_parts >= SPLIT_MIN_PARTS) ? [{ task: r.task, run: r.repeat + 1, parts: r.parts_made }] : []));
+  return { tasks, wallRatio, tokenRatio, extraDefects: extra, thresholds, notEngaged, overall, inconclusiveTasks, erroredSequential, erroredSwarm, deadSequential: tasks.reduce((n, t) => n + t.deadSequential, 0), deadSwarm: tasks.reduce((n, t) => n + t.deadSwarm, 0), finishedSwarm, hasParts: hasPartData(rows), partsChecks, didNotSplit };
 }
 
 const s1 = (ms: number | null): string => (ms === null ? "n/a" : (ms / 1000).toFixed(1));
@@ -203,6 +249,10 @@ export function renderComparison(c: Comparison, progress?: Progress): string {
   }
   out.push("");
   for (const t of c.thresholds) out.push(`${(partial ? `so far ${t.verdict}` : t.verdict).padEnd(7)} ${t.name}: ${t.measured} (limit: ${t.limit})`);
+  for (const p of c.partsChecks) {
+    const each = p.runs.length === 0 ? "no run recorded its parts" : p.runs.map((r) => `run ${String(r.run)} made ${String(r.parts)}`).join(", ");
+    out.push(`${(partial && p.verdict !== "FAIL" ? `so far ${p.verdict}` : p.verdict).padEnd(7)} parts (${p.task}): at most ${String(p.max)} parts: ${each}${p.reason === "" ? "" : ` (${p.reason})`}`);
+  }
   if (c.notEngaged.length > 0) out.push(`NOTE    the swarm never ran two parts at once on: ${c.notEngaged.join(", ")}; those numbers do not measure the swarm.`);
   for (const task of [...new Set(c.didNotSplit.map((d) => d.task))]) {
     const runs = c.didNotSplit.filter((d) => d.task === task).map((d) => `run ${String(d.run)} made ${String(d.parts)}`);
