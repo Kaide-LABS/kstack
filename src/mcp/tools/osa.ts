@@ -504,6 +504,32 @@ export function runningJobs(): string[] {
 /** Jobs osa_cancel gave up on (see abandonJob) that have not settled yet: while one is alive it may still write into its run. */
 const abandonedJobs = new Set<Promise<void>>();
 
+/** True while the run is parked at the post-spec gate of this process, waiting for the person's decision. */
+export function isWaitingAtGate(runId: string): boolean {
+  return pendingGates.has(runId);
+}
+
+/**
+ * Stops the child processes of a run WITHOUT recording a cancel, for a process whose client is gone (the ACP server when its connection closes). Nobody
+ * decided to stop the run, so no result is written: its files read "interrupted", exactly as after a crash, and it can be carried on. A run parked at the
+ * gate has no child process and its state is already on disk, so it is left alone. Waits up to `waitMs` for the job to unwind; false when there is no such job.
+ */
+export async function interruptOsaRun(runId: string, waitMs: number): Promise<boolean> {
+  const job = jobs.get(runId);
+  if (job === undefined) return false;
+  if (pendingGates.has(runId)) return true;
+  // Off the table first: launchRunJob ignores the late finish of a job that is no longer the live one, so no cancelled result is written.
+  jobs.delete(runId);
+  abandonedJobs.add(job.promise);
+  const settled = (): void => void abandonedJobs.delete(job.promise);
+  void job.promise.then(settled, settled);
+  job.abort.abort();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([job.promise.catch(() => undefined), new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+  clearTimeout(timer);
+  return true;
+}
+
 /** Forgets every job and pending gate of this process, as if the server had been restarted (tests). The run's files on disk are untouched. */
 export function forgetJobsAsIfRestarted(): void {
   jobs.clear();

@@ -1,0 +1,150 @@
+// What a person typed, taken out of an ACP prompt, and the small fixed vocabulary KStack answers to at its two stops. Pure except for the file check.
+//
+// An ACP prompt is a list of content blocks, and a client may add text of its own to it: T3 Code wraps the first message of a session in
+// `<..._instructions>...</..._instructions><user_request>...</user_request>` and appends a `<runtime_info>` block. That text is written for a general
+// coding agent. It is not the person's request and must never be read as their decision, so it is removed here.
+//
+// A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval.
+
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+
+/** A problem with a prompt that the person can fix; its message is shown to them. */
+export class PromptProblem extends Error {}
+
+export interface ParsedPrompt {
+  /** The person's own words. */
+  readonly text: string;
+  /** Files the client attached by link: session-relative, forward slashes, each checked to be a real file inside the session folder. */
+  readonly files: readonly string[];
+}
+
+const ENVELOPE = /^<([a-z0-9_]*instructions)>[\s\S]*?<\/\1>\s*<user_request>([\s\S]*)<\/user_request>\s*$/;
+
+/** The person's text in one text block, or null when the whole block was added by the client. Pure. */
+export function personText(block: string): string | null {
+  const t = block.trim();
+  const wrapped = ENVELOPE.exec(t);
+  if (wrapped !== null) return (wrapped[2] as string).trim();
+  if (t.startsWith("<runtime_info>") && t.includes("</runtime_info>")) return null;
+  if (/^<(external_[^\s>]+)[^>]*>[\s\S]*<\/\1>$/.test(t)) return null;
+  return t;
+}
+
+function isInside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * The session-relative path of a file a client named, after symbolic links are resolved on both sides. Refuses anything that is not a regular file inside
+ * the session folder; the refusal does not say whether a file outside exists.
+ */
+export async function fileInSession(sessionDir: string, uriOrPath: string): Promise<string> {
+  let path: string;
+  try {
+    path = uriOrPath.startsWith("file:") ? fileURLToPath(uriOrPath) : uriOrPath;
+  } catch {
+    throw new PromptProblem("An attached file has an address KStack cannot read, so nothing was started.");
+  }
+  if (!uriOrPath.startsWith("file:") && /^[a-z][a-z0-9+.-]+:/i.test(uriOrPath)) throw new PromptProblem("Only files inside this session's folder can be attached; a web link was attached instead. Nothing was started.");
+  const outside = new PromptProblem("An attached file is not a file inside this session's folder, so nothing was started. Copy it into the folder and attach it again.");
+  if (path.includes("\0")) throw outside;
+  let real: string;
+  let root: string;
+  try {
+    root = await realpath(sessionDir);
+    real = await realpath(resolve(root, path));
+    if (!isInside(root, real) || !(await stat(real)).isFile()) throw outside;
+  } catch {
+    throw outside;
+  }
+  return relative(root, real).split(sep).join("/");
+}
+
+/** Reads a prompt. Throws {@link PromptProblem} for content KStack does not take. */
+export async function parsePrompt(blocks: readonly ContentBlock[], sessionDir: string): Promise<ParsedPrompt> {
+  const texts: string[] = [];
+  const files: string[] = [];
+  for (const b of blocks) {
+    if (b.type === "text") {
+      const t = personText(b.text);
+      if (t !== null && t !== "") texts.push(t);
+    } else if (b.type === "resource_link") files.push(await fileInSession(sessionDir, b.uri));
+    else if (b.type === "resource") files.push(await fileInSession(sessionDir, b.resource.uri));
+    else throw new PromptProblem(`KStack cannot read ${b.type} attachments, so nothing was started. Describe it in words instead.`);
+  }
+  return { text: texts.join("\n\n"), files: [...new Set(files)] };
+}
+
+// ---- replies ---------------------------------------------------------------------------------------------------------------------
+
+const keyword = (s: string): string => s.trim().toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ");
+
+const REJECT = new Set(["reject", "rejected", "no", "n", "cancel", "decline", "stop"]);
+const APPROVE = new Set(["approve", "approved", "yes", "y", "approve and build"]);
+const APPROVE_RISKS = /^(?:approve|continue) (?:with|and accept)(?: all| the)? risks$/;
+const GO = new Set(["go", "go ahead", "yes", "y", "start", "continue"]);
+
+export type GateReply =
+  | { readonly kind: "approve"; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }
+  | { readonly kind: "reject" }
+  | { readonly kind: "unclear" };
+
+/** The decision in a reply at the approval gate. Every line must be understood and one of them must say approve; otherwise it is "unclear". Pure. */
+export function parseGateReply(text: string): GateReply {
+  if (REJECT.has(keyword(text))) return { kind: "reject" };
+  let approved = false;
+  let acceptRisks = false;
+  const accepted: number[] = [];
+  const corrections: { target: number; correction: string }[] = [];
+  for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {
+    const k = keyword(line);
+    const accept = /^accept (\d+(?:(?:\s*,\s*|\s+)(?:and )?\d+)*)$/.exec(k);
+    const correct = /^\s*correct\s+(\d+)\s*[:-]\s*(\S.*)$/i.exec(line);
+    if (APPROVE.has(k)) approved = true;
+    else if (k.startsWith("approve") && APPROVE_RISKS.test(k)) approved = acceptRisks = true;
+    else if (accept !== null) accepted.push(...((accept[1] as string).match(/\d+/g) ?? []).map(Number));
+    else if (correct !== null) corrections.push({ target: Number(correct[1]), correction: (correct[2] as string).trim() });
+    else return { kind: "unclear" };
+  }
+  return approved ? { kind: "approve", acceptRisks, accepted, corrections } : { kind: "unclear" };
+}
+
+/** `continue`, `continue with risks`, or null. Pure. */
+export function parseContinue(text: string): { readonly acceptRisks: boolean } | null {
+  const k = keyword(text);
+  if (k === "continue") return { acceptRisks: false };
+  return k.startsWith("continue") && APPROVE_RISKS.test(k) ? { acceptRisks: true } : null;
+}
+
+export type PlanReply =
+  | { readonly kind: "go" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "answers"; readonly answers: Readonly<Record<string, string>> }
+  | { readonly kind: "change"; readonly text: string };
+
+/**
+ * The reply to a plan: start, drop it, answers to its questions (`1: ...`, `2: ...`, or the whole text when there is one question), or a change to it. An
+ * unanswered question keeps its suggested answer. Pure.
+ */
+export function parsePlanReply(text: string, questions: readonly string[]): PlanReply {
+  const k = keyword(text);
+  if (GO.has(k)) return { kind: "go" };
+  if (REJECT.has(k)) return { kind: "cancel" };
+  const answers: Record<string, string> = {};
+  let current: string | null = null;
+  for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {
+    const m = /^\s*(\d+)\s*[:.)-]\s*(\S.*)$/.exec(line);
+    const question = m === null ? undefined : questions[Number(m[1]) - 1];
+    if (m !== null && question !== undefined) {
+      current = question;
+      answers[question] = (m[2] as string).trim();
+    } else if (current !== null) answers[current] = `${answers[current] as string}\n${line.trim()}`;
+    else if (questions.length === 1) return { kind: "answers", answers: { [questions[0] as string]: text.trim() } };
+    else return { kind: "change", text: text.trim() };
+  }
+  return Object.keys(answers).length > 0 ? { kind: "answers", answers } : { kind: "change", text: text.trim() };
+}

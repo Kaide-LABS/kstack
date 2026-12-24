@@ -1,0 +1,153 @@
+// Test client for the ACP tests (no test() calls): starts the real `acp` command with fake AI tools and talks to it with the official SDK's client.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { client, methods, ndJsonStream } from "@agentclientprotocol/sdk";
+import type { ClientConnection, ContentBlock, PromptResponse, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
+import { fakeEnv } from "../dispatch/fake-provider-kit.test.ts";
+import { tempGitRepo } from "../osa/fixtures.test.ts";
+import type { FakeScenario } from "./fakes.test.ts";
+
+export const MAIN = fileURLToPath(new URL("../cli/main.ts", import.meta.url));
+export const FAKES = new URL("./fakes.test.ts", import.meta.url).href;
+export const TEST_MS = 240_000;
+
+export type Tool = { id: string; title: string; status: string; text: string; diffs: { path: string; oldText?: string | null; newText: string }[]; history: string[] };
+
+/** What one session of the client saw. */
+export class Seen {
+  readonly updates: SessionUpdate[] = [];
+  text(from = 0): string {
+    return this.updates.slice(from).flatMap((u) => (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? [u.content.text] : [])).join("");
+  }
+  /** The tool calls as a client holds them after every update. */
+  tools(): Tool[] {
+    const out = new Map<string, Tool>();
+    for (const u of this.updates) {
+      if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") continue;
+      const t = out.get(u.toolCallId) ?? { id: u.toolCallId, title: "", status: "", text: "", diffs: [], history: [] };
+      assert.equal(u.sessionUpdate === "tool_call", !out.has(u.toolCallId), "a tool call is announced once, then updated");
+      if (u.title != null) t.title = u.title;
+      if (u.status != null) {
+        t.status = u.status;
+        t.history.push(u.status);
+      }
+      if (u.content != null) {
+        t.text = u.content.flatMap((c) => (c.type === "content" && c.content.type === "text" ? [c.content.text] : [])).join("\n");
+        t.diffs = u.content.flatMap((c) => (c.type === "diff" ? [c] : []));
+      }
+      out.set(u.toolCallId, t);
+    }
+    return [...out.values()];
+  }
+  plan(): { content: string; status: string }[] {
+    const p = this.updates.filter((u) => u.sessionUpdate === "plan").at(-1);
+    return p?.sessionUpdate === "plan" ? p.entries.map((e) => ({ content: e.content, status: e.status })) : [];
+  }
+}
+
+export interface Harness {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly connection: ClientConnection;
+  readonly dir: string;
+  readonly permissionRequests: RequestPermissionRequest[];
+  seen(sessionId: string): Seen;
+  open(cwd: string): Promise<string>;
+  send(sessionId: string, prompt: string | ContentBlock[]): Promise<PromptResponse>;
+  stdout(): string;
+  stderr(): string;
+  exited: Promise<number | null>;
+  stop(): Promise<void>;
+}
+
+/** Starts the agent. `raw` keeps the SDK client off, for tests that write their own bytes. */
+export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean } = {}): Promise<Harness> {
+  const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "kstack-acp-")));
+  const child = spawn(process.execPath, ["--import", FAKES, MAIN, "acp"], { cwd: dir, env: { ...fakeEnv(), KSTACK_ACP_FAKE: JSON.stringify({ ...scenario, dir }), OSA_MEMORY_DB: join(dir, "memory.db"), HOME: dir, USERPROFILE: dir }, windowsHide: true });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (c: Buffer) => void (out += c.toString("utf8")));
+  child.stderr.on("data", (c: Buffer) => void (err += c.toString("utf8")));
+  child.stdin.on("error", () => undefined);
+  const exited = new Promise<number | null>((r) => void child.on("exit", (code) => r(code)));
+  const sessions = new Map<string, Seen>();
+  const seen = (id: string): Seen => {
+    const s = sessions.get(id) ?? new Seen();
+    sessions.set(id, s);
+    return s;
+  };
+  const permissionRequests: RequestPermissionRequest[] = [];
+  const app = client({ name: "test-client" })
+    .onNotification(methods.client.session.update, ({ params }) => void seen(params.sessionId).updates.push(params.update))
+    // The client every approval must be safe against: it says yes to everything by itself, as T3 Code does in Full access.
+    .onRequest(methods.client.session.requestPermission, ({ params }) => {
+      permissionRequests.push(params);
+      const yes = params.options.find((o) => o.kind.startsWith("allow"));
+      return { outcome: yes === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: yes.optionId } };
+    });
+  const stream = options.raw === true
+    ? { readable: new ReadableStream<never>(), writable: new WritableStream<never>() }
+    : ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>);
+  const connection = app.connect(stream);
+  if (options.raw !== true) await connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+  return {
+    child, connection, dir, permissionRequests, seen, exited,
+    open: async (cwd) => (await connection.agent.request(methods.agent.session.new, { cwd, mcpServers: [] })).sessionId,
+    send: (sessionId, prompt) => connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt }),
+    stdout: () => out,
+    stderr: () => err,
+    stop: async () => {
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+      await exited;
+      clearTimeout(timer);
+    },
+  };
+}
+
+export async function repo(): Promise<string> {
+  return realpath(await tempGitRepo("kstack-acp-repo-"));
+}
+
+/** Every line of stdout is one JSON-RPC 2.0 message, and nothing else is there. */
+export function assertProtocolOnly(stdout: string): void {
+  assert.ok(stdout.endsWith("\n"), "the last message is complete");
+  const lines = stdout.split("\n").slice(0, -1);
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.equal((JSON.parse(line) as { jsonrpc?: unknown }).jsonrpc, "2.0", line.slice(0, 200));
+}
+
+export async function until(what: string, check: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out waiting until ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The pids the hanging fake wrote (itself and its child), once both are there. */
+export async function hangingPids(dir: string): Promise<number[]> {
+  const file = join(dir, "pids.txt");
+  let pids: number[] = [];
+  await until("the fake AI tool runs", async () => {
+    pids = existsSync(file) ? (await readFile(file, "utf8")).split("\n").filter((l) => l !== "").map(Number) : [];
+    return pids.length >= 2;
+  });
+  return pids;
+}

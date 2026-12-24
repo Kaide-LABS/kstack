@@ -128,9 +128,11 @@ export function parseClaudeTranscript(jsonl: string, firstUserCategory: TokenCat
   let seenFirstUser = false;
   let lastAssistantText = 0;
   let usage = noUsage;
+  // Claude Code writes one line per content block and repeats the message's usage on each, so a message's usage is counted once.
+  const countedMessages = new Set<string>();
   for (const line of jsonl.split(/\r?\n/)) {
     if (line.trim() === "") continue;
-    let r: { type?: string; message?: { role?: string; content?: unknown; usage?: Record<string, number> }; isSidechain?: boolean };
+    let r: { type?: string; message?: { id?: string; role?: string; content?: unknown; usage?: Record<string, number> }; isSidechain?: boolean };
     try {
       r = JSON.parse(line) as typeof r;
     } catch {
@@ -139,7 +141,8 @@ export function parseClaudeTranscript(jsonl: string, firstUserCategory: TokenCat
     if (r.type !== "user" && r.type !== "assistant") continue;
     const content = r.message?.content;
     const blocks: Block[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? (content as Block[]) : [];
-    if (r.type === "assistant" && r.message?.usage !== undefined) {
+    if (r.type === "assistant" && r.message?.usage !== undefined && !(r.message.id !== undefined && countedMessages.has(r.message.id))) {
+      if (r.message.id !== undefined) countedMessages.add(r.message.id);
       const u = r.message.usage;
       usage = {
         inputTokens: usage.inputTokens + (u["input_tokens"] ?? 0),
@@ -258,6 +261,9 @@ export interface Breakdown {
   readonly explorationCalls: number;
   readonly reported: ReportedUsage;
   readonly byProvider: Record<string, ReportedUsage>;
+  /** Provider processes whose own usage was read, and those that gave none: `reported` is the whole usage only when none is missing. */
+  readonly reportedRuns: number;
+  readonly unreportedRuns: number;
 }
 
 const addUsage = (a: ReportedUsage, b: ReportedUsage): ReportedUsage => ({ inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens, cacheCreationTokens: a.cacheCreationTokens + b.cacheCreationTokens });
@@ -269,8 +275,10 @@ interface Scope {
   explorationCalls: number;
   reported: ReportedUsage;
   byProvider: Map<string, ReportedUsage>;
+  reportedRuns: number;
+  unreportedRuns: number;
 }
-const newScope = (): Scope => ({ tally: emptyTally(), calls: 0, toolCalls: 0, explorationCalls: 0, reported: noUsage, byProvider: new Map() });
+const newScope = (): Scope => ({ tally: emptyTally(), calls: 0, toolCalls: 0, explorationCalls: 0, reported: noUsage, byProvider: new Map(), reportedRuns: 0, unreportedRuns: 0 });
 
 /** Where the provider CLIs keep Claude session transcripts. */
 export function claudeProjectsDir(): string {
@@ -357,7 +365,10 @@ export class TokenAccountant {
         provider = "codex-cli";
         parsed = parseCodexEvents(raw.stdout);
       }
+      const gaveUsage = parsed !== null && parsed.usage.inputTokens + parsed.usage.outputTokens > 0;
       for (const s of this.scopes()) {
+        if (gaveUsage) s.reportedRuns += 1;
+        else s.unreportedRuns += 1;
         if (isTurn) {
           s.calls += 1;
           if (parsed === null) {
@@ -384,7 +395,7 @@ export class TokenAccountant {
     const total = TOKEN_CATEGORIES.reduce((n, c) => n + s.tally[c], 0);
     const shares = emptyTally();
     for (const c of TOKEN_CATEGORIES) shares[c] = total === 0 ? 0 : Math.round((s.tally[c] / total) * 1000) / 1000;
-    return { categories: { ...s.tally }, total, shares, calls: s.calls, toolCalls: s.toolCalls, explorationCalls: s.explorationCalls, reported: s.reported, byProvider: Object.fromEntries(s.byProvider) };
+    return { categories: { ...s.tally }, total, shares, calls: s.calls, toolCalls: s.toolCalls, explorationCalls: s.explorationCalls, reported: s.reported, byProvider: Object.fromEntries(s.byProvider), reportedRuns: s.reportedRuns, unreportedRuns: s.unreportedRuns };
   }
 
   /** Emits `token_breakdown` for a phase, or for the run (`phase: null`). */

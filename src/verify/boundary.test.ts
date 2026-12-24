@@ -68,10 +68,10 @@ test("B2: fires on a non-zod runtime dependency, silent when dependencies is zod
   }
 });
 
-test("B2 (amended, PHASE_8_SPEC.md §7 FM-M3): silent on the closed two-key allowlist (zod + @modelcontextprotocol/sdk), still fires on a third, unauthorized dependency key added alongside both", async () => {
+test("B2 (amended, PHASE_8_SPEC.md §7 FM-M3): silent on the closed allowlist (zod + the MCP and ACP SDKs), still fires on an unauthorized dependency key added alongside them", async () => {
   const allowed = await fixtureRepo(
     { "src/fixture.ts": "export const x = 1;\n" },
-    { dependencies: { zod: "4.4.3", "@modelcontextprotocol/sdk": "1.30.0" } },
+    { dependencies: { zod: "4.4.3", "@modelcontextprotocol/sdk": "1.30.0", "@agentclientprotocol/sdk": "2.15.0" } },
   );
   try {
     assert.ok(!hasRule(await scanBoundary(allowed.dir), "B2"));

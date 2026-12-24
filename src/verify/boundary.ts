@@ -35,9 +35,10 @@ const EXCLUDED_EXACT_REPO_REL_PATH = "src/verify/boundary-rules.ts";
  * `@modelcontextprotocol/sdk` is the operator's own explicitly confirmed, one-time exception added
  * for the MCP server feature (Phase 8, PRD §5.1). Declared once, by name, so the allowlist is
  * legible as a single, named, greppable fact rather than inline in the conditional below --
- * PHASE_8_SPEC.md §1.3, §7 FM-M3.
+ * PHASE_8_SPEC.md §1.3, §7 FM-M3. `@agentclientprotocol/sdk` is the second such exception, for
+ * `harnessify acp` (docs/osa/CONFLICTS.md, "Added with the ACP agent").
  */
-const ALLOWED_DEPENDENCY_KEYS = ["zod", "@modelcontextprotocol/sdk"] as const;
+const ALLOWED_DEPENDENCY_KEYS = ["zod", "@modelcontextprotocol/sdk", "@agentclientprotocol/sdk"] as const;
 
 async function listTsFilesRecursive(dir: string): Promise<readonly string[]> {
   let entries;

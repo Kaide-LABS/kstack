@@ -1,0 +1,47 @@
+// What an ACP session must remember to be reopened by a later process: which run it is about and what the person was last shown. One small file per
+// session, `<session folder>/.osa/acp/<session-id>.json`, written when the session has something to remember. The run itself is remembered by its own files.
+
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { z } from "zod";
+import { writeDurably } from "../dispatch/turn-ledger.ts";
+import { osaDir } from "../util/paths.ts";
+
+export const SessionRecord = z.strictObject({
+  schema_version: z.literal(1),
+  session_id: z.uuid(),
+  updated_at: z.string(),
+  /** The run this chat is about, or null after one was dropped. */
+  run_id: z.uuid().nullable(),
+  plan_sha256: z.string().nullable(),
+  /** The request the plan was made from, so a change can be added to it. */
+  request: z.string(),
+  files: z.array(z.string()),
+  questions: z.array(z.string()),
+  /** The spec the person was last shown in this chat: an approval counts for exactly this one. */
+  shown_spec_sha256: z.string().nullable(),
+});
+export type SessionRecord = z.infer<typeof SessionRecord>;
+
+export function newSessionRecord(sessionId: string): SessionRecord {
+  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, request: "", files: [], questions: [], shown_spec_sha256: null };
+}
+
+const pathOf = (dir: string, sessionId: string): string => `${osaDir(dir)}/acp/${sessionId}.json`;
+
+/** The saved session, or null when this folder has none by that id (or its file cannot be read). */
+export async function readSessionRecord(dir: string, sessionId: string): Promise<SessionRecord | null> {
+  if (!z.uuid().safeParse(sessionId).success) return null;
+  try {
+    const r = SessionRecord.parse(JSON.parse(await readFile(pathOf(dir, sessionId), "utf8")));
+    return r.session_id === sessionId ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSessionRecord(dir: string, r: SessionRecord): Promise<void> {
+  const path = pathOf(dir, r.session_id);
+  await mkdir(dirname(path), { recursive: true });
+  await writeDurably(path, `${JSON.stringify({ ...r, updated_at: new Date().toISOString() }, null, 2)}\n`);
+}
