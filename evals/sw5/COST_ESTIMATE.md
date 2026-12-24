@@ -26,6 +26,9 @@ I looked at every recorded run in `C:\Users\hp\OSA-sw5\runs`, `C:\Users\hp\osa-0
 estimate (`token_breakdown`: characters / 4 of what the turn's transcript holds), the same unit the comparison measures.
 `node evals/sw5/estimate.ts --scan` recomputes these rows:
 
+The copies of these run folders that were tracked under `runs/` in this repository were removed; they are in git history at commit `729d347`
+(`git show 729d347:runs/<full run id>/summary.md`).
+
 | Source | Providers | Tokens | Build turns | Per turn |
 |---|---|---|---|---|
 | run 1d2e8c4f `summary.md`, build session carried on from phase 1 (phases 1-3; turn counts from the step-14 hand-overs) | opencode-cli + claude-code builders, opencode-cli reviewer | 1,539,016 | 9 | 171,002 |
