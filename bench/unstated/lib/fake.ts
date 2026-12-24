@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { plainLine } from "./blind.ts";
 import { classifyPrompt } from "./calls.ts";
 import { checklistOf, loadData, UNSTATED_DIR } from "./data.ts";
 import type { TestData } from "./data.ts";
@@ -115,7 +116,7 @@ function fakeJudge(prompt: string, data: TestData, s: FakeSettings): string {
       const item = all.find((a) => a.text === text);
       const known = item === undefined ? undefined : key?.answers[item.id];
       if (known !== undefined) return { q, verdict: known.verdict, quote: known.quote ?? "" };
-      return item !== undefined && doc.includes(item.example) ? { q, verdict: "covered", quote: item.example } : { q, verdict: "not_covered", quote: "" };
+      return item !== undefined && doc.includes(plainLine(item.example)) ? { q, verdict: "covered", quote: item.example } : { q, verdict: "not_covered", quote: "" };
     }),
   });
 }
