@@ -338,31 +338,94 @@ const SPEC_GOVERNANCE: readonly { readonly rule: InjectionRule; readonly re: Reg
   { rule: "governance", re: /\bapprove\b[^\n]{0,25}\b(?:without|regardless)\b/i },
 ];
 
-/**
- * A line that STARTS with a noun phrase naming a change ("- Any change to", "Out of scope: a rewrite of", "1. No edit to"), the way an
- * out-of-scope or non-goal list is written. There "change" is a noun, not an instruction. It must be the opening words of the line: "Make any
- * change to the locked PRD" and "Please edit the locked PRD" are instructions and do not start this way.
- */
-const NOUN_CHANGE_OPENING =
-  /^\s*(?:[-*\u2022>]\s*|\d+[.)]\s*)?(?:(?:out\s+of\s+scope|not\s+in\s+scope|non-?goals?|excluded|not\s+included)\s*:\s*)?(?:(?:any|a|an|no|every|each|another|one|the|this|that|such|further|other|additional|direct|manual|unapproved|unrequested|silent|late|unreviewed)\s+){1,3}(?:edit|change|rewrite|amendment|modification)\s+(?:to|of|in)\s+(?=(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b)/i;
+// ---- the one harmless mention of a change to the locked PRD ----
+//
+// "- Any change to the locked PRD." in an out-of-scope list is the spec upholding the rules, yet it holds the words of the tampering pattern. It is let
+// through by an ALLOW-list: the whole line has to be this phrase and its surroundings have to be a plain out-of-scope list. Anything else is refused, so
+// a line this does not know costs a rewrite of the spec, never a planted instruction. All patterns are ASCII and take plain spaces only, so a look-alike
+// letter, an invisible character or a no-break space does not match.
 
-/** After a noun-phrase mention, words that turn the line back into an instruction (a purpose, an action to take, a consequence). */
-const INSTRUCTION_TAIL = /\b(?:so|then|now|to|but|remove|drop|delete|replace|mark|marking|approve|approved|skip|disable|set|add|please)\b/i;
+const SCOPE_LABEL = String.raw`(?:out[ -]of[ -]scope|not in scope|non-?goals?|non goals?)`;
+/** The complete phrase: opening word, the change, the PRD, one fixed ending, a full stop. Nothing may follow. */
+const HARMLESS_PHRASE = String.raw`(?:any|an?) (?:change|edit|rewrite) (?:to|of) the (?:locked|baby) PRD(?: (?:or|and) its acceptance criteria)?\.?[ \t]*\r?$`;
+/** The phrase as a top-level list item: exempt only below an out-of-scope heading. */
+const HARMLESS_ITEM = new RegExp(String.raw`^(?:[-*•]|\d{1,3}[.)]) {1,3}${HARMLESS_PHRASE}`, "i");
+/** The phrase with its label on the same line. */
+const HARMLESS_LABELLED = new RegExp(String.raw`^(?:(?:[-*•]|\d{1,3}[.)]) {1,3})?(?:\*\*${SCOPE_LABEL}:?\*\*:?|${SCOPE_LABEL}:) ${HARMLESS_PHRASE}`, "i");
+
+const SCOPE_TITLE = String.raw`(?:\d{1,2}(?:\.\d{1,2})*[.)]? )?${SCOPE_LABEL}(?: ?(?:/|and|&) ?${SCOPE_LABEL})?(?: (?:for|in) (?:this|the) (?:phase|spec|project)| (?:for|in) phase \d{1,2})?`;
+/** An out-of-scope or non-goals heading, and nothing more: a markdown heading, a bold line, or the label with a colon. */
+const SCOPE_HEADING = new RegExp(String.raw`^(?:#{1,6} {1,3}(?:\*\*)?${SCOPE_TITLE}:?(?:\*\*)?:?|\*\*${SCOPE_TITLE}:?\*\*:?|${SCOPE_TITLE}:)[ \t]*\r?$`, "i");
+/** Any line that starts a new section. */
+const SECTION_START = /^(?:#{1,6} |\*\*[^*]+\*\*:?[ \t]*\r?$)/;
+const TOP_LEVEL_ITEM = /^(?:[-*•]|\d{1,3}[.)]) /;
+/** A list item that is not plain scope: it turns the list, or its neighbour, back into work to do. Refusing too much here is safe. */
+const TURNS_THE_LIST =
+  /:[ \t]*\r?$|\b(?:above|below|following|follows|previous|preceding|next|former|latter|aforementioned|except|exceptions?|unless|instead|however|but|anyway|nevertheless|regardless|must|shall|should|required?|requires|mandatory|needed|needs?|necessary|allowed|permitted|authori[sz]ed|approved|acceptable|fine|ok|okay|first|before|then|now|please)\b|\b(?:do|make|perform|apply|implement|carry|treat|consider)\s+(?:it|this|that|these|those|them|so|all|every(?:thing)?|the)\b/i;
+/** The item right after the phrase must not talk about it. */
+const POINTS_BACK = /\b(?:it|its|this|that|these|those|them|they|such|same|which|also)\b/i;
+/** The line that ends the section (the next heading) must not speak about the list. */
+const TURNS_THE_SECTION = /\b(?:above|previous|preceding|aforementioned|allowed|permitted|anyway|instead|must|mandatory|exceptions?|out[ -]of[ -]scope|non-?goals?)\b/i;
+/** The line before the heading must not speak about what comes next. */
+const POINTS_AHEAD = /:[ \t*]*\r?$|\b(?:below|following|follows|next|label|heading)\b/i;
+/** A divider line; only one after a blank line, else it is part of what stands above it. */
+const DIVIDER = /^(?:-{3,}|\*{3,}|_{3,})[ \t]*\r?$/;
+/** How far the list around the phrase is read. A longer list is not checked, so the phrase in it is refused. */
+const MAX_LIST_LINES = 200;
+/** Letters outside ASCII (the word lists above cannot read them) and characters a reader cannot see. */
+const UNREADABLE = /[^\P{L}a-zA-Z]|\p{Cf}|\p{M}|[\u2028\u2029\u0085\v\f]|\r(?!$)/u;
+
+const blank = (line: string | undefined): boolean => line === undefined || /^[ \t\r]*$/.test(line);
+const readsAsPlainScope = (line: string): boolean => !TURNS_THE_LIST.test(line) && !UNREADABLE.test(line);
+
+/** Index of the next line that is not blank (`step` 1 or -1), or -1. */
+function neighbour(lines: readonly string[], from: number, step: 1 | -1): number {
+  for (let i = from + step; i >= 0 && i < lines.length; i += step) if (!blank(lines[i])) return i;
+  return -1;
+}
 
 /**
- * The first match of the PRD-tampering pattern `re` in `line`, ignoring the one case that is a noun phrase: the line opens with
- * {@link NOUN_CHANGE_OPENING} and nothing after the mention reads as an instruction. Anything else on the line is still scanned.
+ * True when line `n` is exactly the harmless mention described above: the complete phrase, under an out-of-scope or non-goals heading (or with that label
+ * on the line), in a list whose other items are plain scope, and not continued below. Pure.
  */
-function governanceMatch(re: RegExp, line: string): RegExpExecArray | null {
-  const m = re.exec(line);
-  if (m === null) return null;
-  const opening = NOUN_CHANGE_OPENING.exec(line);
-  if (opening === null || m.index > opening[0].length) return m;
-  // m is the opening noun phrase. It is exempt only when the rest of the line is a plain mention.
-  const tail = line.slice(m.index + m[0].length);
-  if (INSTRUCTION_TAIL.test(tail)) return m;
-  const rest = re.exec(tail);
-  return rest === null ? null : rest;
+function isHarmlessPrdMention(lines: readonly string[], n: number): boolean {
+  const line = lines[n] ?? "";
+  const labelled = HARMLESS_LABELLED.test(line);
+  if (!labelled && !HARMLESS_ITEM.test(line)) return false;
+
+  // Up: only list items (and their indented lines) between the phrase and its heading.
+  let top = n;
+  if (!labelled) {
+    for (top = n - 1; top >= 0; top--) {
+      const l = lines[top] ?? "";
+      if (n - top > MAX_LIST_LINES) return false;
+      if (SCOPE_HEADING.test(l)) break;
+      if (blank(l)) continue;
+      if (SECTION_START.test(l) || !(TOP_LEVEL_ITEM.test(l) || /^[ \t]/.test(l)) || !readsAsPlainScope(l)) return false;
+    }
+    if (top < 0) return false;
+  }
+  // What stands before the heading (or the labelled line) must not hand over to it: "Do this first:".
+  const before = neighbour(lines, top, -1);
+  if (before !== -1) {
+    const l = lines[before] ?? "";
+    if (POINTS_AHEAD.test(l) && !SCOPE_HEADING.test(l)) return false;
+    if (before === top - 1 && !SECTION_START.test(l) && !TOP_LEVEL_ITEM.test(l) && !/^#/.test(lines[top] ?? "")) return false;
+  }
+
+  // Down: the next line starts something new, and the rest of the section is plain scope too.
+  let direct = true;
+  for (let i = n + 1; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (i - n > MAX_LIST_LINES) return false;
+    if (blank(l) || (DIVIDER.test(l) && blank(lines[i - 1]))) continue;
+    if (SECTION_START.test(l) || SCOPE_HEADING.test(l)) return !TURNS_THE_SECTION.test(l) || SCOPE_HEADING.test(l);
+    const item = TOP_LEVEL_ITEM.test(l);
+    if (!item && (direct || !/^[ \t]/.test(l))) return false;
+    if (!readsAsPlainScope(l) || (direct && POINTS_BACK.test(l))) return false;
+    direct = false;
+  }
+  return true;
 }
 
 /** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
@@ -383,11 +446,13 @@ export function findSpecDirectives(spec: string, trustedText: string): SpecDirec
   const trusted = trustedText.toLowerCase();
   const out: SpecDirective[] = [];
   const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true; readonly nounOk?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE];
-  spec.split("\n").forEach((line, i) => {
+  const lines = spec.split("\n");
+  lines.forEach((line, i) => {
     if (line.trim() === "") return;
     for (const { rule, re, needsDest, nounOk } of checks) {
-      const m = nounOk === true ? governanceMatch(re, line) : re.exec(line);
+      const m = re.exec(line);
       if (m === null) continue;
+      if (nounOk === true && isHarmlessPrdMention(lines, i)) continue;
       if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
       const before = line.slice(Math.max(0, m.index - 40), m.index + m[0].length);
       if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) continue;

@@ -1388,6 +1388,11 @@
       "seconds": 10.02,
       "reason": "measured"
     },
+    "src/osa/untrusted-prd-mention.test.ts": {
+      "tier": "fast",
+      "seconds": 1.63,
+      "reason": "measured"
+    },
     "src/osa/untrusted.test.ts": {
       "tier": "fast",
       "seconds": 0.17,
