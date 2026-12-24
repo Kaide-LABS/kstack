@@ -114,11 +114,11 @@ export class AcpSession {
   private async answer(turn: Turn, p: ParsedPrompt): Promise<Reply> {
     if (p.text === "") throw new PromptProblem("There was no text in that message, so nothing was started. Tell KStack what you want built.");
     const runId = this.record.run_id;
-    if (runId === null) return this.plan(turn, p.text, p.files);
+    if (runId === null) return this.newRequest(turn, p.text, p.files);
     if (runningJobs().includes(runId) && !isWaitingAtGate(runId)) return this.follow(turn, await this.follower(runId, STAGE.research));
 
     const status = await osaRunStatus({ repo_dir: this.cwd, run_id: runId }, this.deps);
-    if ("refusal" in status) return this.plan(turn, p.text, p.files);
+    if ("refusal" in status) return this.newRequest(turn, p.text, p.files);
     if (status.state === "awaiting_confirmation" && status.stage === "plan") return this.planReply(turn, p);
     if (status.state === "awaiting_confirmation") return this.gateReply(turn, status, p.text);
 
@@ -135,7 +135,15 @@ export class AcpSession {
         return { stopReason: "end_turn" };
       }
     }
-    return this.plan(turn, p.text.replace(/^new:\s*/i, ""), p.files);
+    return this.newRequest(turn, p.text.replace(/^new:\s*/i, ""), p.files);
+  }
+
+  /** A request in a chat with nothing waiting. A bare `approve` or `continue` is a reply to something that is not there, not something to build. */
+  private async newRequest(turn: Turn, text: string, files: readonly string[]): Promise<Reply> {
+    const reply = parsePlanReply(text, []).kind;
+    if (reply !== "go" && reply !== "cancel" && parseGateReply(text).kind === "unclear" && parseContinue(text) === null) return this.plan(turn, text, files);
+    await this.say("Nothing in this chat is waiting for that reply, so nothing was started. Tell KStack what you want built.");
+    return { stopReason: "end_turn" };
   }
 
   // ---- stop 1: the plan ----

@@ -55,9 +55,10 @@ test("a full run: plan, go, approve, build; progress as a plan and tool calls wi
     assert.ok(h.seen(id).plan().every((e) => e.status === "completed"));
 
     const tools = h.seen(id).tools();
-    assert.deepEqual(tools.map((t) => t.title), ["Research", "Write and check the spec", "Phase 1 · Builder (codex-cli)", "Phase 1 · Builder (claude-code)", "Phase 1 · Reviewer (codex-cli)"]);
+    const steps = ["Phase 1 · Builder (codex-cli)", "Phase 1 · Builder (claude-code)", "Phase 1 · Reviewer (codex-cli)"];
+    assert.deepEqual(tools.map((t) => t.title), ["Research", "Write and check the spec", ...steps.flatMap((t) => [t, `${t}: files changed`])]);
     assert.ok(tools.every((t) => t.status === "completed"), JSON.stringify(tools.map((t) => t.history)));
-    const [diff] = (tools[2] as (typeof tools)[number]).diffs;
+    const [diff] = (tools[3] as (typeof tools)[number]).diffs;
     assert.equal(diff?.path, join(dir, "a-p1.txt"));
     assert.equal(diff?.oldText, null);
     assert.match(diff?.newText ?? "", /^a key /);
@@ -104,6 +105,7 @@ test("risky assumptions: a bare approve is refused; each one must be accepted or
 test("questions reach the person and the answers reach the planner; a change is planned again", { timeout: TEST_MS }, async () => {
   await withAgent({ broad: true }, async (h) => {
     const id = await h.open(await repo());
+    for (const m of ["continue", "approve", "go", "no"]) assert.match((await say(h, id, m)).text, /Nothing in this chat is waiting for that reply/, m);
     assert.match((await say(h, id, "make me a word counter")).text, /## Questions[\s\S]*1\. Should it count words[\s\S]*Suggested answer: words[\s\S]*2\. How should it handle/);
     await say(h, id, "1: count LINES-MARKER instead");
     await say(h, id, "call it CHANGE-MARKER");
@@ -120,10 +122,12 @@ test("several builders: one entry per part, side by side, with that part's chang
     await say(h, id, "make me a word counter");
     await say(h, id, "go");
     assert.match((await say(h, id, "approve")).text, /built in parts[\s\S]*parts were combined[\s\S]*FINISHED OK/);
-    const parts = h.seen(id).tools().filter((t) => t.title.includes("Part"));
+    const all = h.seen(id).tools().filter((t) => t.title.includes("Part"));
+    const parts = all.filter((t) => !t.title.endsWith("files changed"));
     assert.deepEqual(parts.map((t) => t.title), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
     assert.deepEqual(parts.map((t) => t.status), ["completed", "completed"]);
-    assert.deepEqual(parts.map((t) => t.diffs.map((d) => d.newText)), [["a text\n"], ["b text\n"]]);
+    const changed = (letter: string) => all.find((t) => t.title.includes(`Part ${letter}`) && t.title.endsWith("files changed"))?.diffs.map((d) => d.newText);
+    assert.deepEqual([changed("A"), changed("B")], [["a text\n"], ["b text\n"]]);
   });
 });
 

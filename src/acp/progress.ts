@@ -1,6 +1,6 @@
 // What a running KStack run looks like in an ACP client. Reads the files the run already writes (events.jsonl, build-turns.json, parts.json,
 // live-turns.json: the same ones `harnessify watch` reads) and turns them into session updates: the stages as a plan, each builder and reviewer turn as a
-// tool call, one tool call per part when several builders work at once, and the files a turn changed as diffs. Read-only: it never touches the run.
+// tool call, one tool call per part when several builders work at once, and the files each of them changed as diffs. Read-only: it never touches the run.
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -152,6 +152,7 @@ export class RunFollower {
   private readonly sent = new Map<string, { item: Item; key: string }>();
   /** Turns and parts that had already ended when following began: an earlier turn of this chat showed them. */
   private readonly before = new Set<string>();
+  private readonly shownRanges = new Set<string>();
   private readonly stages = new Map<string, Item>();
   /** The turns of each part, by its name. */
   private readonly partTurns = new Map<string, readonly TurnLedgerEntry[]>();
@@ -302,21 +303,21 @@ export class RunFollower {
       return last.state === "completed" ? "Done." : `Stopped${last.failure_kind === null ? "" : ` (${last.failure_kind})`}.`;
     };
     const items: Item[] = [];
-    for (const p of parts) {
+    for (const p of [...parts].sort((x, y) => x.phase - y.phase || x.part.localeCompare(y.part))) {
       const own = (this.partTurns.get(p.name) ?? []).filter((t) => t.archetype === "executor");
       const status = PART_STATUS[p.state];
       const providers = [...new Set(own.map((t) => t.provider))].join(", ");
       items.push({
         id: `${this.runId}:${p.name}`,
         title: `Phase ${String(p.phase)} · Part ${p.part}${providers === "" ? "" : ` · ${providers}`}`,
-        kind: "edit",
+        kind: "other",
         status,
         line: status === "completed" ? "Built." : lineFor(own.at(-1)),
         range: status === "completed" || status === "failed" ? rangeOf(own) : null,
       });
     }
     for (const t of [...turns, ...[...this.partTurns].flatMap(([part, own]) => own.filter((t) => t.archetype === "reviewer").map((t) => ({ ...t, part })))]) {
-      items.push({ id: turnKey(t), title: turnTitle(t), kind: t.archetype === "executor" ? "edit" : "other", status: TURN_STATUS[t.state], line: lineFor(t), range: t.state === "started" ? null : rangeOf([t]) });
+      items.push({ id: turnKey(t), title: turnTitle(t), kind: "other", status: TURN_STATUS[t.state], line: lineFor(t), range: t.state === "started" ? null : rangeOf([t]) });
     }
     return items;
   }
@@ -330,11 +331,14 @@ export class RunFollower {
     const last = this.sent.get(item.id);
     const key = [item.title, item.status, stableLine(item.line)].join("\u0001");
     if (last?.key === key) return;
-    const ended = item.status === "completed" || item.status === "failed";
-    const changes = ended && item.range !== null ? await changesBetween(this.repoDir, item.range.from, item.range.to) : { content: [], locations: [] };
-    const body = { title: item.title, kind: item.kind, status: item.status, content: [textContent(item.line), ...changes.content], ...(changes.locations.length > 0 ? { locations: changes.locations } : {}) };
     this.sent.set(item.id, { item, key });
+    const body = { title: item.title, kind: item.kind, status: item.status, content: [textContent(item.line)] };
     await this.send(last === undefined ? { sessionUpdate: "tool_call", toolCallId: item.id, ...body } : { sessionUpdate: "tool_call_update", toolCallId: item.id, ...body });
+    // The files are an entry of their own: T3 Code names any entry with a diff "Changed files", which would hide whose turn, or which part, it was.
+    if ((item.status !== "completed" && item.status !== "failed") || item.range === null || this.shownRanges.has(`${item.id} ${item.range.to}`)) return;
+    this.shownRanges.add(`${item.id} ${item.range.to}`);
+    const { content, locations } = await changesBetween(this.repoDir, item.range.from, item.range.to);
+    if (content.length > 0) await this.send({ sessionUpdate: "tool_call", toolCallId: `${item.id}:files:${item.range.to.slice(0, 12)}`, title: `${item.title}: files changed`, kind: "edit", status: "completed", content, locations });
   }
 }
 
