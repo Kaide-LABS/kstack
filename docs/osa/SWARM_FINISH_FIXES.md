@@ -6,7 +6,7 @@ Answers `docs/osa/SWARM_FINISH_REVIEW.md` (branch `review/swarm-finish`, about c
 
 All six findings and the timing race are fixed. I reproduced each one on 1a6ec11 first.
 
-- **Planted instructions (F1).** The guard no longer looks for bad words. It lets one exact harmless phrase through, in one place, and refuses everything else. All 59 lines that slipped through are refused again. `- Any change to the locked PRD.` under an out-of-scope heading still passes.
+- **Planted instructions (F1).** The guard no longer looks for bad words. It lets one exact harmless phrase through, in one place, and refuses every other form of that line. (Corrected: the text around the line is still judged by lists of words, see `SWARM_FINISH_FIXES_2.md`, N2.) All 59 lines that slipped through are refused again. `- Any change to the locked PRD.` under an out-of-scope heading still passes.
 - **Good replies thrown away (F2).** Citations, empty brackets, checkboxes, small examples and a repeated answer no longer spoil a good reply.
 - **CI is green** on d8f8210. The local full run has one failure, a test that this container breaks (see below).
 
