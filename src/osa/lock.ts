@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { ExitCode, IntakeError, PrdLockViolationError } from "../domain/errors.ts";
+import { ExitCode, PrdLockViolationError } from "../domain/errors.ts";
 import type { Assumption, BabyPrd } from "../domain/intake.ts";
 import { sha256File } from "../util/hash.ts";
 import { osaDir, repoRelToAbs } from "../util/paths.ts";
