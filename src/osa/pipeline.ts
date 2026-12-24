@@ -8,14 +8,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { ExitCode, PrdLockViolationError, UsageError } from "../domain/errors.ts";
+import { ExitCode, PrdLockViolationError, UsageError, RunHaltedError } from "../domain/errors.ts";
 import type { BabyPrd, ProcessAssessment } from "../domain/intake.ts";
 import { OsaConfig, resolvePool } from "../domain/osa-config.ts";
 import type { SeatChoice } from "../domain/osa-config.ts";
 import { createScheduler } from "../dispatch/scheduler.ts";
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import { testEvidenceFor } from "./test-evidence.ts";
-import { recordSessionTokens } from "./token-totals.ts";
+import { RunTokenLedger, capRefusal, damagedTotalsMessage } from "./token-totals.ts";
 import { buildProcessLevelRecord, capLightResearch, classifyProcessLevel, decideProcessLevel, processLevelTldrLines, readProcessLevel, switchLevelAtGate, writeProcessLevel } from "./process-level.ts";
 import type { LevelRequest, LevelDecision, ProcessLevel, ProcessLevelRecord } from "./process-level.ts";
 import { buildLightRiskCheck, guardedRiskCheck, recordedRiskStop } from "./light-risk-check.ts";
@@ -228,6 +228,8 @@ export interface OsaDeps {
    * be installed and signed in yet fail every call). Default: a real call; skipped when a fake `textCall` is injected and no probe is.
    */
   readonly probeProvider?: ProviderProbe;
+  /** Replaces the raw text call behind the live probe (tests): what it sends and receives is counted like any call. */
+  readonly probeTextCall?: TextCall;
   /** Test seam: Kiro's model listing (default: `kiro-cli chat --list-models`, run in an empty temporary folder). Only consulted when a seat may use Kiro. */
   readonly kiroModels?: () => Promise<readonly KiroListedModel[]>;
   readonly textCall?: TextCall;
@@ -300,6 +302,8 @@ export interface OsaRunReport {
   readonly spec: { readonly spec_path: string; readonly context_path: string; readonly total_phases: number; readonly assumptions: number } | null;
   /** Spec gate record: holds prd_sha256 and spec_gate_sha256, null until the spec gate is written. */
   readonly spec_gate: { readonly spec_gate_sha256: string; readonly prd_sha256: string } | null;
+  /** Set only on a run with a token cap: about how many tokens all its sessions have used, and the cap. */
+  readonly tokens?: { readonly used: number; readonly cap: number };
   /** Deterministic TL;DR assembled for the post-spec approval gate, null until assembled. */
   readonly tldr: readonly string[] | null;
   /** Build summary, `null` until the build stage has run (or when `--spec-only`). */
@@ -376,12 +380,15 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     warnings: null,
     flushWaitMs: deps.measurements?.flushWaitMs ?? MEASUREMENT_FLUSH_WAIT_MS,
     capMessage: null,
+    tokenUse: null,
   };
   try {
     const report = await runOsaCommandInner(opts, deps, track);
     await closeMeasurements(track);
-    return report;
+    const use = track.tokenUse === null ? null : await track.tokenUse();
+    return use === null ? report : { ...report, tokens: use };
   } catch (err) {
+    await track.tokenUse?.().catch(() => null);
     // A run that stops by an exception after the lock (a tampered PRD, a failed research or spec stage) is the most useful thing to remember,
     // so it is captured too -- fail-soft, and the original error is what the caller sees.
     await captureThrownStop(opts.repoDir, track, err).catch(() => undefined);
@@ -406,6 +413,8 @@ interface StopTracker {
   flushWaitMs: number;
   /** Set when the run has a token cap: the sentence a stage that failed because the cap refused its calls stops the run with, or null. */
   capMessage: (() => string | null) | null;
+  /** Saves this session's token estimate one last time (every way out calls it) and, with a cap, gives the run's use for the report. */
+  tokenUse: (() => Promise<NonNullable<OsaRunReport["tokens"]> | null>) | null;
 }
 
 const MEASUREMENT_FLUSH_WAIT_MS = 5_000;
@@ -1021,17 +1030,34 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // The optional plug-ins (CBM, trim-1, quoted stated rules): config < flag. Each is off unless switched on; nothing of an off feature runs.
   const baseConfig = applyFeatureFlags(loaded.config, opts.features ?? {});
   const featureStates = describeFeatures(baseConfig, loaded.explicit, opts.features ?? {});
+  // What earlier sessions of this run used (src/osa/token-totals.ts). A run with a cap that has used it up says so here, before anything is asked or written.
+  const tokenLedger = await RunTokenLedger.open(opts.repoDir, runId);
+  const tokenCap = baseConfig.providers.maxRunTokens;
+  if (tokenCap !== undefined) {
+    const refusal = capRefusal(opts.repoDir, runId, tokenLedger.saved, tokenCap);
+    if (refusal !== null) throw new RunHaltedError(refusal, { tokenCap });
+  }
+  // Token accounting (Suite 7a): every text exchange and every provider process is recorded by category, per phase and per run.
+  const acct = new TokenAccountant();
+  // The live probe is a model call like any other, so it is counted. A test's fake probe or text call replaces it.
+  const probeCall = deps.probeTextCall ?? (deps.textCall === undefined ? makeTextCall({ runProcessFn: accountedRunProcess(runProcess, acct), ...(baseConfig.providers.modelOverrides !== undefined ? { modelOverrides: baseConfig.providers.modelOverrides } : {}) }) : null);
+  const seatDeps: OsaDeps =
+    deps.probeProvider !== undefined || probeCall === null
+      ? deps
+      : { ...deps, probeProvider: liveProbe({ cwd: opts.repoDir, textCall: accountedTextCall(probeCall, acct), ...(baseConfig.providers.modelOverrides !== undefined ? { modelOverrides: baseConfig.providers.modelOverrides } : {}) }) };
   // Who sits where (src/osa/seats.ts, planRunSeats). A build carried on at a turn keeps the seats and roles it started with (recorded in events.jsonl). A
   // carry-on from osa_build refuses a build whose seats cannot be read at all (src/mcp/tools/osa.ts); here a record with no seats is planned as a new run.
   const saved = opts.resumeBuild === true ? await savedSeatsOf(opts.repoDir, runId) : null;
   const choice =
-    saved === null ? await planRunSeats(opts.repoDir, baseConfig, loaded.pairSet, deps) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
+    saved === null ? await planRunSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
 
   const seatPlan: SeatPlan = choice.seatPlan;
   const config = choice.config;
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
   const scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
+  // The cap is over the whole run: what the earlier sessions used, and this session's probes, are already spent.
+  scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
   const seatCandidates = seatPlan.candidates;
   const resolvedRoles = choice.resolvedRoles;
   const buildReview = resolvedRoles?.review ?? seatPlan.review;
@@ -1076,6 +1102,17 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   }
   void measurements.setStartingCommit(startingCommit);
 
+  // From here the total is saved after every model call and every provider process, and once more on every way out.
+  if (tokenLedger.saved.kind === "damaged") warnings.push(`${damagedTotalsMessage(opts.repoDir, runId, tokenLedger.saved.reason)} It was left as it is, so this session's tokens are not added to it.`);
+  acct.onRecorded = () => tokenLedger.save(acct.breakdown(null).categories);
+  track.tokenUse = async () => {
+    if (acct.breakdown(null).total > 0) await tokenLedger.save(acct.breakdown(null).categories);
+    if (tokenLedger.writeFailed && !warnings.some((w) => w.includes("token total"))) warnings.push("The run's token total could not be saved, so a later session may count fewer tokens than were used.");
+    const cap = config.providers.maxRunTokens;
+    return cap === undefined ? null : { used: tokenLedger.earlier + acct.breakdown(null).total, cap };
+  };
+  if (acct.breakdown(null).total > 0) await acct.onRecorded();
+
   await events.emit("run_started", { prompt_chars: opts.prompt.length, files: opts.files.length, unattended: opts.yes });
   await events.emit("config_loaded", { source: loaded.source, warnings: loaded.warnings });
   // A build carried on from its gate that now has other seats or roles (the config changed since the spec was written) says so, with both sets.
@@ -1100,8 +1137,6 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (buildReview.level === "same-model" || buildReview.level === "unverified" || seatPlan.auto) warnings.push(...seatPlan.notes);
   for (const f of featureStates) await events.emit("feature_state", { feature: f.id, state: f.enabled ? "enabled" : "disabled", value: f.value, source: f.source });
 
-  // Token accounting (Suite 7a): every text exchange and every provider process is recorded by category, per phase and per run.
-  const acct = new TokenAccountant();
   const rawTextCall = deps.textCall ?? makeTextCall({ events, runProcessFn: accountedRunProcess(runProcess, acct), ...(config.providers.modelOverrides !== undefined ? { modelOverrides: config.providers.modelOverrides } : {}) });
   // With a run token cap, every text call counts toward it and none starts once it is reached (src/osa/text-cap.ts). Without one, nothing changes.
   const textGuard = config.providers.maxRunTokens !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, config.providers.maxRunTokens, (m) => warnings.push(m)) : null;
@@ -1402,7 +1437,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     // through the same spec stage. When it cannot give a spec, the one-agent spec is written below, exactly as with the setting off.
     const discussion =
       config.spec?.discussion.enabled === true && processLevel !== "light"
-        ? await runSpecDiscussion({ ...specInput, scheduler, usageTotal: () => acct.breakdown(null).total, limits })
+        ? await runSpecDiscussion({ ...specInput, scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
         : null;
     if (discussion !== null) warnings.push(...discussion.warnings);
     const spec: SpecStageResult = discussion?.kind === "written" ? discussion.spec : await runSpecStage(specInput);
@@ -2405,8 +2440,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (driven.pausedAfterPhase !== null) {
     await events.emit("build_paused", { phase: driven.pausedAfterPhase, totalPhases: carried.spec.totalPhases });
   }
+  // Set when the token cap stopped that check: the run is then not ok, although the build itself is finished and kept.
+  let finalCheckNotRun: string | null = null;
+  const capStoppedCheck = (): string =>
+    `The final application check did not run: the token cap of ${String(config.providers.maxRunTokens)} (providers.maxRunTokens) was reached (about ${String(tokenLedger.earlier + acct.breakdown(null).total)} tokens used), so nobody ran the finished project against the acceptance criteria. All the work is kept. To finish, raise or remove providers.maxRunTokens and carry the run on (\`harnessify resume ${runId}\`, or osa_build with decision "lock"); only the check and the summary are then run.`;
   if (driven.ok && driven.pausedAfterPhase === null && config.agents.application && scheduler.capReached() && config.providers.maxRunTokens !== undefined) {
-    warnings.push(`The application check was not started: the token cap of ${String(config.providers.maxRunTokens)} (providers.maxRunTokens) was reached, so nobody ran the finished project against the acceptance criteria.`);
+    finalCheckNotRun = capStoppedCheck();
   } else if (driven.ok && driven.pausedAfterPhase === null && config.agents.application) {
     const canExecute = deps.canExecute ?? defaultCanExecute;
     const provider = chooseApplicationProvider(config.agents, config.providers.pair, canExecute);
@@ -2428,10 +2467,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const appDir = await writeApplicationReport(opts.repoDir, runId, application);
     await commitPaths(opts.repoDir, `chore: application check for OSA run ${runId}`, [appDir]);
     void measurements.endStage("application", "ok");
+    // The cap can also be reached inside the check (a later call of it is refused).
+    if (!application.passed && (textGuard?.stopMessage() ?? null) !== null) finalCheckNotRun = capStoppedCheck();
   } else if (driven.ok && driven.pausedAfterPhase === null) {
     warnings.push("The application check is switched off (agents.application is false): nobody ran the finished project against the acceptance criteria.");
   }
-  const applicationFailed = application !== null && !application.passed;
+  const applicationFailed = application !== null && !application.passed && finalCheckNotRun === null;
+  const completed = driven.ok && driven.pausedAfterPhase === null && !applicationFailed && finalCheckNotRun === null;
 
   // The spec's decisions are engineering text: rewrite the ones that matter to the person in plain words, and keep the raw
   // list for the summary's "For engineers" section only.
@@ -2452,11 +2494,11 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   await acct.emit(events, null);
   const tb = acct.breakdown(null);
   // The accountant only knows this session; a carried-on build adds to the earlier sessions' totals instead of replacing them.
-  const runTokens = await recordSessionTokens(opts.repoDir, runId, randomUUID(), tb.categories);
+  const runTokens = await tokenLedger.record(tb.categories);
   const summaryPath = await writeRunSummary(opts.repoDir, runId, {
     prd: outcome.prd,
-    outcome: driven.ok && driven.pausedAfterPhase === null && !applicationFailed ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check against the requirements." : null,
+    outcome: completed ? "finished" : "stopped",
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check against the requirements." : finalCheckNotRun,
     stages: stageNotes,
     testLines,
     reviewLines,
@@ -2480,18 +2522,18 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   // A deliberate pause is not an outcome: recording it as "stopped" would put a planned stop into the project and global memory as a failure.
   if (driven.pausedAfterPhase === null) await recordMemory({
-    outcome: driven.ok && !applicationFailed ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check." : null,
+    outcome: driven.ok && !applicationFailed && finalCheckNotRun === null ? "finished" : "stopped",
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check." : finalCheckNotRun,
     application,
   });
 
-  const exitCode = !driven.ok ? driven.exitCode : applicationFailed ? ExitCode.APPLICATION_CHECK_FAILED : ExitCode.OK;
+  const exitCode = !driven.ok ? driven.exitCode : applicationFailed ? ExitCode.APPLICATION_CHECK_FAILED : finalCheckNotRun !== null ? ExitCode.RUN_HALTED : ExitCode.OK;
   return {
     ...base,
     generated_at: new Date().toISOString(),
-    ok: driven.ok && driven.pausedAfterPhase === null && !applicationFailed,
+    ok: completed,
     exit_code: exitCode,
-    stage: !driven.ok || driven.pausedAfterPhase !== null ? "build" : applicationFailed ? "verify" : "done",
+    stage: !driven.ok || driven.pausedAfterPhase !== null ? "build" : applicationFailed || finalCheckNotRun !== null ? "verify" : "done",
     spec_gate: { spec_gate_sha256: specGateRecord.spec_gate_sha256, prd_sha256: specGateRecord.prd_sha256 },
     acceptedAssumptions: opts.acceptedAssumptions ?? [],
     assumptionCorrections: opts.assumptionCorrections ?? [],
@@ -2508,7 +2550,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     },
     summary_path: summaryPath,
     warnings,
-    problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : [],
+    problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
   };
 }
 
@@ -2618,6 +2660,7 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
   if (state === "cancelled") return report.build !== null || report.stage === "build" ? `harnessify resume ${report.run_id}` : "run harnessify again with your prompt";
   if (state !== "failed") return null;
   if (report.stage === "build") return `harnessify resume ${report.run_id}`;
+  if (report.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED) return `raise or remove providers.maxRunTokens, then: harnessify resume ${report.run_id}`;
   if (report.stage === "verify") return `read ${report.summary_path ?? "the run summary"}; the build is finished and kept, only the final check failed`;
   return "run harnessify again; this stage left nothing to carry on from";
 }
@@ -2666,6 +2709,7 @@ export function renderOsaRunReport(report: OsaRunReport, tests: TestsView = "pas
     const a = report.agents.application;
     lines.push(a.could_not_run !== null ? `Final check: COULD NOT RUN (${a.could_not_run})` : a.passed ? `Final check: passed (${String(a.met)} requirement(s) seen working)` : `Final check: FAILED (${String(a.unmet)} requirement(s) not met)`);
   }
+  if (report.tokens !== undefined) lines.push(`Tokens: about ${String(report.tokens.used)} of the run's cap of ${String(report.tokens.cap)} (providers.maxRunTokens), an estimate over all its sessions`);
   if (report.summary_path !== null) lines.push(`Summary for you: ${report.summary_path}`);
   if (report.warnings.length > 0) lines.push("", "Warnings:", ...report.warnings.map((w) => `  - ${w}`));
   if (report.problems.length > 0) lines.push("", "Problems:", ...report.problems.map((p) => `  - ${p}`));

@@ -195,18 +195,21 @@ test("a cancelled run keeps what it had used, and the resume carries the total o
   const { repo, w } = await world();
   const m = model();
   const abort = new AbortController();
-  const cancelling: typeof runProcess = async (o) => {
-    const raw = await w.runProcessFn(o);
+  // The first turn is cancelled while it runs: it has done nothing in the repository, and what its process printed is still counted.
+  const printed = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "c".repeat(400_000) } });
+  const cancelling: typeof runProcess = () => {
     abort.abort();
-    return raw;
+    return Promise.resolve({ exitCode: null, signal: "SIGTERM", stdout: printed, stderr: "", durationMs: 1, timedOut: false });
   };
   const c = config(HUGE);
   const cancelled = await runCancelScope(abort.signal, () => session(opts(repo), deps(w, c, m.call, { drive: { runDispatchFn: w.dispatchFn as never, runProcessFn: cancelling } })));
   assert.equal(cancelled.ok, false);
   const kept = (await saved(repo)).total;
-  assert.ok(kept >= m.tokens(), "every call made before the cancel is saved");
+  assert.ok(kept >= m.tokens() + 100_000, "every call made before the cancel is saved, the cancelled turn's output included");
   const resumed = await session(opts(repo, RESUME), deps(w, c, m.call));
-  assert.ok((await saved(repo)).total > kept, resumed.text);
+  assert.equal(resumed.ok, true, resumed.text);
+  const after = (await saved(repo)).total;
+  assert.ok(after > kept && after - kept < 100_000, "the cancelled turn's tokens are not counted again");
   assert.equal((await saved(repo)).sessions, 2);
 });
 

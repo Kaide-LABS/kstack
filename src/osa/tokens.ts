@@ -302,6 +302,9 @@ export class TokenAccountant {
   private phase: number | null = null;
   private readonly transcriptRoot: string;
 
+  /** Set by a run that saves its total as it goes (src/osa/token-totals.ts): awaited after each text call and each provider process. */
+  onRecorded: (() => Promise<void>) | null = null;
+
   constructor(opts: { readonly transcriptRoot?: string } = {}) {
     this.transcriptRoot = opts.transcriptRoot ?? claudeProjectsDir();
   }
@@ -407,6 +410,7 @@ export function accountedTextCall(inner: TextCall, acct: TokenAccountant, onUsag
       const store = callContext.getStore();
       if (store?.usage !== undefined) store.usage.tokens += acct.breakdown(null).total - before;
       if (onUsage !== undefined && store?.usage !== undefined) onUsage(store.usage.tokens, r);
+      await acct.onRecorded?.();
       return r;
     });
 }
@@ -419,6 +423,7 @@ export function accountedRunProcess(inner: typeof runProcess, acct: TokenAccount
     const before = store?.usage !== undefined ? acct.breakdown(null).total : 0;
     acct.recordProcess(o.command, o.stdin, raw, store?.purpose ?? null);
     if (store?.usage !== undefined) store.usage.tokens += acct.breakdown(null).total - before;
+    await acct.onRecorded?.();
     return raw;
   };
 }

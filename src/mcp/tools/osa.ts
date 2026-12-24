@@ -15,10 +15,11 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { OsaError, UsageError } from "../../domain/errors.ts";
+import { ExitCode, OsaError, UsageError } from "../../domain/errors.ts";
 import { parseBabyPrd } from "../../osa/baby-prd.ts";
 import type { GateIO } from "../../osa/lock.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "../../osa/pipeline.ts";
+import { capRefusal, readSavedTotals } from "../../osa/token-totals.ts";
 import { SAVED_SEATS_UNREADABLE, planRunSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
 import { sameBuildSeats } from "../../osa/seats.ts";
@@ -884,7 +885,7 @@ async function erroredResumableBuild(repoDir: string, runId: string): Promise<{ 
   if (result === null) return null;
   const report = result.report as Partial<OsaRunReport> | null;
   const lastFinished = await lastFinishedPhase(repoDir, runId);
-  const verdict = classifyErroredBuild({ cancelled: result.cancelled, reportOk: report?.ok ?? null, stage: report?.stage ?? null, finalState: report?.build?.final_state ?? null, thrownError: result.report === null && result.error !== null, buildStarted: (await readEventNames(repoDir, runId)).includes("build_started"), lastFinishedPhase: lastFinished, resumeRefused: (await readEventNames(repoDir, runId)).at(-1) === "build_resume_refused" });
+  const verdict = classifyErroredBuild({ cancelled: result.cancelled, reportOk: report?.ok ?? null, stage: report?.stage ?? null, finalState: report?.build?.final_state ?? null, thrownError: result.report === null && result.error !== null, buildStarted: (await readEventNames(repoDir, runId)).includes("build_started"), lastFinishedPhase: lastFinished, resumeRefused: (await readEventNames(repoDir, runId)).at(-1) === "build_resume_refused", finalCheckNotRun: report?.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED });
   if (!verdict.resumable) return null;
   const record = await readJson(specGateRecordPath(repoDir, runId), SpecGateRecord);
   if (record === null || (await readResumeState(repoDir, runId)) === null) return null;
@@ -928,6 +929,16 @@ async function specRiskyForRun(repoDir: string, runId: string, planRisky: readon
   return { kind: "ok", specOnly: specOnlyRisky(planRisky, read.value.risky), specPath: read.value.specPath, safeOrDefaulted: read.value.safeOrDefaulted, sha256: read.value.sha256 };
 }
 
+/**
+ * Why a run cannot be carried on because of its token cap, asked before anything is changed: a job launched only to be refused by the pipeline would
+ * leave a result that hides how the run can be carried on. Null when there is no cap or room under it (or the config cannot be read: the job says so).
+ */
+async function tokenCapRefusal(repoDir: string, runId: string, deps: OsaToolDeps): Promise<string | null> {
+  const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
+  const cap = config?.providers.maxRunTokens;
+  return cap === undefined ? null : capRefusal(repoDir, runId, await readSavedTotals(repoDir, runId), cap);
+}
+
 // ---- osa_spec -------------------------------------------------------------------------------------------------------------------
 
 /** Starts research and spec as a background job, waiting at the post-spec gate for approval. */
@@ -967,6 +978,9 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
 
   const busy = [...jobs.values()].find((j) => normRepo(j.repoDir) === normRepo(input.repo_dir));
   if (busy !== undefined) return { refusal: `Run ${busy.runId} is still working in this repository (started ${busy.startedAt}). Wait for it to end (osa_status) before starting another.` };
+
+  const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
+  if (overCap !== null) return { refusal: overCap };
 
   if (carryingOn) {
     // Keep the record of the cancel beside the run; the run is live again.
@@ -1105,6 +1119,8 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
     if (request === null) return { refusal: `The plan request for run ${input.run_id} is missing, so it cannot be carried on. Nothing was built.` };
     const busy = [...jobs.values()].find((j) => normRepo(j.repoDir) === normRepo(input.repo_dir));
     if (busy !== undefined) return { refusal: `Run ${busy.runId} is still working in this repository (started ${busy.startedAt}). Wait for it to end (osa_status) before starting another.` };
+    const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
+    if (overCap !== null) return { refusal: overCap };
     // The person's yes is this call (spec hash and risky assumptions checked above), so the carried-on run's gate approves at once.
     const archiveAs = afterCancel !== null ? "cancelled" : erroredBuild !== null ? "errored" : pausedBuild !== null ? "paused" : null;
     if (archiveAs !== null && !(await archiveResult(input.repo_dir, input.run_id, archiveAs))) return { refusal: ANOTHER_CALL_CARRYING_ON };
@@ -1381,6 +1397,10 @@ async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOut
 
   const erroredBuild = await erroredResumableBuild(input.repo_dir, runId);
   if (erroredBuild !== null && result !== null) {
+    const unchecked = result.report as Partial<OsaRunReport> | null;
+    if (unchecked?.stage === "verify") {
+      return { run_id: runId, state: "stopped", stage: "build", message: `${(unchecked.problems ?? []).join(" ")} Call osa_build with decision "lock" and the spec_sha256 below, with the person's go-ahead.`, recent_events: recent, report: result.report, summary_markdown: null, tldr: null, spec_sha256: erroredBuild.specSha256, risky_assumptions: [], defaulted_assumptions: [] };
+    }
     const saved = await readResumeState(input.repo_dir, runId);
     const total = saved?.spec.totalPhases ?? erroredBuild.lastFinished;
     const notStarted = (result.report as Partial<OsaRunReport> | null)?.build?.final_state === NOT_STARTED_FINAL_STATE;
