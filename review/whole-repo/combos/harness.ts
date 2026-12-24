@@ -29,7 +29,8 @@ import { sha256File, sha256String } from "../../../src/util/hash.ts";
 import { blobContentAt } from "../../../src/verify/git.ts";
 import type { PreflightSummary } from "../../../src/verify/preflight.ts";
 import { FAKE_SPEC_REPLY, fakeModel, researchFetch, samplePrd, tempGitRepo } from "../../../src/osa/fixtures.test.ts";
-import { MemoryEventSink } from "../../../src/osa/events.ts";
+import { FileEventSink, MemoryEventSink } from "../../../src/osa/events.ts";
+import type { OsaEventName } from "../../../src/osa/events.ts";
 import type { GateIO } from "../../../src/osa/lock.ts";
 import { writeParallelGate } from "../../../src/osa/parallel-gate.ts";
 import { runOsaCommand } from "../../../src/osa/pipeline.ts";
@@ -125,6 +126,7 @@ export class FakeBuild {
   readonly calls: TurnRequest[] = [];
   private readonly byPrompt = new Map<string, TurnRequest>();
   private ids = 0;
+  private writes = 0;
   /** The reviewer's provider call fails (once per `true`; reset by the scenario). */
   failReviewer = false;
   /** A builder in this part's worktree halts by itself. */
@@ -169,7 +171,8 @@ export class FakeBuild {
       if (this.failReviewer || this.failReviewerAtPhase === req.phase) return { exitCode: 1, signal: null, stdout: "", stderr: "the fake reviewer failed", durationMs: 1, timedOut: false };
       if (this.hang === "reviewer") await this.waitForCancel();
       const expected = req.expectedArtifactPath as string;
-      const content = /PHASE_\d+_SPEC\.md$/.test(expected) ? phaseSpec(req.phase + 1) : `done ${p} turn ${String(req.turnIndex)}\n`;
+      this.writes += 1;
+      const content = /PHASE_\d+_SPEC\.md$/.test(expected) ? phaseSpec(req.phase + 1) : `done ${p} turn ${String(req.turnIndex)} ${this.runId} write ${String(this.writes)}\n`;
       await this.commit(dir, expected, content, `review turn ${String(req.turnIndex)}`);
       const next = { path: expected, sha256: await sha256File(join(dir, expected)) };
       await this.record(req, [...base, ...(await this.phaseWrites(req.phase))], [next], head);
@@ -186,7 +189,8 @@ export class FakeBuild {
     if ((inWorktree && this.hang === "part" && letter === "b") || (!inWorktree && this.hang === "main-executor")) await this.waitForCancel();
     const read: FileRef[] = [];
     for (const rel of [`a-p${p}.txt`, `b-p${p}.txt`]) if (existsSync(join(dir, rel))) read.push({ path: rel, sha256: await sha256File(join(dir, rel)) });
-    const written = await this.commit(dir, file, `${letter} ${req.provider} ${String(req.turnIndex)}\n`, `turn ${String(req.turnIndex)}`);
+    this.writes += 1;
+    const written = await this.commit(dir, file, `${letter} ${req.provider} ${String(req.turnIndex)} ${this.runId} write ${String(this.writes)}\n`, `turn ${String(req.turnIndex)}`);
     await this.record(req, [...base, ...read], [written], head);
     return ok();
   }
@@ -273,11 +277,30 @@ export class FakeBuild {
     });
 }
 
+/** Events go to the real file (resume reads `.osa/runs/<id>/events.jsonl`: seats and finished phases come from it) AND to memory for the scenario to inspect. */
+export class TeeEventSink extends MemoryEventSink {
+  private readonly file: FileEventSink;
+  constructor(repoDir: string, runId: string) {
+    super(runId);
+    this.file = new FileEventSink(repoDir, runId);
+  }
+  override async emit(event: OsaEventName, data: Readonly<Record<string, unknown>> = {}): Promise<void> {
+    await super.emit(event, data);
+    await this.file.emit(event, data);
+  }
+}
+
 export async function fakeSuite(exit = 0): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "kreview-suite-"));
   const script = join(dir, "suite.cjs");
-  await writeFile(script, `process.exit(${String(exit)});\n`, "utf8");
+  // The suite fails with `exit` until a file named "fixed" appears beside it: a fix that does not change the approved command.
+  await writeFile(script, `process.exit(require("node:fs").existsSync(require("node:path").join(__dirname, "fixed")) ? 0 : ${String(exit)});\n`, "utf8");
   return [process.execPath, script];
+}
+
+/** Makes a failing {@link fakeSuite} pass from now on (the command itself is unchanged). */
+export async function fixSuite(argv: readonly string[]): Promise<void> {
+  await writeFile(join(argv[1] as string, "..", "fixed"), "", "utf8");
 }
 
 export function yesGate(): GateIO {
@@ -355,7 +378,7 @@ export interface RunResult {
 }
 
 export async function run(s: Session, o: RunOptions = {}): Promise<RunResult> {
-  const events = new MemoryEventSink(s.runId);
+  const events = new TeeEventSink(s.repo, s.runId);
   const prd = samplePrd({ risky: false });
   const lightAssessment = { level: "light", smallSize: true, easyToReverse: true, riskyAreas: [], declaredPaths: ["**/*.txt", "**/*.md"], reason: "small text change" };
   const model = fakeModel({ prd: o.light === true ? ({ ...prd, assumptions: [], processAssessment: lightAssessment } as unknown as BabyPrd) : prd, ...(o.light === true ? {} : { spec: specReply(o.phases ?? 1) }) });
@@ -364,6 +387,12 @@ export async function run(s: Session, o: RunOptions = {}): Promise<RunResult> {
     s.textLog.push({ purpose, provider, prompt: req.prompt });
     const scripted = o.replies?.(purpose, req) ?? null;
     if (scripted !== null) return Promise.resolve({ provider, outcome: { ok: true, text: scripted, failure: null }, durationMs: 1 });
+    // The spec swarm (on whenever providers.pool is set): the fidelity critic and the final writer, answered as src/osa/spec-swarm-pipeline.test.ts does.
+    if (purpose === "fidelity") return Promise.resolve({ provider, outcome: { ok: true, text: JSON.stringify({ findings: [] }), failure: null }, durationMs: 1 });
+    if (purpose === "spec-merge") {
+      const merged = ["=== ARCHITECTURE_DECISION ===", "Chosen: planned", "Why: The planned architecture is simpler and meets every criterion.", "=== FIDELITY_DISPOSITIONS ===", specReply(o.phases ?? 1)].join("\n");
+      return Promise.resolve({ provider, outcome: { ok: true, text: merged, failure: null }, durationMs: 1 });
+    }
     if (purpose === "premortem") {
       premortemN += 1;
       const reply = typeof o.premortemReply === "function" ? o.premortemReply(premortemN) : (o.premortemReply ?? JSON.stringify({ hypotheses: [], rechecks: [] }));
