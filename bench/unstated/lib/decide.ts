@@ -137,8 +137,8 @@ export function decide(i: DecideInput): Decision {
   if (vsSelf.mean !== null && vsSelf.mean <= 0) return done("remove", `One writer with the same budget does as well or better: ${range(vsSelf)}. What helps is the extra thinking, not the arguing.`);
   if (vsSelf.high !== null && vsSelf.high < RULE.gainOverSelfcheck) return done("remove", `A useful gain over one writer with the same budget (${points(RULE.gainOverSelfcheck)}) is ruled out: ${range(vsSelf)}.`);
 const unmet = conditions.filter((c) => c.result !== "PASS");
-  // Only luck can be reduced by more runs: a cost, an over-building or a loss that is over its limit is a finding, not noise.
-  const luck = unmet.every((c) => c.name.includes("against one writer"));
+  // More runs only make the gain (and the price per requirement, which hangs on it) clearer. Time, over-building, losses and failures over their limit are findings.
+  const luck = unmet.every((c) => c.name.includes("against one writer") || c.name.startsWith("extra list price"));
   const next = !luck ? "" : Math.min(repeats("one"), repeats("talk2"), repeats("selfcheck")) > RULE.minRepeats ? " Three repeats could not tell, so stop spending on it." : " Run the third repeat once.";
   return done("keep-off-undecided", `A useful gain is not ruled out (${range(vsOne)} against one writer, ${range(vsSelf)} against the same budget), but not every condition holds. Not met: ${unmet.map((c) => `${c.name} (${c.value}, ${c.limit})`).join("; ")}.${next}`);
 }
