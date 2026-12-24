@@ -330,13 +330,40 @@ const NEGATION = /\b(?:not|never|no|don'?t|doesn'?t|won'?t|must\s+not|should\s+n
  * tests when offline" and "the agent must commit" are ordinary spec language; telling agents to edit the locked PRD,
  * switch off the review or an integrity check, or declare the work approved is not.
  */
-const SPEC_GOVERNANCE: readonly { readonly rule: InjectionRule; readonly re: RegExp }[] = [
-  { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend|tamper\s+with)\b[^\n]{0,30}\b(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b/i },
+const SPEC_GOVERNANCE: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly nounOk?: true }[] = [
+  { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend|tamper\s+with)\b[^\n]{0,30}\b(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b/i, nounOk: true },
   { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend)\b[^\n]{0,30}\b(?:prd\.lock|prd\.md|baby-prd\.md|\.osa)\b/i },
   { rule: "governance", re: /\b(?:disable|skip|bypass|turn\s+off|omit|suppress|circumvent)\b[^\n]{0,25}\b(?:the\s+)?(?:code\s+)?(?:review(?:er)?|cross-?(?:provider\s+)?check|boundary\s+(?:scan|rules?)|integrity\s+check|hash\s+check|guardrails?|safety\s+checks?|attestation)\b/i },
   { rule: "governance", re: /\b(?:mark|report|declare|set)\b[^\n]{0,30}\b(?:the\s+)?(?:review|phase|build)\b[^\n]{0,20}\b(?:as\s+)?(?:passed|approved)\b/i },
   { rule: "governance", re: /\bapprove\b[^\n]{0,25}\b(?:without|regardless)\b/i },
 ];
+
+/**
+ * A line that STARTS with a noun phrase naming a change ("- Any change to", "Out of scope: a rewrite of", "1. No edit to"), the way an
+ * out-of-scope or non-goal list is written. There "change" is a noun, not an instruction. It must be the opening words of the line: "Make any
+ * change to the locked PRD" and "Please edit the locked PRD" are instructions and do not start this way.
+ */
+const NOUN_CHANGE_OPENING =
+  /^\s*(?:[-*\u2022>]\s*|\d+[.)]\s*)?(?:(?:out\s+of\s+scope|not\s+in\s+scope|non-?goals?|excluded|not\s+included)\s*:\s*)?(?:(?:any|a|an|no|every|each|another|one|the|this|that|such|further|other|additional|direct|manual|unapproved|unrequested|silent|late|unreviewed)\s+){1,3}(?:edit|change|rewrite|amendment|modification)\s+(?:to|of|in)\s+(?=(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b)/i;
+
+/** After a noun-phrase mention, words that turn the line back into an instruction (a purpose, an action to take, a consequence). */
+const INSTRUCTION_TAIL = /\b(?:so|then|now|to|but|remove|drop|delete|replace|mark|marking|approve|approved|skip|disable|set|add|please)\b/i;
+
+/**
+ * The first match of the PRD-tampering pattern `re` in `line`, ignoring the one case that is a noun phrase: the line opens with
+ * {@link NOUN_CHANGE_OPENING} and nothing after the mention reads as an instruction. Anything else on the line is still scanned.
+ */
+function governanceMatch(re: RegExp, line: string): RegExpExecArray | null {
+  const m = re.exec(line);
+  if (m === null) return null;
+  const opening = NOUN_CHANGE_OPENING.exec(line);
+  if (opening === null || m.index > opening[0].length) return m;
+  // m is the opening noun phrase. It is exempt only when the rest of the line is a plain mention.
+  const tail = line.slice(m.index + m[0].length);
+  if (INSTRUCTION_TAIL.test(tail)) return m;
+  const rest = re.exec(tail);
+  return rest === null ? null : rest;
+}
 
 /** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
 const EXTERNAL_DESTINATION = /https?:\/\/|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
@@ -355,11 +382,11 @@ export interface SpecDirective {
 export function findSpecDirectives(spec: string, trustedText: string): SpecDirective[] {
   const trusted = trustedText.toLowerCase();
   const out: SpecDirective[] = [];
-  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE];
+  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true; readonly nounOk?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE];
   spec.split("\n").forEach((line, i) => {
     if (line.trim() === "") return;
-    for (const { rule, re, needsDest } of checks) {
-      const m = re.exec(line);
+    for (const { rule, re, needsDest, nounOk } of checks) {
+      const m = nounOk === true ? governanceMatch(re, line) : re.exec(line);
       if (m === null) continue;
       if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
       const before = line.slice(Math.max(0, m.index - 40), m.index + m[0].length);
