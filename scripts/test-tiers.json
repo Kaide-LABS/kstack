@@ -23,6 +23,16 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/unstated/lib/runner.test.ts": {
+      "tier": "slow",
+      "seconds": 20.52,
+      "reason": "measured"
+    },
+    "bench/unstated/lib/unstated.test.ts": {
+      "tier": "fast",
+      "seconds": 1.79,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,

@@ -71,7 +71,7 @@ export function parseJudgeReply(text: string, questions: readonly Question[]): M
 }
 
 const flat = (s: string): string =>
-  s.normalize("NFKC").toLowerCase().replace(/[“”„«»]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, "-").replace(/[*_`#>|]/g, " ").replace(/\s+/g, " ").trim();
+  s.normalize("NFKC").toLowerCase().replace(/[“”„«»]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, "-").replace(/[*_`]/g, "").replace(/[#>|]/g, " ").replace(/\s+/g, " ").trim();
 
 /** A quote shorter than this proves nothing ("yes", "the user"). */
 export const MIN_QUOTE = 12;

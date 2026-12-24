@@ -35,7 +35,7 @@ export const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
   "on-by-default": "Turn the discussion ON by default.",
   "only-big-requests": "Use the discussion ONLY for big requests; leave it off otherwise.",
   remove: "REMOVE the discussion.",
-  "keep-off-undecided": "Leave the discussion OFF, as it is now; the test cannot tell. Run the third repeat once. If it still cannot tell, leave it off and stop spending on it.",
+  "keep-off-undecided": "Leave the discussion OFF, as it is now.",
   "not-tested": "NO DECISION: the discussion or the judge did not work well enough for the numbers to mean anything.",
   "too-early": "NO DECISION YET: not all planned runs are done. The numbers below are provisional.",
 };
@@ -78,7 +78,7 @@ export function conditionsFor(scores: readonly RunScore[], arm: Arm): Condition[
   // No additional requirement covered: whatever was paid bought nothing.
   const price = usd === null || items === null ? null : usd <= 0 ? 0 : items <= 0 ? Number.POSITIVE_INFINITY : usd / items;
   return [
-    gain("serious unstated requirements, against one writer", vsOne, RULE.gainOverOne),
+    gain("serious unstated requirements covered, against one writer", vsOne, RULE.gainOverOne),
     gain("the same, against one writer with the same budget", vsSelf, RULE.gainOverSelfcheck),
     most("extra list price per additional serious requirement", price, RULE.usdPerExtraSerious, (n) => (Number.isFinite(n) ? `$${n.toFixed(2)}` : "money spent, nothing gained")),
     most("extra minutes per spec (debaters side by side)", extra((s) => s.overlapMinutes), RULE.extraMinutes, (n) => n.toFixed(1)),
@@ -136,5 +136,9 @@ export function decide(i: DecideInput): Decision {
   if (vsOne.high !== null && vsOne.high < RULE.gainOverOne) return done("remove", `A useful gain over one writer (${points(RULE.gainOverOne)}) is ruled out: ${range(vsOne)}.`);
   if (vsSelf.mean !== null && vsSelf.mean <= 0) return done("remove", `One writer with the same budget does as well or better: ${range(vsSelf)}. What helps is the extra thinking, not the arguing.`);
   if (vsSelf.high !== null && vsSelf.high < RULE.gainOverSelfcheck) return done("remove", `A useful gain over one writer with the same budget (${points(RULE.gainOverSelfcheck)}) is ruled out: ${range(vsSelf)}.`);
-  return done("keep-off-undecided", `Not every condition holds, and a useful gain is not ruled out: ${range(vsOne)} against one writer, ${range(vsSelf)} against the same budget.`);
+const unmet = conditions.filter((c) => c.result !== "PASS");
+  // Only luck can be reduced by more runs: a cost, an over-building or a loss that is over its limit is a finding, not noise.
+  const luck = unmet.every((c) => c.name.includes("against one writer"));
+  const next = !luck ? "" : Math.min(repeats("one"), repeats("talk2"), repeats("selfcheck")) > RULE.minRepeats ? " Three repeats could not tell, so stop spending on it." : " Run the third repeat once.";
+  return done("keep-off-undecided", `A useful gain is not ruled out (${range(vsOne)} against one writer, ${range(vsSelf)} against the same budget), but not every condition holds. Not met: ${unmet.map((c) => `${c.name} (${c.value}, ${c.limit})`).join("; ")}.${next}`);
 }

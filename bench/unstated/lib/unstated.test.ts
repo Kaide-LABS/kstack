@@ -153,6 +153,7 @@ const doc: JudgedDocument = { lines: [line("## Part A"), line("- Emails are comp
 test("a quote counts only when it is really in the document", () => {
   assert.ok(findQuote(doc, "Emails are compared without regard to UPPER and lower case"));
   assert.ok(findQuote(doc, "**Emails** are   compared … in \"lower\" form."));
+  assert.ok(findQuote({ lines: [line("- The new subcommand is mizan events-export.")] }, "The new subcommand is `mizan events-export`."), "markdown before a full stop");
   assert.equal(findQuote(doc, "Emails are compared case-insensitively"), null);
   assert.equal(findQuote(doc, "in lower form ... emails are compared"), null);
   assert.equal(findQuote(doc, "Emails"), null, "too short to prove anything");
@@ -312,6 +313,9 @@ test("the rule: on, only for big requests, remove, undecided", () => {
   // Good on average, but it swings so much between requests that it cannot be told from luck.
   const noisy = world({ one: 0.5, talk2: 0.6, selfcheck: 0.5 }).map((s) => (s.arm === "talk2" ? { ...s, serious: ["signup", "todo", "backup", "dupes"].includes(s.request) ? 1 : 0.35 } : s));
   assert.equal(verdict(noisy), "keep-off-undecided");
+  assert.match(decide({ scores: noisy, judgeAgreement: 0.9, humanAgreement: null }).reason, /Run the third repeat once/);
+  const again = noisy.concat(noisy.filter((s) => s.repeat === 0).map((s) => ({ ...s, repeat: 2 })));
+  assert.match(decide({ scores: again, judgeAgreement: 0.9, humanAgreement: null }).reason, /stop spending/);
 });
 
 test("the rule: a gain is not enough when it costs too much, adds too much, loses what was asked, or fails", () => {
@@ -380,8 +384,19 @@ test("scenarios: the discussion wins, loses, is matched by the bigger budget, an
   assert.equal(outcome("selfcheck-matches"), "remove");
   const all = scenario("adds-everything").json;
   assert.notEqual(all.decision.outcome, "on-by-default", "a spec that simply adds everything must not win");
+  assert.match(all.decision.reason, /Not met: extra over-building/);
+  assert.doesNotMatch(all.decision.reason, /third repeat/, "more runs cannot cure over-building");
   assert.equal(all.decision.conditions.find((c) => c.name.startsWith("extra over-building"))?.result, "FAIL");
   assert.deepEqual(Object.keys(PROFILES).length, 5);
+});
+
+test("no decision is given while runs of the stage are missing, even when the rule could already be applied", () => {
+  const full = cellsOf("full", data, "t");
+  const base = scenario("discussion-wins");
+  const more = buildReport({ rows: base.json.rows, grades: base.grades, data, planned: cellsOf("third-repeat", data, "t"), proof: null, human: null, mode: "fake", fakeProfile: null, model: "m", wastedUsd: 0, planUsd: 0 });
+  assert.equal(base.json.runs_done, full.length);
+  assert.equal(more.json.decision.outcome, "too-early");
+  assert.match(more.markdown, /PARTIAL/);
 });
 
 test("the report says it is fake, whether it is complete, and why the self-checking writer matters", () => {

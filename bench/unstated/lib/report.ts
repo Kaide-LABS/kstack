@@ -57,9 +57,11 @@ export function buildReport(i: ReportInput): { json: ReportJson; markdown: strin
   const isBig = (id: string): boolean => i.data.requests.find((r) => r.id === id)?.size === "big";
   const scores = scoreAll(i.rows, i.grades, checklist, isBig);
   const agree = agreement(i.grades);
-  const decision = decide({ scores, judgeAgreement: agree.share, humanAgreement: i.human?.share ?? null });
   const done = scores.filter((s) => plannedIds.has(cellId(s))).length;
   const complete = done === i.planned.length;
+  // Looking again and again until the numbers happen to please would spoil the test, so a decision is only given when the stage is finished.
+  const judged = decide({ scores, judgeAgreement: agree.share, humanAgreement: i.human?.share ?? null });
+  const decision: Decision = complete || judged.outcome === "too-early" ? judged : { ...judged, outcome: "too-early", reason: `${String(i.planned.length - done)} run(s) of this stage are still to do. The rule is applied when the stage is finished, not before.` };
   const arms = ARMS.filter((a) => scores.some((s) => s.arm === a));
   const by = (arm: Arm): RunScore[] => scores.filter((s) => s.arm === arm);
   const line = (name: string, f: (s: RunScore[]) => string): string[] => [name, ...arms.map((a) => f(by(a)))];
