@@ -566,3 +566,23 @@ test("runSpecStage with parallel off: nothing about the declaration is checked o
   await runSpecStage({ ...base(), repoDir: await tempGitRepo(), textCall: call });
   assert.equal(requests.length, 1);
 });
+
+test("the spec author prompt shows the mapping table with only the id in the first cell and only the phase in the second", () => {
+  const p = buildSpecPrompt({ prdMarkdown: "P", acceptanceCriteria: ["a", "b", "c"], reportMarkdown: "R", docs, flaggedClaims: [] });
+  assert.match(p, /first cell of each row holds ONLY the criterion id/);
+  assert.match(p, /second cell holds ONLY the phase number/);
+  assert.match(p, /Put descriptions and notes in the spec's own sections/);
+  assert.match(p, /\| AC1 \| 1 \|\n  \| AC2 \| 1 \|\n  \| AC3 \| 2 \|/);
+});
+
+test("a context.md whose mapping rows carry descriptions and phase notes (the r4-csv writer's rows) is accepted; a criterion left out is still refused", async () => {
+  const described = FAKE_SPEC_REPLY.replace("| AC1 | 1 |", "| AC1 Button labelled \"Export CSV\" | 1 (Part B) |").replace("| AC2 | 1 |", "| AC2: Click downloads a .csv file | Phase 1 (Part A helper, Part B wiring) |");
+  const repoDir = await tempGitRepo();
+  const ok = await runSpecStage({ ...base(), repoDir, textCall: scriptedTextCall([described]).call });
+  assert.match(await readFile(`${repoDir}/${ok.contextPath}`, "utf8"), /AC1 Button labelled/);
+  const dropped = described.replace(/\| AC2: .*\n/, "");
+  await assert.rejects(
+    runSpecStage({ ...base(), repoDir: await tempGitRepo(), textCall: scriptedTextCall([dropped, dropped]).call }),
+    (e: unknown) => e instanceof StageError && /context\.md does not list these acceptance criteria in its mapping section: AC2\./.test(e.message),
+  );
+});

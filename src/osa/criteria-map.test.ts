@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkCoverage, criterionIds, parseMappingSection } from "./criteria-map.ts";
+import { checkCoverage, contextListedIds, criterionIds, parseMappingSection } from "./criteria-map.ts";
 
 const CONTEXT_TABLE = `# Context
 
@@ -145,4 +145,137 @@ test("a missing section is reported, and a malformed line never makes a failing 
   const garbled = `## Acceptance-criteria mapping\n| AC | Phase |\n|---|---|\n| AC1 | first |\n`;
   const result = checkCoverage({ criteriaCount: 1, totalPhases: 1, context: garbled, phaseSpecs: [{ phase: 1, text: "# nothing" }], upTo: 1 });
   assert.equal(result.ok, false);
+});
+
+// Rows trimmed from the real writer replies of the trial run r4-csv (sdtrial2/out/r4-csv-on/spec-discussion/step-4-write.*.json).
+const R4_COLON_ROWS = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC1: The invoice list view shows a button labelled "Export CSV" | Phase 1 |
+| AC2: Clicking the button downloads a file with a .csv extension | Phase 1 |
+| AC6: Comma, double quote or line break is quoted and escaped, reads back as one cell | Phase 1 |
+| AC11: No existing tests fail after the change | Phase 1 |
+`;
+const R4_PART_ROWS = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC1 Button labelled "Export CSV" | 1 (Part B) |
+| AC2 Click downloads a .csv file | 1 (Part A helper, Part B wiring) |
+| AC10 Automated tests for generation and button pass | 1 (Parts A and B) |
+| AC11 No existing tests fail | 1 (Part B, shown by OSA's full-suite run) |
+`;
+
+test("real r4-csv rows: an id followed by a colon and a description is that id", () => {
+  const parsed = parseMappingSection(R4_COLON_ROWS, "context");
+  assert.deepEqual(parsed.rows, [
+    { ids: [1], phases: [1] },
+    { ids: [2], phases: [1] },
+    { ids: [6], phases: [1] },
+    { ids: [11], phases: [1] },
+  ]);
+  assert.deepEqual(parsed.malformed, []);
+});
+
+test("real r4-csv rows: an id followed by a space and a description, and a phase with a note", () => {
+  const parsed = parseMappingSection(R4_PART_ROWS, "context");
+  assert.deepEqual(parsed.rows, [
+    { ids: [1], phases: [1] },
+    { ids: [2], phases: [1] },
+    { ids: [10], phases: [1] },
+    { ids: [11], phases: [1] },
+  ]);
+  assert.deepEqual(parsed.malformed, []);
+});
+
+test("only the leading id of a description is taken: numbers inside the description are not ids", () => {
+  const spec = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC3: handles section 2 and AC9 rows | 1 |
+| AC4 covers 7, AC8 and 12 | 1 |
+| AC5 - checks AC6-AC7 | 1 |
+- AC20 handles AC21 and 22
+`;
+  const parsed = parseMappingSection(spec, "context");
+  assert.deepEqual(parsed.rows.map((r) => r.ids), [[3], [4], [5], [20]]);
+});
+
+test("a range inside the description does not hide the leading id", () => {
+  const spec = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC4: Valid port range, 1-65535 | 1 |
+| AC2: rejects a reversed range, 5-2 | 1 |
+`;
+  const parsed = parseMappingSection(spec, "context");
+  assert.deepEqual(parsed.rows.map((r) => r.ids), [[4], [2]]);
+  assert.equal(contextListedIds(spec).has(4), true);
+});
+
+test("the forms that read before still read the same", () => {
+  const spec = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC1 | 1 |
+| ac2 | Phase 1 |
+| AC3-AC5 | 1 |
+| AC6, AC7 | 2 |
+| AC8 and AC9 | 2 |
+| 10 | 1 |
+| AC11 (see note, with comma) | 1 |
+| AC12 [note] | 1 |
+`;
+  const parsed = parseMappingSection(spec, "context");
+  assert.deepEqual(parsed.malformed, []);
+  assert.deepEqual(parsed.rows.map((r) => r.ids), [[1], [2], [3, 4, 5], [6, 7], [8, 9], [10], [11], [12]]);
+});
+
+test("a range the wrong way round or without a leading AC<n> is still malformed, not rescued", () => {
+  const spec = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC5-AC2 | 1 |
+| AC5 - AC2 | 1 |
+| ACx: nothing | 1 |
+| Criterion one | 1 |
+`;
+  const parsed = parseMappingSection(spec, "context");
+  assert.deepEqual(parsed.rows, []);
+  assert.equal(parsed.malformed.length >= 2, true);
+});
+
+test("a phase cell reads its number and ignores a note: '1 (Part B)' is phase 1", () => {
+  const spec = `## Acceptance-criteria mapping
+| Criterion | Phase |
+|---|---|
+| AC1 | 1 (Part B) |
+| AC2 | Phase 1 (Parts A and B) |
+| AC3 | 1 [Part A, Part B] |
+| AC4 | 2 (later), 3 |
+| AC5 | Phase one |
+| AC6 | (Part B) |
+`;
+  const parsed = parseMappingSection(spec, "context");
+  assert.deepEqual(parsed.rows.map((r) => r.phases), [[1], [1], [1], [2, 3], [], []]);
+  assert.deepEqual(parsed.malformed, ["one", "(Part B)"]);
+});
+
+test("a criterion missing from the mapping is still refused with the real r4 rows around it", () => {
+  const withoutAc2 = R4_PART_ROWS.replace(/^\| AC2 .*\n/m, "");
+  const context = `${withoutAc2}\n`;
+  const result = checkCoverage({ criteriaCount: 2, totalPhases: 1, context, phaseSpecs: [{ phase: 1, text: "## Acceptance-criteria mapping\n- AC1: x\n" }], upTo: 1 });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.deepEqual(result.unmapped, ["AC2"]);
+  assert.equal(contextListedIds(context).has(2), false);
+  assert.equal(contextListedIds(R4_PART_ROWS).has(2), true);
+});
+
+test("coverage: ids out of range and phases outside the plan still fail with the tolerant rows", () => {
+  const spec = "## Acceptance-criteria mapping\n- AC1: x\n";
+  const outOfRange = checkCoverage({ criteriaCount: 1, totalPhases: 1, context: R4_PART_ROWS, phaseSpecs: [{ phase: 1, text: spec }], upTo: 1 });
+  assert.equal(outOfRange.ok, false);
+  if (!outOfRange.ok) assert.deepEqual(outOfRange.unknown, ["AC2", "AC10", "AC11"]);
+  const badPhase = checkCoverage({ criteriaCount: 11, totalPhases: 1, context: R4_PART_ROWS.replace("| 1 (Part B) |", "| 4 (Part B) |"), phaseSpecs: [{ phase: 1, text: spec }], upTo: 1 });
+  assert.equal(badPhase.ok, false);
+  if (!badPhase.ok) assert.deepEqual(badPhase.badPhases, [4]);
 });

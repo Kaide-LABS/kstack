@@ -32,6 +32,19 @@ export type CoverageResult =
       readonly missingSection: ("context" | number)[];
     };
 
+/**
+ * The exact format of the context.md mapping section, for every prompt that asks a writer for it. The first cell holds only the id and the second only the
+ * phase number; descriptions and notes belong in the spec's own sections.
+ */
+export const MAPPING_FORMAT_LINES: readonly string[] = [
+  "context.md's '## Acceptance-criteria mapping' section is a table. The first cell of each row holds ONLY the criterion id (AC1, or a range such as AC1-AC3) and the second cell holds ONLY the phase number. Put descriptions and notes in the spec's own sections, not in this table. Example for a project with 3 criteria and 2 phases:",
+  "  | Criterion | Phase |",
+  "  |---|---|",
+  "  | AC1 | 1 |",
+  "  | AC2 | 1 |",
+  "  | AC3 | 2 |",
+];
+
 export function criterionIds(count: number): string[] {
   return Array.from({ length: count }, (_, i) => `AC${String(i + 1)}`);
 }
@@ -46,6 +59,9 @@ const SINGLE = /^(?:AC)?(\d+)$/i;
 function stripNotes(text: string): string {
   return text.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ");
 }
+
+/** A cell that begins with one id and then a description: `AC1: text`, `AC1 text`, `AC1 - text`, or just `AC1`. Only the leading id is taken. */
+const LEADING_ID = /^AC(\d+)(?=$|[:\s]|[-–—]\s)/i;
 
 function expandIds(text: string, into: number[], malformed: string[]): void {
   for (const raw of stripNotes(text).split(/[,;]|\band\b/i)) {
@@ -71,8 +87,36 @@ function expandIds(text: string, into: number[], malformed: string[]): void {
   }
 }
 
+/**
+ * Reads the id cell of a row. The strict reading (`AC1`, `AC1-AC3`, `AC1, AC2`, `1`, notes in brackets) is tried first and kept when every token in it is
+ * readable. Otherwise a cell that begins with `AC<n>` followed by a colon, a dash and a space, whitespace or the end counts as that one id and the rest is
+ * a description: the numbers inside the description are never ids. A cell that begins with a range that is the wrong way round or too long (`AC5 - AC2`)
+ * is not rescued this way.
+ */
+function readIdCell(text: string, into: number[], malformed: string[]): void {
+  const ids: number[] = [];
+  const bad: string[] = [];
+  expandIds(text, ids, bad);
+  if (bad.length === 0) {
+    into.push(...ids);
+    return;
+  }
+  // Only a range at the start of the cell blocks the rescue: a range inside the description (`AC4: port, 1-65535`) is description like any other number.
+  const firstToken = stripNotes(text).split(/[,;]|\band\b/i)[0]?.trim() ?? "";
+  const lead = RANGE.test(firstToken) ? null : LEADING_ID.exec(text.trim());
+  if (lead?.[1] !== undefined) {
+    into.push(Number(lead[1]));
+    return;
+  }
+  into.push(...ids);
+  malformed.push(...bad);
+}
+
+/** Phase cells: a note in brackets after the number (`1 (Part B)`, `Phase 1 (Parts A and B)`) is ignored, commas inside it included. */
 function phasesFrom(text: string, into: number[], malformed: string[]): void {
-  for (const raw of text.split(",")) {
+  const plain = stripNotes(text);
+  if (plain.trim() === "" && text.trim() !== "") malformed.push(text.trim());
+  for (const raw of plain.split(",")) {
     const token = raw.replace(/^\s*phase\s*/i, "").trim();
     if (token === "") continue;
     if (/^\d+$/.test(token)) into.push(Number(token));
@@ -90,7 +134,7 @@ function parseTableRow(line: string, kind: MappingKind, rows: MappingRow[], malf
   const ids: number[] = [];
   const phases: number[] = [];
   const idCell = cells[0] ?? "";
-  expandIds(idCell, ids, malformed);
+  readIdCell(idCell, ids, malformed);
   if (kind === "context" && cells[1] !== undefined) phasesFrom(cells[1], phases, malformed);
   if (ids.length > 0) rows.push({ ids, phases });
 }
@@ -102,7 +146,7 @@ function parseBullet(line: string, kind: MappingKind, rows: MappingRow[], malfor
   const rest = cut === -1 ? "" : body.slice(cut + 1);
   const ids: number[] = [];
   const phases: number[] = [];
-  expandIds(idText, ids, malformed);
+  readIdCell(idText, ids, malformed);
   if (kind === "context") phasesFrom(rest, phases, malformed);
   if (ids.length > 0) rows.push({ ids, phases });
 }

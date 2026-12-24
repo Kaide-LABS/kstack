@@ -1,6 +1,7 @@
 # Spec discussion layer: design, version 2
 
-Status: **proposal, not approved, no code written.** Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
+Status: **slices B and C are built** (settings, schemas, pure rules, and the orchestrator without questions; section 12 to 14 say how, and where the code differs
+from the text above). Slices A, D, E, F and G are not built. Everything is behind `spec.discussion.enabled`, off by default. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
 `spec-discussion-redteam.md` (findings F-01 to F-24, verdicts D1 to D12). Every code claim below was re-read in this checkout (the integration
 branch plus the two docs); line numbers are for it. The contract branch (`origin/feat/swarm-part-reviewers`, head `f8f2e3d`) is not in this
 checkout; I read it with `git show` where I cite it.
@@ -535,3 +536,103 @@ reask (about 30k) in some runs: **about 130k to 220k**, before tool use. All raw
 7. **Baseline:** is "integration branch plus the contract branch" the baseline for A0, and may the contract branch be merged before slice A?
 8. **Credit style:** courtesy credit only, or full MIT text in `ATTRIBUTION.md` regardless?
 9. **Tool use:** if the pilot shows exploration dominates cost, do you want a "no tools" text capability added to the adapters (7 of them)?
+
+---
+
+## 12. The number of debaters (owner's change 1)
+
+**The setting.** `spec.discussion.debaters`, an integer from 2 to 4, default 2. `spec.discussion.seats` (optional list, 1 to 4 entries of provider and optional model)
+names the seat of each debater; absent, the seats of the run's pool (`providers.pool`, else `providers.pair`) are used in order and used again from the start when there
+are more debaters than seats. `spec.discussion.writer` names the writer's seat (absent: the planner). Debaters all on one provider are refused unless
+`spec.discussion.allowSingleProvider` is true (section 4.3).
+
+**Rotation, so the cost is linear.** The debaters still in the discussion form a ring in order. Each debater attacks the NEXT debater's plan; the last attacks the first.
+Every plan is attacked exactly once and every debater makes exactly one attack call, one brainstorm call and one defend call, whatever N is: **3 calls per debater**.
+Compare "everyone attacks everyone": N times (N-1) attack calls, 12 for N=4 instead of 4. With N=2 the ring is the pairing of section 3.2 (each attacks the other).
+A defend call is made only by a debater that was attacked and has something to answer. The prompt of every debater call has the same size whatever N is (an attack prompt
+shows two plans, a defend prompt one plan and the attacks on it). Only the writer's prompt grows, by one board per debater. Code: `attackTarget` in `spec-discussion-rules.ts`.
+
+**How a point is settled with N voices (section 3.3 generalised; code only, no vote, no control seat).** The inputs are every live debater's final proposal for the point
+(after its revisions) and the attacks with their answers. In this order; the first rule that leaves one proposal decides:
+
+1. **A standing blocker removes its proposal.** A `blocker` attack that was not answered, or whose rebuttal had no evidence (fewer than 10 characters), removes the attacked
+   debater's proposal for that point. If every proposal has one, none is removed and a note says so. (Each plan has one attacker, so a proposal has at most the blockers of
+   one debater.)
+2. **P1 only: "not independent" stands unless a concrete split is accepted.** If a surviving proposal says "Parts are not independent." and no surviving proposal gives
+   `Files:` that `planPartSplit` accepts, the parts are settled as not independent. If at least one such split exists, the claim loses and the split proposals go on.
+3. **The most complete contract.** For each debater's whole plan, code counts the backticked names that both parts' text mentions (P1 `parts`, P3 `tests`) and the plan's
+   own contract (P2) does not list. Fewest wins. (This replaces "smaller contract wins".)
+4. **More falsifiable proofs.** The plan with more `proof` fields that name a command or a test file.
+5. **Still more than one: no winner.** The writer chooses among the tied proposals only, follows its choice exactly, and says which in an assumption tagged `[defaulted]`.
+   Code also adds one `[defaulted]` assumption per tied point, so the person sees it at the gate.
+
+With N voices rules 3 and 4 compare N plans, not two; a tie can be among 2 to N of them. For P2, contract items that other debaters listed and the winner did not are
+passed to the writer as "also raised" (not binding): a way to keep a name only one debater thought of. The rule list is deterministic and does not depend on the order of the
+debaters (tested). A debater that drops out leaves the candidate set; the discussion needs at least two live debaters at every step, or the one-agent spec is written
+(section 3, "same code path").
+
+**Why 4 is the upper limit, on paper.** Sizes from section 10 (chars/4, nothing measured), in tokens. One debater's three calls cost 41,500 with a 6k-token shared prefix and
+65,500 with a 14k-token prefix; one more debater also makes the writer's prompt 4,000 tokens bigger (x1.2 for retries). That is **about 46,000 (prefix 6k) to 70,000
+(prefix 14k) extra tokens per extra debater**, tool use not included (`estimateDiscussionTokens` in `spec-discussion-rules.ts` computes it; the start event logs it).
+
+| debaters | prefix 6k | prefix 14k |
+|---|---|---|
+| 2 | about 109,000 | about 167,000 |
+| 3 | about 156,000 | about 237,000 |
+| 4 | about 202,000 | about 307,000 |
+| 5 (not allowed) | about 248,000 | about 378,000 |
+
+Reasons for stopping at 4: (a) at 4 debaters on a long report the paper cost passes the default stage budget `spec.discussion.maxTokens` of 300,000, so a fifth is never
+affordable without raising it first. (b) A pool holds at most 3 providers, so from the fourth debater on, at least two debaters share a provider slot and a step takes two
+waves of calls. (c) Each plan is attacked by exactly one other debater, so more debaters add more plans to choose from but no deeper attack on any one plan. (d) Everything is
+unmeasured: the first pilot (slice F) should use 2, and 3 only if 2 shows too little disagreement.
+
+**Wall time per extra debater (paper).** A step takes as many call-times as the most debaters that must share one provider slot, `ceil(N / slots)` where slots is the sum
+over providers of min(debaters on it, its slot limit). With the default pair (two providers, one slot each): N=2 is one call-time per step, N=3 and N=4 are two. That is
+**+3 call-times (three steps), about +3.5 to +8.5 minutes at 70 to 170 s per call, for the third debater, and nothing more for the fourth**. With a pool of three providers
+the third debater is free and the fourth costs the same +3 call-times. A pool entry with `maxConcurrent` 2 makes two debaters on one provider overlap again.
+The start event reports `concurrency`, the number of calls of a step that can run at once.
+
+**What each debater looks at first (my addition, not in v2 sections 3 to 5).** The owner's reason for the discussion is the obvious requirement nobody wrote down. Debaters of
+the same model with the same prompt think alike, so each debater is sent in a different direction in its brainstorm prompt (`LENSES` in `spec-discussion-prompts.ts`):
+1 the person's everyday use (what they would expect without saying so), 2 the two builders who cannot talk (every name and shape they would have to guess), 3 what goes wrong,
+4 the machine and the maintainer. The first two are what the owner asked for. A direction changes where a debater looks first; all three points are still required.
+What a debater decides where the request is silent goes in its `assumptions` (tag and, for risky ones, a class), is merged across debaters, shown to the writer, and listed
+in the spec's assumptions (section 7's cap applies).
+
+## 13. What slices B and C built, and where the code differs from sections 3 to 7
+
+Files: `spec-discussion-schemas.ts` (the three zod replies), `-rules.ts` (pure rules), `-prompts.ts`, `-store.ts` (the notes folder), `spec-discussion.ts` (the orchestrator), the
+`spec.discussion` keys in `osa-config.ts`, the `seat?` input in `spec.ts`, eight events in `events.ts` (all mapped to the `spec` stage of `osa_status`), and the `if` in `pipeline.ts`
+that runs the discussion in place of the one `runSpecStage` call. Tests: `spec-discussion*.test.ts`. Entry in `DEFAULT_CHANGES.md`.
+
+Differences from the text above, each on purpose:
+
+| Section | v2 said | Built | Why |
+|---|---|---|---|
+| 4.1 token cap | the orchestrator calls `scheduler.recordUsage(delta)` after each step | It does **not**. Every call goes through the run's text call, which on this branch is already wrapped by `capGuardedTextCall` (`src/osa/text-cap.ts`) whenever `providers.maxRunTokens` is set: it records each call's tokens on the scheduler once and refuses new calls once the cap is reached. v2 was written before that file existed; recording again would count every debater call twice. The discussion keeps its own budget (`maxTokens`) from the run's token total (`usageTotal`) at the end of each step, and a test checks that the scheduler is told exactly what the accountant counted. | no double count |
+| 4.1 item 3 | skip when the run cap is below `maxTokens` plus the estimate | Skipped (one-agent spec, with a warning) when the cap's remaining tokens are below the paper estimate of the discussion. I read "plus the estimate" as the estimate of the discussion. | a build the cap then refuses is worse |
+| 4.6 repair call | C1 or C2 failing triggers one repair call | **Not built.** The checks run and their result goes to the ledger, the `spec_discussion_checks` event and a run warning (C1, C2). `decideParallel` still goes sequential on a bad declaration. | one extra call and a splice of `Files:` lines into the spec; not needed for slices B and C |
+| 4.6 criteria | code appends up to 5 `S<n>` lines after the writer, before the agents | Appended after the agents, before the commit (`appendDiscussionFindings`), and numbered from **S101**. | the final writer of the spec swarm rewrites the spec and could drop them; the implication agent numbers its own lines from S1, and `collectCriteria` reads any `S<n>.` line, so S1 would collide |
+| 4.4 files | `step-1-brainstorm.d0.json`, `step-3-attack`, `step-4-defend` | `step-1-brainstorm`, `step-2-attack`, `step-3-defend` (questions, slice D, are not built), plus `step-4-write.<hash>.json` for each writer reply (so a kill after the writer costs no call) and `ledger.json`. The hash is of the prompt with the fence nonces of untrusted blocks neutralised (the spec stage's own prompt uses a random one). | |
+| 3.2 defend | the defender sees both boards | The defender sees its own plan and the attacks on it. Debaters nobody attacked make no defend call. | the call must not grow with N |
+| 4.5 | one zod format | One. An `accept` needs a revised proposal, given once per point (several attacks on one point share it). A rebuttal without evidence is valid JSON and counts as no answer, as written in 3.2. | |
+| 4.6 fifth section | no fifth section | The writer is not asked for one, and a section with any other marker is cut from its reply before the spec stage reads it (`cutUnknownSections`), because the spec stage would otherwise write its text into the last section. | the acceptance check in section 9 |
+| 7 | cap of 5 risky | Debaters' risky items are capped so that at most 5 stay risky counting the writer's own; the writer's own items (class unknown) are never downgraded; data loss, security and money never are. | |
+| 5, 6 | push arm; questions | Not built (slices E and D). The brainstorm schema has no `questions` field; slice D adds one. | scope of the job |
+| 4.4 ledger in the run report | "rendered into the run report" | Written to `runs/<id>/spec-discussion/ledger.json`, summarised in events and warnings. Not in the run report. | |
+
+What the code does in the cases the tests cover: a debater whose call fails or whose reply is refused twice is dropped; fewer than two live debaters means the one-agent spec,
+with `spec_discussion_fallback`, the tokens spent as a warning and a sentence in the ledger; a call that does not come back is given up on `callTimeoutMs` plus 5 s after
+it started (its provider process has its own timeout), its lease released; a cancel is thrown, never turned into a dropped debater, and no further call is made; a run killed
+and run again with the same run id replays every finished call from its file and asks only for the rest.
+
+The discussion runs before the approval gate, so a change of process level at the gate does not run it again, and it never runs on a light run, on a reused spec or on a run carried on from its
+saved spec (the branch of the pipeline that holds it is skipped; a test covers each of the three) (answers F-23).
+
+**Unverified:** everything about real providers (latency, tokens, tool use, how often a real model returns a reply the zod schema accepts), the usefulness of the discussion
+(gate G0 of section 8 has not been run), and the paper cost. All tests use a fake provider. No real model was called.
+
+## 14. Sub-debates (design only, not built)
+
+See `spec-discussion-subdebates.md`.

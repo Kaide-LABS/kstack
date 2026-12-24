@@ -518,6 +518,41 @@ const BuildConfig = z.strictObject({
   reviewDuringSuite: z.boolean().default(false),
 });
 
+/**
+ * The spec discussion (docs/osa/spec-discussion-v2.md): several debaters think about the plan alone, attack one another's plan in a fixed rotation,
+ * defend, and one writer writes the spec. OFF by default. Everything below is read only when `enabled` is true.
+ */
+const SpecDiscussionConfig = z.strictObject({
+  /** Off by default: with it off the spec stage is exactly what it was. On, a full (not light) run holds the discussion before the spec is written. */
+  enabled: z.boolean().default(false),
+  /**
+   * How many debaters. 2 to 4; default 2. Each debater makes three calls (brainstorm, attack, defend) whatever the number, because each one attacks only
+   * the next debater's plan, so the cost grows by a fixed amount per debater, not with the square of the number. Why 4 is the top: docs/osa/spec-discussion-v2.md section 12.
+   */
+  debaters: z.number().int().min(2).max(4).default(2),
+  /**
+   * The seat of each debater, in order (a provider and optionally a model). Absent = the seats of the run's pool (`providers.pool`, else `providers.pair`) in
+   * order. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
+   * unless the pool lets that provider run more than one call at once.
+   */
+  seats: z.array(RoleRefSchema).min(1).max(4).optional(),
+  /** The writer's seat. Absent = the planner's seat, as for the one-agent spec. */
+  writer: RoleRefSchema.optional(),
+  /** Debaters on one provider are not independent. False (default): a discussion whose debaters all sit on one provider is not run, and the one-agent spec is written instead. */
+  allowSingleProvider: z.boolean().default(false),
+  /** Token budget of the discussion itself (all debater calls and the writer), kept by the discussion between its steps. The run's own `providers.maxRunTokens` is separate and also counts these calls. */
+  maxTokens: z.number().int().min(1000).default(300_000),
+  /** The discussion starts no new step when the time spent plus twice the last step's time would pass this. */
+  maxStageMs: z.number().int().min(10_000).max(7_200_000).default(1_200_000),
+  /** Timeout of one debater call (shorter than `providers.textTimeoutMs`: a debater call has one job). The writer call keeps `providers.textTimeoutMs`. */
+  callTimeoutMs: z.number().int().min(1000).max(7_200_000).default(300_000),
+});
+
+/** Settings of the spec stage. The whole key is absent unless the config sets it. */
+const SpecConfig = z.strictObject({
+  discussion: SpecDiscussionConfig.prefault({}),
+});
+
 /** Live view of running turns. Observation only: it never stops or restarts a turn. */
 const MonitorConfig = z.strictObject({
   /** A running turn with no provider output for this many seconds is marked quiet and one `turn_quiet` event is logged. Default 120. */
@@ -540,6 +575,8 @@ export const OsaConfig = z
     level: LevelConfig.prefault({}),
     build: BuildConfig.prefault({}),
     monitor: MonitorConfig.prefault({}),
+    /** Spec stage settings. Optional with no default, so a config that does not set it parses to exactly what it did before the spec discussion existed. */
+    spec: SpecConfig.optional(),
     /** Per-role provider + model assignments; expanded into the keys above by {@link applyRoles}. */
     roles: RolesConfig.optional(),
     /** Desktop notification when a run ends (harnessify). Accepts any value here; the loader turns a non-boolean into false with a warning. */

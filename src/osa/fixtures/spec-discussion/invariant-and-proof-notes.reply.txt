@@ -1,0 +1,70 @@
+{
+"proposals": [
+{
+"point": "P1",
+"approach": "Two parts, split at the service boundary. Part A builds everything with no HTTP: migration adding a `password_resets` table (id, user_id, token_hash, expires_at, used_at, created_at), token generation and hashing, `requestReset` and `consumeReset`, the mailer (SMTP plus a fake that records into an outbox), the in-process rate limiter, and service-level tests. Part B builds the web layer on top: GET/POST `/forgot-password`, GET/POST `/reset-password`, views reusing the login layout, the 'Forgot password?' link on the login page, the generic confirmation message, error rendering, route-level tests, `.env.example` and setup notes. Stack is detected from the repo; if it cannot be, assume Node/Express with SQL, so the paths below are Express-style guesses and both parts must rename them to match the real layout and record that in the commit message. Part B calls only the functions listed in P2 and never touches the table, hashing or SMTP directly.",
+"why": "AC2 to AC12 are all decided by token logic and the database, which is separable from the pages (AC1, AC4) and the login-page link. A stable service seam lets Part B start from Part A's commits without guessing.",
+"invariant": "Part B never reads or writes `password_resets`, never hashes or generates tokens, and never builds the link URL. Only Part A does those.",
+"proof": "grep of Part B's route and view files shows no import of the token module internals or the DB layer for `password_resets`. The project test command passes after Part A alone (AC13, AC14) and after Part B.",
+"risk": "The stack differs from the Express guess, so paths and the password-hash helper are wrong. Part A then creates a parallel hashing path that does not match login, and a reset password cannot log in (AC5).",
+"parts": {
+"A": "Migration, `password_resets` model, token module, `requestReset`, `consumeReset`, mailer and fake mailer, rate limiter, config reading of env vars, service tests.",
+"B": "Routes, views, login page link, route-level tests, `.env.example`, setup notes in README or docs/password-reset.md."
+},
+"files": {
+"A": ["migrations/NNNN_create_password_resets.sql", "src/auth/passwordReset.js", "src/auth/resetToken.js", "src/auth/rateLimit.js", "src/mail/mailer.js", "src/mail/fakeMailer.js", "test/passwordReset.service.test.js"],
+"B": ["src/routes/passwordReset.js", "src/views/forgot-password.html", "src/views/reset-password.html", "src/views/login.html", "src/app.js", "test/passwordReset.routes.test.js", ".env.example", "docs/password-reset.md"]
+}
+},
+{
+"point": "P2",
+"approach": "Part A exposes two async functions and a test outbox. Part B maps their results to pages and never branches on whether an email is registered. `requestReset({email, ip})` normalizes the email (trim, lowercase), checks the rate limit, and for a registered user invalidates earlier unused rows (AC11), stores a new hash and sends one email (AC2). It returns `{status:'accepted'}` for both registered and unregistered emails (AC3), or `{status:'rate_limited'}` (AC12). `checkResetToken(token)` returns `{ok:true}` or `{ok:false, error}` so the GET page can show the form (AC4) or the error (AC7, AC8). `consumeReset({token, password, confirm})` validates the token, then confirm equality and the app's password rules, and only then updates the password with the app's existing hash helper and marks the row used (AC5, AC6, AC9). Error codes are fixed strings that Part B maps to messages. Token format is 32 random bytes as 64 hex chars, the DB stores the SHA-256 hex digest, and the link is `APP_BASE_URL + '/reset-password?[redacted:a credential assignment]s hidden field `token` on POST.",
+"why": "AC3 and AC12 need one generic response, so the seam must hide registration status. AC7, AC8 and AC9 need distinct clear errors, so the codes must be named in the spec for Part B.",
+"invariant": "`requestReset` returns the same `status` for registered and unregistered emails. The plaintext token exists only in the email body and the URL, never in the DB, logs or return values of `requestReset`.",
+"proof": "Route test posts a registered and an unregistered email and compares the response bodies for equality (AC3). Service test reads `password_resets` and asserts that no column equals the emailed token (AC10).",
+"risk": "Part B invents a different field name (`password_confirmation` against `confirm`) or error code, so a valid form silently fails or shows a blank error.",
+"parts": {
+"A": "Provides `requestReset`, `checkResetToken`, `consumeReset`, `getOutbox`, `clearOutbox`, and the env var reading.",
+"B": "Consumes those functions, maps `status` and `error` codes to messages, and uses the form field names `email`, `token`, `password`, `confirm`."
+},
+"contract": [
+{ "name": "`requestReset`", "shape": "async ({email: string, ip: string}) => {status: 'accepted'|'rate_limited'}", "owner": "A", "usedBy": "B" },
+{ "name": "`checkResetToken`", "shape": "async (token: string) => {ok: true} | {ok: false, error: 'invalid'|'expired'}", "owner": "A", "usedBy": "B" },
+{ "name": "`consumeReset`", "shape": "async ({token, password, confirm}) => {ok: true} | {ok: false, error: 'invalid'|'expired'|'mismatch'|'weak_password', message?: string}. A used, tampered or unknown token returns 'invalid'.", "owner": "A", "usedBy": "B" },
+{ "name": "`password_resets`", "shape": "table: id, user_id, token_hash (SHA-256 hex, unique), expires_at, used_at nullable, created_at", "owner": "A", "usedBy": "B" },
+{ "name": "`getOutbox`", "shape": "() => Array<{to: string, subject: string, text: string}> from the fake mailer, plus `clearOutbox()`; used when NODE_ENV=test", "owner": "A", "usedBy": "B" },
+{ "name": "`APP_BASE_URL`", "shape": "env var, e.g. https://app.example.com with no trailing slash; the link is APP_BASE_URL + /reset-password?token=<64 hex>", "owner": "A", "usedBy": "B" },
+{ "name": "`SMTP_URL`", "shape": "env var, smtp(s)://user:pass@host:port; plus MAIL_FROM and optional `RESET_TOKEN_TTL_MINUTES` (default 30). Documented by B in .env.example.", "owner": "A", "usedBy": "B" },
+{ "name": "`/reset-password`", "shape": "GET ?token=<hex> shows the form; POST body fields `token`, `password`, `confirm`; `/forgot-password` POST field `email`", "owner": "B", "usedBy": "A" }
+],
+"invariant_note": "none",
+"proof_note": "none"
+},
+{
+"point": "P3",
+"approach": "Part A owns service tests against a real test DB and the fake mailer: one email per request, none for unknown addresses, hash-only storage, single use, expiry through an injected clock, tampered tokens, older links dead after a re-request, and the rate limit. Part B owns HTTP tests and the existing login test run. Likeliest failure: the reset updates the password with a different hashing call than login uses, so AC5 fails at login. Hard edges: email case and whitespace; double submit of the same form; token reuse after a successful reset; expiry exactly at the boundary; confirm mismatch leaving the hash unchanged and the token still usable; rate limit counting unknown emails too, so the error does not reveal registration; the Host header not affecting the link; no token or password in logs.",
+"why": "AC5 is only proven by logging in through the real login path, and AC13 and AC14 require the project's own test command to cover both parts.",
+"invariant": "Every AC from AC1 to AC12 has at least one named test, and the whole suite, including the existing login tests, passes under the project's test command.",
+"proof": "The project test command runs green. Mutation check: change the TTL to 0 and test AC7 fails; remove the invalidate-earlier step and test AC11 fails.",
+"risk": "Expiry and rate-limit tests use real time, so they are flaky or slow, or an in-memory limiter keeps state between tests and causes false 429s in unrelated tests.",
+"parts": {
+"A": "Service tests, using a fake clock and a limiter reset helper.",
+"B": "Route tests, the login-link test, and a run of the existing login tests."
+},
+"tests": {
+"A": "`passwordReset.service.test`: AC2 one email in `getOutbox`; AC3 empty outbox and equal `status`; AC5 new password logs in through the real login function and the old one fails; AC6 second `consumeReset` returns 'invalid'; AC7 clock +31 min returns 'expired'; AC8 flipped-char and random tokens return 'invalid'; AC9 weak and mismatched passwords return errors and the stored hash is unchanged; AC10 no `password_resets` column equals the plaintext token; AC11 the first token fails after a second request; AC12 the sixth request in an hour returns 'rate_limited'.",
+"B": "`passwordReset.routes.test`: AC1 GET login page contains a link to /forgot-password; AC3 identical response bodies for known and unknown emails; AC4 GET /reset-password?token=valid shows `password` and `confirm` inputs; AC7 and AC8 show clear messages; AC9 re-renders with an error; AC12 shows an error message and HTTP 429; a response check that no log line contains the token; AC14 existing login tests run unchanged. AC13 is the project test command run over both files."
+}
+}
+],
+"assumptions": [
+{ "text": "[risky] Registered and unregistered emails get identical responses, and the rate limit counts unknown emails too, so the 'too many requests' error does not reveal whether an address is registered. This is a deliberate trade-off against giving a more specific error.", "tag": "risky", "riskClass": "security" },
+{ "text": "[risky] A successful reset marks the token used, and all other unused tokens for that user are invalidated too. Sessions are invalidated only if the app's session store makes that a one-line call. Otherwise it is noted in the setup docs, not built.", "tag": "risky", "riskClass": "against-the-ask" },
+{ "text": "[risky] The token travels in the URL query string, so Part B sets a Referrer-Policy of no-referrer on the reset page and the app must not log full query strings for that route. A wrong choice would leak a live token.", "tag": "risky", "riskClass": "security" },
+{ "text": "[safe] Emails are trimmed and lowercased before lookup and before rate limiting, so ' Bob@X.com ' and 'bob@x.com' are the same address.", "tag": "safe" },
+{ "text": "[safe] Submitting the forgot form twice quickly sends two emails, and only the second link works (AC11). Each request sends exactly one email (AC2).", "tag": "safe" },
+{ "text": "[defaulted] The rate limiter is in-process memory, 5 per hour per email and per IP, with a reset helper for tests. A multi-instance deployment would need a shared store, which is noted in the docs.", "tag": "defaulted" },
+{ "text": "[defaulted] Expired and used rows are not purged in Phase 1. They are inert because the lookup requires used_at null and expires_at in the future.", "tag": "defaulted" },
+{ "text": "[defaulted] Error messages shown: invalid or already used link, expired link ('request a new one'), passwords do not match, password too weak, too many requests, in English plain text.", "tag": "defaulted" }
+]
+}

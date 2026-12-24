@@ -122,6 +122,15 @@ export const OSA_EVENT_NAMES = [
   "handover_fallback",
   "handover_turn",
   "handover_done",
+  // the spec discussion (docs/osa/spec-discussion-v2.md); logged only when `spec.discussion.enabled` is true
+  "spec_discussion_started",
+  "spec_discussion_progress",
+  "spec_discussion_debater_dropped",
+  "spec_discussion_settled",
+  "spec_discussion_checks",
+  "spec_discussion_budget_stop",
+  "spec_discussion_fallback",
+  "spec_discussion_done",
 ] as const;
 
 /** A member of {@link OSA_EVENT_NAMES}. */
