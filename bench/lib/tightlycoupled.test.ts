@@ -32,6 +32,13 @@ test("tightlycoupled: its source files import each other, the goal says nothing 
   assert.deepEqual(tests, ["ledger.test.js", "money.test.js", "statement.test.js"]);
 });
 
+test("tightlycoupled: the goal gives the argument order of LedgerError, which a hidden check relies on, and the reference has the same order", async () => {
+  const t = await task();
+  assert.match(t.goal, /new LedgerError\(code, message\)/);
+  assert.match(await readFile(join(t.dir, "acceptance.mjs"), "utf8"), /new LedgerError\("X", "message"\)/);
+  assert.match(await readFile(join(t.dir, "reference", "src", "errors.js"), "utf8"), /constructor\(code, message\)/);
+});
+
 test("tightlycoupled: the reference passes all 29 checks and its own tests, an empty repository fails every check, a missing file fails the checks of every file that uses it", async () => {
   const t = await task();
   const dir = await mkdtemp(join(tmpdir(), "osa-bench-tc-"));
