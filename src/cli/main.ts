@@ -382,9 +382,6 @@ function parsePromptArgs(args: readonly string[], repoDirDefault: string): Comma
       i += 1;
     } else if (arg === "--accept-light-risk") {
       acceptLightRisk = true;
-    } else if (arg === "--from-spec") {
-      // The pipeline option exists but resuming from a finished spec is not implemented (it would stop with a stub message), and the CLI cannot name the run to resume.
-      throw new UsageError("--from-spec is not available yet: resuming from a finished spec is not implemented. Run again, or use --stop-after-spec to stop after the spec.", { flag: "--from-spec" });
     } else if (arg === "--stop-after-spec") {
       stopAfterSpec = true;
     } else if (arg === "--json") {

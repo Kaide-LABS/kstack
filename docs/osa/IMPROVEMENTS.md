@@ -40,7 +40,7 @@ Done in 1n (a build lost to a restart/crash). Phase 3 adds the sibling case: a b
 - **A build stopped with `osa_cancel` is still final.** That stop was deliberate; carrying on a cancelled build is a separate decision (the cancel-before-build case, 1j, is carried on). Phase 3 keeps this: a cancelled build stays `cancelled` and is never offered for errored resume.
 - **The approved-files check may be strict.** Resume refuses if an approved spec file (the phase 1 spec, the context file) changed since approval. If agents legitimately edit the context file during a build, resume would refuse; the message names the file.
 - **Token accounting restarts** for a resumed run (the per-phase breakdown covers the phases run after the resume).
-- The CLI's `--from-spec` is still disabled (it needs a way to name the run); the MCP path is the only way in today.
+- The CLI has no `--from-spec` flag (it would need a way to name the run); the MCP path is the only way in today.
 - A resumed run re-reads `osa.config.json` and re-resolves its seats (the `seats` echo shows which), so the build can use different seats from the research and spec if the file changed in between.
 
 ### 3. Resume an interrupted research or spec run (checked: it already works; messaging and one gap remain)
