@@ -652,6 +652,10 @@ plan/spec/build. *(risky -- changes the public MCP tool contract; the next relea
   release, because 2.16.x was published in the two days before this was written. *(risky -- widens a hard boundary rule; the rule, its test and CONTRIBUTING.md are changed to match)*
 - **Approval is a typed message, not an ACP permission request.** ACP has `session/request_permission` for this, but a client may answer it without asking anyone (T3 Code does in Auto and
   Full access). See `docs/osa/ACP.md`. *(safe)*
+- **The typed approval must repeat a code made from the spec that was shown.** An app may hold messages back and send them the moment a turn ends, so a bare `approve` could have been typed before the
+  spec existed. MCP has the same rule with the whole `spec_sha256`. *(safe)*
+- **A cancel during a build in ACP is an interruption, not `osa_cancel`.** T3 Code cancels by default whenever the person types a message, so the run must stay one that `continue` can carry on. The
+  terminal and MCP keep their final cancel. *(safe)*
 - **The plan also waits for a `go`.** The terminal starts research at once after the plan; the MCP tools need an explicit yes first. The ACP agent follows the MCP rule, because any follow-up
   message in a chat would otherwise start a paid run. *(safe)*
 - **A lost connection is not a cancel.** `interruptOsaRun` stops a run's processes without recording a result, so it reads "interrupted" as after a crash and can be carried on. `osa_cancel` keeps its

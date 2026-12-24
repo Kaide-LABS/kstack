@@ -12,7 +12,7 @@ import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "../../osa/fixt
 import type { OsaDeps } from "../../osa/pipeline.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
 import { NoopTrimmer } from "../../trim/trimmer.ts";
-import { cancelOsaRun, forgetJobsAsIfRestarted, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForAbandonedJobs, waitForJobs } from "./osa.ts";
+import { cancelOsaRun, forgetJobsAsIfRestarted, interruptOsaRun, isInterruptedRunEnding, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForAbandonedJobs, waitForJobs } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
 
 const OLD_CONFIG = { pair: ["claude-code", "codex-cli"], seatModels: ["sonnet-x", "opus-y"], independence: "off" };
@@ -558,4 +558,24 @@ test("a turn ledger with entries on a run that was not stopped is not reported a
   const spec = await startOsaSpec({ repo_dir: repoDir, run_id: planned.runId, plan_sha256: planned.planSha, decision: "go" }, deps);
   assert.ok("refusal" in spec && /already decided/.test(spec.refusal));
   assert.ok(!(await exists(runFile(repoDir, planned.runId, "mcp-result.cancelled.json"))));
+});
+
+test("an interrupted build that is slow to end is known by its folder until it has ended, and can then be carried on", async () => {
+  const repoDir = await tempGitRepo();
+  await writeConfig(repoDir, OLD_CONFIG);
+  const hang = hangingDeps(repoDir);
+  const planned = await gateUnderway(repoDir, hang.deps);
+  const approved = await startOsaBuild(lockInput(repoDir, planned), hang.deps);
+  if ("refusal" in approved) throw new Error(approved.refusal);
+  await hang.entered;
+  assert.equal(await interruptOsaRun(planned.runId, 50), true);
+  assert.equal(isInterruptedRunEnding(repoDir), true);
+  assert.equal(isInterruptedRunEnding(await tempGitRepo()), false, "another folder is free");
+  hang.release();
+  await waitForAbandonedJobs();
+  assert.equal(isInterruptedRunEnding(repoDir), false);
+  const status = await osaRunStatus({ repo_dir: repoDir, run_id: planned.runId });
+  if ("refusal" in status) throw new Error(status.refusal);
+  assert.equal(status.state, "interrupted", "nobody decided to end it");
+  assert.equal(status.spec_sha256, planned.specSha);
 });

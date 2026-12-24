@@ -23,6 +23,11 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "src/acp/approval.test.ts": {
+      "tier": "slow",
+      "seconds": 20.01,
+      "reason": "measured"
+    },
     "src/acp/client-kit.test.ts": {
       "tier": "fast",
       "seconds": 0.48,
@@ -36,6 +41,11 @@
     "src/acp/prompt.test.ts": {
       "tier": "fast",
       "seconds": 0.74,
+      "reason": "measured"
+    },
+    "src/acp/quote.test.ts": {
+      "tier": "fast",
+      "seconds": 0.2,
       "reason": "measured"
     },
     "src/acp/server-stop.test.ts": {

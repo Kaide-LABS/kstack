@@ -4,7 +4,8 @@
 // `<..._instructions>...</..._instructions><user_request>...</user_request>` and appends a `<runtime_info>` block. That text is written for a general
 // coding agent. It is not the person's request and must never be read as their decision, so it is removed here.
 //
-// A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval.
+// A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval. An approval must also repeat the
+// code shown with the spec, so words typed before the spec existed (an app may queue messages) can never approve it.
 
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -81,47 +82,64 @@ export async function parsePrompt(blocks: readonly ContentBlock[], sessionDir: s
 
 // ---- replies ---------------------------------------------------------------------------------------------------------------------
 
+/** How many characters of the shown spec's fingerprint an approval must repeat. */
+export const CODE_LENGTH = 4;
+
 const keyword = (s: string): string => s.trim().toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ");
 
 const REJECT = new Set(["reject", "rejected", "no", "n", "cancel", "decline", "stop"]);
-const APPROVE = new Set(["approve", "approved", "yes", "y", "approve and build"]);
-const APPROVE_RISKS = /^(?:approve|continue) (?:with|and accept)(?: all| the)? risks$/;
+const RISKS = "(?:with|and accept)(?: all| the)? risks";
+/** `approve 7f3a`, `approve 7f3a with risks`, `approve with risks 7f3a`. The code may be missing: that is recognised, so it can be answered, and never enough. */
+const APPROVE = new RegExp(`^approved?(?: and build)?(?: (${RISKS}))?(?: ([0-9a-f]{${String(CODE_LENGTH)}}))?(?: (${RISKS}))?$`);
+const CONTINUE_RISKS = new RegExp(`^continue ${RISKS}$`);
 const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
 
 export type GateReply =
-  | { readonly kind: "approve"; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }
+  /** `code` is null when the message says approve without one: that is not an approval. */
+  | { readonly kind: "approve"; readonly code: string | null; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }
   | { readonly kind: "reject" }
   | { readonly kind: "unclear" };
 
-/** The decision in a reply at the approval gate. Every line must be understood and one of them must say approve; otherwise it is "unclear". Pure. */
+/**
+ * The decision in a reply at the approval gate. Every line must be understood and exactly one of them must say approve; otherwise it is "unclear". A bare
+ * `yes` is unclear: an app may have held it back since before the spec existed. Whether the code is the right one is for the caller to check. Pure.
+ */
 export function parseGateReply(text: string): GateReply {
   if (REJECT.has(keyword(text))) return { kind: "reject" };
-  let approved = false;
-  let acceptRisks = false;
+  let approval: { code: string | null; acceptRisks: boolean } | null = null;
   const accepted: number[] = [];
   const corrections: { target: number; correction: string }[] = [];
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {
     const k = keyword(line);
+    const approve = APPROVE.exec(k);
     const accept = /^accept (\d+(?:(?:\s*,\s*|\s+)(?:and )?\d+)*)$/.exec(k);
     const correct = /^\s*correct\s+(\d+)\s*[:-]\s*(\S.*)$/i.exec(line);
-    if (APPROVE.has(k)) approved = true;
-    else if (k.startsWith("approve") && APPROVE_RISKS.test(k)) approved = acceptRisks = true;
-    else if (accept !== null) accepted.push(...((accept[1] as string).match(/\d+/g) ?? []).map(Number));
+    if (approve !== null) {
+      if (approval !== null) return { kind: "unclear" };
+      approval = { code: approve[2] ?? null, acceptRisks: approve[1] !== undefined || approve[3] !== undefined };
+    } else if (accept !== null) accepted.push(...((accept[1] as string).match(/\d+/g) ?? []).map(Number));
     else if (correct !== null) corrections.push({ target: Number(correct[1]), correction: (correct[2] as string).trim() });
     else return { kind: "unclear" };
   }
-  return approved ? { kind: "approve", acceptRisks, accepted, corrections } : { kind: "unclear" };
+  return approval !== null ? { kind: "approve", ...approval, accepted, corrections } : { kind: "unclear" };
 }
 
 /** `continue`, `continue with risks`, or null. Pure. */
 export function parseContinue(text: string): { readonly acceptRisks: boolean } | null {
   const k = keyword(text);
   if (k === "continue") return { acceptRisks: false };
-  return k.startsWith("continue") && APPROVE_RISKS.test(k) ? { acceptRisks: true } : null;
+  return CONTINUE_RISKS.test(k) ? { acceptRisks: true } : null;
+}
+
+/** Whether a whole message is one of the short replies, and so never a request of its own. Pure. */
+export function isReplyWord(text: string): boolean {
+  return parsePlanReply(text, []).kind !== "change";
 }
 
 export type PlanReply =
   | { readonly kind: "go" }
+  /** An approval, where there is only a plan and no spec yet. */
+  | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
   | { readonly kind: "answers"; readonly answers: Readonly<Record<string, string>> }
   | { readonly kind: "change"; readonly text: string };
@@ -134,6 +152,7 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   const k = keyword(text);
   if (GO.has(k)) return { kind: "go" };
   if (REJECT.has(k)) return { kind: "cancel" };
+  if (parseGateReply(text).kind === "approve" || parseContinue(text) !== null) return { kind: "too_early" };
   const answers: Record<string, string> = {};
   let current: string | null = null;
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {

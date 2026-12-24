@@ -510,9 +510,9 @@ export function isWaitingAtGate(runId: string): boolean {
 }
 
 /**
- * Stops the child processes of a run WITHOUT recording a cancel, for a process whose client is gone (the ACP server when its connection closes). Nobody
- * decided to stop the run, so no result is written: its files read "interrupted", exactly as after a crash, and it can be carried on. A run parked at the
- * gate has no child process and its state is already on disk, so it is left alone. Waits up to `waitMs` for the job to unwind; false when there is no such job.
+ * Stops the child processes of a run WITHOUT recording a cancel, for the ACP server: its client is gone, or a build was stopped by a cancel, which there
+ * may only mean that a message was typed. Nobody decided to end the run, so no result is written: its files read "interrupted", exactly as after a crash, and
+ * it can be carried on. A run parked at the gate has no child process and its state is already on disk, so it is left alone. Waits up to `waitMs` for the job to unwind; false when there is no such job.
  */
 export async function interruptOsaRun(runId: string, waitMs: number): Promise<boolean> {
   const job = jobs.get(runId);
@@ -521,8 +521,12 @@ export async function interruptOsaRun(runId: string, waitMs: number): Promise<bo
   // Off the table first: launchRunJob ignores the late finish of a job that is no longer the live one, so no cancelled result is written.
   jobs.delete(runId);
   abandonedJobs.add(job.promise);
-  const settled = (): void => void abandonedJobs.delete(job.promise);
+  const settled = (): void => {
+    abandonedJobs.delete(job.promise);
+    interruptedJobs.delete(job.promise);
+  };
   void job.promise.then(settled, settled);
+  interruptedJobs.set(job.promise, normRepo(job.repoDir));
   job.abort.abort();
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([job.promise.catch(() => undefined), new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); })]);
@@ -530,11 +534,20 @@ export async function interruptOsaRun(runId: string, waitMs: number): Promise<bo
   return true;
 }
 
+/** The jobs interruptOsaRun stopped that have not ended yet, with their folder. */
+const interruptedJobs = new Map<Promise<void>, string>();
+
+/** True while a run interrupted in this folder is still ending. Nothing may be started there until then: it could still write. (Used by the ACP agent.) */
+export function isInterruptedRunEnding(repoDir: string): boolean {
+  return [...interruptedJobs.values()].includes(normRepo(repoDir));
+}
+
 /** Forgets every job and pending gate of this process, as if the server had been restarted (tests). The run's files on disk are untouched. */
 export function forgetJobsAsIfRestarted(): void {
   jobs.clear();
   pendingGates.clear();
   abandonedJobs.clear();
+  interruptedJobs.clear();
 }
 
 /** Resolves when every job osa_cancel abandoned has settled (tests). */

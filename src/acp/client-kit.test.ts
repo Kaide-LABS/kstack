@@ -112,6 +112,25 @@ export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, optio
   };
 }
 
+/** The code of the spec the session was last shown; fails when none was shown. */
+export function codeOf(h: Harness, sessionId: string): string {
+  const code = [...h.seen(sessionId).text().matchAll(/To build this, reply `approve ([0-9a-f]{4})/g)].at(-1)?.[1];
+  assert.ok(code !== undefined, "a spec was shown with its approval code");
+  return code;
+}
+
+/** Sends a message; returns its reply and only the text it brought. */
+export async function say(h: Harness, id: string, prompt: string | ContentBlock[]): Promise<{ stop: string; text: string; usage: unknown }> {
+  const from = h.seen(id).updates.length;
+  const r = await h.send(id, prompt);
+  return { stop: r.stopReason, text: h.seen(id).text(from), usage: (r as { usage?: unknown }).usage };
+}
+
+/** Approves the spec the session was last shown, as the person is told to. */
+export function approve(h: Harness, id: string, how = ""): Promise<{ stop: string; text: string; usage: unknown }> {
+  return say(h, id, `approve ${codeOf(h, id)}${how}`);
+}
+
 export async function repo(): Promise<string> {
   return realpath(await tempGitRepo("kstack-acp-repo-"));
 }

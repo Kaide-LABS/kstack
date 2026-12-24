@@ -14,6 +14,7 @@ import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import type { TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { osaDir } from "../util/paths.ts";
+import { inline, quoteList } from "./quote.ts";
 import { blobContentAt, changedPathsNoRenames, isOsaPath } from "../verify/git.ts";
 
 /** Sends one update; false when the client could not be reached. */
@@ -102,7 +103,7 @@ export async function changesBetween(repoDir: string, from: string, to: string):
       if (all.length > MAX_DIFF_CHARS || all.includes("\0")) named.push(p);
       else content.push({ type: "diff", path: join(repoDir, p), oldText, newText: newText ?? "" });
     }
-    if (named.length > 0) content.push(textContent(`Also changed (not shown): ${named.slice(0, 50).join(", ")}${named.length > 50 ? ` and ${String(named.length - 50)} more` : ""}`));
+    if (named.length > 0) content.push(textContent(`Also changed (not shown)${named.length > 50 ? `, with ${String(named.length - 50)} more` : ""}:\n${quoteList(named.slice(0, 50))}`));
     return { content, locations: paths.slice(0, MAX_DIFF_FILES).map((p) => ({ path: join(repoDir, p) })) };
   } catch {
     // Showing changes is a courtesy: a commit that cannot be read never disturbs the run.
@@ -262,10 +263,10 @@ export class RunFollower {
         await this.showPlan();
         return;
       case "test_suite_run":
-        await say(d["kind"] === "baseline" ? `Tests before the build: ${String(d["result"])}.` : `Tests after phase ${phase}: ${String(d["result"])}.`);
+        await say(d["kind"] === "baseline" ? `Tests before the build: ${inline(String(d["result"]))}.` : `Tests after phase ${phase}: ${inline(String(d["result"]))}.`);
         return;
       case "turn_retried":
-        await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${String(d["reason"])}).`);
+        await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${inline(String(d["reason"]))}).`);
         return;
       case "application_check":
         await this.moveTo(STAGE.final);
@@ -333,7 +334,7 @@ export class RunFollower {
     const key = [item.title, item.status, stableLine(item.line)].join("\u0001");
     if (last?.key === key) return;
     this.sent.set(item.id, { item, key });
-    const body = { title: item.title, kind: item.kind, status: item.status, content: [textContent(item.line)] };
+    const body = { title: item.title, kind: item.kind, status: item.status, content: [textContent(inline(item.line))] };
     await this.send(last === undefined ? { sessionUpdate: "tool_call", toolCallId: item.id, ...body } : { sessionUpdate: "tool_call_update", toolCallId: item.id, ...body });
     // The files are an entry of their own: T3 Code names any entry with a diff "Changed files", which would hide whose turn, or which part, it was.
     if ((item.status !== "completed" && item.status !== "failed") || item.range === null || this.shownRanges.has(`${item.id} ${item.range.to}`)) return;

@@ -35,6 +35,13 @@ export interface FakeScenario {
   readonly parts?: boolean;
   /** The step that starts a real, silent child process (with a child of its own) and never ends by itself. `turn-once`: only while the marker file is new. */
   readonly hang?: "intake" | "spec" | "turn" | "turn-once";
+  /** With `hang: "turn-once"`: hang at this turn (1 = the first), so the turns before it finish. */
+  readonly hangAt?: number;
+  /** The hanging turn first commits its file, as an agent does that is cut off after its commit. */
+  readonly commitFirst?: boolean;
+  /** The first line of the plan, and one risky assumption of the spec: text an AI model wrote. */
+  readonly goal?: string;
+  readonly risk?: string;
   /** Where the hanging step writes the pids of its processes, and the fakes log each intake prompt. */
   readonly dir: string;
   /** Text the first builder writes into its file. */
@@ -58,6 +65,7 @@ class FakeWorld {
   private readonly s: FakeScenario;
   private readonly hangScript: string;
   private ids = 0;
+  private turns = 0;
 
   constructor(s: FakeScenario) {
     this.s = s;
@@ -94,8 +102,10 @@ class FakeWorld {
     const req = this.byPrompt.get(String(o.stdin ?? ""));
     if (req === undefined) throw new Error("the fake provider got a turn it did not recognise");
     const marker = join(this.s.dir, "hung-once");
-    if (this.s.hang === "turn" || (this.s.hang === "turn-once" && (await readFile(marker, "utf8").catch(() => null)) === null)) {
+    this.turns += 1;
+    if (this.s.hang === "turn" || (this.s.hang === "turn-once" && this.turns >= (this.s.hangAt ?? 1) && (await readFile(marker, "utf8").catch(() => null)) === null)) {
       await writeFile(marker, "x");
+      if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
     return this.turn(req);
@@ -158,8 +168,9 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
-  const spec = s.risky === true ? fakeSpecReply(["[risky] Uses a remote word list.", "[safe] Output uses plain text."], base) : base;
-  const model = fakeModel({ spec, prd: samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) }) }).call;
+  const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  const prd = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
+  const model = fakeModel({ spec, prd: { ...prd, tldr: [s.goal ?? (prd.tldr[0] as string), ...prd.tldr.slice(1)] } }).call;
   const textCall: TextCall = async (provider, req, purpose) => {
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === s.hang) await world.hang();

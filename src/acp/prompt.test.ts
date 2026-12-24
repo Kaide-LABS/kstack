@@ -8,16 +8,16 @@ import { fileInSession, parseContinue, parseGateReply, parsePlanReply, parseProm
 import { usageOf } from "./progress.ts";
 import { forChat } from "./session.ts";
 
-test("only a whole message that says so is an approval", () => {
-  for (const t of ["approve", "Approve.", " YES! ", "y", "approved", "approve and build"]) assert.equal(parseGateReply(t).kind, "approve", t);
-  for (const t of ["", "ok", "looks good", "I approve of the idea, but use SQLite", "approve?", "yes but change the name", "do not approve", "approve\nand also add tests", "accept 1", "[Attached image \"x\" is saved at: /x]\n\napprove"]) assert.equal(parseGateReply(t).kind, "unclear", t);
+test("only a whole message that says so, with the code of the spec, is an approval", () => {
+  for (const t of ["approve 7f3a", "Approve 7F3A.", " approved 7f3a! ", "approve and build 7f3a"]) assert.deepEqual(parseGateReply(t), { kind: "approve", code: "7f3a", acceptRisks: false, accepted: [], corrections: [] }, t);
+  for (const t of ["approve", "Approve.", "approved", "approve with risks", "accept 1, 2\napprove"]) assert.equal((parseGateReply(t) as { code?: unknown }).code, null, `${t}: recognised, but without a code`);
+  for (const t of ["", "ok", "yes", "Y", "YES!", "yes 7f3a", "7f3a", "looks good", "I approve of the idea, but use SQLite", "approve?", "approve 7f3a?", "approve 7f3", "approve 7f3ab", "approve 7f3g", "yes but change the name", "do not approve 7f3a", "approve 7f3a\nand also add tests", "approve 7f3a\napprove 1111", "accept 1", "> approve 7f3a", "`approve 7f3a`", "[Attached image \"x\" is saved at: /x]\n\napprove 7f3a"]) assert.equal(parseGateReply(t).kind, "unclear", t);
   for (const t of ["reject", "No.", "cancel", "stop"]) assert.equal(parseGateReply(t).kind, "reject", t);
 });
 
 test("risks are accepted only when named: all of them, or one by one", () => {
-  assert.deepEqual(parseGateReply("approve"), { kind: "approve", acceptRisks: false, accepted: [], corrections: [] });
-  for (const t of ["approve with risks", "Approve and accept all risks."]) assert.deepEqual(parseGateReply(t), { kind: "approve", acceptRisks: true, accepted: [], corrections: [] });
-  assert.deepEqual(parseGateReply("accept 1, 3 and 4\ncorrect 2: Use SQLite, not Postgres.\napprove"), { kind: "approve", acceptRisks: false, accepted: [1, 3, 4], corrections: [{ target: 2, correction: "Use SQLite, not Postgres." }] });
+  for (const t of ["approve 7f3a with risks", "approve with risks 7f3a", "Approve 7f3a and accept all risks."]) assert.deepEqual(parseGateReply(t), { kind: "approve", code: "7f3a", acceptRisks: true, accepted: [], corrections: [] }, t);
+  assert.deepEqual(parseGateReply("accept 1, 3 and 4\ncorrect 2: Use SQLite, not Postgres.\napprove 7f3a"), { kind: "approve", code: "7f3a", acceptRisks: false, accepted: [1, 3, 4], corrections: [{ target: 2, correction: "Use SQLite, not Postgres." }] });
   assert.equal(parseGateReply("continue with risks").kind, "unclear", "continue is not an approval");
   assert.deepEqual(parseContinue("Continue"), { acceptRisks: false });
   assert.deepEqual(parseContinue("continue with risks"), { acceptRisks: true });
@@ -33,6 +33,7 @@ test("replies to a plan: start, drop, answers by number, a single answer, a chan
   assert.deepEqual(parsePlanReply("2. Rust", q), { kind: "answers", answers: { [q[1] as string]: "Rust" } });
   assert.deepEqual(parsePlanReply("lines please", q.slice(0, 1)), { kind: "answers", answers: { [q[0] as string]: "lines please" } });
   assert.deepEqual(parsePlanReply("make it faster", q), { kind: "change", text: "make it faster" });
+  for (const t of ["approve", "approve 7f3a", "approve with risks"]) assert.equal(parsePlanReply(t, q.slice(0, 1)).kind, "too_early", t);
   assert.equal(parsePlanReply("7: what", q).kind, "change", "an unknown number is not dropped silently");
 });
 
@@ -79,4 +80,5 @@ test("usage is passed on only when every AI call reported its own", () => {
 
 test("messages written for MCP clients lose the sentences about MCP tools", () => {
   assert.equal(forChat("The run stopped: no disk. Call osa_plan to start again.\n- a risk\nNothing was built."), "The run stopped: no disk.\n- a risk\nNothing was built.");
+  assert.equal(forChat("These remain:\n- Deletes old runs. Then osa_build runs.\nCall osa_build again."), "These remain:\n- Deletes old runs. Then osa_build runs.", "an assumption is kept whole");
 });
