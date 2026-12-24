@@ -1,0 +1,24 @@
+[
+  { "name": "nothing-built", "why": "The starting folder, untouched.", "base": "start", "must_fail": "all" },
+  {
+    "name": "chained-months",
+    "why": "Each month is counted from the one before, so 31 January drifts to the 28th for good.",
+    "edits": [{ "file": "src/bookings.js", "find": "monthly: (i) => addMonths(s, i)", "replace": "monthly: (i) => { let t = s; for (let k = 0; k < i; k++) t = addMonths(t, 1); return t; }" }],
+    "must_fail": ["edge: monthly on the 31st uses the last day of short months and returns to the 31st"]
+  },
+  {
+    "name": "inclusive-ends",
+    "why": "Treats the end of a booking as still taken.",
+    "edits": [{ "file": "src/bookings.js", "find": "s < o.end && o.start < e))", "replace": "s <= o.end && o.start <= e))" }],
+    "must_fail": ["feature: lists are sorted by start and then room", "edge: back to back is not a conflict"]
+  },
+  {
+    "name": "start-day-only-and-exact-names",
+    "why": "Lists only what starts in the range, and treats blue and Blue as two rooms.",
+    "edits": [
+      { "file": "src/bookings.js", "find": "o.start < end && start < o.end &&", "replace": "o.start < end && start <= o.start &&" },
+      { "file": "src/bookings.js", "find": "a.toLowerCase() === b.toLowerCase()", "replace": "a === b" }
+    ],
+    "must_fail": ["edge: past midnight counts on both days", "edge: capital letters do not make a new room"]
+  }
+]

@@ -1,0 +1,1 @@
+{ "id": "rooms", "title": "Meeting room bookings", "size": "medium", "kind": "new", "base": "fixture", "coupled": false, "checks": "checks.mjs" }

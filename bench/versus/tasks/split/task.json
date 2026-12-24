@@ -1,0 +1,1 @@
+{ "id": "split", "title": "Share out group expenses", "size": "small", "kind": "new", "base": "fixture", "coupled": false, "checks": "checks.mjs" }

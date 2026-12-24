@@ -1,0 +1,20 @@
+[
+  {
+    "name": "nothing-built",
+    "why": "The starting folder, untouched.",
+    "base": "start",
+    "must_fail": "all"
+  },
+  {
+    "name": "floating-shares",
+    "why": "Shares are rounded one by one, so the cents do not add up.",
+    "edits": [{ "file": "split.js", "find": "sharers.forEach((n, i) => add(n, -(each + (i < left ? 1 : 0))));", "replace": "sharers.forEach((n) => add(n, -each)); void left;" }, { "file": "split.js", "find": "while (debtors.length > 0) {", "replace": "while (debtors.length > 0 && creditors.length > 0) {" }],
+    "must_fail": ["feature: leftover cents go to the first names", "feature: payments leave everyone exactly even"]
+  },
+  {
+    "name": "naive-csv",
+    "why": "Splits each line on commas after dropping blank lines, so quoted notes break and line numbers are wrong.",
+    "edits": [{ "file": "split.js", "find": "const [header, ...rows] = parseCsv(text);", "replace": "const [header, ...rows] = text.split(/\\r?\\n/).filter((l) => l.trim() !== \"\").map((l, i) => ({ line: i + 1, fields: l.split(\",\") }));" }],
+    "must_fail": ["edge: quoted notes may hold commas and quotes", "edge: a bad amount names its line, counting blank lines"]
+  }
+]
