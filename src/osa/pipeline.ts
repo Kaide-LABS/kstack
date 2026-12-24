@@ -53,7 +53,8 @@ import type { EventSink } from "./events.ts";
 import { InjectionTracker } from "./untrusted.ts";
 import { runProcess } from "../util/exec.ts";
 import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall } from "./tokens.ts";
-import { capGuardedTextCall, capStopFor } from "./text-cap.ts";
+import { osaDir } from "../util/paths.ts";
+import { capGuardedTextCall, capStopFor, carryOnAfterCap } from "./text-cap.ts";
 import { screenHits } from "../code-index/guard.ts";
 import { runIntake } from "./intake.ts";
 import type { IntakeFile } from "./intake.ts";
@@ -210,6 +211,8 @@ export interface OsaCommandOptions {
   readonly acceptLightRisk?: boolean;
   /** Who gave the acknowledgement, recorded with it. Defaults to the command line. */
   readonly acceptLightRiskBy?: "flag" | "mcp";
+  /** The token cap configured when osa_build approved a run waiting at the gate (`cap: null` = none). Absent: the cap the session started with. */
+  readonly gateTokenCap?: { readonly cap: number | null };
   /** A level chosen at the approval gate (MCP osa_build); applied once the gate approves, before the build reads the level. */
   readonly gateLevel?: { readonly level: ProcessLevel; readonly acceptLightRisk: boolean };
 }
@@ -328,6 +331,25 @@ export interface OsaRunReport {
   readonly problems: readonly string[];
 }
 
+/** The warnings for phases whose pre-mortem the token cap skipped and that no later session ran, leaving out those `said` already holds. */
+async function skippedPremortems(repoDir: string, runId: string, said: readonly string[]): Promise<string[]> {
+  const log = await readFile(`${osaDir(repoDir)}/runs/${runId}/events.jsonl`, "utf8").catch(() => "");
+  const skipped = new Set<number>();
+  for (const line of log.split("\n")) {
+    try {
+      const e = JSON.parse(line) as { event?: unknown; data?: { phase?: unknown; reason?: unknown } };
+      if (typeof e.data?.phase !== "number") continue;
+      if (e.event === "premortem_skipped" && e.data.reason === "token_cap") skipped.add(e.data.phase);
+      else if (e.event === "premortem_check") skipped.delete(e.data.phase);
+    } catch {
+      // a damaged or empty line says nothing
+    }
+  }
+  return [...skipped]
+    .filter((phase) => !said.some((w) => w.startsWith(`The pre-mortem of stage ${String(phase)} was not run`)))
+    .map((phase) => `The pre-mortem of stage ${String(phase)} was not run: the run's token cap (providers.maxRunTokens) had been reached in an earlier session, and it has not been run since.`);
+}
+
 /** Repo-relative directory holding one run's tracked artifacts. */
 export function runDirRel(runId: string): string {
   return `runs/${runId}`;
@@ -393,7 +415,7 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     // so it is captured too -- fail-soft, and the original error is what the caller sees.
     await captureThrownStop(opts.repoDir, track, err).catch(() => undefined);
     await closeMeasurements(track);
-    throw capStopFor(err, track.capMessage?.() ?? null);
+    throw capStopFor(err, track.capMessage?.() ?? null, track.prdLocked !== null && track.stage !== "build" ? track.runId : null);
   }
 }
 
@@ -1035,7 +1057,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const tokenCap = baseConfig.providers.maxRunTokens;
   if (tokenCap !== undefined) {
     const refusal = capRefusal(opts.repoDir, runId, tokenLedger.saved, tokenCap);
-    if (refusal !== null) throw new RunHaltedError(refusal, { tokenCap });
+    if (refusal !== null) throw new RunHaltedError(refusal, { tokenCap, tokenCapStop: true });
   }
   // Token accounting (Suite 7a): every text exchange and every provider process is recorded by category, per phase and per run.
   const acct = new TokenAccountant();
@@ -1052,10 +1074,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     saved === null ? await planRunSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
 
   const seatPlan: SeatPlan = choice.seatPlan;
-  const config = choice.config;
+  let config = choice.config;
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
-  const scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
+  let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
   // The cap is over the whole run: what the earlier sessions used, and this session's probes, are already spent.
   scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
   const seatCandidates = seatPlan.candidates;
@@ -1139,11 +1161,11 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   const rawTextCall = deps.textCall ?? makeTextCall({ events, runProcessFn: accountedRunProcess(runProcess, acct), ...(config.providers.modelOverrides !== undefined ? { modelOverrides: config.providers.modelOverrides } : {}) });
   // With a run token cap, every text call counts toward it and none starts once it is reached (src/osa/text-cap.ts). Without one, nothing changes.
-  const textGuard = config.providers.maxRunTokens !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, config.providers.maxRunTokens, (m) => warnings.push(m)) : null;
-  const textCall = textGuard?.textCall ?? accountedTextCall(rawTextCall, acct);
+  let textGuard = config.providers.maxRunTokens !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, config.providers.maxRunTokens, (m) => warnings.push(m)) : null;
+  let textCall = textGuard?.textCall ?? accountedTextCall(rawTextCall, acct);
   track.capMessage = textGuard === null ? null : textGuard.stopMessage;
   // The pre-mortem records its own usage from the run total (usageTotal below), so it gets the call that does not also record it.
-  const premortemTextCall = textGuard === null ? textCall : accountedTextCall(rawTextCall, acct);
+  let premortemTextCall = textGuard === null ? textCall : accountedTextCall(rawTextCall, acct);
   const files = await readAttachments(opts.repoDir, opts.files);
   // Project memory (WS8): read at intake so assumptions follow what this project has already decided.
   const readMemory = deps.readMemory ?? ((dir: string) => readMemoryForPrompt(dir, config.memory.readBudgetChars));
@@ -1350,7 +1372,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   /** A stage boundary: if the token cap refused a call in this stage, stop here (the stage is not marked complete, so a rerun redoes it). */
   const stoppedAtCap = (): OsaRunReport | null => {
     const m = textGuard?.stopMessage() ?? null;
-    return m === null ? null : { ...stoppedAtSpec([m]), exit_code: ExitCode.RUN_HALTED };
+    return m === null ? null : { ...stoppedAtSpec([`${m} ${carryOnAfterCap(runId)}`]), exit_code: ExitCode.RUN_HALTED };
   };
   let carried: Pick<ResumeState, "spec" | "research" | "architecture" | "implications" | "tldr">;
   let specGateRecord: SpecGateRecord;
@@ -1880,6 +1902,23 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   const changedAfterYes = await approvalChanged();
   if (changedAfterYes !== null) return stoppedBeforeBuild(changedAfterYes);
+
+  // A cap edited while the run waited at the gate (osa_build passes the one configured now) is the one the build runs under, added or removed included.
+  if (opts.gateTokenCap !== undefined && (opts.gateTokenCap.cap ?? undefined) !== config.providers.maxRunTokens) {
+    const cap = opts.gateTokenCap.cap ?? undefined;
+    const { maxRunTokens: _old, ...providers } = config.providers;
+    config = { ...config, providers: { ...providers, ...(cap !== undefined ? { maxRunTokens: cap } : {}) } };
+    track.config = config;
+    if (deps.scheduler === undefined) {
+      scheduler = createScheduler({ limits, ...(cap !== undefined ? { tokenCap: cap } : {}) });
+      scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
+    }
+    textGuard = cap !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, cap, (m) => warnings.push(m)) : null;
+    textCall = textGuard?.textCall ?? accountedTextCall(rawTextCall, acct);
+    premortemTextCall = textGuard === null ? textCall : accountedTextCall(rawTextCall, acct);
+    track.capMessage = textGuard === null ? null : textGuard.stopMessage;
+    warnings.push(`providers.maxRunTokens changed while the run waited for approval: the build ${cap === undefined ? "runs with no token cap" : `runs under a cap of ${String(cap)}`}.`);
+  }
 
   // A level chosen at the gate applies to the build only: research and spec are not redone, and the slot plan and risk check read the new level.
   if (opts.gateLevel !== undefined && processRecord !== null && opts.gateLevel.level !== processRecord.level) {
@@ -2432,6 +2471,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   }
   warnings.push(...driven.warnings);
   if (premortemStage !== null) warnings.push(...premortemStage.warnings());
+  // A carried-on build also says which pre-mortems the cap skipped in an earlier session.
+  if (opts.resumeBuild === true) warnings.push(...(await skippedPremortems(opts.repoDir, runId, warnings)));
   if (suiteGate !== null) warnings.push(...suiteGate.warnings);
   void measurements.endStage("build", driven.ok ? "ok" : "stopped");
 
@@ -2660,7 +2701,7 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
   if (state === "cancelled") return report.build !== null || report.stage === "build" ? `harnessify resume ${report.run_id}` : "run harnessify again with your prompt";
   if (state !== "failed") return null;
   if (report.stage === "build") return `harnessify resume ${report.run_id}`;
-  if (report.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED) return `raise or remove providers.maxRunTokens, then: harnessify resume ${report.run_id}`;
+  if ((report.stage === "verify" || report.stage === "spec") && report.exit_code === ExitCode.RUN_HALTED) return `raise or remove providers.maxRunTokens, then: harnessify resume ${report.run_id}`;
   if (report.stage === "verify") return `read ${report.summary_path ?? "the run summary"}; the build is finished and kept, only the final check failed`;
   return "run harnessify again; this stage left nothing to carry on from";
 }

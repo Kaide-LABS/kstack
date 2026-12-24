@@ -7,7 +7,7 @@
 // merely failed. That is why the guard also remembers that it refused something: the pipeline asks `stopMessage()` at each stage boundary and stops
 // there instead of marking the stage complete.
 
-import { InternalError, RunHaltedError, StageError } from "../domain/errors.ts";
+import { ExitCode, InternalError, RunHaltedError, StageError } from "../domain/errors.ts";
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { accountedTextCall } from "./tokens.ts";
@@ -20,9 +20,26 @@ export interface TextCapGuard {
   stopMessage(): string | null;
 }
 
-/** The plain sentence a run stopped by the cap in `stage` says (the build stage's own wording is "The run stopped before turn N: the token cap of N was reached."). */
-export function textCapMessage(cap: number, stage: string): string {
-  return `The run stopped before ${stage}: the token cap of ${String(cap)} (providers.maxRunTokens) was reached. Raise or remove providers.maxRunTokens and run it again to carry on.`;
+/**
+ * The plain sentence about a call the cap refused. It says nothing about the run stopping or being carried on: after the build the run goes on (a stage
+ * summary that was not written), and before it the stop adds how to carry on (see {@link carryOnAfterCap}).
+ */
+export function textCapMessage(cap: number, what: string): string {
+  return `The token cap of ${String(cap)} (providers.maxRunTokens) was reached, so ${what} was not made.`;
+}
+
+/** What a run the cap stopped after its plan was locked and before its build says: the two ways that carry the same run on. */
+export function carryOnAfterCap(runId: string): string {
+  return `The run stopped before the build. To carry this run on, raise or remove providers.maxRunTokens in osa.config.json, then run \`harnessify resume ${runId}\` in a terminal, or call osa_spec again with run_id ${runId} and the same plan_sha256. The plan and the research items already finished are kept, and the tokens already used still count.`;
+}
+
+/**
+ * Whether a run ended because the cap stopped it before its build: the report of a stopped research or spec stage, or the thrown error of one (see
+ * capStopFor and the refusal at the start of a session). The result files record it, so the run can be told apart from one that failed for another reason.
+ */
+export function stoppedByCapBeforeBuild(report: { readonly stage?: string | undefined; readonly exit_code?: number | undefined } | null | undefined, err?: unknown): boolean {
+  if (err instanceof RunHaltedError) return err.details["tokenCapStop"] === true;
+  return report?.stage === "spec" && report.exit_code === ExitCode.RUN_HALTED;
 }
 
 /** Whether a result carries a call that ran: a refusal made before anything was sent (no time spent, not ok) sent no prompt, so it counts nothing. */
@@ -56,8 +73,10 @@ export function capGuardedTextCall(raw: TextCall, acct: TokenAccountant, schedul
 /**
  * A stage that throws (research with every item failed, a spec that could not be written) because the cap refused its calls did not fail on its own:
  * it stops the run the way the build stage does (exit code RUN_HALTED, the cap named). Any other error, or no refusal, comes back unchanged.
+ * `carryOnRunId` is set when the run had locked its plan and not begun its build, so it can be carried on.
  */
-export function capStopFor(err: unknown, refusedMessage: string | null): unknown {
+export function capStopFor(err: unknown, refusedMessage: string | null, carryOnRunId: string | null = null): unknown {
   if (refusedMessage === null || !(err instanceof StageError)) return err;
-  return new RunHaltedError(`${refusedMessage} (The stage reported: ${err.message})`, { stageFailure: err.message });
+  const next = carryOnRunId === null ? "" : ` ${carryOnAfterCap(carryOnRunId)}`;
+  return new RunHaltedError(`${refusedMessage}${next} (The stage reported: ${err.message})`, { stageFailure: err.message, ...(carryOnRunId === null ? {} : { tokenCapStop: true }) });
 }

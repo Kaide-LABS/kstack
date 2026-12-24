@@ -34,12 +34,22 @@ export interface RunTokenTotal {
   readonly thisSession: number;
 }
 
-/** What the file holds. A missing file (a run from before it existed) is no sessions; one that cannot be read or parsed is `damaged`, never zero. */
-export type SavedTotals = { readonly kind: "ok"; readonly sessions: TokenTotals["sessions"] } | { readonly kind: "damaged"; readonly reason: string };
+/** What the file holds. A missing file (a run from before it existed) is no sessions; one that cannot be read or parsed is `damaged`, never zero. `newer` marks one a later version wrote. */
+export type SavedTotals = { readonly kind: "ok"; readonly sessions: TokenTotals["sessions"] } | { readonly kind: "damaged"; readonly reason: string; readonly newer?: true };
+
+/** A later version's file: a higher version number, or this version's shape with fields this one does not know. */
+function writtenByNewer(value: unknown): boolean {
+  const version = (value as { schema_version?: unknown } | null)?.schema_version;
+  if (typeof version === "number" && version > 1) return true;
+  const parsed = TokenTotals.safeParse(value);
+  return version === 1 && !parsed.success && parsed.error.issues.every((i) => i.code === "unrecognized_keys");
+}
 
 export async function readSavedTotals(repoDir: string, runId: string): Promise<SavedTotals> {
   try {
-    const file = TokenTotals.parse(JSON.parse(await readFile(tokenTotalsPath(repoDir, runId), "utf8")));
+    const value: unknown = JSON.parse(await readFile(tokenTotalsPath(repoDir, runId), "utf8"));
+    if (writtenByNewer(value)) return { kind: "damaged", reason: "it was written by a newer version of Harnessify", newer: true };
+    const file = TokenTotals.parse(value);
     if (file.run_id !== runId) return { kind: "damaged", reason: `it belongs to run ${file.run_id}` };
     return { kind: "ok", sessions: file.sessions };
   } catch (err) {
@@ -63,11 +73,12 @@ export function damagedTotalsMessage(repoDir: string, runId: string, reason: str
  */
 export function capRefusal(repoDir: string, runId: string, saved: SavedTotals, cap: number): string | null {
   if (saved.kind === "damaged") {
+    if (saved.newer === true) return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Update Harnessify to that version, or remove providers.maxRunTokens from osa.config.json.`;
     return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Repair the file, delete it (the earlier sessions then count as zero), or remove providers.maxRunTokens from osa.config.json.`;
   }
   const used = totalOf(saved.sessions);
   if (used < cap) return null;
-  return `This run has already used its token cap: about ${String(used)} tokens used, limit ${String(cap)} (providers.maxRunTokens). Nothing was started. To carry on, raise providers.maxRunTokens above ${String(used)} in osa.config.json (or remove it) and run it again.`;
+  return `This run has already used its token cap: about ${String(used)} tokens used, limit ${String(cap)} (providers.maxRunTokens). Nothing was started. To carry on, raise providers.maxRunTokens above ${String(used)} in osa.config.json (or remove it), then repeat the step that was just refused.`;
 }
 
 /** One session's writer of the run's total. */

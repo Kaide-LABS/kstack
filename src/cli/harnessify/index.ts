@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { loadOsaConfig } from "../../util/config-file.ts";
 import { readSavedTotals, totalOf } from "../../osa/token-totals.ts";
 import { isVerb, parseVerb } from "./route.ts";
-import { eventLogPath, hasEvent, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
+import { eventLogPath, hasEvent, readFinalState, stoppedByCapState, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
 import { removeCancelRequest, writeCancelRequest } from "./control.ts";
 import type { RunSnapshot } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
@@ -123,7 +123,8 @@ async function resume(runId: string, acceptRisky: boolean, deps: HarnessifyDeps)
     deps.err.write(`error: run ${runId} is ${snap.status}; only a failed or cancelled build can be resumed.\n`);
     return 1;
   }
-  if (!(await hasEvent(snap.folder, "build_started"))) {
+  // A run the token cap stopped before its build is carried on to the approval gate, where the person is asked.
+  if (!(await hasEvent(snap.folder, "build_started")) && !stoppedByCapState(await readFinalState(snap.folder))) {
     deps.err.write(
       `error: run ${runId} never started its build. A run waiting at the approval gate is approved with osa_build, because approving it from here would build a spec nobody was shown.\n`,
     );

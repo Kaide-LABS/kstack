@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runHarnessify } from "../cli/harnessify/index.ts";
 import type { HarnessifyDeps } from "../cli/harnessify/index.ts";
+import { defaultResume, runForeground } from "../cli/harnessify/control.ts";
 import { ExitCode } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -16,7 +17,7 @@ import { runCancelScope } from "../util/exec.ts";
 import type { runProcess } from "../util/exec.ts";
 import { FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { FakeWorld, fakeSuite, gate, healthyPreflight, opts } from "./legacy-world.test.ts";
-import { runOsaCommand } from "./pipeline.ts";
+import { renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "./pipeline.ts";
 import { tokenTotalsPath } from "./token-totals.ts";
 
@@ -323,4 +324,79 @@ test("status shows the usage against the cap, and nothing about it without one",
   const used = (await saved(repo)).total;
   assert.match(await status(false), new RegExp(`tokens: about ${String(used)} of the run's cap of 900000 \\(providers\\.maxRunTokens\\)`));
   assert.deepEqual((JSON.parse(await status(true)) as { tokens: unknown }).tokens, { used, cap: 900_000 });
+});
+
+/** A terminal run (`harnessify "<prompt>"`) under a cap of 30,000 that the spec stage passes, recorded the way the command records it. */
+async function terminalSpecStop(): Promise<{ repo: string; w: FakeWorld; runsDir: string; report: OsaRunReport; m: ReturnType<typeof model>; resume: (cap: number, extra?: Partial<OsaDeps>) => Promise<{ code: number; err: string }> }> {
+  const { repo, w } = await world();
+  const runsDir = join(repo, ".osa", "runs");
+  const m = model({ spec: 200_000 });
+  const report = await runForeground({ runsDir, runId: RUN, pid: process.pid, host: "h", pollIntervalMs: 500, err: { write: () => undefined }, now: () => new Date(), run: () => runOsaCommand(opts(repo), deps(w, config(30_000), m.call)) });
+  const resume = async (cap: number, extra: Partial<OsaDeps> = {}): Promise<{ code: number; err: string }> => {
+    let err = "";
+    const io = { write: (s: string) => void (err += s) };
+    const h = { runsDir, now: () => Date.now(), out: io, err: io, resume: (id: string, o: { acceptRisky: boolean }) => defaultResume(repo, runsDir, id, o, io, { pipeline: deps(w, config(cap), m.call, extra) }) } as unknown as HarnessifyDeps;
+    return { code: await runHarnessify(["resume", RUN], h), err };
+  };
+  return { repo, w, runsDir, report, m, resume };
+}
+
+test("a terminal run the cap stopped in the spec stage names `harnessify resume`, which carries it to the gate once the cap is raised", { timeout: 360_000 }, async () => {
+  const t = await terminalSpecStop();
+  assert.equal(t.report.exit_code, ExitCode.RUN_HALTED);
+  const shown = renderOsaRunReport(t.report);
+  assert.match(shown, new RegExp(`Next: .*harnessify resume ${RUN}`));
+  assert.doesNotMatch(shown, /run it again to carry on|nothing to carry on from/);
+
+  const calls = t.m.purposes.length;
+  const usedBefore = (await saved(t.repo)).total;
+  const record = await readFile(join(t.runsDir, RUN, "cli-result.json"), "utf8");
+  const same = await t.resume(30_000);
+  assert.equal(same.code, 1);
+  assert.match(same.err, /already used its token cap.*raise providers\.maxRunTokens/is);
+  const noTerminal = await t.resume(HUGE, { interactive: false });
+  assert.equal(noTerminal.code, 1);
+  assert.match(noTerminal.err, /interactive terminal/);
+  assert.equal(t.m.purposes.length, calls);
+  assert.equal(await readFile(join(t.runsDir, RUN, "cli-result.json"), "utf8"), record, "a refused resume changes nothing");
+
+  let asked = 0;
+  const raised = await t.resume(HUGE, { gateIo: { show: () => undefined, confirm: () => Promise.resolve(++asked > 0) } });
+  assert.equal(raised.code, 0, raised.err);
+  assert.equal(asked, 1, "the person was asked at the approval gate");
+  const later = t.m.purposes.slice(calls);
+  assert.ok(!later.includes("intake") && !later.some((p) => p.startsWith("research:")), later.join(","));
+  assert.ok((await saved(t.repo)).total > usedBefore);
+});
+
+test("a finished run resumed after the cap still says its pre-mortem was skipped", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const m = model();
+  const first = await session(opts(repo), deps(w, config(200_000, { application: true }), m.call, { drive: { runDispatchFn: w.dispatchFn as never, runProcessFn: bigReviewer(w, 1_000_000) } }));
+  assert.match(first.text, /pre-mortem of stage 1 was not run/);
+  const resumed = await session(opts(repo, RESUME), deps(w, config(2_000_000, { application: true }), m.call));
+  assert.equal(resumed.ok, true, resumed.text);
+  assert.match(resumed.report?.warnings.join(" ") ?? "", /pre-mortem of stage 1 was not run/);
+});
+
+test("a call the cap refused after the build does not say the run stopped or can be run again", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const m = model();
+  const first = await session(opts(repo), deps(w, config(200_000), m.call, { drive: { runDispatchFn: w.dispatchFn as never, runProcessFn: bigReviewer(w, 1_000_000) } }));
+  assert.match(first.text, /token cap of 200000/);
+  assert.doesNotMatch(first.text, /run stopped before the call|run it again to carry on/);
+});
+
+test("a totals file from a newer version is said to be that, and deleting it is not offered", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const m = model();
+  await session(opts(repo, PLAN), deps(w, config(HUGE), m.call));
+  const file = JSON.parse(await readFile(tokenTotalsPath(repo, RUN), "utf8")) as Record<string, unknown>;
+  for (const newer of [{ ...file, schema_version: 2 }, { ...file, extra: true }]) {
+    await writeFile(tokenTotalsPath(repo, RUN), JSON.stringify(newer), "utf8");
+    const stopped = await session(opts(repo, SPEC), deps(w, config(HUGE), m.call));
+    assert.equal(stopped.exit, ExitCode.RUN_HALTED);
+    assert.match(stopped.text, /newer version of Harnessify/);
+    assert.doesNotMatch(stopped.text, /delete/i);
+  }
 });
