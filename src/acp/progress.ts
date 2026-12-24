@@ -12,6 +12,7 @@ import { EventTailer } from "../cli/harnessify/tailer.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import type { TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
+import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { osaDir } from "../util/paths.ts";
 import { blobContentAt, changedPathsNoRenames, isOsaPath } from "../verify/git.ts";
 
@@ -152,6 +153,8 @@ export class RunFollower {
   /** Turns and parts that had already ended when following began: an earlier turn of this chat showed them. */
   private readonly before = new Set<string>();
   private readonly stages = new Map<string, Item>();
+  /** The turns of each part, by its name. */
+  private readonly partTurns = new Map<string, readonly TurnLedgerEntry[]>();
   private stage: number;
   private buildNote = "";
   private researched = 0;
@@ -281,6 +284,14 @@ export class RunFollower {
     const turns = (await readTurnLedger(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
     const parts = (await readPartsIndex(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
     if (turns.length === 0 && parts.length === 0) return [];
+    // Each part keeps the ledger of its own turns in its worktree, which is removed at some point after the parts are combined: what was read last is kept.
+    if (parts.length > 0) {
+      const worktrees = (await readWorktreeRegistry(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
+      for (const w of worktrees) {
+        const own = await readTurnLedger(w.path, this.runId).catch(() => null);
+        if (own !== null) this.partTurns.set(w.part, own.entries);
+      }
+    }
     const live = new Map<string, LiveTurnView>((await readLiveTurns(this.folder)).map((t) => [t.turn_id, t]));
     const lineFor = (last: TurnLedgerEntry | undefined): string => {
       if (last === undefined) return "Waiting to start.";
@@ -292,7 +303,7 @@ export class RunFollower {
     };
     const items: Item[] = [];
     for (const p of parts) {
-      const own = turns.filter((t) => t.part === p.name && t.archetype === "executor");
+      const own = (this.partTurns.get(p.name) ?? []).filter((t) => t.archetype === "executor");
       const status = PART_STATUS[p.state];
       const providers = [...new Set(own.map((t) => t.provider))].join(", ");
       items.push({
@@ -304,9 +315,7 @@ export class RunFollower {
         range: status === "completed" || status === "failed" ? rangeOf(own) : null,
       });
     }
-    const inPart = new Set(parts.map((p) => p.name));
-    for (const t of turns) {
-      if (t.part !== undefined && t.archetype === "executor" && inPart.has(t.part)) continue;
+    for (const t of [...turns, ...[...this.partTurns].flatMap(([part, own]) => own.filter((t) => t.archetype === "reviewer").map((t) => ({ ...t, part })))]) {
       items.push({ id: turnKey(t), title: turnTitle(t), kind: t.archetype === "executor" ? "edit" : "other", status: TURN_STATUS[t.state], line: lineFor(t), range: t.state === "started" ? null : rangeOf([t]) });
     }
     return items;
