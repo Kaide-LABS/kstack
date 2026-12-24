@@ -1,0 +1,45 @@
+diff --git a/src/dispatch/run-loop-token-cap.test.ts b/src/dispatch/run-loop-token-cap.test.ts
+index 3de1136..2c29db7 100644
+--- a/src/dispatch/run-loop-token-cap.test.ts
++++ b/src/dispatch/run-loop-token-cap.test.ts
+@@ -317,6 +317,40 @@ test("(i) no cap set: a scheduler that reports the cap reached stops no turn, be
+   }
+ });
+ 
++test("(j) the cap is reached while a turn waits for its slot: once granted, the turn is refused, never reaches its provider, gives the slot back as not run, and is stopped in the ledger", async () => {
++  const dir = await freshRepoWithSpec();
++  try {
++    const artifacts = await looprArtifactRefs(dir);
++    const calls: string[] = [];
++    // High enough that the first turn alone stays under it.
++    const bigCap = 1_000_000;
++    const scheduler = spyScheduler(bigCap, []);
++    const released: (boolean | undefined)[] = [];
++    // Somebody else's usage arrives between the check before the second turn and the grant of its slot.
++    const waiting: Scheduler = {
++      ...scheduler,
++      acquire: async (provider, opts) => {
++        const lease = await scheduler.acquire(provider, opts);
++        if (calls.length === 1) scheduler.recordUsage(bigCap);
++        return {
++          release: (notRun) => {
++            released.push(notRun);
++            lease.release(notRun);
++          },
++        };
++      },
++    };
++    const result = await runDispatch(baseConfig(dir), capDeps(waiting, { maxRunTokens: bigCap, runProcessFn: threeTurnProcess(dir, artifacts, calls) }));
++    assert.equal(calls.length, 1, "the refused turn never reached its provider");
++    assert.equal(result.ok, false);
++    assert.equal(result.stopReason, `The run stopped before turn 1: the token cap of ${String(bigCap)} was reached.`);
++    assert.deepEqual(released, [undefined, true], "the refused turn's slot is given back as not run");
++    assert.deepEqual((await readTurnLedger(dir, RUN_ID))?.entries.map((e) => [e.turn_index, e.state, e.failure_kind ?? null]), [[0, "completed", null], [1, "stopped", "token_cap"]]);
++  } finally {
++    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
++  }
++});
++
+ test("(d) a turn already running when the cap is passed still finishes and is recorded; only the next turn is refused", async () => {
+   const dir = await freshRepoWithSpec();
+   try {
