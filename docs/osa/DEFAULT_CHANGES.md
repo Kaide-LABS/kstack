@@ -829,3 +829,17 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Callers**: all callers read through the same parser. The spec stage (`assertContextListsAll`, `checkCoverage`), the revised-spec check after the architecture decision and the reviewer-time check of later phase specs (`spec-mapping-check.ts`) get the tolerant reading; for the phase specs that only makes a listed criterion with a description count as listed, as `- AC3: text` always did. The takeover note (limit handover) does not read mapping sections.
 - **Justification**: the check exists to make sure every criterion is listed, not to police how a row is worded. Writers kept putting a description in the id cell or a part note in the phase cell, and a whole discussion run was thrown away for it. Only the leading id is read, so a description cannot add or hide a criterion.
 - **Opt-out**: none; the change only accepts rows that were refused before.
+
+## Swarm finish round (branch `fix/swarm-finish`)
+
+### Intake reads the first complete JSON object, refuses a second one, states every limit up front and names the exact rule on failure (every run; no setting)
+
+- **Previous behaviour**: the reply was cut from its first `{` to its LAST `}`, so any closing brace in prose after a valid object broke the parse ("Unexpected non-whitespace character after JSON"). The first intake prompt did not state the limits (40 acceptance criteria, 3 to 5 tldr lines, 30 scope items, and so on); the model learned them from a rejection. A shape failure was quoted back as the validation library's message only. `intake.quoteStatedRules` silently left out a stated rule when the criteria were already at 40.
+- **New behaviour**:
+  - The object is read up to where it closes; prose after it is ignored. A complete second JSON object or array after it (also in a second fenced block) refuses the reply, with a message saying so and a retry note repeating it. Nothing is guessed.
+  - The first prompt has a "Hard limits" section (the numbers of `BabyPrdSchema`, the 40 from `ACCEPTANCE_CRITERIA_MAX`, "merge, never drop a stated requirement", one JSON object only). About 900 characters more per intake prompt; the pinned hash of the old prompt was replaced by assertions on the text.
+  - Every shape failure adds "The rules that failed:" with one line per rule: field, limit, what the reply had, unknown keys named. The retry note and the final `Intake could not produce a valid baby PRD after 2 attempts` error carry it (exit 21 still).
+  - With `intake.quoteStatedRules` on, a stated rule that finds no room is named in a `risky` assumption (shown at the gate) instead of vanishing. The request section still holds it.
+- **The cap of 40 is not changed.** It is `ACCEPTANCE_CRITERIA_MAX`; the schema, the intake prompt, the re-ask and `withStatedRequirements` depend on it, and `context.md` maps ids `AC1..ACn`, so a bigger cap grows every later prompt and the mapping table. Raising it is a separate measured decision.
+- **Opt-out**: none; every change only accepts replies that were refused before or adds words to a prompt.
+- **Unmeasured**: how many real replies the first-prompt limits save. The 2026-12-24 failure with an unknown cause cannot be reproduced offline; the new message names the rule if it comes back.

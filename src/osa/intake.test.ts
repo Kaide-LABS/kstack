@@ -1,5 +1,4 @@
 import { test } from "node:test";
-import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { InternalError, IntakeError } from "../domain/errors.ts";
 import { MemoryEventSink } from "./events.ts";
@@ -40,15 +39,70 @@ test("buildIntakePrompt forbids questions, defines safe/risky, inlines files, li
 
 const criteria = (n: number): string[] => Array.from({ length: n }, (_, i) => `Criterion number ${String(i + 1)} can be checked by running the tool.`);
 
-test("the limit on acceptance criteria stays 40, and a first-attempt intake prompt for a short request is byte-for-byte the prompt main sends (the limit wording is only in the retry)", () => {
+test("the limit on acceptance criteria stays 40, and the FIRST intake prompt now states every limit (item 1 of the swarm-finish round: the model learned the 40 only from a rejection)", () => {
   assert.equal(ACCEPTANCE_CRITERIA_MAX, 40);
   assert.ok(BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(40) }).success);
   assert.ok(!BabyPrdSchema.safeParse({ ...samplePrd(), acceptanceCriteria: criteria(41) }).success, "the cap is not raised");
   const p = buildIntakePrompt(input);
-  assert.doesNotMatch(p, /AT MOST|merge related criteria|Merge related criteria/);
-  // sha256 of the prompt origin/main (d992b5e) builds for this same input, with and without quoteStatedRules; computed by running main's buildIntakePrompt.
-  assert.equal(createHash("sha256").update(p).digest("hex"), "968502b9685302afba2d7762c78effb01641be2fe1b9bc4167e00a50267acb76");
-  assert.equal(createHash("sha256").update(buildIntakePrompt({ ...input, quoteStatedRules: true })).digest("hex"), "6c0977b32b2b874ef253733a0a07e3eb79fffef1872a5ccb00c2b40f4ced8c86");
+  assert.match(p, /Hard limits/);
+  assert.match(p, /"acceptanceCriteria": 1 to 40 items, each at most 500 characters/);
+  assert.match(p, /merge related ones into one/);
+  assert.match(p, /Never leave out a requirement the person stated/);
+  assert.match(p, /ONE JSON object and nothing after it/);
+  assert.ok(p.indexOf("Hard limits") < p.indexOf("JSON shape:"), "the limits come before the schema");
+  assert.doesNotMatch(p, /YOUR PREVIOUS REPLY WAS REJECTED/);
+});
+
+test("extractJsonObject reads the first complete object when only prose follows, even prose with braces in it", () => {
+  assert.deepEqual(extractJsonObject('{"a": 1}\nHope this helps! (note: {not json} here)'), { a: 1 });
+  assert.deepEqual(extractJsonObject('{"a": "x } y"}\nThanks }'), { a: "x } y" });
+  assert.deepEqual(extractJsonObject('{"a": 1}\n\nLet me know if you want changes.'), { a: 1 });
+});
+
+test("extractJsonObject refuses a reply with a second JSON value, in any shape", () => {
+  assert.throws(() => extractJsonObject('{"a": 1}\n{"b": 2}'), /more than one JSON value/);
+  assert.throws(() => extractJsonObject('{"a": 1} and also {"b": 2}'), /more than one JSON value/);
+  assert.throws(() => extractJsonObject('{"a": 1}\n[1, 2]'), /more than one JSON value/);
+  const F = "`".repeat(3);
+  assert.throws(() => extractJsonObject(`${F}json\n{"a": 1}\n${F}\n${F}json\n{"b": 2}\n${F}`), /more than one JSON value/);
+});
+
+test("a reply with a valid PRD followed by prose is accepted by intake on the first attempt (the real 'Unexpected non-whitespace character after JSON' failure)", async () => {
+  const reply = `${JSON.stringify(samplePrd())}\n\nI kept the criteria short. {Let me know} if you want more.`;
+  const { call, requests } = scriptedTextCall([reply]);
+  const r = await runIntake(input, deps(call));
+  assert.equal(requests.length, 1);
+  assert.equal(r.prd.acceptanceCriteria.length, samplePrd().acceptanceCriteria.length);
+});
+
+test("a PRD followed by a second JSON object is not accepted: the retry note says so, and a clean second reply then passes", async () => {
+  const { call, requests } = scriptedTextCall([`${JSON.stringify(samplePrd())}\n${JSON.stringify({ note: "extra" })}`, JSON.stringify(samplePrd())]);
+  await runIntake(input, deps(call));
+  assert.equal(requests.length, 2);
+  assert.match(requests[1]?.req.prompt ?? "", /more than one JSON value/);
+});
+
+test("a shape failure of any kind names the exact rule: unknown key, too few tldr lines, too many scope items (the unexplained 2026-12-24 failure)", async () => {
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [{ ...samplePrd(), surprise: 1 }, /"the reply"|the reply: these keys are not allowed: "surprise"/],
+    [{ ...samplePrd(), tldr: ["one", "two"] }, /"tldr": at least 3 items, your reply had 2\./],
+    [{ ...samplePrd(), inScope: Array.from({ length: 31 }, (_, i) => `item ${String(i)}`) }, /"inScope": at most 30 items, your reply had 31\./],
+  ];
+  for (const [reply, expected] of cases) {
+    const bad = JSON.stringify(reply);
+    const { call, requests } = scriptedTextCall([bad, bad]);
+    await assert.rejects(runIntake(input, deps(call)), (e: unknown) => e instanceof IntakeError && expected.test(e.message) && /after 2 attempts/.test(e.message));
+    assert.match(requests[1]?.req.prompt ?? "", expected, "the retry note names the rule too");
+  }
+});
+
+test("quoteStatedRules: a stated rule that finds no room among the 40 criteria is named in a risky assumption, not dropped silently", async () => {
+  const asked = "The tool must print the word count followed by a newline always.";
+  const full = { ...samplePrd(), acceptanceCriteria: criteria(40) };
+  const reply = { ...full, statedRequirements: ["must print the word count followed by a newline always"] };
+  const { prd } = await runIntake({ prompt: asked, files: [], memory: null, maxItems: 8, quoteStatedRules: true }, deps(scriptedTextCall([JSON.stringify(reply)]).call));
+  assert.equal(prd.acceptanceCriteria.length, 40);
+  assert.ok(prd.assumptions.some((a) => a.risk === "risky" && /1 stated rule\(s\).*maximum of 40/.test(a.text)));
 });
 
 test("the re-ask after 41 or more criteria names the failed rule and says to merge into at most 40; a retry that obeys succeeds (the same mistake came back on the retry in real runs)", async () => {

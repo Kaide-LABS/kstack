@@ -122,6 +122,8 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     "  process control, resume, data safety, git history, security or authentication, money, migrations, concurrency, verification itself, or anything",
     '  hard to undo. When unsure, say "full". List every file the work will touch in declaredPaths.',
     "",
+    ...limitsForPrompt(input.maxItems),
+    "",
     "JSON shape:",
     schemaDescription(input.quoteStatedRules === true),
     "",
@@ -155,27 +157,79 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
   return lines.join("\n");
 }
 
+/** End index (inclusive) of the balanced `{...}` or `[...]` starting at `start`, string- and escape-aware; -1 when it never closes. Pure. */
+function balancedEnd(text: string, start: number): number {
+  const open = text[start];
+  const close = open === "{" ? "}" : "]";
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === open) depth++;
+    else if (c === close && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** Parses the balanced value starting at `start`: `{ value, end }`, or null when it does not close or is not valid JSON. */
+function parseBalancedAt(text: string, start: number): { value: unknown; end: number } | null {
+  const end = balancedEnd(text, start);
+  if (end === -1) return null;
+  try {
+    return { value: JSON.parse(text.slice(start, end + 1)) as unknown, end };
+  } catch {
+    return null;
+  }
+}
+
+/** True when `rest` holds a complete, parseable JSON object or array (a second JSON value). Plain prose, stray braces and code fences are not. */
+function hasSecondJsonValue(rest: string): boolean {
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] !== "{" && rest[i] !== "[") continue;
+    const second = parseBalancedAt(rest, i);
+    if (second !== null) return true;
+  }
+  return false;
+}
+
 /**
- * Extracts the first top-level JSON object from model output (tolerates code fences and surrounding prose). The whole reply is
- * tried first -- a valid object whose string values contain fenced code samples must not be cut at the first fence (found by the
- * Suite 2 red team) -- and only then each fenced block in turn.
+ * Extracts the first complete top-level JSON object from model output (tolerates code fences and surrounding prose). The first `{` of the
+ * whole reply is tried first -- a valid object whose string values contain fenced code samples must not be cut at the first fence (found by
+ * the Suite 2 red team) -- and only then each fenced block in turn.
+ *
+ * The object is read up to where it closes, so prose AFTER it (even prose with a `}` in it) is ignored. When a SECOND complete JSON value
+ * follows the first, the reply is ambiguous (which one is the answer?) and is refused, never guessed at.
  */
 export function extractJsonObject(text: string): unknown {
-  const attempt = (candidate: string): { ok: true; value: unknown } | { ok: false; error: string } => {
+  const attempt = (candidate: string): { ok: true; value: unknown } | { ok: false; error: string; second?: true } => {
     const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start === -1 || end <= start) return { ok: false, error: "no object" };
-    try {
-      return { ok: true, value: JSON.parse(candidate.slice(start, end + 1)) as unknown };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    if (start === -1) return { ok: false, error: "no object" };
+    const first = parseBalancedAt(candidate, start);
+    if (first === null) {
+      const lastClose = candidate.lastIndexOf("}");
+      try {
+        JSON.parse(candidate.slice(start, lastClose > start ? lastClose + 1 : undefined));
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      return { ok: false, error: "the object never closes" };
     }
+    if (hasSecondJsonValue(candidate.slice(first.end + 1))) return { ok: false, error: "a second JSON value follows the first", second: true };
+    return { ok: true, value: first.value };
   };
   const whole = attempt(text);
   if (whole.ok) return whole.value;
+  if (whole.second === true) {
+    throw new IntakeError("The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.");
+  }
   for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
     const inner = attempt(m[1] ?? "");
     if (inner.ok) return inner.value;
+    if (inner.second === true) throw new IntakeError("The model reply held more than one JSON value in one block: reply with exactly ONE JSON object and nothing after it.");
   }
   if (text.indexOf("{") === -1 || text.lastIndexOf("}") <= text.indexOf("{")) {
     throw new IntakeError("The model reply contained no JSON object.");
@@ -210,9 +264,51 @@ export function parseIntakeReplyFull(text: string): { readonly prd: BabyPrd; rea
   const { value: clamped, clamps } = clampOversizePlanStrings(isObject ? rest : json);
   const result = BabyPrdSchema.safeParse(clamped);
   if (!result.success) {
-    throw new IntakeError(`The reply did not match the required shape:\n${z.prettifyError(result.error)}`);
+    throw new IntakeError(`The reply did not match the required shape:\n${z.prettifyError(result.error)}\n${explainFailedRules(result.error, clamped)}`);
   }
   return { prd: result.data, quotes: Array.isArray(statedRequirements) ? statedRequirements.filter((q): q is string => typeof q === "string") : [], clamps, assessment: parseProcessAssessment(processAssessment) };
+}
+
+/** The value at `path` inside `root`, or undefined. */
+function valueAt(root: unknown, path: readonly PropertyKey[]): unknown {
+  let cur: unknown = root;
+  for (const key of path) {
+    if (typeof cur !== "object" || cur === null) return undefined;
+    cur = (cur as Record<PropertyKey, unknown>)[key];
+  }
+  return cur;
+}
+
+/**
+ * One line per broken rule, naming the field, the rule, the limit and what the reply had, so the retry note and the final error say exactly
+ * which rule failed (a bare "expected array to have <=40 items" did not get the model to fix it). Pure.
+ */
+export function explainFailedRules(error: z.ZodError, reply: unknown): string {
+  const lines = error.issues.slice(0, 12).map((issue) => {
+    const where = issue.path.length === 0 ? "the reply" : `"${issue.path.map(String).join(".")}"`;
+    const actual = valueAt(reply, issue.path);
+    if (issue.code === "too_big" && Array.isArray(actual)) return `- ${where}: at most ${String(issue.maximum)} items, your reply had ${String(actual.length)}.`;
+    if (issue.code === "too_small" && Array.isArray(actual)) return `- ${where}: at least ${String(issue.minimum)} items, your reply had ${String(actual.length)}.`;
+    if (issue.code === "too_small" && actual === undefined) return `- ${where}: required, and it is missing.`;
+    if (issue.code === "unrecognized_keys") return `- ${where}: these keys are not allowed: ${issue.keys.map((k) => `"${k}"`).join(", ")}. Use only the keys in the JSON shape.`;
+    if (issue.code === "too_big" && typeof actual === "string") return `- ${where}: at most ${String(issue.maximum)} characters, your text had ${String(actual.length)}.`;
+    return `- ${where}: ${issue.message}`;
+  });
+  return `The rules that failed:\n${lines.join("\n")}`;
+}
+
+/** The limits of the baby PRD, stated in the first prompt so the model does not learn them from a rejection. Pure. */
+export function limitsForPrompt(maxItems: number): string[] {
+  return [
+    "Hard limits (a reply that breaks one is rejected, and nothing is silently cut for you):",
+    `- "tldr": 3 to 5 lines, each at most 300 characters. "problem" at most 1500 characters; "users" at most 800.`,
+    `- "acceptanceCriteria": 1 to ${String(ACCEPTANCE_CRITERIA_MAX)} items, each at most 500 characters. If there are more than ${String(ACCEPTANCE_CRITERIA_MAX)} checks, merge related ones into one`,
+    "  criterion (one criterion may list several checks). Never leave out a requirement the person stated to fit.",
+    '- "inScope": 1 to 30 items; "outOfScope" and "constraints": at most 30 items each, every item at most 400 characters.',
+    '- "assumptions": at most 60, each text at most 500 characters. "recommendedQuestions": at most 10.',
+    `- "researchPlan.items": 1 to 64 items (the research uses at most ${String(maxItems)}). Use only the keys of the JSON shape: no extra keys.`,
+    "- Reply with ONE JSON object and nothing after it: no second JSON value, no notes.",
+  ];
 }
 
 /** The model's process assessment, or null when it is missing, malformed or partial (never a failure of the reply). Pure. */
@@ -378,8 +474,22 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
         // The person is told at intake, not only inside the PRD's request section: an event here, and the notice in the run report's warnings (the caller).
         await deps.events.emit("request_cut", { dropped: cut, kept: REQUEST_MAX_CHARS, provider: deps.provider });
       }
-      const tagged0 = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
-      const tagged = tagged0;
+      let tagged = withReq;
+      if (input.quoteStatedRules === true) {
+        const verified = verifiedQuotes(input.prompt, quotes);
+        tagged = withStatedRequirements(withReq, verified);
+        const dropped = verified.length - (tagged.acceptanceCriteria.length - withReq.acceptanceCriteria.length);
+        // Not silent: a stated rule that found no room among the criteria is named for the person at the gate (the request section still carries it).
+        if (dropped > 0) {
+          tagged = {
+            ...tagged,
+            assumptions: [
+              ...tagged.assumptions,
+              { text: `${String(dropped)} stated rule(s) from the request were not added as acceptance criteria because the PRD already holds the maximum of ${String(ACCEPTANCE_CRITERIA_MAX)}; they remain in the request section, which is authoritative.`, risk: "risky" },
+            ],
+          };
+        }
+      }
 
       // Derive defaulted assumptions for unanswered recommended questions.
       const answeredQuestions = new Set(Object.keys(input.answers ?? {}));
