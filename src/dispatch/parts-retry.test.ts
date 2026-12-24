@@ -1,5 +1,5 @@
 // A failed part is run again once in its kept worktree (SW reliability): the other part keeps its result, a second failure fails the phase with both
-// reasons, and cancellation, the token cap and tests-not-passed parts are never retried blindly. Fake providers and fake processes only; the helpers
+// reasons, and cancellation and tests-not-passed parts are never retried blindly. Fake providers and fake processes only; the helpers
 // are those of parts-limits.test.ts.
 
 import { test } from "node:test";
@@ -101,11 +101,6 @@ function barrier(parties: number, waitMs: number) {
       return Promise.race([all, sleep(waitMs)]);
     },
   };
-}
-
-/** Stdout that makes the turn's estimate about `tokens`: the estimate counts the prompt too (`src/osa/tokens.ts`), so the rest is padding. */
-function sized(prompt: string, tokens: number): string {
-  return "x".repeat(Math.max(0, tokens * 4 - prompt.length));
 }
 
 async function completedTurns(worktree: string): Promise<number> {
@@ -401,29 +396,3 @@ test("cancelling while the retry runs kills it, stops the part, and starts nothi
   }
 });
 
-test("token cap: a failure that reached the cap is not retried; under the cap the retry's turn is counted once, like any other", { timeout: 120_000 }, async () => {
-  const { repoDir, baseSha, rootDir } = await makeRepo();
-  try {
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => (ctx.part === "p1-a" && ctx.n === 0 ? { ...BOOM, stdout: sized(ctx.prompt, 6_000) } : ok()));
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, { limits: OPEN_LIMITS, maxRunTokens: 2_000 }));
-    assert.equal(out.parts[0]?.state === "failed" || out.parts[0]?.state === "stopped", true);
-    assert.equal(out.parts[0]?.retry, undefined, "the cap was reached, so there was no retry");
-    assert.equal(h.log.filter((c) => c.part === "p1-a").length, 1);
-  } finally {
-    await cleanup(repoDir, rootDir);
-  }
-  const second = await makeRepo();
-  try {
-    const turn = (prompt: string) => sized(prompt, 500);
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => (ctx.part === "p1-a" && ctx.n === 0 ? { ...BOOM, stdout: turn(ctx.prompt) } : ok(turn(ctx.prompt))));
-    const out = await runParts(swarmInput(second.repoDir, second.baseSha, second.rootDir), swarmDeps(h, { limits: OPEN_LIMITS, maxRunTokens: 1_000_000 }));
-    assert.deepEqual(out.parts.map((p) => p.state), ["built", "built"]);
-    // Five provider processes ran (A: failed turn, retry, second slot; B: two slots), each recorded once at about 500 tokens.
-    assert.equal(h.log.length, 5);
-    const expected = h.log.reduce((sum, c) => sum + c.prompt.length / 4, 0);
-    assert.ok(out.tokens.used >= expected * 0.85 && out.tokens.used <= expected * 1.15, `used ${String(out.tokens.used)} tokens, about ${String(Math.round(expected))} expected for these five turns (each counted once)`);
-    assert.equal(out.tokens.capReached, false);
-  } finally {
-    await cleanup(second.repoDir, second.rootDir);
-  }
-});

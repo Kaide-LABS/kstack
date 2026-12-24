@@ -361,7 +361,6 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
   await input.events.emit("parts_finished", {
     phase,
     states,
-    overshoot: built.tokens.overshootTokens,
     ...(built.earlyReviews !== undefined ? { early_reviews: built.earlyReviews.map((e) => ({ part: e.part, state: e.kind === "skipped" ? "skipped" : e.complete ? "complete" : "incomplete" })), early_review_overlap_estimate_ms: built.earlyOverlapMs ?? 0 } : {}),
     ...(built.partReviews !== undefined ? { part_reviews: built.partReviews.map((r) => ({ part: r.part, state: r.kind === "skipped" ? "skipped" : r.complete ? "complete" : "incomplete", ...(r.kind === "done" ? { fixed: r.fixed.length } : {}) })) } : {}),
   });

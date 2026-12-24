@@ -1,4 +1,4 @@
-// SW5 build plan, step 8: the parts of one phase run at the same time under one scheduler, one token cap and one cancel signal, each part with
+// SW5 build plan, step 8: the parts of one phase run at the same time under one scheduler and one cancel signal, each part with
 // its own limit fallback, and a takeover note that names the part and its worktree. Real temporary git repositories; the providers are fake
 // adapters and fake processes. The one real process is a sleeping node child, used only where an abort must kill a running process.
 
@@ -22,7 +22,7 @@ import { readPartsIndex } from "./parts-index.ts";
 import { runPart, type PartRunInput } from "./parts-run.ts";
 import { runParts, type PartsRunDeps, type PartsRunInput } from "./parts-swarm.ts";
 import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
-import { createScheduler, type Lease, type Scheduler } from "./scheduler.ts";
+import { createScheduler } from "./scheduler.ts";
 import { buildTakeoverNote, TAKEOVER_NOTE_MAX_CHARS, type TakeoverFacts } from "./takeover-note.ts";
 import { readTurnLedger } from "./turn-ledger.ts";
 import { readWorktreeRegistry } from "./worktree-registry.ts";
@@ -285,6 +285,15 @@ function swarmDeps(h: Harness, overrides: Partial<PartsRunDeps> = {}): PartsRunD
   };
 }
 
+/**
+ * Makes one part stop part-way, to be run again: a capped scheduler and the run loop's own refusal. A parts run is never given a token cap in
+ * production; this is only the lever these resume tests use to leave a part stopped.
+ */
+function stopAtCap(h: Harness): Partial<PartsRunDeps> {
+  const dispatchDeps = { ...swarmDeps(h).dispatchDeps, maxRunTokens: PART_CAP };
+  return { limits: OPEN_LIMITS, wrapScheduler: () => createScheduler({ limits: OPEN_LIMITS, tokenCap: PART_CAP }), dispatchDeps };
+}
+
 function takeoverNoteOf(prompt: string): string {
   const start = prompt.indexOf("FALLBACK NOTICE:");
   const end = prompt.indexOf(TAKEOVER_SENTENCE, start);
@@ -427,114 +436,6 @@ test("two parts run one after the other when the pool allows one turn at a time 
   }
 });
 
-test("the token cap is one total for the parts: each part stays under it while the total passes it, and the turn that waits for a slot after the cap is refused, so the run stops halted and resumable", { timeout: 120_000 }, async () => {
-  const { repoDir, baseSha, rootDir } = await makeRepo();
-  try {
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, (ctx, ok) => ok(sized(ctx.prompt, TURN_TOKENS)));
-    // The order in which the turns asked for the claude-code slot and the order in which the scheduler granted it, recorded around the real scheduler.
-    const requested: number[] = [];
-    const granted: number[] = [];
-    const wrapScheduler = (inner: Scheduler): Scheduler => ({
-      ...inner,
-      async acquire(provider, opts): Promise<Lease> {
-        const id = requested.length;
-        requested.push(id);
-        const lease = await inner.acquire(provider, opts);
-        granted.push(id);
-        return lease;
-      },
-    });
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP, wrapScheduler }));
-    // With two parts and one slot at most one turn is ever waiting, so this test cannot see a last-in-first-out queue (the scheduler's own tests do);
-    // it sees a slot granted out of order. The two parts' first turns ask for the one claude-code slot together, and the queue is first come, first served. Which part gets the slot first
-    // is a race, and so is which part's second turn reaches the queue first: if the part that ran first is slow between its turns (a loaded runner),
-    // the other part's second turn is queued before it and wins the slot. Both outcomes are right, so the parts are named by the outcome. What is not
-    // a race is the link between the two: the slot is granted in the order it was asked for, so the part whose second turn asked first is the one whose
-    // second turn runs (it is the third turn run), and it is the built one; the other part's second turn asked later, was granted last and was refused.
-    assert.deepEqual(granted, requested, "the slot was granted in the order it was asked for");
-    assert.equal(requested.length, 4, "four turns asked for the slot: two first turns and two second turns");
-    const states = Object.fromEntries(out.parts.map((p) => [p.name, p.state]));
-    const first = out.parts.find((p) => p.state === "built")?.name ?? "";
-    const second = first === "p1-a" ? "p1-b" : "p1-a";
-    const byName = (name: string) => out.parts.find((p) => p.name === name);
-    assert.ok(first === "p1-a" || first === "p1-b", `exactly one part was built, got ${JSON.stringify(states)}`);
-    assert.deepEqual(states, { [first]: "built", [second]: "stopped" });
-    assert.equal(h.log[2]?.part, first, "the third turn run is the built part's second turn: it asked for the slot before the other part's second turn");
-    assert.equal(h.log[2]?.n, 1, "that third turn is the built part's second");
-    assert.equal(h.log.length, 3, "the first part's two turns and the other part's first turn ran; its second turn was refused");
-    assert.equal(h.log.filter((c) => c.part === first).length, 2);
-    assert.equal(h.log.filter((c) => c.part === second).length, 1);
-    assert.equal(out.halted, true);
-    assert.equal(out.resumable, true);
-    assert.match(out.reason ?? "", /token cap of 10000 was reached/);
-    assert.match(out.reason ?? "", /resum/);
-    assert.equal(out.tokens.capReached, true);
-    assert.equal(out.tokens.overshootTurns, 1, "the turn that crossed the cap is past it, so it is reported");
-    assert.ok(out.tokens.overshootTokens > 0, `the tokens over the cap are reported, got ${String(out.tokens.overshootTokens)}`);
-    assert.equal(out.tokens.overshootTokens, out.tokens.used - PART_CAP);
-    assert.equal(out.tokens.startedAfterCap, 0);
-    assert.match(byName(second)?.runResult?.stopReason ?? "", /token cap of 10000/);
-    assert.equal(byName(first)?.runResult?.stopReason, undefined, "the first part was not stopped by the cap");
-    for (const part of out.parts) assert.ok(part.worktreePath !== null && existsSync(part.worktreePath), `${part.name}'s worktree is kept`);
-    assert.equal(await completedTurns(join(rootDir, "worktrees", second)), 1, "the other part's first turn is its only completed turn");
-    assert.equal(await completedTurns(join(rootDir, "worktrees", first)), 2);
-  } finally {
-    await cleanup(repoDir, rootDir);
-  }
-});
-
-test("four parts on one provider with a limit of one: the first turn crosses the cap, the three turns that were waiting start nothing, and the result reports the true overshoot", { timeout: 120_000 }, async () => {
-  const { repoDir, baseSha, rootDir } = await makeRepo();
-  try {
-    // Which of the four parts gets the one slot first is not fixed: the parts start together and race for it, so the crossing turn is whichever one starts first.
-    let crosser: string | undefined;
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => {
-      crosser ??= ctx.part;
-      if (ctx.part !== crosser) return ok(sized(ctx.prompt, TURN_TOKENS));
-      // The crossing turn ends only once the other three turns have written their entries, so each of them is waiting for the one slot.
-      const others = PARTS4.map((p) => `p1-${p.letter.toLowerCase()}`).filter((name) => name !== crosser);
-      await until(async () => {
-        for (const name of others) {
-          if (((await readTurnLedger(join(rootDir, "worktrees", name), OSA_RUN).catch(() => null))?.entries ?? []).length === 0) return false;
-        }
-        return true;
-      }, "the other three parts' first turns to be waiting for the slot", 100);
-      return ok(sized(ctx.prompt, 2 * PART_CAP));
-    });
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { parts: PARTS4, baseConfig: ONE_SEAT }), swarmDeps(h, { limits: PAIR_LIMITS, maxRunTokens: PART_CAP }));
-    assert.ok(crosser !== undefined, "a part ran first");
-    assert.deepEqual(h.log.map((c) => c.part), [crosser], "only the first turn ran; the three waiting turns started nothing");
-    assert.deepEqual(out.parts.map((p) => p.state), ["stopped", "stopped", "stopped", "stopped"]);
-    for (const part of out.parts) assert.match(part.runResult?.stopReason ?? "", /token cap of 10000/);
-    assert.equal(out.tokens.startedAfterCap, 0);
-    assert.equal(out.tokens.overshootTurns, 1);
-    assert.ok(out.tokens.overshootTokens > 0);
-    assert.equal(out.tokens.overshootTokens, out.tokens.used - PART_CAP);
-    assert.match(out.reason ?? "", /finished past the cap, by \d+ tokens/);
-    for (const part of PARTS4.map((p) => `p1-${p.letter.toLowerCase()}`).filter((name) => name !== crosser)) {
-      const entries = (await readTurnLedger(join(rootDir, "worktrees", part), OSA_RUN))?.entries ?? [];
-      assert.deepEqual(entries.map((e) => [e.state, e.failure_kind]), [["stopped", "token_cap"]], `part ${part}'s refused turn is stopped, not failed or completed`);
-    }
-  } finally {
-    await cleanup(repoDir, rootDir);
-  }
-});
-
-test("a run whose total stays under the cap reports no overshoot and no halt reason", { timeout: 120_000 }, async () => {
-  const { repoDir, baseSha, rootDir } = await makeRepo();
-  try {
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A);
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, { limits: OPEN_LIMITS, maxRunTokens: 10_000_000 }));
-    assert.deepEqual(out.parts.map((p) => p.state), ["built", "built"]);
-    assert.equal(out.reason, null);
-    assert.equal(out.tokens.capReached, false);
-    assert.equal(out.tokens.overshootTurns, 0);
-    assert.equal(out.tokens.overshootTokens, 0);
-  } finally {
-    await cleanup(repoDir, rootDir);
-  }
-});
-
 test("three parts run at the same time, each in its own worktree with its own ledger", { timeout: 120_000 }, async () => {
   const { repoDir, baseSha, rootDir } = await makeRepo();
   try {
@@ -558,21 +459,6 @@ test("four parts run at the same time, each in its own worktree with its own led
     assert.equal(h.log.length, 8);
     assert.equal(new Set(out.parts.map((p) => p.worktreePath)).size, 4);
     assert.equal(out.halted, false);
-  } finally {
-    await cleanup(repoDir, rootDir);
-  }
-});
-
-test("without a token cap, parts report no cap and no overshoot", { timeout: 120_000 }, async () => {
-  const { repoDir, baseSha, rootDir } = await makeRepo();
-  try {
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A);
-    const out = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, { limits: OPEN_LIMITS }));
-    assert.deepEqual(out.parts.map((p) => p.state), ["built", "built"]);
-    assert.equal(out.tokens.cap, null);
-    assert.equal(out.tokens.capReached, false);
-    assert.equal(out.tokens.overshootTurns, 0);
-    assert.equal(out.tokens.overshootTokens, 0);
   } finally {
     await cleanup(repoDir, rootDir);
   }
@@ -650,7 +536,6 @@ test("one part fails with an ordinary error while the other is still running its
     assert.equal(out.halted, true);
     assert.equal(out.resumable, false);
     assert.match(out.reason ?? "", /Part p1-a failed/);
-    assert.equal(out.tokens.capReached, false);
     assert.equal((await git(repoDir, ["rev-parse", "HEAD"])).trim(), baseSha, "nothing was merged into the main repository");
     assert.deepEqual(await indexStates(repoDir), { "p1-a": "failed", "p1-b": "built" });
   } finally {
@@ -810,7 +695,7 @@ test("a stopped part reruns from its saved turn in its own worktree: the built p
       }
       return ok(sized(ctx.prompt, TURN_TOKENS));
     });
-    const first = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, { limits: OPEN_LIMITS, maxRunTokens: PART_CAP }));
+    const first = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, stopAtCap(h)));
     assert.deepEqual(first.parts.map((p) => p.state), ["built", "stopped"], first.parts.map((p) => p.reason ?? "").join(" | "));
     assert.equal(h.log.length, 3);
 
@@ -846,7 +731,7 @@ test("a stopped part whose branch does not descend from the phase base is refuse
       }
       return ok(sized(ctx.prompt, TURN_TOKENS));
     });
-    const first = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, { limits: OPEN_LIMITS, maxRunTokens: PART_CAP }));
+    const first = await runParts(swarmInput(repoDir, baseSha, rootDir), swarmDeps(h, stopAtCap(h)));
     assert.deepEqual(first.parts.map((p) => p.state), ["built", "stopped"]);
     const callsBefore = h.log.length;
     await git(repoDir, ["commit", "--quiet", "--allow-empty", "-m", "later work on main"]);

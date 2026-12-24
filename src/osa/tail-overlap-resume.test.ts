@@ -148,7 +148,7 @@ function fakeParts(h: Harness, reviews: readonly PartReviewOutcome[]): NonNullab
         reason: null,
       });
     }
-    return { parts: outcomes, halted: false, resumable: false, reason: null, tokens: { cap: null, used: 0, capReached: false, overshootTurns: 0, overshootTokens: 0, startedAfterCap: 0 }, partReviews: reviews };
+    return { parts: outcomes, halted: false, resumable: false, reason: null, partReviews: reviews };
   };
 }
 
@@ -444,7 +444,7 @@ function alreadyBuilt(h: Harness): NonNullable<ParallelPhaseDeps["runPartsFn"]> 
       runResult: { ok: true, exitCode: ExitCode.OK, turns: [turn("executor", "codex-cli")], halt: null, problems: [], warnings: [] },
       reason: null,
     }));
-    return { parts: outcomes, halted: false, resumable: false, reason: null, tokens: { cap: null, used: 0, capReached: false, overshootTurns: 0, overshootTokens: 0, startedAfterCap: 0 }, partReviews: [done("A"), done("B")] };
+    return { parts: outcomes, halted: false, resumable: false, reason: null, partReviews: [done("A"), done("B")] };
   };
 }
 

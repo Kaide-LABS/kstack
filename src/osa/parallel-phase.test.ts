@@ -144,7 +144,7 @@ function partsRun(parts: readonly PartOutcome[], halted: string | null): PartsRu
     halted: halted !== null,
     resumable: halted !== null && !parts.some((p) => p.state === "failed"),
     reason: halted,
-    tokens: { cap: null, used: 0, capReached: false, overshootTurns: 0, overshootTokens: 0, startedAfterCap: 0 },
+   
   };
 }
 
@@ -272,7 +272,7 @@ test("a two-part phase: both parts are built, combined into the main repository,
   assert.equal(f.reviewCalls[0]?.runId, REVIEW_RUN);
   assert.deepEqual(f.reviewCalls[0]?.writers, ["codex-cli"]);
   assert.deepEqual(sink.names(), ["parts_started", "parts_finished", "parts_balance", "combine_done", "parallel_tail", "combined_review_done"]);
-  assert.deepEqual(sink.events[1]?.data, { phase: 1, states: { [partName(1, "A")]: "built", [partName(1, "B")]: "built" }, overshoot: 0 });
+  assert.deepEqual(sink.events[1]?.data, { phase: 1, states: { [partName(1, "A")]: "built", [partName(1, "B")]: "built" } });
   assert.equal(result.turns.length, 3, "two part turns and the review turn");
 });
 
@@ -478,7 +478,7 @@ test("a cancel during a parallel phase stops the parts: they are stopped, nothin
   assert.equal(result.ok, false);
   assert.equal(result.exitCode, ExitCode.RUN_CANCELLED, "a cancel is reported as a cancel");
   assert.match(result.stopReason ?? "", /cancelled/);
-  assert.deepEqual(sink.events.find((e) => e.event === "parts_finished")?.data, { phase: 1, states: { [partName(1, "A")]: "stopped", [partName(1, "B")]: "stopped" }, overshoot: 0 });
+  assert.deepEqual(sink.events.find((e) => e.event === "parts_finished")?.data, { phase: 1, states: { [partName(1, "A")]: "stopped", [partName(1, "B")]: "stopped" } });
   assert.equal(git(h.repo, "rev-parse", "HEAD"), h.base, "no merge was made");
   assert.equal(existsSync(h.worktrees.A.path) && existsSync(h.worktrees.B.path), true, "nothing was deleted");
   assert.equal(existsSync(combinePath(h.repo, OSA_RUN, 1)), false);

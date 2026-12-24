@@ -1,13 +1,11 @@
 // Runs the parts of one phase at the same time (SW5 build plan, step 8): ONE scheduler (the per-provider limits and the queue apply across
-// parts), ONE token cap (checked before every turn of every part by the run loop, against the total) and ONE cancel signal. Each part is one
-// `runPart` (step 4) in its own worktree, with the per-slot limit fallback of its own run and a takeover note that names the part.
+// parts) and ONE cancel signal. Each part is one `runPart` (step 4) in its own worktree, with the per-slot limit fallback of its own run and a
+// takeover note that names the part.
 //
-// This file shares those three things and collects what each part ended as. It never combines or merges parts (steps 5 to 7), never starts a
-// second attempt of a whole part, and is not wired into the pipeline (step 10).
+// This file shares those things and collects what each part ended as. It never combines or merges parts (steps 5 to 7) and never starts a
+// second attempt of a whole part.
 //
-// The cap: the run loop checks it before a turn starts, and again once that turn has its provider slot, because a turn that waited for the slot
-// may find the cap reached by then. A turn that was running when the cap was reached finishes, and is an overshoot when it ends (the turn that
-// crossed the cap included). A turn refused after its slot is released as not run, so it is never counted as started.
+// No token cap: a run with `providers.maxRunTokens` is never built in parts (see `decideParallel`), so this file is not given one.
 
 import { ExitCode, InternalError, RunCancelledError } from "../domain/errors.ts";
 import type { ProviderId, RunConfig, SecondPass } from "../domain/run.ts";
@@ -79,17 +77,15 @@ export interface PartsRunInput {
 export interface PartsRunDeps {
   /** Concurrent turns allowed per provider, for all parts together. A provider not listed gets 1. */
   readonly limits: Partial<Record<ProviderId, number>>;
-  /** `providers.maxRunTokens`: one cap over the total of every part's turns. Absent = no cap. */
-  readonly maxRunTokens?: number;
   /** The run's one cancel signal. Absent = the run cannot be cancelled. */
   readonly signal?: AbortSignal;
   /** `providers.fallback`, applied inside each part's run. Absent or "off" = no fallback, as today. */
   readonly fallback?: "off" | "auto";
-  /** Passed to every part's runDispatch. The suite gate, the scheduler, the cap, the fallback and the part label are set here, not by the caller. */
+  /** Passed to every part's runDispatch. The suite gate, the scheduler, the fallback and the part label are not the caller's to set. */
   readonly dispatchDeps?: Omit<RunDispatchDeps, "suiteGate" | "scheduler" | "maxRunTokens" | "fallback" | "partLabel">;
   /** Tests only: passed to every part's worktree creation (see `runPart`). */
   readonly worktreeHooks?: { readonly afterIntent?: () => Promise<void> };
-  /** Tests only: wraps the run's scheduler before the parts share it (to record the order of slot requests and grants). Absent = the scheduler as it is. */
+  /** Tests only: wraps the run's scheduler before the parts share it (to control or record what the parts ask of it). Absent = the scheduler as it is. */
   readonly wrapScheduler?: (inner: Scheduler) => Scheduler;
   /** Receives each part's install_step event (see `runPart`). Absent = no event. */
   readonly events?: EventSink;
@@ -112,20 +108,6 @@ export interface PartOutcome {
   readonly builderStartedAt?: number | null;
 }
 
-export interface PartsTokenReport {
-  /** The cap the run was given, or null. */
-  readonly cap: number | null;
-  /** Tokens recorded for every part's finished turns. */
-  readonly used: number;
-  readonly capReached: boolean;
-  /** Turns that ended after the cap was reached, the turn that crossed it included. */
-  readonly overshootTurns: number;
-  /** Tokens recorded beyond the cap (0 when there is none). */
-  readonly overshootTokens: number;
-  /** Turns that took a provider slot after the cap was reached and ran. The check after the slot makes this 0; a non-zero value is reported. */
-  readonly startedAfterCap: number;
-}
-
 export interface PartsRunResult {
   /** One per part, in the order given. A part that failed does not undo another part. */
   readonly parts: readonly PartOutcome[];
@@ -135,7 +117,6 @@ export interface PartsRunResult {
   readonly resumable: boolean;
   /** Plain reasons for the halt, or null when every part is built. */
   readonly reason: string | null;
-  readonly tokens: PartsTokenReport;
   /** `build.parallel.overlapReview` only: what each early review ended as (a skipped one carries its reason). Absent when the setting is off. */
   readonly earlyReviews?: readonly EarlyReviewOutcome[];
   /**
@@ -173,46 +154,25 @@ function inOrder(): <T>(fn: () => Promise<T>) => Promise<T> {
   };
 }
 
-interface Counts {
-  used: number;
-  overshootTurns: number;
-  startedAfterCap: number;
-}
-
 /**
- * The run's one scheduler: the same pool, limits and cap as `inner`, with what the parts need added. A queued turn released by the cancel signal
- * fails with `RunCancelledError` (the error a cancelled run gives), not the scheduler's own abort error. Every turn's usage is recorded here, and a
- * recording made once the cap is reached is an overshoot; a lease released with `notRun` (refused after its grant) is not a started turn.
+ * The run's one scheduler: `inner`, except that a queued turn released by the cancel signal fails with `RunCancelledError` (the error a cancelled
+ * run gives), not the scheduler's own abort error.
  */
-function metered(inner: Scheduler, signal: AbortSignal): { readonly scheduler: Scheduler; readonly counts: Counts } {
-  const counts: Counts = { used: 0, overshootTurns: 0, startedAfterCap: 0 };
-  const scheduler: Scheduler = {
+function cancelAware(inner: Scheduler, signal: AbortSignal): Scheduler {
+  return {
     async acquire(provider: ProviderId, opts?: { signal?: AbortSignal }): Promise<Lease> {
-      let lease: Lease;
       try {
-        lease = await inner.acquire(provider, opts);
+        return await inner.acquire(provider, opts);
       } catch (err) {
         if (signal.aborted) throw new RunCancelledError(CANCEL_MESSAGE);
         throw err;
       }
-      const late = inner.capReached();
-      let released = false;
-      return {
-        release: (notRun?: boolean) => {
-          if (released) return;
-          released = true;
-          if (late && notRun !== true) counts.startedAfterCap += 1;
-          lease.release(notRun);
-        },
-      };
     },
     runTests<T>(fn: () => Promise<T>, waitMs: number, opts?: { signal?: AbortSignal }): Promise<T> {
       return inner.runTests(fn, waitMs, opts);
     },
     recordUsage(tokens: number): void {
       inner.recordUsage(tokens);
-      counts.used += tokens;
-      if (inner.capReached()) counts.overshootTurns += 1;
     },
     capReached(): boolean {
       return inner.capReached();
@@ -221,7 +181,6 @@ function metered(inner: Scheduler, signal: AbortSignal): { readonly scheduler: S
       return inner.pickBackup(failed, kind, health);
     },
   };
-  return { scheduler, counts };
 }
 
 /** The worktree the registry records for a part of this run, when one was created and kept. */
@@ -267,9 +226,9 @@ function clause(text: string): string {
 export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promise<PartsRunResult> {
   checkInput(input);
   const signal = deps.signal ?? new AbortController().signal;
-  const created = createScheduler({ limits: deps.limits, ...(deps.maxRunTokens !== undefined ? { tokenCap: deps.maxRunTokens } : {}), signal });
+  const created = createScheduler({ limits: deps.limits, signal });
   const inner = deps.wrapScheduler !== undefined ? deps.wrapScheduler(created) : created;
-  const { scheduler, counts } = metered(inner, signal);
+  const scheduler = cancelAware(inner, signal);
   const serialize = inOrder();
   const installShare: InstallShare | null =
     input.sharedInstall === true && input.installCommand !== undefined ? createInstallShare({ installCommand: input.installCommand, root: input.worktreeRoot, baseSha: input.baseSha }) : null;
@@ -285,7 +244,6 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
       ...(extra ?? {}),
       ...(retryNote.has(name) ? { turnNote: retryNote.get(name) as string } : {}),
       scheduler,
-      ...(deps.maxRunTokens !== undefined ? { maxRunTokens: deps.maxRunTokens } : {}),
       ...(deps.fallback !== undefined ? { fallback: deps.fallback } : {}),
       partLabel: { ...(extra?.partLabel ?? {}), name, worktree: config.repo_dir },
     };
@@ -470,37 +428,17 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     const lastOther = Math.max(0, ...[...finishedAt].filter(([letter]) => letter !== e.letter).map(([, at]) => at));
     return sum + Math.max(0, Math.min(e.endedAt, lastOther) - e.startedAt);
   }, 0);
-  const cap = deps.maxRunTokens ?? null;
-  const capReached = inner.capReached();
-  const tokens: PartsTokenReport = {
-    cap,
-    used: counts.used,
-    capReached,
-    overshootTurns: counts.overshootTurns,
-    overshootTokens: cap === null ? 0 : Math.max(0, counts.used - cap),
-    startedAfterCap: counts.startedAfterCap,
-  };
-
   const halted = parts.some((p) => p.state !== "built");
   const failed = parts.filter((p) => p.state === "failed");
   const stopped = parts.filter((p) => p.state === "stopped");
-  const capStopped = cap === null ? [] : stopped.filter((p) => (p.runResult?.stopReason ?? "").includes(`token cap of ${String(cap)} was reached`));
   const reasons: string[] = [];
-  if (capStopped.length > 0) reasons.push(`The token cap of ${String(cap)} was reached, so the run is halted and can be resumed.`);
   if (stopped.length > 0 && signal.aborted) {
     reasons.push(`The run was cancelled and ${String(stopped.length)} part(s) stopped. Everything built so far is kept, so the run can be resumed.`);
   }
   for (const part of stopped) {
-    if (capStopped.includes(part)) continue;
     const own = part.runResult?.stopReason ?? part.reason ?? "the run halted";
     if (own === CANCEL_MESSAGE || own === NOT_STARTED_MESSAGE) continue;
     reasons.push(`Part ${part.name} stopped: ${clause(own)}.`);
-  }
-  if (tokens.overshootTokens > 0) {
-    reasons.push(`${String(tokens.overshootTurns)} turn(s) that were already running finished past the cap, by ${String(tokens.overshootTokens)} tokens.`);
-  }
-  if (tokens.startedAfterCap > 0) {
-    reasons.push(`${String(tokens.startedAfterCap)} turn(s) started after the cap was reached (startedAfterCap: ${String(tokens.startedAfterCap)}), which the check before a provider slot should prevent.`);
   }
   for (const part of failed) {
     const where = part.worktreePath !== null ? `Its worktree ${part.worktreePath}${part.branch !== null ? ` (branch ${part.branch})` : ""} is kept` : "No worktree was created for it";
@@ -512,7 +450,6 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     halted,
     resumable: halted && failed.length === 0,
     reason: reasons.length > 0 ? reasons.join(" ") : null,
-    tokens,
     ...(earlyReviews !== undefined ? { earlyReviews } : {}),
     ...(earlyOverlapMs !== undefined ? { earlyOverlapMs } : {}),
     ...(partReviews !== undefined ? { partReviews } : {}),

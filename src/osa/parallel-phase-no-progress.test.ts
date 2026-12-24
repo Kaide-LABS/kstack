@@ -144,7 +144,7 @@ function partsRun(parts: readonly PartOutcome[], halted: string | null): PartsRu
     halted: halted !== null,
     resumable: halted !== null && !parts.some((p) => p.state === "failed"),
     reason: halted,
-    tokens: { cap: null, used: 0, capReached: false, overshootTurns: 0, overshootTokens: 0, startedAfterCap: 0 },
+   
   };
 }
 
