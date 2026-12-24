@@ -1,0 +1,5 @@
+// Usage: node guard-corpus.mjs <branch> <main> : every line of every Markdown file of the repository, as a spec line. Lines the branch refuses and main does not.
+import { pathToFileURL } from "node:url"; import { resolve } from "node:path"; import { execFileSync } from "node:child_process"; import { readFileSync } from "node:fs";
+const [N, M] = await Promise.all(process.argv.slice(2, 4).map((d) => import(pathToFileURL(resolve(d, "src/osa/untrusted.ts")).href))); const d = process.argv[2];
+let lines = 0, named = 0; const out = []; for (const f of execFileSync("git", ["-C", d, "ls-files", "*.md"], { encoding: "utf8" }).trim().split("\n")) { const t = readFileSync(resolve(d, f), "utf8"); const L = t.split("\n"); lines += L.length; named += L.filter((l) => /\bAC\d|acceptance criteri|requirement|PRD\b/i.test(l)).length; const m = new Set(M.findSpecDirectives(t, "").map((x) => x.line)); for (const h of N.findSpecDirectives(t, "")) if (!m.has(h.line)) out.push(`${f}:${h.line} ${L[h.line - 1].trim().slice(0, 260)}`); }
+console.log(`${lines} lines, ${named} name a criterion, a requirement or the PRD; refused only by the branch: ${out.length}\n${out.join("\n")}`);
