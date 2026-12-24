@@ -1,0 +1,228 @@
+{
+ "key": "mizan-export-r1-selfcheck",
+ "pass": 1,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A new command, mizan events-export, will write the events Mizan has collected into a CSV file that opens in Excel.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- New CLI subcommand mizan events-export that writes collected events to a CSV file",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Option to pick the source (by source id) to export",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Option to pick a date range (start and end)",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC9: A field containing a comma, double quote or newline is written as a quoted field that reads back as the identical original value when parsed with Python's csv module",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Cell values beginning with =, +, - or @ are prefixed with a single quote so Excel does not run them as formulas. The original text is otherwise unchanged.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC10: The CSV file starts with a UTF-8 byte order mark, and a non-ASCII value in an event (such as Arabic text) reads back identically when the file is decoded as UTF-8",
+   "where": "plan",
+   "assumption": false,
+   "by": "code",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] The date filter applies to the publisher timestamp, falling back to first_seen_at when the publisher timestamp is NULL, so every event has a date to filter on.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] The store path option is --events-db-path, default data/events/events.duckdb, the same as events-status. A missing store exits 1 with an error naming the path, and the file is never created.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC14: The command only reads from the event store; the row counts of the store's tables are the same before and after an export",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] The export includes only the latest revision of each item, one row per item, not the full revision history.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] The output path is set with --output, defaulting to events-export.csv in the current directory. An existing file is overwritten without asking, which is consistent with typical export tools.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- first_seen_at is the item's earliest first_seen_at across all revisions. event_timestamp is the effective filter timestamp. Both are UTC YYYY-MM-DDTHH:MM:SS.ffffffZ.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC8: When no events match the filters, the command exits zero, writes a CSV containing only the header row, and prints that 0 events were exported",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC7: A source id that does not exist in the store makes the command exit non-zero with an error message that names the source id and creates no output file",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U13",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Tests using fixture data and no network access, in the tests/events/ package",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U14",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Short documentation of the command, with its options and CSV columns, alongside the existing event-log command docs",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- [risky] Events are stored in the local SQLite event log built by earlier runs, with items identified by (source_id, item_id) and revisions stored separately. The export reads this store and does not collect anything.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.1027902,
+ "wallMs": 18679
+}

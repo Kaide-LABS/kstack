@@ -1,0 +1,228 @@
+{
+ "key": "mizan-export-r1-selfcheck",
+ "pass": 2,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A new command, mizan events-export, will write the events Mizan has collected into a CSV file that opens in Excel.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A new command, mizan events-export, will write the events Mizan has collected into a CSV file that opens in Excel.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- --source: optional and repeatable, no choices. Omitted means all sources. One value works as a single source.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- --since, --until: optional, strict YYYY-MM-DD, inclusive, read as UTC days. A one-sided range is open on the other side.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC9: A field containing a comma, double quote or newline is written as a quoted field that reads back as the identical original value when parsed with Python's csv module",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Formula guard: a text cell whose first character is =, +, -, @, tab or CR gets a leading ' and nothing else changes. It applies to source_id, item_id, publisher_timestamp, content_hash and raw_content, and never to revision or the two generated timestamps. There is no numeric exemption.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC10: The CSV file starts with a UTF-8 byte order mark, and a non-ASCII value in an event (such as Arabic text) reads back identically when the file is decoded as UTF-8",
+   "where": "plan",
+   "assumption": false,
+   "by": "code",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Include an event if since 00:00:00 UTC <= event_timestamp < (until + 1 day) 00:00:00 UTC. A missing bound is not applied.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "| Store file missing | Message names the path. The store is never created. |",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC14: The command only reads from the event store; the row counts of the store's tables are the same before and after an export",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- One row per (source_id, item_id) for the highest revision. Order is event timestamp ascending, then source_id, then item_id. Output is byte-identical for the same data and filters.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] The output path is set with --output, defaulting to events-export.csv in the current directory. An existing file is overwritten without asking, which is consistent with typical export tools.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- first_seen_at is the item's earliest first_seen_at across all revisions. event_timestamp is the effective filter timestamp. Both are UTC YYYY-MM-DDTHH:MM:SS.ffffffZ.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC8: When no events match the filters, the command exits zero, writes a CSV containing only the header row, and prints that 0 events were exported",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC7: A source id that does not exist in the store makes the command exit non-zero with an error message that names the source id and creates no output file",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U13",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Tests go in tests/events/ with fixtures in tests/fixtures/events/, and the autouse no-network fixture applies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U14",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Update the README line to name mizan events-export. Then run tests/docs/ and the export tests.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": "the quoted line says it is out of scope"
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": "the quoted line says it is out of scope"
+  },
+  {
+   "id": "X3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Events are stored in the local SQLite event log built by earlier runs, with items identified by (source_id, item_id) and revisions stored separately. The export reads this store and does not collect anything.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.0845202,
+ "wallMs": 7225
+}

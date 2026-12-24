@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "judge",
+  "ms": 6171,
+  "exit": 0,
+  "cost": 0.0714462,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 14996,
+   "cache_read_input_tokens": 1482,
+   "output_tokens": 1131
+  }
+ }
+]

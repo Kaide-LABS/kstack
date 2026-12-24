@@ -58,5 +58,41 @@
    "cache_read_input_tokens": 4143,
    "output_tokens": 2085
   }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 11196,
+  "exit": 0,
+  "cost": 0.034290299999999996,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 5418,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1220
+  }
+ },
+ {
+  "kind": "decision",
+  "ms": 3435,
+  "exit": 0,
+  "cost": 0.08227029999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 19603,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 344
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 34928,
+  "exit": 0,
+  "cost": 0.11552829999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 18705,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 4029
+  }
  }
 ]

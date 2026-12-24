@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "mode": "real",
-  "complete": false,
-  "runs_done": 8,
+  "complete": true,
+  "runs_done": 12,
   "runs_planned": 12,
   "decision": {
     "outcome": "too-early",
@@ -10,15 +10,15 @@
     "conditions": [
       {
         "name": "serious unstated requirements covered, against one writer",
-        "value": "+0.0 points",
+        "value": "+0.0 points (likely between 0.0 and 0.0)",
         "limit": "at least +10.0 points, and the low end above 0",
-        "result": "NO DATA"
+        "result": "FAIL"
       },
       {
         "name": "the same, against one writer with the same budget",
-        "value": "+0.0 points",
+        "value": "+0.0 points (likely between 0.0 and 0.0)",
         "limit": "at least +5.0 points, and the low end above 0",
-        "result": "NO DATA"
+        "result": "FAIL"
       },
       {
         "name": "extra list price per additional serious requirement",
@@ -34,7 +34,7 @@
       },
       {
         "name": "extra over-building per spec",
-        "value": "0.00",
+        "value": "-0.17",
         "limit": "at most 0.50",
         "result": "PASS"
       },
@@ -95,14 +95,14 @@
         "result": "PASS"
       }
     ],
-    "selfcheckAdvice": "The self-checking writer does not clearly beat today's writer at an acceptable price (+0.0 points).",
-    "thirdAdvice": "3 debaters against 2: +0.0 points, on 2 request(s) only. Too few to say anything."
+    "selfcheckAdvice": "The self-checking writer does not clearly beat today's writer at an acceptable price (+0.0 points (likely between 0.0 and 0.0)).",
+    "thirdAdvice": "3 debaters against 2: +0.0 points (likely between 0.0 and 0.0), on 3 request(s) only. Too few to say anything."
   },
   "agreement": {
-    "answers": 160,
-    "same": 160,
-    "share": 1,
-    "kappa": 1
+    "answers": 244,
+    "same": 240,
+    "share": 0.9836065573770492,
+    "kappa": 0.953054353054353
   },
   "human": null,
   "proof": {
@@ -210,6 +210,102 @@
       "overlapMinutes": 6.32915,
       "words": 5476,
       "risky": 7,
+      "questions": 0
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "one",
+      "big": false,
+      "serious": 0.8571428571428571,
+      "seriousItems": 7,
+      "all": 0.9285714285714286,
+      "overbuilt": 0.5,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.8333333333333334,
+      "marked": 0.25,
+      "failed": false,
+      "fellBack": false,
+      "usd": 0.6808933000000001,
+      "draftUsd": 0.3500318,
+      "tokens": 365395,
+      "minutes": 2.8919,
+      "overlapMinutes": 2.8919,
+      "words": 4886,
+      "risky": 14,
+      "questions": 0
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "selfcheck",
+      "big": false,
+      "serious": 0.8571428571428571,
+      "seriousItems": 7,
+      "all": 0.9285714285714286,
+      "overbuilt": 0.5,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.6666666666666666,
+      "marked": 0.125,
+      "failed": false,
+      "fellBack": false,
+      "usd": 1.2610397,
+      "draftUsd": 0.9864344999999999,
+      "tokens": 589505,
+      "minutes": 6.8766,
+      "overlapMinutes": 6.8766,
+      "words": 6169,
+      "risky": 21,
+      "questions": 0
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "talk2",
+      "big": false,
+      "serious": 0.8571428571428571,
+      "seriousItems": 7,
+      "all": 0.8928571428571429,
+      "overbuilt": 0,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.8333333333333334,
+      "marked": 0.3333333333333333,
+      "failed": false,
+      "fellBack": true,
+      "usd": 1.5272862,
+      "draftUsd": 1.2846933,
+      "tokens": 944345,
+      "minutes": 6.3880333333333335,
+      "overlapMinutes": 4.36315,
+      "words": 5024,
+      "risky": 16,
+      "questions": 0
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "talk3",
+      "big": false,
+      "serious": 0.8571428571428571,
+      "seriousItems": 7,
+      "all": 0.9285714285714286,
+      "overbuilt": 0.5,
+      "statedLost": 0,
+      "contradicted": 0,
+      "fromPlan": 0.75,
+      "marked": 0.125,
+      "failed": false,
+      "fellBack": false,
+      "usd": 2.3177504000000004,
+      "draftUsd": 2.0506472000000002,
+      "tokens": 1051836,
+      "minutes": 11.383716666666666,
+      "overlapMinutes": 6.150083333333333,
+      "words": 5588,
+      "risky": 10,
       "questions": 0
     },
     {
@@ -464,6 +560,38 @@
         "risky": 14,
         "safe": 4,
         "defaulted": 4,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "selfcheck",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 8,
+      "usage": {
+        "input": 36,
+        "output": 57693,
+        "cacheRead": 370017,
+        "cacheWrite": 161759
+      },
+      "usd": 1.2610397,
+      "draftUsd": 0.9864344999999999,
+      "wallMs": 412596,
+      "overlapMs": 412596,
+      "words": 6169,
+      "assumptions": {
+        "risky": 21,
+        "safe": 1,
+        "defaulted": 10,
         "untagged": 0
       },
       "questionsInPlan": 0,
