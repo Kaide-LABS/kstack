@@ -7,4 +7,6 @@ Nothing here is product code and nothing here is run by `npm test` (the suite gl
 
 - `combos/harness.ts` – drives the real pipeline with fake providers (no model, no network).
 - `combos/*.ts` – the feature-combination scenarios; each prints what happened.
-- `notes/` – raw findings per area.
+- `combos/results.md` – the raw output of the 28 scenarios.
+- `repros/` – the repro scripts of the area reviews.
+- `notes/full-suite.md` – the one full test run.
