@@ -389,11 +389,7 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   assert.ok(!("refusal" in carried) && carried.status === "started", JSON.stringify(carried));
   await waitForJobs();
 
-  // If the carry-on ended without calling a provider, say what the run reported, instead of a TypeError on `undefined` that hides the reason.
-  if (s.world.calls.length === 0) {
-    assert.fail(`the carry-on called no provider; the run says: ${JSON.stringify(await osaRunStatus({ repo_dir: s.repo, run_id: s.runId }).catch((e: unknown) => `(status unavailable: ${String(e)})`))}`);
-  }
-  const first = s.world.calls[0] as Call;
+  const first = await firstCallOf(s);
   assert.equal(first.req.archetype, "executor");
   assert.equal(first.req.provider, "claude-code", "the first call on resume is the stalled turn");
   assert.ok(adjacent(first.args, "--resume", recordedId), `--resume ${recordedId}: ${first.args.join(" ")}`);
@@ -428,6 +424,14 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   assert.ok(resumedRecord.repo.commits.includes(stoppedAt));
   assert.equal(await readFile(join(s.repo, "a-p1.txt"), "utf8"), "a\nedited by the cut-off turn\n");
 });
+
+/** The first provider call of a carry-on. If it ended without one, the failure says what the run reported, not a TypeError on `undefined`. */
+async function firstCallOf(s: Started): Promise<Call> {
+  if (s.world.calls.length === 0) {
+    assert.fail(`the carry-on called no provider; the run says: ${JSON.stringify(await osaRunStatus({ repo_dir: s.repo, run_id: s.runId }).catch((e: unknown) => `(status unavailable: ${String(e)})`))}`);
+  }
+  return s.world.calls[0] as Call;
+}
 
 /** Starts the carry-on, waits for its job, and returns the run's status text. */
 async function carryOn(s: Started, extra: { accept_cut_off_head?: string; session_id?: string } = {}): Promise<string> {
@@ -497,7 +501,7 @@ scenario("AC15: a run recorded before the ledger existed resumes at the first un
   const carried = await startOsaBuild({ repo_dir: s.repo, run_id: s.runId, spec_sha256: s.specSha, decision: "lock", accept_risky_assumptions: false, accept_cut_off_head: git(s.repo, "rev-parse", "HEAD") }, s.deps);
   assert.ok(!("refusal" in carried) && carried.status === "started", JSON.stringify(carried));
   await waitForJobs();
-  const first = s.world.calls[0] as Call;
+  const first = await firstCallOf(s);
   assert.equal(first.req.provider, "claude-code", "slot 0 finished (its record is on the branch), so the first call is slot 1");
   assert.ok(!first.args.includes("--resume") && !first.args.includes("--session-id") || adjacent(first.args, "--session-id", "00000000-0000-4000-8000-000000000001"), first.args.join(" "));
   assert.ok(!first.args.includes("--resume"), "no conversation is reopened for a run with no recorded session id");
