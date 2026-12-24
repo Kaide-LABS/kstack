@@ -1,0 +1,32 @@
+{
+  "request": "signup",
+  "repeat": 0,
+  "arm": "talk2",
+  "source": "real",
+  "status": "ok",
+  "error": null,
+  "fellBack": true,
+  "droppedDebaters": 1,
+  "stoppedEarly": null,
+  "calls": 11,
+  "usage": {
+    "input": 26,
+    "output": 80624,
+    "cacheRead": 82057,
+    "cacheWrite": 115531
+  },
+  "usd": 1.2766217,
+  "draftUsd": 1.0888068,
+  "wallMs": 610672,
+  "overlapMs": 385166,
+  "words": 5258,
+  "assumptions": {
+    "risky": 13,
+    "safe": 2,
+    "defaulted": 9,
+    "untagged": 0
+  },
+  "questionsInPlan": 0,
+  "questionsInSpec": 0,
+  "attempts": 1
+}

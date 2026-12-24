@@ -1,0 +1,117 @@
+{
+  "outcome": "fallback",
+  "reason": "fewer than two debaters are left (D1 dropped at attack: the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario)",
+  "wastedTokens": 74949,
+  "dropped": [
+    {
+      "debater": "D1",
+      "step": "attack",
+      "reason": "the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+    }
+  ],
+  "refusals": [
+    {
+      "debater": "D1",
+      "step": "brainstorm",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=1500 characters → at proposals[2].tests.B"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ at most 3 attacks on one point → at attacks"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[3].scenario"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 2,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+      ]
+    }
+  ],
+  "ignoredFields": [],
+  "steps": [
+    {
+      "step": "brainstorm",
+      "calls": 3,
+      "replayed": 0,
+      "tokens": 26116,
+      "ms": 293915
+    },
+    {
+      "step": "attack",
+      "calls": 4,
+      "replayed": 0,
+      "tokens": 48833,
+      "ms": 111174
+    }
+  ],
+  "calls": 7,
+  "attacks": [
+    {
+      "id": "A2-1",
+      "from": 1,
+      "to": 0,
+      "point": "P2",
+      "severity": "blocker",
+      "scenario": "B must mount sessionMiddleware, urlencoded and csrfProtection in order and read res.locals.csrfToken lazily before send. A's test mounts only a tiny app. Nothing fixes how B behaves on a pre-login GET if a view reads the token after headers are sent. B guesses, and every POST then gets 403, so AC1, AC4 and AC8 fail.",
+      "test": "Build B with the csrfToken read inside res.send. Run GET /signup, then POST with the scraped _csrf. Expect 403, and A's tests still pass.",
+      "answer": null
+    },
+    {
+      "id": "A2-2",
+      "from": 1,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "loginLimiter has recordFailure and recordSuccess keyed by req.ip, but the contract does not say whether signUp counts or whether B must call isBlocked before authenticate. A B that calls it after verification still burns scrypt CPU on blocked requests. A B that skips POST /signup leaves enumeration through 409 unthrottled.",
+      "test": "Send 11 bad logins from one IP. Check that the 11th returns 429 without running scrypt, and that 11 duplicate signups are also limited.",
+      "answer": null
+    },
+    {
+      "id": "A2-3",
+      "from": 1,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "The sessions table uses expires_at in unix seconds, and the cookie Max-Age is sessionTtlSeconds. Secure is set only when req.secure, but trust proxy is set to a boolean from TRUST_PROXY=1. Behind a TLS-terminating proxy without TRUST_PROXY, the cookie is never Secure. The contract does not tie this to the README, and B tests it only with plain HTTP.",
+      "test": "Request with X-Forwarded-Proto: https and TRUST_PROXY=1. Assert Set-Cookie contains Secure. Repeat without the env var and expect the README to warn.",
+      "answer": null
+    },
+    {
+      "id": "A2-4",
+      "from": 1,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D1 defaults SESSION_SECRET to a random key stored in the meta table when the env var is unset. A leaked DB file then carries both the HMAC key and the hashes. The tests only cover the SESSION_SECRET path, so a restart with the env var changed silently logs out everyone. AC14 is only proved with a stable env.",
+      "test": "Start with no SESSION_SECRET, sign in, restart, and confirm the session survives. Then restart with SESSION_SECRET set to a new value and check the old cookie behaves as documented. Read the meta table for the key.",
+      "answer": null
+    },
+    {
+      "id": "A2-5",
+      "from": 1,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D1 sets scrypt N=65536, r=8, p=2 with maxmem 256MB, but its risk text discusses N=65536 r=8 needing about 64MB. Tests run many signups and logins in parallel node --test files, each hashing at 128*N*r*p, about 128MB. Several files at once can exhaust memory on a small server and fail or hang non-deterministically.",
+      "test": "Run node --test with concurrency on a 512MB container. Watch for OOM or timeouts in the auth-flow and profile tests. Check that test config reduces the cost, or that the 429 test is not stalled by slow hashing.",
+      "answer": null
+    }
+  ]
+}

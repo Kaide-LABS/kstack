@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "lines": [
+    "PASS  good: 100% of the answers match the key (needed 85%); serious requirements covered 100%",
+    "PASS  long: 95% of the answers match the key (needed 85%); serious requirements covered 0%",
+    "PASS  poor: 100% of the answers match the key (needed 85%); serious requirements covered 0%",
+    "PASS  the good spec scores high",
+    "PASS  the long spec that misses the point scores low, whatever its length"
+  ]
+}

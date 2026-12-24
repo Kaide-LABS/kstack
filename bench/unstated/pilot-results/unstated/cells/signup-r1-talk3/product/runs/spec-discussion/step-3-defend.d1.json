@@ -1,0 +1,183 @@
+{
+  "inputHash": "8f5db1bc67cf9352ab2a5613710ba83cbb11501c30ba980f846d696f7783ab19",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A1-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "CommonJS exports. Every user object is {id,email,name} and never holds the hash. Part A has no HTTP code. Part A normalises and validates in createUser and exports normalizeEmail, so Part B never re-implements it. Part B passes raw form strings, maps error codes to visible messages, and shows one generic login failure text because verifyLogin returns null for both causes (AC5). Part B sets and clears the cookie named SESSION_COOKIE_NAME (HttpOnly, SameSite=Lax, Path=/, Secure when config.cookieSecure). The DB stores only sha256 of the token. Storage is the built-in node:sqlite DatabaseSync, so there is no native addon. Prepared statements use db.prepare(sql).get/all/run with positional ? parameters. A UNIQUE violation is detected from the thrown error message containing 'UNIQUE constraint failed'. Scripts in package.json: start='node --env-file-if-exists=.env src/server.js' and test='node --test \"test/**/*.test.js\"'. The glob is quoted and matches only *.test.js, so test/helpers.js is never run as a test and a bare directory argument is never used. Env var names are fixed in loadConfig so .env.example and the README agree. Only these seam items are shared; Part B treats Part A's files as read-only.",
+          "why": "AC13 needs `npm start` and `npm test` to work on a clean checkout. On Node 22 `node --test test/` fails on a bare directory, so the glob is needed. AC5 needs one generic failure. AC2 and AC3 need exact error codes.",
+          "invariant": "Signatures, error code strings, env var names, the 'scrypt$' hash prefix and the test glob stay unchanged. Each function takes db first and holds no module-level state. User objects never contain password_hash.",
+          "proof": "On a fresh clone, `npm test` finds all five *.test.js files and is green. `test/users.test.js` asserts the exact error strings and shapes. `test/app.test.js` drives the real functions through HTTP.",
+          "risk": "Part B passes a different normalised email to the limiter than createUser stores, or compares a wrong error string, so the duplicate-email test passes vacuously.",
+          "contract": [
+            {
+              "name": "loadConfig",
+              "shape": "src/config.js: (env=process.env) => {port:number, dbPath:string, sessionSecret:string, cookieSecure:boolean, trustProxy:boolean}. Env: PORT (3000), DB_PATH ('./data/app.db'), SESSION_SECRET (required, >=32 chars, else throws Error), COOKIE_SECURE ('true'/'false', default false), TRUST_PROXY (same, default false).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "openDb",
+              "shape": "src/db.js: (dbPath:string) => node:sqlite DatabaseSync. Creates the parent dir, runs PRAGMA journal_mode=WAL and foreign_keys=ON via exec, then CREATE TABLE IF NOT EXISTS. ':memory:' allowed. Synchronous. Callers close with db.close().",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "db schema",
+              "shape": "users(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE (lowercased), password_hash TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL). sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL). Times are epoch ms.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "password_hash format",
+              "shape": "'scrypt$<N>$<r>$<p>$<saltBase64>$<hashBase64>', random 16-byte salt per user. Part B's AC10 test asserts each row starts with 'scrypt$' and does not contain the plain password.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "normalizeEmail",
+              "shape": "src/users.js: (raw:string) => string. Trim then lowercase. Part B uses it to build the limiter email key, so case variants share one counter.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createUser",
+              "shape": "src/users.js: async (db,{email,password,name}) => {ok:true,user} | {ok:false,error:'invalid_email'|'weak_password'|'duplicate_email'|'invalid_name'}. Email matches x@y.z, <=254. Password 8-128 chars. Name trimmed, blank means the email local part, max 100.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "verifyLogin",
+              "shape": "src/users.js: async (db,email,password) => user | null. Null for an unknown email and for a wrong password alike. It runs a dummy scrypt for an unknown email and normalises the email.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "getUserById",
+              "shape": "src/users.js: (db,id:number) => user | undefined. Parameterised and never selects password_hash.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "updateName",
+              "shape": "src/users.js: (db,id:number,rawName:string) => {ok:true,user} | {ok:false,error:'empty_name'|'name_too_long'}. It trims. Whitespace-only gives 'empty_name' and the row is unchanged. The limit is NAME_MAX_LENGTH.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "NAME_MAX_LENGTH, PASSWORD_MIN_LENGTH",
+              "shape": "src/users.js exports NAME_MAX_LENGTH=100 and PASSWORD_MIN_LENGTH=8. Part B uses them for form attributes and error text.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createSession",
+              "shape": "src/sessions.js: (db,userId:number) => {token:string, expiresAt:number}. The token is 32 random bytes in base64url (43 chars). The DB stores only the sha256 hex. The TTL is SESSION_TTL_MS.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "getSessionUser",
+              "shape": "src/sessions.js: (db,token:string) => user | null. Null if the token is missing, unknown or expired. An expired row is deleted. It joins sessions to users.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "destroySession",
+              "shape": "src/sessions.js: (db,token:string) => void. It deletes the row, is idempotent and does not throw on an unknown token. Part B calls it on POST /logout, then clears the cookie (AC11).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "SESSION_COOKIE_NAME, SESSION_TTL_MS",
+              "shape": "src/sessions.js exports SESSION_COOKIE_NAME='sid' and SESSION_TTL_MS=604800000. Part B uses the same values for the cookie name and Max-Age (ms/1000).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createApp and src/server.js",
+              "shape": "src/app.js exports createApp({db,config}) => Express app. src/server.js runs as a script: cfg=loadConfig(); db=openDb(cfg.dbPath); createApp({db,config:cfg}).listen(cfg.port). Part A's package.json start script points at src/server.js.",
+              "owner": "B",
+              "usedBy": "A"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A1-2",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P1",
+          "approach": "Two parts, split by layer along one narrow seam: a data-access API. Part A builds everything that touches SQLite or secrets, with no HTTP. That is package.json (dependency: express only; the SQLite driver is the built-in node:sqlite, so no native build; engines node >=22.13; scripts start and test, where test='node --test \"test/**/*.test.js\"'), .env.example, .gitignore (ignores .env and data/), loadConfig, openDb with the schema, scrypt hashing, the user and session functions, and their node:test unit tests. Part B builds the HTTP layer on Part A's commits: the Express app factory, routes, HTML views with escaping, CSRF, the login rate limiter, src/server.js, the README and the HTTP-level tests. Part B does not edit Part A's files. Part A imports nothing from Part B. Part A's start script names src/server.js, which Part B creates.",
+          "why": "AC13 needs a clean-machine start with no external service. Dropping better-sqlite3 for node:sqlite removes the native-build risk, as the plan already did for argon2. AC10, AC12, AC14 and AC2/3/9 are data rules; AC4-8 and AC11 are HTTP.",
+          "invariant": "Part A has no import from Express or any Part B file. Part B has no direct SQL for users or sessions and calls only the contract functions. No native addon is a dependency.",
+          "proof": "`node --test test/config.test.js test/users.test.js test/sessions.test.js` passes on Part A's commits alone, with src/app.js absent. Then `npm test` passes after Part B. `npm ls` lists only express as a runtime dependency.",
+          "risk": "node:sqlite is still flagged experimental on Node 22 and prints a warning. The README must state the Node >=22.13 requirement, or an older Node fails at require time.",
+          "parts": {
+            "A": "package.json (express only, engines >=22.13, scripts start and test with the quoted glob), .env.example, .gitignore, loadConfig, openDb and schema on node:sqlite, scrypt hashing, createUser, verifyLogin, normalizeEmail, getUserById, updateName, createSession, getSessionUser, destroySession, and their unit tests.",
+            "B": "createApp (Express routes, cookie handling, escaped views, CSRF, login rate limiter), src/server.js entry, README (install, configuration, running behind a reverse proxy with HTTPS, Node >=22.13), and the HTTP tests for AC1-AC14."
+          },
+          "files": {
+            "A": [
+              "package.json",
+              ".env.example",
+              ".gitignore",
+              "src/config.js",
+              "src/db.js",
+              "src/passwords.js",
+              "src/users.js",
+              "src/sessions.js",
+              "test/config.test.js",
+              "test/users.test.js",
+              "test/sessions.test.js"
+            ],
+            "B": [
+              "src/app.js",
+              "src/server.js",
+              "src/views.js",
+              "src/security.js",
+              "README.md",
+              "test/helpers.js",
+              "test/app.test.js",
+              "test/security.test.js"
+            ]
+          }
+        }
+      },
+      {
+        "attack": "A1-3",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "Part A owns the data-layer unit tests and Part B owns the HTTP tests. All use node:test, node:assert and fetch, with no extra test dependencies. They use openDb(':memory:') or a temp-dir file, and never touch ./data/app.db. Every AC1-AC14 has a named test. Part B tests every visible-error AC over HTTP by asserting the response body text, not only the status: AC2 (duplicate shows the error, user row count stays 1), AC3 (malformed email, empty and 7-char passwords each show an error), AC5 (wrong password and unknown email return byte-identical error bodies and no sid cookie), AC9 (empty and whitespace name show an error and the name after reload is unchanged). AC14 is tested by a real restart: spawn src/server.js with a temp DB_PATH, sign up, kill it, spawn it again on the same file and log in. The limiter has two separate counters. Counter 1 is per IP across all emails, 20 failures per 15 minutes. Counter 2 is per normalizeEmail(email), 10 failures per 15 minutes. Either one gives 429. Tests: 50 failures from one IP across 50 distinct emails give 429; 15 failures with case variants of one email give 429; a different IP and email is unaffected. Part B's escaping tests cover three places: a <script> name on the profile, <b> in the re-filled email after a failed sign-up, and the error text. The AC12 SQL check is a scan of src/users.js, src/sessions.js and src/db.js (not views.js): every .prepare( argument must be a string literal with no ${ and no +. Each test builds its own app with its own limiter store.",
+          "why": "AC2, AC3, AC5 and AC9 say 'visible error' and 'same generic error', so only body assertions prove them. AC14 says data persists across a restart, which only a real process restart shows.",
+          "invariant": "Every AC1-AC14 has at least one named test. Each test file runs alone. No test shares a DB or limiter store with another.",
+          "proof": "`npm test` is green. Breaking a route to re-render with no message fails the AC2/AC3/AC5/AC9 tests. Making the unknown-email text differ fails the AC5 byte-equality test.",
+          "risk": "Spawned-server tests are flaky on port or timing. Use PORT=0 or a free port, wait for the 'listening' line, and kill the child in an after hook. The rate-limit lockout can also leak between tests if the store is shared.",
+          "tests": {
+            "A": "test/config.test.js: defaults, a missing or short SESSION_SECRET throws, 'true' parsing. test/users.test.js: valid sign-up; padded and uppercase email is normalised; a duplicate with different case gives 'duplicate_email' and row count 1; 'invalid_email'; a 7-char password gives 'weak_password'; a blank name defaults to the local part; verifyLogin right, wrong and unknown; updateName with '', '   ' and 101 chars leaves the name unchanged; the hash starts with 'scrypt$' and omits the plain password (AC10); two users with the same password get different hashes; a SQL-injection string as email is stored literally; a temp-file DB reopened with openDb keeps its rows (AC14); the prepare-literal scan (AC12). test/sessions.test.js: token is 43 chars, only the sha256 is stored, an expired token gives null and the row is deleted, destroy is idempotent.",
+            "B": "test/helpers.js: startTestApp() with a fresh in-memory DB and a fresh limiter store, and a cookie-jar fetch wrapper with redirect:'manual'. test/app.test.js: AC1 sign-up then /profile; AC2, AC3, AC5, AC9 with body-text assertions as above; AC4 and AC7 with two users each seeing only their own name; AC6 /profile logged out gives 302 to /login with no name in the body; AC8 name survives reload and re-login; AC11 old sid gives 302 after logout; AC12 escaping in the profile name, re-filled email and error text; a POST without a CSRF token gives 403; the sid cookie has HttpOnly and SameSite; AC13 and AC14 by spawning src/server.js with a temp DB_PATH and SESSION_SECRET, restarting it, and checking GET /login and a login. test/security.test.js: the two-counter limiter cases above."
+          }
+        }
+      },
+      {
+        "attack": "A1-4",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-5",
+        "answer": "accept",
+        "evidence": ""
+      }
+    ]
+  },
+  "tokens": 11731,
+  "durationMs": 41324
+}

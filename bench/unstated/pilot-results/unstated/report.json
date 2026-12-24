@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "mode": "real",
+  "complete": false,
+  "runs_done": 0,
+  "runs_planned": 12,
+  "decision": {
+    "outcome": "too-early",
+    "reason": "A decision needs 10 requests with 2 repeats of the three main arms.",
+    "conditions": [
+      {
+        "name": "serious unstated requirements covered, against one writer",
+        "value": "no data",
+        "limit": "at least +10.0 points, and the low end above 0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "the same, against one writer with the same budget",
+        "value": "no data",
+        "limit": "at least +5.0 points, and the low end above 0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra list price per additional serious requirement",
+        "value": "no data",
+        "limit": "at most $1.00",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra minutes per spec (debaters side by side)",
+        "value": "no data",
+        "limit": "at most 15.0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra over-building per spec",
+        "value": "no data",
+        "limit": "at most 0.50",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra stated requirements lost per spec",
+        "value": "no data",
+        "limit": "at most 0.10",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra failed runs",
+        "value": "no data",
+        "limit": "at most 5%",
+        "result": "NO DATA"
+      }
+    ],
+    "bigConditions": [
+      {
+        "name": "serious unstated requirements covered, against one writer",
+        "value": "no data",
+        "limit": "at least +10.0 points, and the low end above 0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "the same, against one writer with the same budget",
+        "value": "no data",
+        "limit": "at least +5.0 points, and the low end above 0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra list price per additional serious requirement",
+        "value": "no data",
+        "limit": "at most $1.00",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra minutes per spec (debaters side by side)",
+        "value": "no data",
+        "limit": "at most 15.0",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra over-building per spec",
+        "value": "no data",
+        "limit": "at most 0.50",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra stated requirements lost per spec",
+        "value": "no data",
+        "limit": "at most 0.10",
+        "result": "NO DATA"
+      },
+      {
+        "name": "extra failed runs",
+        "value": "no data",
+        "limit": "at most 5%",
+        "result": "NO DATA"
+      }
+    ],
+    "selfcheckAdvice": "No data on the self-checking writer.",
+    "thirdAdvice": "The arm with 3 debaters was not run."
+  },
+  "agreement": {
+    "answers": 0,
+    "same": 0,
+    "share": null,
+    "kappa": null
+  },
+  "human": null,
+  "proof": {
+    "ok": true,
+    "lines": [
+      "PASS  good: 100% of the answers match the key (needed 85%); serious requirements covered 100%",
+      "PASS  long: 95% of the answers match the key (needed 85%); serious requirements covered 0%",
+      "PASS  poor: 100% of the answers match the key (needed 85%); serious requirements covered 0%",
+      "PASS  the good spec scores high",
+      "PASS  the long spec that misses the point scores low, whatever its length"
+    ]
+  },
+  "scores": [],
+  "rows": [
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "talk2",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": true,
+      "droppedDebaters": 1,
+      "stoppedEarly": null,
+      "calls": 11,
+      "usage": {
+        "input": 26,
+        "output": 80624,
+        "cacheRead": 82057,
+        "cacheWrite": 115531
+      },
+      "usd": 1.2766217,
+      "draftUsd": 1.0888068,
+      "wallMs": 610672,
+      "overlapMs": 385166,
+      "words": 5258,
+      "assumptions": {
+        "risky": 13,
+        "safe": 2,
+        "defaulted": 9,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "signup",
+      "repeat": 0,
+      "arm": "talk3",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 20,
+      "usage": {
+        "input": 44,
+        "output": 122332,
+        "cacheRead": 105820,
+        "cacheWrite": 296776
+      },
+      "usd": 2.4210940000000005,
+      "draftUsd": 2.0233905,
+      "wallMs": 890567,
+      "overlapMs": 449933,
+      "words": 7038,
+      "assumptions": {
+        "risky": 13,
+        "safe": 10,
+        "defaulted": 26,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    }
+  ]
+}

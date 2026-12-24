@@ -1,0 +1,17 @@
+2026-12-24T21:31:45  checking the judge: good, pass 1
+2026-12-24T21:31:50  checking the judge: good, pass 2
+2026-12-24T21:31:56  checking the judge: long, pass 1
+2026-12-24T21:32:04  checking the judge: long, pass 2
+2026-12-24T21:32:13  checking the judge: poor, pass 1
+2026-12-24T21:32:17  checking the judge: poor, pass 2
+2026-12-24T21:32:25  PASS  good: 100% of the answers match the key (needed 85%); serious requirements covered 100%
+2026-12-24T21:32:25  PASS  long: 95% of the answers match the key (needed 85%); serious requirements covered 0%
+2026-12-24T21:32:25  PASS  poor: 100% of the answers match the key (needed 85%); serious requirements covered 0%
+2026-12-24T21:32:25  PASS  the good spec scores high
+2026-12-24T21:32:25  PASS  the long spec that misses the point scores low, whatever its length
+2026-12-24T21:32:25  signup-r1: making the shared plan
+2026-12-24T21:32:44  signup-r1-talk3: writing the spec (1 of 12)
+2026-12-24T21:47:35  signup-r1-talk3: ok, 14.8 min, $2.42
+2026-12-24T21:47:35  signup-r1-talk2: writing the spec (2 of 12)
+2026-12-24T21:57:46  signup-r1-talk2: ok (fell back to one writer), 10.2 min, $1.28
+2026-12-24T21:57:46  signup-r1-one: writing the spec (3 of 12)

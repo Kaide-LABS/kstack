@@ -1,0 +1,201 @@
+{
+  "inputHash": "eabf0a2281520481c5df01e671da0d6bc0af150c7cc320aa024a227060096fb7",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A2-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P1",
+          "approach": "Two parts, with dependencies running one way only (B uses A). The repo is greenfield: only README.md and .gitignore exist. Part A builds the HTTP-free foundation: package.json, .gitignore additions (.env, data/, node_modules/), .env.example, config, SQLite open and schema, errors, scrypt hashing, user functions, SQLite-backed sessions, CSRF, requireLogin and the login limiter. Its middleware are factories or plain functions that take `db` and `config` as explicit arguments and never read `req.app.locals`. Part A's tests drive them with minimal fake req/res objects, or a throwaway express app built inside the test file. No B file is needed. Part B builds everything a visitor sees: createApp, src/server.js (loads .env, then starts), escaped views, the auth and profile routes, the README (replacing the stub), and the HTTP-level tests. B owns src/app.js, so A never imports B code. B fixes the status codes.",
+          "why": "AC1-AC11 are HTTP behaviour on top of a data layer. Passing db explicitly means A's middleware have no runtime dependency on B's wiring, so A is provable alone (AC6, AC11).",
+          "invariant": "Part A never imports src/app.js, src/views.js, src/routes/ or src/server.js, and never reads req.app.locals. Every SQL statement lives in A's files.",
+          "proof": "With no B file present, `node --test test/passwords.test.js test/users.test.js test/sessions.test.js test/ratelimit.test.js` passes. `git check-ignore .env data/app.sqlite` prints both paths.",
+          "risk": "B changes A's API instead of adapting, or B's server.js forgets the A-owned purge or .env wiring. The contract names must be exact.",
+          "parts": {
+            "A": "package.json (scripts, deps express and better-sqlite3, engines), .gitignore additions, .env.example, loadConfig, openDb with schema, ValidationError, scrypt hashing, user functions, sessionMiddleware(db,config), csrfProtection, requireLogin(db), createLoginLimiter, purgeExpired, and the unit tests for them.",
+            "B": "createApp(config,db), src/server.js (loads .env, loadConfig, openDb, purge timer, listen), views with escaping, the /signup /login /logout /profile / routes, the README (install, config, run, systemd and reverse-proxy HTTPS notes), and HTTP integration, persistence and security tests."
+          },
+          "files": {
+            "A": [
+              "package.json",
+              ".gitignore",
+              ".env.example",
+              "src/config.js",
+              "src/db.js",
+              "src/errors.js",
+              "src/passwords.js",
+              "src/users.js",
+              "src/sessions.js",
+              "src/csrf.js",
+              "src/ratelimit.js",
+              "test/passwords.test.js",
+              "test/users.test.js",
+              "test/sessions.test.js",
+              "test/ratelimit.test.js"
+            ],
+            "B": [
+              "src/app.js",
+              "src/server.js",
+              "src/views.js",
+              "src/routes/auth.js",
+              "src/routes/profile.js",
+              "README.md",
+              "test/helpers.js",
+              "test/flows.test.js",
+              "test/persistence.test.js",
+              "test/security.test.js"
+            ]
+          }
+        }
+      },
+      {
+        "attack": "A2-5",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A2-2",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A2-3",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "A exports CommonJS modules and B only calls them. Validation lives in A, so the rules for AC2, AC3 and AC9 exist once. Every user-input failure is a ValidationError with a stable code, a field and a user-safe message. B renders the message escaped and re-shows the form. B maps EMAIL_TAKEN to 409 and the other codes to 400. Middleware order is urlencoded(limit 10kb), sessionMiddleware, csrfProtection, routes. The cookie osa_sid holds a random 32-byte token, and only its HMAC-SHA256 (keyed by SESSION_SECRET) is stored. req.login always issues a new token (no fixation). A login failure for an unknown email still runs a dummy scrypt verify (AC5). The npm start script is `node src/server.js`. B's server.js calls `process.loadEnvFile('.env')` if the file exists, before loadConfig, and real env vars win, so a clean-machine copy of .env.example to .env works (AC13). Anonymous sessions expire after 1 hour, and a login upgrades the session to 7 days. sessionMiddleware caps anonymous rows at 10000 by deleting the oldest anonymous ones. purgeExpired(db) is called by server.js at start and every 10 minutes by an unref'd setInterval, so bots cannot grow the table without bound.",
+          "why": "AC5, AC6 and AC11 depend on the exact behaviour of the session helpers and authenticate. AC13 needs `npm start` to work after the owner copies .env.example to .env.",
+          "invariant": "getUserById never returns password_hash. authenticate returns null for both a wrong password and an unknown email. Emails are stored trimmed and lowercased. A never reads req.app.locals.",
+          "proof": "flows.test.js uses only contract names. A test starts server.js with only a .env file in the cwd and expects it to listen. A test makes 50 cookieless GETs and then calls purgeExpired with a later clock, and the anonymous rows are gone.",
+          "risk": "B mounts the body parser after CSRF, so every POST gets 403. Or B forgets the purge timer and the sessions table grows.",
+          "contract": [
+            {
+              "name": "package.json scripts and deps",
+              "shape": "`npm start` = `node src/server.js`; `npm test` = `node --test`. Deps: express, better-sqlite3 only. engines.node >=22.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": ".env.example variables",
+              "shape": "SESSION_SECRET (required, >=32 chars), PORT (3000), DB_PATH (./data/app.sqlite), COOKIE_SECURE (true|false, false), TRUST_PROXY (true|false, false). B documents exactly these in the README.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": ".env loading in server.js",
+              "shape": "Before loadConfig, server.js runs `if (fs.existsSync('.env')) process.loadEnvFile('.env')`. It does not override variables that are already set.",
+              "owner": "B",
+              "usedBy": "A"
+            },
+            {
+              "name": "loadConfig",
+              "shape": "loadConfig(env=process.env) => {port:number, sessionSecret:string, dbPath:string, cookieSecure:boolean, trustProxy:boolean}. Throws an Error naming the variable if SESSION_SECRET is missing or shorter than 32 chars.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "openDb",
+              "shape": "openDb(path) => better-sqlite3 Database. Accepts ':memory:'. Creates the parent dir, runs CREATE TABLE IF NOT EXISTS, sets journal_mode=WAL, foreign_keys=ON and busy_timeout=5000.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "schema",
+              "shape": "users(id INTEGER PK, email TEXT UNIQUE, password_hash TEXT, name TEXT, created_at INTEGER); sessions(token_hash TEXT PK, user_id INTEGER NULL, csrf_token TEXT, expires_at INTEGER ms). Hashes are stored as `scrypt$N$r$p$salt$hash`.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ValidationError",
+              "shape": "class in src/errors.js, {code, field, message}. code in EMAIL_INVALID, EMAIL_TAKEN, PASSWORD_SHORT, PASSWORD_LONG, NAME_EMPTY, NAME_LONG. field in 'email'|'password'|'name'.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createUser",
+              "shape": "async createUser(db,{email,password,name?}) => {id}. Trims and lowercases the email. Password is 8-128 chars. A blank name becomes the email local part, cut to 100. A UNIQUE race maps to EMAIL_TAKEN. Throws ValidationError.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "authenticate",
+              "shape": "async authenticate(db,email,password) => {id,email,name}|null. Never throws for bad credentials or malformed input.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "getUserById",
+              "shape": "getUserById(db,id) => {id,email,name}|null",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "updateName",
+              "shape": "updateName(db,id,name) => {id,email,name}. Trims. Throws NAME_EMPTY (empty or whitespace) or NAME_LONG (>100). The stored name is unchanged on error.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "sessionMiddleware",
+              "shape": "sessionMiddleware(db,config) => middleware. Sets req.session={userId|null,csrf}, req.login(userId) (sync, new token and cookie, 7d), req.logout() (sync, deletes the row, clears the cookie). Cookie osa_sid: HttpOnly, SameSite=Lax, Path=/, Secure if config.cookieSecure. A bad, unknown or expired cookie gets a fresh anonymous session (1h TTL, cap 10000 rows).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "csrfProtection",
+              "shape": "middleware. Sets res.locals.csrfToken on every request. On POST it requires body `_csrf` equal to the session token (timing-safe), else 403 text 'Invalid form token'. B puts a hidden _csrf input in every form.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "requireLogin",
+              "shape": "requireLogin(db) => middleware. If req.session.userId is null or getUserById finds no user, it redirects 302 to /login. Otherwise it sets req.user={id,email,name}. It does not read req.app.locals.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "createLoginLimiter",
+              "shape": "createLoginLimiter({max=10,windowMs=900000}={}) => {isBlocked(ip,email):boolean, recordFailure(ip,email), reset(ip,email)}. In memory. B answers 429 'Too many attempts, try again later' when blocked.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "purgeExpired",
+              "shape": "purgeExpired(db,now=Date.now()) => number of deleted session rows. Deletes rows where expires_at<=now. server.js calls it at start and every 10 min (unref'd timer).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "middleware order",
+              "shape": "createApp(config,db) mounts, in order: express.urlencoded({extended:false,limit:'10kb'}), sessionMiddleware(db,config), csrfProtection, routes. It calls app.set('trust proxy',config.trustProxy).",
+              "owner": "A",
+              "usedBy": "B"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A2-4",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "The runner is `node --test` with node:assert and built-in fetch, with no test dependencies. Each test file uses its own temp DB under os.tmpdir() or ':memory:'. A owns the module unit tests. B owns tests that drive the real app over HTTP on port 0 with a cookie jar in test/helpers.js. The AC10 proof is two checks. First, `SELECT password_hash FROM users` returns a value starting with `scrypt$` that does not contain the password. Second, after `PRAGMA wal_checkpoint(TRUNCATE)` and again after db.close(), the bytes of the main file, the -wal file and the -shm file (whichever exist) do not contain the password. A scan of the main file alone does not count, because WAL keeps recent writes outside it. Each AC id appears in a test title. The likeliest failure is CSRF or order wiring giving 403 on every POST, or the cookie not surviving a redirect. Hard edge cases: concurrent duplicate signup, 1 MB body, 129-char or null-byte password, 101-char name, `<script>` and quotes in name and in error echo, missing SESSION_SECRET, missing DB directory, a session whose user row is gone, login while logged in, a cookieless flood followed by purgeExpired, and a .env-only start.",
+          "why": "The ACs are mostly negative or boundary cases (AC2, AC3, AC5, AC6, AC9, AC11). AC10, AC12 and AC14 need inspection of the file or source, not only HTTP. AC10 says 'Inspecting the SQLite database'.",
+          "invariant": "No test touches ./data or a real .env. Each test cleans its temp dir and kills its child. A test never passes by catching its own failure. The AC10 check must fail if plaintext is stored.",
+          "proof": "`npm test` exits 0 with a passing test named for each of AC1 to AC14. Removing the _csrf check makes security.test.js fail. Storing the password in plaintext makes the AC10 test fail even when only the -wal file holds it.",
+          "risk": "The AC12 source grep is shallow and misses dynamic SQL. Spawn tests (AC13, AC14) can hang on a port or child process, so use port 0 or a random port and always kill the child.",
+          "tests": {
+            "A": "passwords.test.js: hashPassword gives different salted strings, and verifyPassword accepts the right password and rejects wrong, empty and malformed hashes. users.test.js: createUser valid; duplicate in other case (AC2); EMAIL_INVALID cases, PASSWORD_SHORT at 7, ok at 8, PASSWORD_LONG at 129, blank name defaults to the local part (AC3); authenticate null for unknown and wrong (AC5); updateName blank, whitespace and 101 chars leave the name unchanged (AC9); AC10 as described, including the -wal scan; persistence by close and reopen of a temp file (AC14); SQL source grep for `${` and `+` in SQL strings (AC12). sessions.test.js (fake req/res): login rotates the token, logout deletes the row, expired, garbage and unknown cookies give an anonymous session, requireLogin(db) redirects when the user row is gone (AC6, AC11), anonymous cap and purgeExpired. ratelimit.test.js: block after max, reset, window expiry. loadConfig with a missing, short and valid secret.",
+            "B": "flows.test.js: AC1-AC9 and AC11 over HTTP with the cookie jar: duplicate-signup error, identical login failure body and status, redirect to /login with no profile data, two users each seeing only their own name, name edit after reload and after relogin, replay of the old cookie after logout, 429 after repeated failures. security.test.js: POST with a missing or wrong _csrf gives 403 and changes nothing, `<script>` and quotes in name and email are escaped in the profile and the error echo (AC12), an oversized body is rejected, the cookie has HttpOnly and SameSite. persistence.test.js: spawn `npm start` with only a .env file in the cwd, sign up, kill, respawn on the same DB_PATH, log in (AC13, AC14), and a missing SESSION_SECRET gives a non-zero exit."
+          }
+        }
+      }
+    ]
+  },
+  "tokens": 11865,
+  "durationMs": 43369
+}

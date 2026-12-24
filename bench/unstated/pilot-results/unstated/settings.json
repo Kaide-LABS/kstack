@@ -1,0 +1,7 @@
+{
+  "mode": "real",
+  "model": "claude-sonnet-5-5",
+  "seed": "unstated-1",
+  "fakeProfile": null,
+  "contentHash": "effdaef53006f2b9c4a0701eb3227096fd206c956787e6e603e2be720c89eb61"
+}

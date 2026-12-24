@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "spec",
+  "ms": 133858,
+  "exit": 0,
+  "cost": 0.20626830000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 6250,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 18085
+  }
+ }
+]

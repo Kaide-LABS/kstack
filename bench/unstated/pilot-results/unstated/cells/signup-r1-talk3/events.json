@@ -1,0 +1,1213 @@
+[
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "run_started",
+  "data": {
+   "prompt_chars": 226,
+   "files": 0,
+   "unattended": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "config_loaded",
+  "data": {
+   "source": null,
+   "warnings": []
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "seats_resolved",
+  "data": {
+   "pair": [
+    "claude-code",
+    "claude-code"
+   ],
+   "seatModels": [
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-5"
+   ],
+   "auto": false,
+   "notes": [
+    "claude-code (claude-sonnet-5-5) reviewed work written by claude-code (claude-sonnet-5-5): the same model. This works, but a model tends to favour its own output; a second model, ideally from another family, would make the check more independent.",
+    "To make the review more independent, install a second provider (ideally from another model family), or name models in osa.config.json: providers.seatModels, and providers.models.claude-code if claude-code's models are not recognised automatically."
+   ],
+   "roles": {
+    "planner": "claude-code (claude-sonnet-5-5)",
+    "researcher": null,
+    "crossChecker": null,
+    "builder": "claude-code (claude-sonnet-5-5)",
+    "reviewer": "claude-code (claude-sonnet-5-5)",
+    "lateralArchitecture": "claude-code (claude-sonnet-5-5)",
+    "implication": "claude-code (claude-sonnet-5-5)",
+    "redTeam": null,
+    "application": "claude-code (claude-sonnet-5-5)"
+   }
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "review_independence",
+  "data": {
+   "role": "build",
+   "author": {
+    "provider": "claude-code",
+    "model": "claude-sonnet-5-5"
+   },
+   "reviewer": {
+    "provider": "claude-code",
+    "model": "claude-sonnet-5-5"
+   },
+   "level": "same-model"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "feature_state",
+  "data": {
+   "feature": "index.engine",
+   "state": "disabled",
+   "value": "lexical",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "feature_state",
+  "data": {
+   "feature": "trim.enabled",
+   "state": "disabled",
+   "value": "off",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.901Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "feature_state",
+  "data": {
+   "feature": "intake.quoteStatedRules",
+   "state": "disabled",
+   "value": "off",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:44.909Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "prd_locked",
+  "data": {
+   "path": "runs/1f6da692-dbbd-4c34-aabf-d16135842fe8/baby-prd.md",
+   "sha256": "a8b2c4f1808e8b3168d88851a2a2470a201f97be1da4bcc6b16b193cbcaf0a1e",
+   "unattended": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.017Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "before research",
+   "sha256": "a8b2c4f1808e8b3168d88851a2a2470a201f97be1da4bcc6b16b193cbcaf0a1e"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.018Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "research_validated",
+  "data": {
+   "skipped": true,
+   "reason": "research.enabled is false"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.020Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "after research",
+   "sha256": "a8b2c4f1808e8b3168d88851a2a2470a201f97be1da4bcc6b16b193cbcaf0a1e"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.020Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "progress_marked",
+  "data": {
+   "stage": "research"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.021Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "trim_skipped",
+  "data": {
+   "label": "research-report",
+   "engine": "noop",
+   "reason": "trim.enabled is false",
+   "engineNote": "trim.enabled is false",
+   "beforeTokens": 24
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:32:45.022Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_started",
+  "data": {
+   "debaters": 3,
+   "seats": [
+    "claude-code (claude-sonnet-5-5)",
+    "claude-code (claude-sonnet-5-5)",
+    "claude-code (claude-sonnet-5-5)"
+   ],
+   "providers": 1,
+   "concurrency": 1,
+   "estimate_tokens": 127244,
+   "estimate_per_extra_debater": 37966,
+   "max_tokens": 900000,
+   "max_stage_ms": 7200000,
+   "call_timeout_ms": 900000
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:33:42.025Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 57001,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:34:38.057Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 56021,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:35:51.717Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 73657,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:37:00.141Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 68417,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:37:00.146Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "brainstorm",
+   "calls": 4,
+   "replayed": 0,
+   "tokens": 33101,
+   "ms": 255124,
+   "meter_tokens": 33101,
+   "elapsed_ms": 255124
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:37:24.672Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 24525,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:37:48.070Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 23396,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:38:15.116Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 27043,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:38:40.768Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 25651,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:38:51.123Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 10352,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:38:51.125Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "attack",
+   "calls": 5,
+   "replayed": 0,
+   "tokens": 57177,
+   "ms": 110979,
+   "meter_tokens": 90278,
+   "elapsed_ms": 366103
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:39:34.531Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 43404,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:40:26.926Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 52391,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:41:10.297Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 43369,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:41:58.523Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 48218,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:42:39.851Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 41324,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:42:39.856Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "defend",
+   "calls": 5,
+   "replayed": 0,
+   "tokens": 59004,
+   "ms": 228731,
+   "meter_tokens": 149282,
+   "elapsed_ms": 594834
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:42:39.857Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_settled",
+  "data": {
+   "debaters": [
+    "D1",
+    "D2",
+    "D3"
+   ],
+   "points": {
+    "P1": {
+     "winner": null,
+     "tied": [
+      "D1",
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    },
+    "P2": {
+     "winner": null,
+     "tied": [
+      "D1",
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    },
+    "P3": {
+     "winner": null,
+     "tied": [
+      "D1",
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    }
+   }
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.577Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 199709,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Passwords are hashed with scrypt from `node:crypto` (random 16-byte salt, N=2^15, r=8, p=1, 64-byte key, stored as `scrypt$N$r$p$salt$hash`) and not with argon2id or bcrypt. scrypt is a recognised algorithm and needs no native build, which AC13 requires on a clean machine. The hash string records its own parameters, so they can change later. `maxmem` must be set explicitly because Node's default limit is too small for N=2^15, r=8."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The login rate limiter lives in memory and resets on restart. It counts failures per (client IP + normalised email) and blocks the pair after 10 failures in a 15-minute window. A second counter per IP across all emails blocks at 100 failures in 15 minutes. D1 said only \"per IP and per email\", so this reading is mine. It avoids locking one account out from the whole internet, and it still slows a single IP that tries many emails."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The app serves plain HTTP on 127.0.0.1 by default. HTTPS comes from the owner's reverse proxy. `COOKIE_SECURE` and `TRUST_PROXY` default to false, so an owner who forgets to set them gets cookies without `Secure` and a limiter that sees the proxy's IP. The README must say this prominently."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] A missing or short (<32 characters) `SESSION_SECRET` makes startup fail. There is no built-in default. `.env.example` leaves the value empty so a copied file cannot run with a shared secret."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The `sid` cookie holds the raw random 256-bit token, unsigned, and only its SHA-256 is stored in SQLite, so a leaked database file cannot be replayed as sessions. A session survives a server restart until it expires (7 days) or the person logs out."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The Express `trust proxy` setting is the boolean from `TRUST_PROXY`. When true, Express trusts all proxy hops, so the proxy must overwrite `X-Forwarded-For`. The README says so."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P1 (parts) was tied between D1, D2 and D3. I chose D1: A is the data layer and security primitives, B is the HTTP layer. D1 gives a single owner of `package.json` and the cleanest data/HTTP seam."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P2 (seams) was tied. I chose D1: ESM named exports, errors returned as values, `sid` cookie, B-only HMAC double-submit CSRF, and the listed message texts and status codes. D1's contract is complete and consistent, and D2's text names both better-sqlite3 and node:sqlite."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P3 (tests) was tied. I chose D1: one test file per part (`test/data.test.js`, `test/http.test.js`) run with plain `node --test`. It is the smallest layout that still names a test for every criterion. I added D3's WAL-sidecar scan to the AC10 check, which does not conflict with D1."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The SQLite driver is the built-in `node:sqlite` (`DatabaseSync`), with `engines.node >=22.13` and `.npmrc` `engine-strict=true`. `db.js` loads it with a dynamic import and throws \"Requires Node 22.13+ (node:sqlite)\" on failure. The ExperimentalWarning on stderr is harmless and the README mentions it. Agents must not swap in another driver."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Runtime dependencies are exactly `express` (major version 5) and `cookie`. Neither version could be confirmed because research was disabled. Agents pin whatever `npm install` resolves, commit `package-lock.json`, and verify behaviour through the tests. Helmet, express-session, argon2 and bcrypt are not used."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The weak-password message text was unreadable in the settled P2, so I chose \"Password must be 8 to 1024 characters.\" The `weak_password` code covers a non-string, too-short or too-long password."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `createSession` is declared `async` and returns a Promise of the token. D1's text was contradictory, and B always `await`s it, which works either way."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The default host is `127.0.0.1`, the default port is 3000 and the default DB path is `./data/app.db`. `PORT=0` is accepted for tests. Boolean env values are `true` or `false` (case-insensitive), and an empty or unset value means false. Any other value makes `loadConfig` throw."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `src/server.js` loads `./.env` with `process.loadEnvFile` if the file exists, before `loadConfig`, so the start command stays `node src/server.js`. Real environment variables take precedence. The agent must verify that precedence with a test."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] After sign-up the person is logged in and redirected (302) to `/profile`. A logged-in visitor opening `/login` or `/signup` is redirected to `/profile`. `/` redirects to `/profile` or `/login`. Logout is `POST /logout` only, and a name save redirects to `/profile?saved=1`, which shows \"Saved\"."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Name length is counted in Unicode code points (max 100). An email local part used as a default name is truncated to 100 code points. The email limit is 254 characters and the password range is 8 to 1024 characters (never trimmed). The form body limit is 10kb."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `normalizeEmail` is exported from `users.js` and is the only place the email rule lives. B uses it for the limiter key. `purgeExpiredSessions(db)` is an extra A export that `server.js` calls at start and then hourly on an unref'd timer."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Security headers are set by hand on every response. They are a CSP of `default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. The `X-Powered-By` header is off. HTML responses carry `Cache-Control: no-store`. Because of the CSP, styling comes from a `/style.css` route and never from inline styles."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] AC5 equality means identical status (401), identical error text and no `sid` cookie. The page bodies are identical once the re-filled email value is masked, because the typed email is echoed back. Timing parity comes from always running one scrypt comparison. The test only checks that the unknown-email path is not near-instant."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Sign-up is not rate limited, and its duplicate-email error reveals that an email is registered. AC2 requires a visible error."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Tests may run SQL directly on their own temp handles, for example to backdate a session. The AC12 source scans cover only `src/`."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.600Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] The data directory is created with mode 0700 and the app writes no other files."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.606Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_written",
+  "data": {
+   "specPath": "runs/1f6da692-dbbd-4c34-aabf-d16135842fe8/spec/PHASE_1_SPEC.md",
+   "contextPath": "runs/1f6da692-dbbd-4c34-aabf-d16135842fe8/spec/context.md",
+   "totalPhases": 1,
+   "assumptions": 23,
+   "docSources": 0
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.607Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_checks",
+  "data": {
+   "checks": [
+    {
+     "id": "C1",
+     "ok": true,
+     "advisory": false,
+     "problems": []
+    },
+    {
+     "id": "C2",
+     "ok": true,
+     "advisory": false,
+     "problems": []
+    },
+    {
+     "id": "C3",
+     "ok": true,
+     "advisory": true,
+     "problems": []
+    }
+   ]
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Passwords are hashed with Node's built-in crypto.scrypt (N=2^15, r=8, p=1, 16-byte salt, 64-byte key), not argon2id or bcrypt. This avoids a native build for AC13. The hash is stored as a self-describing 'scrypt$...' string, so the parameters can change later."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Passwords are hashed with scrypt from `node:crypto` (random 16-byte salt, N=2^15, r=8, p=1, stored as `scrypt$N$r$p$salt$hash`). It is a recognised algorithm and needs no native build. This replaces the PRD's argon2id-or-bcrypt assumption to meet AC13 on a clean machine."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Passwords use scrypt from node:crypto (N=2^15, r=8, p=1, 16-byte salt, 64-byte key, stored as `scrypt$N$r$p$salt$hash` with a timing-safe compare), not argon2id or bcrypt. It is a recognised algorithm, it needs no native build (AC13), and it adds no dependency."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Sessions are custom and stored in SQLite, with no express-session. The cookie holds a random token, and only its HMAC with SESSION_SECRET is stored, so a leaked DB file cannot be used to hijack sessions. Session lifetime is 7 days, and expired rows are purged on startup."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The login rate limit is in-memory, per IP and per email. It allows 10 failures per 15 minutes and then returns 429 with a visible message. It resets on restart. A reverse proxy needs TRUST_PROXY=true so the real client IP is used."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The Secure cookie flag follows COOKIE_SECURE, which defaults to false, because the app serves plain HTTP behind the owner's proxy. The README tells the owner to set COOKIE_SECURE=true and TRUST_PROXY=true behind HTTPS. If the owner forgets, the cookie goes out without Secure."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The server listens on 127.0.0.1 by default and serves plain HTTP. The README tells the owner to put a reverse proxy with HTTPS in front and to set COOKIE_SECURE=true. A missing SESSION_SECRET makes startup fail rather than using a default."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] After a successful sign-up the person is logged in and sent to /profile (AC1). A logged-in visitor opening /login or /signup is redirected to /profile. / redirects to /profile or /login."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] After a successful sign-up the person is logged in at once (a session is created) and redirected to /profile, which satisfies AC1's 'ends up logged in' branch."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] CSRF uses a double-submit token: a random `csrf` cookie, with a hidden form field `_csrf` that B checks. The token is HMAC-signed with the session secret. The check applies to every POST, including login, sign-up and logout."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Email is trimmed and lowercased before storage and lookup. The password is never trimmed. Display name is trimmed and capped at 100 characters. Password is capped at 1024 characters so a huge input cannot be used to burn CPU."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Limits: email at most 254 chars, password 8 to 128 chars, name 1 to 100 chars after trim, form body 10kb. The sign-up form has an optional name field and logs the user in on success, redirecting to /profile."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Log-out is a POST with a CSRF token, not a GET link. After saving a name the profile page shows a short 'Saved' message. Form errors re-display the typed email and name but never the password."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Logout is POST /logout with a CSRF token, and GET /logout is not supported. Visiting / redirects to /profile if logged in, otherwise to /login."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Sessions last 7 days and are stored in SQLite as the SHA-256 of the cookie token. After a restart (AC14) a person stays logged in until expiry, or until they log out."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Sessions last 7 days, are not renewed on use, and an expired row is deleted when it is looked up. Logging out deletes only the current session row."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] SQLite is accessed through the built-in `node:sqlite`, with Node >=22.13 declared in `engines`. It needs no native compile. If the owner's Node is older or the module is missing, the app fails at start with a clear message naming the required Node version."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] SQLite library is better-sqlite3 (synchronous, prebuilt binaries) with express. No argon2, bcrypt, express-session or helmet dependency. B sets the security headers by hand: X-Content-Type-Options, a CSP of default-src 'self', and frame-ancestors 'none'."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] SQLite library is better-sqlite3, which is synchronous and uses prepared statements. Its prebuilt binaries are assumed available for the Linux server. If one is missing, it compiles on install, and the README says so."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The default start command is `npm start`, with Node >=22.13 declared in package.json engines. The .env file is optional, loaded through --env-file-if-exists. The data directory ./data is created on first start."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] The login rate limit is an in-memory Map in `src/security.js`: 10 failures per 15 minutes per IP plus email key, then HTTP 429 with a generic message. It resets on restart, which is acceptable for a single-process app."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The login rate limiter is in memory and resets on restart. It allows 10 failures per 15 minutes per IP+email. Behind a reverse proxy, TRUST_PROXY=true must be set so the real client IP is used."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] The unknown-email login path runs a dummy scrypt verify, so response time does not reveal whether the email exists. The sign-up duplicate error still reveals it, because AC2 requires a visible error."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Parts (D1, D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Seams (D1, D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.618Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Tests and risks (D1, D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:45:59.625Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_discussion_done",
+  "data": {
+   "debaters": 3,
+   "calls": 15,
+   "replayed_calls": 0,
+   "tokens": 184106,
+   "elapsed_ms": 794603,
+   "criteria": 3,
+   "stopped_early": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:46:16.438Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "lateral-architecture",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 16812,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:46:28.568Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "lateral-architecture",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 12128,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:46:28.568Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "lateral_arch_done",
+  "data": {
+   "provider": "claude-code",
+   "alternatives": 3,
+   "leaning": "keep-planned",
+   "model": "claude-sonnet-5-5",
+   "independence": "same-model",
+   "sharesPlannerProvider": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:46:31.967Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "architecture-decision",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 3397,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:46:31.970Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "spec_assumption",
+  "data": {
+   "text": "Architecture decision: kept the planned architecture -- The planned design fits this narrow PRD best. Its server-side hashed sessions meet AC11 directly: logout deletes the row, so the old cookie is dead. The stateless-cookie alternative needs a per-user version column and a check on every request to get the same result, and it adds hand-rolled signed-cookie code in the most security-sensitive spot. The data/HTTP layer split lets AC10, AC12 and AC14 be proven without HTTP and gives the two agents a small fixed seam. Dropping the split would remove that, and dropping Express would depart from the PRD's stated assumption and add hand-written parsing risk. The cost is a small sessions table and an in-memory limiter that resets on restart. The README documents both, and neither costs enough to justify any of the alternatives."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:15.289Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "implication",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 43318,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.307Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "implication",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 20017,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.308Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "implication_done",
+  "data": {
+   "provider": "claude-code",
+   "consequences": 3,
+   "material": 3,
+   "acceptanceAdded": 2,
+   "outOfScopeAdded": 1
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.430Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "after spec",
+   "sha256": "a8b2c4f1808e8b3168d88851a2a2470a201f97be1da4bcc6b16b193cbcaf0a1e"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.432Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "progress_marked",
+  "data": {
+   "stage": "spec"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.441Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "test_command_pinned",
+  "data": {
+   "status": "none",
+   "source": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.444Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "progress_marked",
+  "data": {
+   "stage": "agents"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T21:47:35.458Z",
+  "run_id": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+  "event": "memory_written",
+  "data": {
+   "runId": "1f6da692-dbbd-4c34-aabf-d16135842fe8",
+   "appended": 27,
+   "rejected": 0,
+   "duplicates": 0,
+   "byCategory": {
+    "decisions": 21,
+    "conventions": 6,
+    "failures": 0,
+    "preferences": 0
+   },
+   "rejectedReasons": []
+  }
+ }
+]

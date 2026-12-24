@@ -1,0 +1,39 @@
+{
+  "inputHash": "778df21362510682abafefda48da220be1de91250c979ec20c0eedbe6768fd0c",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P1",
+        "severity": "major",
+        "scenario": "Part A is billed as having no HTTP, but it owns sessionMiddleware, csrfProtection and requireLogin, which are Express middleware. requireLogin reads `req.app.locals.db`, and only Part B's createApp sets that. So A's code depends on B's wiring at runtime, and A's tests need fake req/res objects or an Express app. If B sets the db under another name, or mounts the middleware without it, every protected route crashes or redirects.",
+        "test": "Run `node --test test/sessions.test.js` with no src/app.js. `requireLogin` throws on `req.app.locals.db` unless the test fakes it. Compare this with the invariant that A never depends on B."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "The contract sets `npm start` to `node src/server.js`, with no --env-file flag. Nothing in either part loads `.env`. The owner copies .env.example to .env, runs `npm start`, and loadConfig throws because SESSION_SECRET is missing. The README is B's and cannot fix this, because the script is A's. So the documented start command fails on a clean machine (AC13).",
+        "test": "Create .env with a 32+ char SESSION_SECRET, run `npm start`, and expect it to listen. Without --env-file, or a dotenv load in server.js, it exits non-zero."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "sessionMiddleware gives every request without a valid cookie an anonymous session. The schema has `user_id NULL` plus a csrf_token, so a row is written and a cookie issued on first contact. Expired rows are purged only on startup. A bot hitting /login or / with no cookie grows the sessions table without limit, and a long-running server never cleans it. The contract does not say whether anonymous rows are lazily created or purged.",
+        "test": "Loop 10000 `fetch('/login')` calls without a cookie jar. Then run `SELECT count(*) FROM sessions` and expect it near 10000 with no cleanup."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "The AC10 test checks that the password string is absent from the raw DB file bytes. openDb sets journal_mode=WAL, so recent inserts sit in the app.sqlite-wal file and not in the main file. A test that reads only the main file passes vacuously, and it passes even if plaintext were stored. The test also ignores the AC10 wording, which says to inspect the SQLite database.",
+        "test": "Insert a user while the handle is open, then read only the DB path with `fs.readFileSync`. The row is missing from it. Check that the AC10 test queries `password_hash` and also scans the -wal file."
+      },
+      {
+        "point": "P1",
+        "severity": "minor",
+        "scenario": "The `.gitignore` already exists, but neither Part A's nor Part B's file list names it as a file to edit. Nothing makes a builder add `.env` or `data/` to it. The assumption says no real secrets are committed to git, yet the owner's `.env` with SESSION_SECRET, or `data/app.sqlite`, can be committed by `git add .`.",
+        "test": "After both parts, run `git check-ignore .env data/app.sqlite`. It prints nothing if .gitignore was left untouched."
+      }
+    ]
+  },
+  "tokens": 11142,
+  "durationMs": 23396
+}

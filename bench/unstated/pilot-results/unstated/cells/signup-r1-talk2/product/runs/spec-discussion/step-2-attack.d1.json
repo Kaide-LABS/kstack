@@ -1,0 +1,39 @@
+{
+  "inputHash": "992843f2a43548b538bafc1f90f879555e8f185b78bb39401522ccc06415794d",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "blocker",
+        "scenario": "B must mount sessionMiddleware, urlencoded and csrfProtection in order and read res.locals.csrfToken lazily before send. A's test mounts only a tiny app. Nothing fixes how B behaves on a pre-login GET if a view reads the token after headers are sent. B guesses, and every POST then gets 403, so AC1, AC4 and AC8 fail.",
+        "test": "Build B with the csrfToken read inside res.send. Run GET /signup, then POST with the scraped _csrf. Expect 403, and A's tests still pass."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "loginLimiter has recordFailure and recordSuccess keyed by req.ip, but the contract does not say whether signUp counts or whether B must call isBlocked before authenticate. A B that calls it after verification still burns scrypt CPU on blocked requests. A B that skips POST /signup leaves enumeration through 409 unthrottled.",
+        "test": "Send 11 bad logins from one IP. Check that the 11th returns 429 without running scrypt, and that 11 duplicate signups are also limited."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "The sessions table uses expires_at in unix seconds, and the cookie Max-Age is sessionTtlSeconds. Secure is set only when req.secure, but trust proxy is set to a boolean from TRUST_PROXY=1. Behind a TLS-terminating proxy without TRUST_PROXY, the cookie is never Secure. The contract does not tie this to the README, and B tests it only with plain HTTP.",
+        "test": "Request with X-Forwarded-Proto: https and TRUST_PROXY=1. Assert Set-Cookie contains Secure. Repeat without the env var and expect the README to warn."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "D1 defaults SESSION_SECRET to a random key stored in the meta table when the env var is unset. A leaked DB file then carries both the HMAC key and the hashes. The tests only cover the SESSION_SECRET path, so a restart with the env var changed silently logs out everyone. AC14 is only proved with a stable env.",
+        "test": "Start with no SESSION_SECRET, sign in, restart, and confirm the session survives. Then restart with SESSION_SECRET set to a new value and check the old cookie behaves as documented. Read the meta table for the key."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "D1 sets scrypt N=65536, r=8, p=2 with maxmem 256MB, but its risk text discusses N=65536 r=8 needing about 64MB. Tests run many signups and logins in parallel node --test files, each hashing at 128*N*r*p, about 128MB. Several files at once can exhaust memory on a small server and fail or hang non-deterministically.",
+        "test": "Run node --test with concurrency on a 512MB container. Watch for OOM or timeouts in the auth-flow and profile tests. Check that test config reduces the cost, or that the 429 test is not stalled by slow hashing."
+      }
+    ]
+  },
+  "tokens": 12111,
+  "durationMs": 9424
+}

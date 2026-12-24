@@ -1,0 +1,242 @@
+[
+ {
+  "kind": "brainstorm",
+  "ms": 56908,
+  "exit": 0,
+  "cost": 0.11275020000000001,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 8322,
+   "cache_read_input_tokens": 15642,
+   "output_tokens": 7789
+  }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 55925,
+  "exit": 0,
+  "cost": 0.1106463,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 7342,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 8086
+  }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 73559,
+  "exit": 0,
+  "cost": 0.1344784,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 8415,
+   "cache_read_input_tokens": 15604,
+   "output_tokens": 9925
+  }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 68323,
+  "exit": 0,
+  "cost": 0.12491430000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 7454,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 9468
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 24435,
+  "exit": 0,
+  "cost": 0.0968523,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 16716,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2957
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 23302,
+  "exit": 0,
+  "cost": 0.0950183,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 16700,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2780
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 26945,
+  "exit": 0,
+  "cost": 0.10158029999999998,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17098,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 3277
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 25553,
+  "exit": 0,
+  "cost": 0.0984443,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 16824,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 3073
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 10249,
+  "exit": 0,
+  "cost": 0.0804883,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17260,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1103
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 43301,
+  "exit": 0,
+  "cost": 0.11914430000000001,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 13789,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 6357
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 52298,
+  "exit": 0,
+  "cost": 0.1331783,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 13390,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 7920
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 43277,
+  "exit": 0,
+  "cost": 0.12518230000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 13766,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 6970
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 48123,
+  "exit": 0,
+  "cost": 0.12926230000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 13896,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 7326
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 41238,
+  "exit": 0,
+  "cost": 0.1202483,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 13590,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 6547
+  }
+ },
+ {
+  "kind": "spec",
+  "ms": 199577,
+  "exit": 0,
+  "cost": 0.44120229999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 41011,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 27674
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 16689,
+  "exit": 0,
+  "cost": 0.0373903,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 4578,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1866
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 12035,
+  "exit": 0,
+  "cost": 0.0316203,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 4653,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1259
+  }
+ },
+ {
+  "kind": "decision",
+  "ms": 3302,
+  "exit": 0,
+  "cost": 0.0883823,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 21276,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 286
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 43228,
+  "exit": 0,
+  "cost": 0.13335829999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 20295,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 5176
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 19923,
+  "exit": 0,
+  "cost": 0.1069523,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 20401,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2493
+  }
+ }
+]
