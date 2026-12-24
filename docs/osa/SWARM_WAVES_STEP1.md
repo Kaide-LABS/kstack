@@ -63,7 +63,7 @@ The two failures are the known ones: `watch-e2e.test.ts` (`dist/` is not built h
 ## What step 2 needs to know
 
 1. **Refuse the shapes it cannot run.** `planPartWaves` accepts three waves, and two waves with the single part last. If step 2 runs only "one part first, then the rest", it must check that itself.
-2. **Use `planPartWaves` in three places**: `decideParallel`, the re-ask (`fixableDeclarationProblem`) and wherever the parts are read again on resume. The last two still use the old reading, which refuses `package.json` in every part.
+2. **Three places still use the old reading** (`planPartSplit`), which refuses `package.json` in every part: `decideParallel`, the re-ask (`fixableDeclarationProblem`), and the spec discussion's rules (`src/osa/spec-discussion-rules.ts`). All three need `planPartWaves` when waves are on.
 3. **The combine step has its own shared-file check** (`parts-combine.ts`). It must get the same exception, for the same parts only.
 4. **Slots.** Call `waveSlotProblem` instead of the whole-phase check. It gives only a refusal; the "only N can run at once" warning still speaks of the whole phase and needs new words.
 5. **An unrelated part has no good place.** With A as foundation, B and C as its users, and D needing nothing, wave 1 holds A and D and the plan is refused. The planner rule of step 3 should tell the planner to write `Needs: Part A` for D too.
