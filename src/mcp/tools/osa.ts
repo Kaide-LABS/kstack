@@ -879,17 +879,18 @@ async function resumableBuild(repoDir: string, runId: string): Promise<ResumeSta
   return savedRunState(repoDir, runId, true);
 }
 
-async function erroredResumableBuild(repoDir: string, runId: string): Promise<{ record: SpecGateRecord; specSha256: string; lastFinished: number } | null> {
+async function erroredResumableBuild(repoDir: string, runId: string): Promise<{ record: SpecGateRecord; specSha256: string; lastFinished: number; finalCheckNotRun: boolean } | null> {
   if (pendingGates.has(runId) || jobs.has(runId)) return null;
   const result = await readJson(`${runDir(repoDir, runId)}/mcp-result.json`, ResultFile);
   if (result === null) return null;
   const report = result.report as Partial<OsaRunReport> | null;
   const lastFinished = await lastFinishedPhase(repoDir, runId);
-  const verdict = classifyErroredBuild({ cancelled: result.cancelled, reportOk: report?.ok ?? null, stage: report?.stage ?? null, finalState: report?.build?.final_state ?? null, thrownError: result.report === null && result.error !== null, buildStarted: (await readEventNames(repoDir, runId)).includes("build_started"), lastFinishedPhase: lastFinished, resumeRefused: (await readEventNames(repoDir, runId)).at(-1) === "build_resume_refused", finalCheckNotRun: report?.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED });
+  const finalCheckNotRun = report?.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED;
+  const verdict = classifyErroredBuild({ cancelled: result.cancelled, reportOk: report?.ok ?? null, stage: report?.stage ?? null, finalState: report?.build?.final_state ?? null, thrownError: result.report === null && result.error !== null, buildStarted: (await readEventNames(repoDir, runId)).includes("build_started"), lastFinishedPhase: lastFinished, resumeRefused: (await readEventNames(repoDir, runId)).at(-1) === "build_resume_refused", finalCheckNotRun });
   if (!verdict.resumable) return null;
   const record = await readJson(specGateRecordPath(repoDir, runId), SpecGateRecord);
   if (record === null || (await readResumeState(repoDir, runId)) === null) return null;
-  return { record, specSha256: record.spec_gate_sha256, lastFinished };
+  return { record, specSha256: record.spec_gate_sha256, lastFinished, finalCheckNotRun };
 }
 
 async function pausedResumableBuild(repoDir: string, runId: string): Promise<{ record: SpecGateRecord; specSha256: string; lastFinished: number } | null> {
@@ -1140,6 +1141,8 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
       ? "The spec is confirmed and the build is running in the background (typically 30 to 60 minutes, then a final check). Follow it with osa_status."
       : pausedBuild !== null
         ? `The paused build is resumed: phases 1 to ${String(finishedBefore)} had finished and are kept, and it carries on from phase ${String(finishedBefore + 1)}. It is running in the background (a phase takes a few minutes, then a final check). Follow it with osa_status.`
+      : erroredBuild?.finalCheckNotRun === true
+        ? "Every phase was already built and is kept; only the final check and the summary are run, in the background. Follow it with osa_status."
       : resumedBuild !== null || erroredBuild !== null
         ? `The build is carried on: ${finishedBefore === 0 ? "no phase had finished, so it restarts from phase 1" : `phases 1 to ${String(finishedBefore)} had finished and are kept`}; work left by the interrupted phase is folded back and that phase is redone. If the build recorded its turns, it instead carries on at the turn that did not finish and nothing of the interrupted phase is reset. It is running in the background (a phase takes a few minutes, then a final check). Follow it with osa_status.`
         : afterCancel !== null

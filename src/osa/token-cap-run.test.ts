@@ -7,6 +7,8 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { runHarnessify } from "../cli/harnessify/index.ts";
+import type { HarnessifyDeps } from "../cli/harnessify/index.ts";
 import { ExitCode } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -304,4 +306,21 @@ test("the live provider probes count toward the run", { timeout: 360_000 }, asyn
   await session(opts(repo, PLAN), d);
   assert.ok(probes > 0);
   assert.ok((await saved(repo)).total >= probes * 100_000 + m.tokens());
+});
+
+test("status shows the usage against the cap, and nothing about it without one", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const m = model();
+  await session(opts(repo, PLAN), deps(w, config(null), m.call));
+  const status = async (json: boolean): Promise<string> => {
+    let out = "";
+    const h = { runsDir: join(repo, ".osa", "runs"), now: () => Date.now(), out: { write: (s: string) => void (out += s) }, err: { write: () => undefined } } as unknown as HarnessifyDeps;
+    await runHarnessify(["status", RUN, ...(json ? ["--json"] : [])], h);
+    return out;
+  };
+  assert.ok(!(await status(false)).includes("tokens:"));
+  await writeFile(join(repo, "osa.config.json"), JSON.stringify({ providers: { maxRunTokens: 900_000 } }), "utf8");
+  const used = (await saved(repo)).total;
+  assert.match(await status(false), new RegExp(`tokens: about ${String(used)} of the run's cap of 900000 \\(providers\\.maxRunTokens\\)`));
+  assert.deepEqual((JSON.parse(await status(true)) as { tokens: unknown }).tokens, { used, cap: 900_000 });
 });

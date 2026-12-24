@@ -31,6 +31,8 @@ export interface RunSnapshot {
   eventCount: number;
   lastEventType: string | null;
   verification: VerificationView;
+  /** Present only on a status of a run with a token cap: the run's estimate over all sessions (null when its totals file cannot be read) and the cap. */
+  tokens?: { used: number | null; cap: number };
   /** Present only while the run is running and some turn is live: the running turns (see live-view.ts). */
   liveTurns?: LiveTurnView[];
 }
