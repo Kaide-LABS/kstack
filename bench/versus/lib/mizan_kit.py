@@ -84,9 +84,10 @@ def repo_tests(*names: str) -> Callable[[], None]:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((original / "tests" / name).read_bytes())
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
+            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-p", "pytest_nosleep",
              *[f"tests/{n}" for n in names]],
-            cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)}, capture_output=True, timeout=240,
+            cwd=REPO, env={**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{Path(__file__).parent}"},
+            capture_output=True, timeout=240,
         )
         assert done.returncode == 0, done.stdout.decode()[-600:]
 
