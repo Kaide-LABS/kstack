@@ -1,0 +1,79 @@
+{
+  "summary": "PyTorch's official documentation (pytorch.org / docs.pytorch.org) shows the current stable release is 2.15.0 (GA 2026-10-28), installed via `pip install torch` or the platform-specific command generated at pytorch.org/get-started/locally/, requiring Python >=3.11 (up to 3.14/3.15, including free-threaded wheels). For this Mizan build, the relevant PyTorch API surface is lazily-imported `torch` plus `torch.compile` (used by the TimesFM 2.5 forecaster to compile once per fixed context ceiling and recompile on guard failures such as a new horizon), device/dtype handling, and checkpoint loading. The most significant breaking change in the last 2 years is `torch.load` flipping its `weights_only` default from False to True starting in PyTorch 2.6, which affects any checkpoint-loading code path.",
+  "key_findings": [
+    "Current stable PyTorch release is 2.15.0, general availability 2026-10-28 (branch cut week of 2026-10-05), per the PyTorch dev-discuss release-dates thread and PyPI package metadata.",
+    "PyTorch 2.15 documentation (docs.pytorch.org/docs/2.15/...) replaces the old Prototype/Beta/Stable feature classification with Stable (API-Stable) / Unstable (API-Unstable).",
+    "PyPI classifiers for torch 2.15.0 list Python 3.11, 3.12, 3.13, 3.14, 3.15 support, with a stated minimum of Python >=3.11; wheels include free-threaded (3.14t/3.15t) variants.",
+    "The RELEASE.md compatibility matrix on the pytorch/pytorch GitHub repo states PyTorch generally supports all non-end-of-life CPython minor versions, with 2.15 supporting >=3.11, <=3.15 (3.15t experimental).",
+    "`torch.compile(model, *, fullgraph=False, dynamic=None, backend='inductor', mode=None, options=None, disable=False, ...)` compiles a frame and caches results keyed on the code object; 'a single frame may be compiled multiple times if previous compiled results are not applicable for subsequent calls (guard failure)', per docs.pytorch.org/docs/2.15/generated/torch.compile.html.",
+    "`dynamic=None` (default) auto-detects dynamism and recompiles with progressively more dynamic kernels as new shapes are seen; `dynamic=True` builds maximally dynamic kernels upfront to minimize recompiles; `dynamic=False` always specializes to the observed shape.",
+    "Compile caches are per code object, not per frame instance — reused across calls as long as guards (e.g., input shape) pass, which is the mechanism that would make 'compile once per context ceiling, recompile only on horizon change' achievable if the context dimension is padded/fixed and only the horizon dimension varies.",
+    "Starting with PyTorch 2.6 (per dev-discuss BC-breaking-change thread, PR #137602), `torch.load` defaults to `weights_only=True`; prior default was `False` (full pickle unpickling). This is a security-motivated breaking change: non-tensor pickled objects in a checkpoint now fail to load unless `weights_only=False` is passed explicitly or objects are allowlisted via `torch.serialization.add_safe_globals`.",
+    "pip install guidance on pytorch.org/get-started/locally/ is a dynamic, JS-driven selector (OS/package/compute-platform); page content could not be statically scraped in full, but PyPI confirms the base CPU install is `pip install torch` (torchvision/torchaudio installed alongside as needed) [uncertain for exact get-started page wording, verified via PyPI instead]."
+  ],
+  "recommendations": [
+    "Do not pin the TimesFM 2.5 forecaster's torch dependency to a specific exact version in Mizan unless TimesFM itself requires one; rely on whatever TimesFM's own setup/requirements pin, since PyTorch's own compatibility window (Python >=3.11) is wide.",
+    "Keep torch imported lazily inside the forecaster's methods (not at module import time), consistent with acceptance criterion 4 — this is a Mizan-code pattern, not something PyTorch's docs mandate, but nothing in torch's import machinery prevents deferred import.",
+    "If the forecaster or checkpoint loading path ever calls `torch.load` directly (e.g., for a local .pt/.bin checkpoint rather than safetensors), be aware of the `weights_only=True` default since PyTorch 2.6 — plain tensor state dicts load fine, but anything with custom pickled objects will raise `UnpicklingError` unless explicitly handled; prefer safetensors-based loading where TimesFM supports it to avoid this pitfall entirely.",
+    "Design the 'compile once per context ceiling, recompile only on horizon change' behavior around `torch.compile`'s guard/cache semantics: fix/pad the context dimension to the ceiling so its shape never changes (avoiding a new guard-failure recompile), and treat horizon as the only shape dimension expected to vary and trigger a new compile — this aligns directly with documented `torch.compile` caching-per-code-object behavior.",
+    "Since offline tests must run with torch uninstalled (acceptance criterion 4), do not rely on any PyTorch-specific pitfall mitigation inside test code paths that import torch; keep the fake-model test path fully torch-free, and only exercise real `torch.compile`/`torch.load` behavior in integration tests that are allowed to require the extra."
+  ],
+  "as_of": "2026-10-28 (PyTorch 2.15.0 stable release)",
+  "sources": [
+    {
+      "title": "PyTorch Release 2.15 — Key Dates",
+      "url": "https://dev-discuss.pytorch.org/t/pytorch-release-2-15-key-dates/3434",
+      "type": "official-docs",
+      "quote": "General Availability: October 28, 2026 ... Release Branch Cut: Week of October 5, 2026"
+    },
+    {
+      "title": "torch · PyPI",
+      "url": "https://pypi.org/project/torch/",
+      "type": "official-docs",
+      "quote": "Latest Version: 2.15.0 ... Python >=3.11 ... wheels for free-threading variants of Python 3.14 and 3.15"
+    },
+    {
+      "title": "pytorch/pytorch RELEASE.md",
+      "url": "https://github.com/pytorch/pytorch/blob/main/RELEASE.md",
+      "type": "official-docs",
+      "quote": "latest PyTorch release (2.15) supports: \">=3.11, <=(3.15, 3.15t experimental)\" ... PyTorch supports all non-end-of-life CPython minor versions"
+    },
+    {
+      "title": "torch.compile — PyTorch 2.15 documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.compile.html",
+      "type": "official-docs",
+      "quote": "A single frame may be compiled multiple times if previous compiled results are not applicable for subsequent calls (this is called a 'guard failure') ... compile caches are per code object, not frame"
+    },
+    {
+      "title": "BC-Breaking Change: torch.load is being flipped to use weights_only=True by default — PyTorch Developer Mailing List",
+      "url": "https://dev-discuss.pytorch.org/t/bc-breaking-change-torch-load-is-being-flipped-to-use-weights-only-true-by-default-in-the-nightlies-after-137602/2573",
+      "type": "official-docs",
+      "quote": "torch.load is finally making the BC breaking change and enabling weights_only=True by default"
+    },
+    {
+      "title": "Get Started Locally — PyTorch",
+      "url": "https://pytorch.org/get-started/locally/",
+      "type": "official-docs",
+      "quote": "Last updated: 2026-10-28"
+    }
+  ],
+  "current_version": "2.15.0 (stable, GA 2026-10-28)",
+  "api_surface": [
+    "torch (lazily imported only when the forecaster actually runs, never at construction time)",
+    "torch.compile(model, dynamic=None|True|False, fullgraph=..., backend='inductor', mode=...) for compiling the TimesFM model once per fixed context ceiling and recompiling on horizon-driven guard failures",
+    "torch.inference_mode() / torch.no_grad() context for forward-pass inference",
+    "torch.device / dtype handling for CPU-only execution in the offline/CI environment",
+    "Checkpoint loading path (torch.load with weights_only semantics, or safetensors loading via the timesfm/huggingface loading path) for the pinned google/timesfm-2.5-200m-pytorch checkpoint"
+  ],
+  "pitfalls": [
+    "torch.load defaults to weights_only=True since PyTorch 2.6 (BC-breaking, security-motivated) — non-tensor pickled objects in a checkpoint will fail to load unless weights_only=False or objects are allowlisted via torch.serialization.add_safe_globals.",
+    "torch.compile recompiles on guard failure (e.g., shape change); if the context dimension is not padded to a fixed ceiling, every differently-sized history will trigger a fresh, costly recompilation instead of a cache hit — directly relevant to the bug being fixed and to acceptance criterion 2.",
+    "torch.compile's dynamic=None default auto-detects dynamism incrementally, meaning the first few calls with varying shapes can each trigger a recompile before the compiler 'settles' on a dynamic kernel — relying on this auto-detection alone (rather than an explicit fixed ceiling) risks silently different compile/recompile counts depending on call order, which is the exact symptom this build must eliminate.",
+    "PyTorch 2.15 now requires Python >=3.11; if Mizan's CI or dev environment pins an older Python (e.g., 3.9/3.10), installing the torch extra for integration testing would fail — worth confirming Mizan's supported Python floor against this before adding the real torch/timesfm extra to any environment.",
+    "The pytorch.org/get-started/locally/ install-matrix page is heavily JS-rendered; scraping it directly yields unreliable/garbled content, so exact per-platform pip commands should be verified interactively on the page or via PyPI rather than trusted from a static fetch [uncertain]."
+  ],
+  "uncertain": [
+    "api_surface",
+    "pitfalls"
+  ]
+}

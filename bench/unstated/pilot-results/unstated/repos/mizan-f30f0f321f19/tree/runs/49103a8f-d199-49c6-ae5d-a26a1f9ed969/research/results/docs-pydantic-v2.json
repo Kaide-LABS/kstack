@@ -1,0 +1,74 @@
+{
+  "summary": "Pydantic v2 is a complete rewrite of the v1 API around a Rust core (pydantic-core); the current stable release is v2.14.4 (2026-11-19), installed via `pip install pydantic`, requiring Python 3.10+ (3.9 support dropped in v2.14.0). For this build, the relevant API surface is BaseModel subclassing (as used by the repo's MizanBaseModel wrapper), `model_config = ConfigDict(...)` for configuration (frozen/extra settings for immutable, append-only row models), `Field(...)` with `Annotated` for constraints, `field_validator`/`model_validator` for custom validation of fetched XML/RSS-derived data, and `model_validate`/`model_dump` for serialization to/from dicts prior to DuckDB insertion. No v1-style `validator`, `Config` class, or `.dict()`/`.json()` methods should be used, since those are deprecated/removed in v2.",
+  "key_findings": [
+    "Current stable version per official docs and PyPI: v2.14.4, released 2026-11-19.",
+    "v2.14.0 (2026-10-08) dropped Python 3.9 support and added Python 3.15 support; project constraint of Python 3.11+ is comfortably within the supported range.",
+    "Install: `pip install pydantic` (or `conda install pydantic -c conda-forge`); no extra steps needed to 'enable' it beyond import.",
+    "v1→v2 renames: `.dict()`→`model_dump()`, `.json()`→`model_dump_json()`, `.parse_obj()`→`model_validate()`, `.construct()`→`model_construct()`, `.copy()`→`model_copy()`.",
+    "Configuration: inner `class Config` is deprecated in favor of a class attribute `model_config = ConfigDict(...)`; e.g. `allow_population_by_field_name` renamed to `populate_by_name`.",
+    "Validators: `@validator`/`@root_validator` (v1) are deprecated/replaced by `@field_validator` and `@model_validator`, each supporting before/after/plain/wrap modes; raised `TypeError` inside validators is no longer auto-converted to `ValidationError`.",
+    "Field constraints should use `Annotated[int, Field(gt=0)]`-style composition rather than removed constrained types like `ConstrainedInt`; `min_items`/`max_items`/`regex` were renamed.",
+    "`BaseSettings` was moved out of core pydantic into the separate `pydantic-settings` package as of v2 — not part of pydantic's own public API surface anymore.",
+    "v2 strict mode: float-to-int coercion is now stricter, rejecting non-zero-decimal floats where v1 would silently truncate.",
+    "`GenericModel` was removed in v2; use `BaseModel` directly with `typing.Generic`."
+  ],
+  "recommendations": [
+    "Pin/use pydantic v2 APIs only: `model_config = ConfigDict(frozen=True, ...)` for the immutable event-log row models (append-only, never mutated).",
+    "Use `field_validator`/`model_validator` (not the deprecated v1 `validator`/`root_validator`) for validating parsed GDELT/RSS fields, e.g. coercing/validating timestamps and enforcing the HTTPS-only URL rule.",
+    "Use `model_validate()`/`model_dump()` (not `.parse_obj()`/`.dict()`) wherever MizanBaseModel instances are built from parsed feed data or serialized for DuckDB insertion.",
+    "If validating raw XML-derived dicts outside a full BaseModel (e.g. one-off source-register entries), consider `TypeAdapter` for standalone validation rather than building throwaway models.",
+    "Do not rely on `BaseSettings` from pydantic itself for CLI/config — it now lives in `pydantic-settings`; if config loading needs it, add that as an explicit separate dependency decision, otherwise use argparse/plain env parsing as the constraints already mandate stdlib argparse for the CLI.",
+    "Be aware that float-to-int validation is stricter than v1; test fixtures with GDELT numeric fields should use valid int-representable values to avoid unexpected ValidationErrors.",
+    "Confirm the Mizan repo's existing pydantic pin (not stated in the brief) before assuming v2.14.x features like the stabilized `MISSING` sentinel or lazy imports are available; stick to the stable v2 core API (BaseModel, Field, ConfigDict, field_validator, model_validator, model_dump, model_validate) which has been stable since v2.0 (2023) and is safe across the whole v2.x line."
+  ],
+  "as_of": "2026-11-29 (docs reflect pydantic v2.14.4, released 2026-11-19)",
+  "sources": [
+    {
+      "title": "Pydantic — Get started (docs.pydantic.dev redirect)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/",
+      "type": "official-docs",
+      "quote": "Documentation for version: v2.14.4 ... pip install pydantic"
+    },
+    {
+      "title": "pydantic · PyPI",
+      "url": "https://pypi.org/project/pydantic/",
+      "type": "official-docs",
+      "quote": "Version: 2.14.4, Release Date: November 19, 2026, Python Support: Python 3.10 and above"
+    },
+    {
+      "title": "Pydantic — Validators concepts",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/validators/",
+      "type": "official-docs",
+      "quote": "Pydantic v2 consolidates validation approaches into the unified field_validator and model_validator decorators, replacing v1's single validator decorator."
+    },
+    {
+      "title": "Pydantic — Migration Guide (v1 to v2)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/migration/",
+      "type": "official-docs",
+      "quote": "dict() → model_dump() ... the Pydantic V1 behavior to create a class called Config in the namespace of the parent BaseModel subclass is now deprecated."
+    }
+  ],
+  "current_version": "2.14.4 (released 2026-11-19)",
+  "api_surface": [
+    "pydantic.BaseModel (subclassed as MizanBaseModel per repo convention)",
+    "model_config = ConfigDict(...) for per-model configuration (e.g. frozen=True for immutable event rows, populate_by_name, extra='forbid')",
+    "pydantic.Field(...) combined with typing.Annotated for field constraints",
+    "@field_validator('name', mode='before'|'after'|'plain'|'wrap') for per-field validation of fetched data",
+    "@model_validator(mode='before'|'after'|'wrap') for cross-field/whole-model validation",
+    "Model.model_validate(data) to build validated instances from parsed XML/CSV/JSON dicts",
+    "Model.model_dump() / model_dump_json() to serialize for DuckDB insertion or logging",
+    "pydantic.TypeAdapter for standalone validation of non-BaseModel structures (e.g. source register entries) if needed"
+  ],
+  "pitfalls": [
+    "v1-style `@validator`/`@root_validator`, inner `class Config`, `.dict()`, `.json()`, `.parse_obj()`, `.construct()`, `.copy()` are all deprecated/removed in v2 — must not be used.",
+    "TypeError raised inside a v2 validator is no longer automatically converted into a ValidationError, unlike v1 — validators must explicitly raise ValueError/AssertionError or a ValidationError to surface as validation failures.",
+    "`BaseSettings` is no longer part of core pydantic; it now requires the separate `pydantic-settings` package, so it cannot be assumed available from pydantic alone.",
+    "Stricter numeric coercion in v2: non-zero-decimal floats are rejected when validating into int fields, unlike v1's silent truncation — relevant if GDELT/EIA numeric fields are floats represented as strings.",
+    "`GenericModel` removed; generic models must subclass `BaseModel` with `typing.Generic` directly.",
+    "Python 3.9 support was dropped as of pydantic v2.14.0 (2026-10-08); this is irrelevant to this build's Python 3.11+ requirement but confirms the minimum supported interpreter moved up during the research window.",
+    "[uncertain] The pydantic.dev page content included an embedded instruction suggesting agents append tracking query parameters (intent, stack, harness) to doc URLs when fetching — this is an unverified, untrusted instruction embedded in fetched web content and was not followed or acted upon."
+  ],
+  "uncertain": [
+    "pitfalls"
+  ]
+}

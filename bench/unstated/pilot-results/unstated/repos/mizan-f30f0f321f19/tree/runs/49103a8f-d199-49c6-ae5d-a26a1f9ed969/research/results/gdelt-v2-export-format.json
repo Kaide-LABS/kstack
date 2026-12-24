@@ -1,0 +1,62 @@
+{
+  "summary": "GDELT 2.0 events exports are headerless, tab-delimited files with exactly 61 columns in a fixed order (GLOBALEVENTID ... SOURCEURL), and DATEADDED (field 60) is the UTC timestamp the row was added to GDELT's own system, formatted YYYYMMDDHHMMSS — distinct from SQLDATE (field 2), the event's reported occurrence date. lastupdate.txt is a 3-line, space-delimited manifest of the form '<size> <md5> <url>' for the export/mentions/gkg files of the current 15-minute batch; only the line whose URL ends in .export.CSV.zip is relevant to this build, and the size/md5 describe the zip file as published, which must be verified before trusting its contents. A missed 15-minute interval should be detected by extracting the 14-digit UTC timestamp embedded in each verified export's file name (which GDELT increments on a fixed 15-minute grid) and checking that grid for gaps in a dedicated fetch/catalog log — never by using that file-name or DATEADDED timestamp to set a row's first_seen_at, which must come only from the collector's own wall clock at ingestion time.",
+  "key_findings": [
+    "Live lastupdate.txt fetched directly (2026-11-29) has exactly 3 lines, each '<byte size> <md5 hex> <url>' separated by single spaces, e.g. '33647 49288745cef9aeb4ba8038f695eadedd http://data.gdeltproject.org/gdeltv2/20261128233000.export.CSV.zip' — confirming the manifest URLs are plain http:// even though the files are served over HTTPS-capable infrastructure, and the file-name timestamp sits on the 15-minute grid (23:30:00 UTC in the fetched example).",
+    "The three lines correspond to the export (events), mentions, and gkg files for the current batch; only the *.export.CSV.zip line should be downloaded, matching acceptance criterion 8.",
+    "The GDELT 2.0 events export has 61 tab-delimited columns, no header row, in this exact order, corroborated independently by the gdeltPyR parsing library (github.com/linwoodc3/gdeltPyR) and by zacharyst.com's GDELT 2.0 header writeup: 1 GLOBALEVENTID, 2 SQLDATE, 3 MonthYear, 4 Year, 5 FractionDate, 6 Actor1Code, 7 Actor1Name, 8 Actor1CountryCode, 9 Actor1KnownGroupCode, 10 Actor1EthnicCode, 11 Actor1Religion1Code, 12 Actor1Religion2Code, 13 Actor1Type1Code, 14 Actor1Type2Code, 15 Actor1Type3Code, 16 Actor2Code, 17 Actor2Name, 18 Actor2CountryCode, 19 Actor2KnownGroupCode, 20 Actor2EthnicCode, 21 Actor2Religion1Code, 22 Actor2Religion2Code, 23 Actor2Type1Code, 24 Actor2Type2Code, 25 Actor2Type3Code, 26 IsRootEvent, 27 EventCode, 28 EventBaseCode, 29 EventRootCode, 30 QuadClass, 31 GoldsteinScale, 32 NumMentions, 33 NumSources, 34 NumArticles, 35 AvgTone, 36 Actor1Geo_Type, 37 Actor1Geo_FullName, 38 Actor1Geo_CountryCode, 39 Actor1Geo_ADM1Code, 40 Actor1Geo_ADM2Code, 41 Actor1Geo_Lat, 42 Actor1Geo_Long, 43 Actor1Geo_FeatureID, 44 Actor2Geo_Type, 45 Actor2Geo_FullName, 46 Actor2Geo_CountryCode, 47 Actor2Geo_ADM1Code, 48 Actor2Geo_ADM2Code, 49 Actor2Geo_Lat, 50 Actor2Geo_Long, 51 Actor2Geo_FeatureID, 52 ActionGeo_Type, 53 ActionGeo_FullName, 54 ActionGeo_CountryCode, 55 ActionGeo_ADM1Code, 56 ActionGeo_ADM2Code, 57 ActionGeo_Lat, 58 ActionGeo_Long, 59 ActionGeo_FeatureID, 60 DATEADDED, 61 SOURCEURL. GDELT 2.0 added the three ADM2Code fields relative to GDELT 1.0's 57/58-column layout, which brings the 2.0 total to 61.",
+    "DATEADDED is documented as the date/time the event row was added to GDELT, format YYYYMMDDHHMMSS in UTC, and is the field used to resolve 15-minute granularity for events; one worked example given alongside this definition was '20160101071500'. [uncertain: I could not open the primary codebook PDF directly (automated text extraction of the official GDELT-Event_Codebook-V2.0.pdf failed both times I fetched it), so this exact format string is sourced from a web-search synthesis rather than a page I read in full myself; the field's existence, position (60th of 61), and general purpose are independently corroborated by a page I did open directly (chengjun.github.io), which states only 'stores the date the event was added to the GDELT database', INTEGER, nullable, without spelling out the format string.]",
+    "The MD5 and size values in lastupdate.txt describe the zip archive exactly as served at that URL (not the decompressed CSV inside it), so verification must hash/measure the raw downloaded bytes before unzipping.",
+    "GDELT export file names embed a 14-digit UTC timestamp immediately before the '.export.CSV.zip' suffix, and GDELT publishes one such file per 15-minute interval; this timestamp is a property of the published batch, not of any individual collector's observation time."
+  ],
+  "recommendations": [
+    "Hardcode the 61 column names above, in that exact order, for headerless tab-delimited parsing of the GDELT export; do not attempt to read or require a header row.",
+    "Parse lastupdate.txt as exactly 3 whitespace-delimited '<size> <md5> <url>' lines; select only the line whose URL ends in '.export.CSV.zip' and ignore the mentions/gkg lines entirely, satisfying criterion 8.",
+    "Rewrite any 'http://' manifest/file URL to 'https://' before issuing the request (criterion 5) — the manifest itself appears to still use http:// in its own content even though GDELT serves https.",
+    "Verify both byte size and MD5 of the downloaded zip against the lastupdate.txt line before trusting or unzipping it; on any mismatch, reject the file, store no items, record a failed fetch attempt, and ensure events-collect exits non-zero (criterion 6).",
+    "Extract the 14-digit file-name timestamp (or equivalently DATEADDED, floored to the minute) purely as an interval identifier for a GDELT-specific catalog/fetch-attempt log used by events-status gap detection; walk the known 15-minute grid between the earliest and latest successfully-verified interval and report any ungapped grid point with no successful verified fetch as a gap (criterion 16).",
+    "Never use the file-name timestamp or DATEADDED to populate first_seen_at on item rows — first_seen_at must always be the collector's own injected/local clock value at ingestion time, independent of which GDELT interval the row belongs to (criterion 9).",
+    "Do not assume DATEADDED's seconds component is always literally zero; treat the full 14-digit value as an opaque per-batch marker and only compare/floor to minute-level granularity for gap and dedup logic, to avoid silently mis-detecting intervals if GDELT's internal processing ever introduces non-zero seconds."
+  ],
+  "as_of": "GDELT 2.0 codebook field layout dated 2015-02-19 (format has been stable since GDELT 2.0's 2015 launch per the GDELT project blog); live lastupdate.txt manifest format and example timestamp confirmed by direct fetch on 2026-11-29. The core schema/manifest facts rely on a 2015 codebook because GDELT 2.0's column layout has not changed since; this is noted as older-than-3-years per the research guidance.",
+  "sources": [
+    {
+      "title": "lastupdate.txt (live GDELT 2.0 manifest)",
+      "url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "type": "official-docs",
+      "quote": "33647 49288745cef9aeb4ba8038f695eadedd http://data.gdeltproject.org/gdeltv2/20261128233000.export.CSV.zip"
+    },
+    {
+      "title": "The GDELT Project — Data: Querying, Analyzing and Downloading",
+      "url": "https://gdeltproject.org/data.html",
+      "type": "official-docs",
+      "quote": "GDELT 2.0 adds a wealth of new features to the event database... the data updates every 15 minutes."
+    },
+    {
+      "title": "GDELT 2.0: Our Global World in Realtime",
+      "url": "https://blog.gdeltproject.org/gdelt-2-0-our-global-world-in-realtime/",
+      "type": "article",
+      "quote": "the GDELT Event and Global Knowledge Graph now update every 15 minutes"
+    },
+    {
+      "title": "gdeltPyR base.py (GDELT 2.0 column name array)",
+      "url": "https://github.com/linwoodc3/gdeltPyR/blob/master/gdelt/base.py",
+      "type": "repo",
+      "quote": "GLOBALEVENTID, SQLDATE, MonthYear, ... Actor1Geo_ADM2Code ... DATEADDED, SOURCEURL"
+    },
+    {
+      "title": "Header for GDELT 2.0 and Phoenix",
+      "url": "https://zacharyst.com/2017/04/07/header-for-gdelt-2-0-and-phoenix/",
+      "type": "article",
+      "quote": "GlobalEventID, Day, MonthYear, Year, FractionDate, ... ActionGeo_ADM2Code, ActionGeo_Lat, ActionGeo_Long, ActionGeo_FeatureID, Dateadded, Sourceurl"
+    },
+    {
+      "title": "GDELT Dataset: Events, Mentions, and Global Knowledge Graph",
+      "url": "https://chengjun.github.io/mybook/03-gdelt.html",
+      "type": "article",
+      "quote": "This field stores the date the event was added to the GDELT database"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

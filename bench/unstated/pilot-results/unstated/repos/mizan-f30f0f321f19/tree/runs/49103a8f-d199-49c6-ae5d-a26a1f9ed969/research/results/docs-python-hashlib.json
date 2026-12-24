@@ -1,0 +1,57 @@
+{
+  "summary": "Python's hashlib is a built-in standard-library module (no install needed) that is current at version tied to the interpreter itself; as of 2026-11-29 the latest CPython stable release is 3.15.2, but the module's relevant API (hashlib.md5, hashlib.new, usedforsecurity, hashlib.file_digest) has been stable since Python 3.9/3.11 and works unchanged on the project's minimum target of Python 3.11+. For this build, hashlib.md5() will be used purely for non-cryptographic integrity verification of downloaded GDELT export files against the MD5 listed in lastupdate.txt, so usedforsecurity=False should be passed explicitly to avoid a ValueError on OpenSSL builds configured for FIPS mode. No breaking changes affect this usage in the last 3 years; the only notable recent change is a 3.15 deprecation of an undocumented internal kwarg that does not touch the public API this build needs.",
+  "key_findings": [
+    "hashlib is part of the Python standard library; it requires no pip install and is always available, though most algorithms depend on the system OpenSSL (Python 3.12+ falls back to a built-in HACL* implementation for MD5/SHA1/SHA2/SHA3 if OpenSSL lacks them).",
+    "hashlib.md5([data], *, usedforsecurity=True) and the general hashlib.new(name, [data], *, usedforsecurity=True) constructor are the relevant APIs; usedforsecurity was added in Python 3.9 and lets you mark MD5/SHA1 usage as non-cryptographic so it isn't blocked under FIPS-restricted OpenSSL builds.",
+    "hashlib.file_digest(fileobj, digest) was added in Python 3.11 specifically for efficient whole-file hashing of a binary-mode file object (plain open(), BytesIO, SocketIO); it avoids manually chunking update() calls.",
+    "hashlib.algorithms_guaranteed includes md5, sha1, sha224, sha256, sha384, sha512, sha3_* , shake_128/256, blake2b, blake2s -- md5 is guaranteed present regardless of platform.",
+    "Core object API: .update(data), .digest() (bytes), .hexdigest() (str), .copy(), .digest_size, .block_size, .name -- unchanged for 3 years.",
+    "hashlib provides no constant-time comparison; the docs point to hmac.compare_digest() for that purpose (not needed here since this build only compares a downloaded file's MD5 to a published listing value, not a secret).",
+    "3.14 changed hashlib.file_digest() to raise BlockingIOError if the file object is in non-blocking mode (previously it silently inserted spurious null bytes) -- irrelevant if files are opened normally with open(path, 'rb').",
+    "3.15 deprecated an undocumented 'string' keyword argument on the internal _hashlib.new() constructor in favor of passing initial data positionally -- this is an internal/undocumented API, not something the public hashlib.md5()/hashlib.new() calls in this build would use.",
+    "As of 2026-11-29, Python's current stable release line is 3.15.2 (released 2026-10-26), with 3.14.10, 3.13.18, 3.12.16 and 3.11.18 also still receiving support; the hashlib API surface described above is identical across all these versions for the functions this build needs."
+  ],
+  "recommendations": [
+    "Use hashlib.md5(data, usedforsecurity=False) (or hashlib.new('md5', data, usedforsecurity=False)) when computing the checksum to compare against GDELT's lastupdate.txt MD5 value, to guard against ValueError on FIPS-mode OpenSSL builds since this is an integrity check, not a security use.",
+    "If the downloaded export file is written to disk before verification, prefer hashlib.file_digest(fileobj, 'md5') (3.11+) for cleaner, efficient whole-file hashing instead of manual chunked update() loops; if hashing an in-memory bytes buffer (e.g., from an httpx response), a single .update()/.hexdigest() call is simplest and avoids any non-blocking-file edge case.",
+    "Do not rely on any undocumented/private hashlib internals (e.g., _hashlib.new 'string' kwarg) -- only use the public documented API (md5, new, file_digest, algorithms_guaranteed).",
+    "No version pin or extra dependency is needed for hashlib itself since it ships with CPython 3.11+, which already satisfies the project's Python 3.11+ constraint."
+  ],
+  "as_of": "Official docs reflect Python 3.15.2 (current stable as of 2026-11-29); the specific functions used by this build (usedforsecurity, hashlib.file_digest) have been stable since Python 3.9 and 3.11 respectively, so behavior is identical on the project's 3.11+ target.",
+  "sources": [
+    {
+      "title": "hashlib — Secure hashes and message digests — Python 3.15.2 documentation",
+      "url": "https://docs.python.org/3/library/hashlib.html",
+      "type": "official-docs",
+      "quote": "hashlib.new(name, [data, ]*, usedforsecurity=True) ... hashlib.file_digest(fileobj, digest, /) ... Added in version 3.11."
+    },
+    {
+      "title": "Python 3.15.0 (final) is here!",
+      "url": "https://blog.python.org/2026/10/python-3150-final-is-here/",
+      "type": "other",
+      "quote": "Python 3.15 shipped on October 9, 2026."
+    },
+    {
+      "title": "Python 3.15 Ships and Other Python News for November 2026",
+      "url": "https://realpython.com/python-news-november-2026/",
+      "type": "article",
+      "quote": "The current stable release is Python 3.15.2, released on October 26, 2026."
+    }
+  ],
+  "current_version": "3.15.2 (current CPython stable as of 2026-11-29); build targets Python 3.11+ where the required hashlib API (usedforsecurity, file_digest) is already present",
+  "api_surface": [
+    "hashlib.md5(data, *, usedforsecurity=False) -- for GDELT export file integrity checksum comparison",
+    "hashlib.new(name, data, *, usedforsecurity=False) -- generic constructor if algorithm name is parameterized",
+    "hashlib.file_digest(fileobj, 'md5') -- optional, for hashing an already-written binary file on disk (3.11+)",
+    "HashObject.update(data) / .hexdigest() / .digest() -- core incremental hashing for chunked downloads",
+    "hashlib.algorithms_guaranteed -- to confirm 'md5' is always available for the fail-closed integrity check"
+  ],
+  "pitfalls": [
+    "hashlib.md5()/hashlib.new('md5', ...) defaults to usedforsecurity=True, which can raise ValueError on OpenSSL builds running in FIPS mode -- must pass usedforsecurity=False explicitly since this build uses MD5 only for file-integrity verification, not cryptographic security.",
+    "hashlib.file_digest() (3.11+) now raises BlockingIOError if given a file object in non-blocking mode (changed in 3.14); not an issue for normal open(path, 'rb') usage but avoid passing non-blocking sockets/files.",
+    "Python 3.15 deprecated an undocumented 'string' keyword on the internal _hashlib.new() constructor -- irrelevant to the public hashlib.md5/new/file_digest API this build uses, but a reminder to avoid any internal/private hashlib APIs.",
+    "pbkdf2_hmac() became OpenSSL-only in 3.12 (pure-Python fallback removed) -- not used by this build, but worth knowing if any future auth/crypto feature reuses hashlib.",
+    "MD5 and SHA1 remain in algorithms_guaranteed despite known collision weaknesses; fine for this build's non-security integrity-check use case, but must not be repurposed for any security-sensitive hashing without usedforsecurity=True and a stronger algorithm."
+  ],
+  "uncertain": []
+}

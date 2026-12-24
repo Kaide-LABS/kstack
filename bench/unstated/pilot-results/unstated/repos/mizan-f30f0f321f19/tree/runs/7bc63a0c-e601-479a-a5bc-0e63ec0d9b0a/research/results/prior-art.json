@@ -1,0 +1,21 @@
+{
+  "queries": [
+    "google-research timesfm pytorch inference example",
+    "diebold-mariano test python implementation statsmodels",
+    "purged embargo walk-forward cross validation python mlfinlab",
+    "PIT histogram reliability diagram python forecasting calibration",
+    "pydantic frozen discriminated union verdict abstain fail reasons"
+  ],
+  "repos": [],
+  "summary": null,
+  "notes": [
+    "No public repositories matched the prior-art queries."
+  ],
+  "problems": [
+    "search \"google-research timesfm pytorch inference example\": HTTP 401: {\r\n  \"message\": \"Bad credentials\",\r\n  \"documentation_url\": \"https://docs.github.com/rest\",\r\n  \"status\": \"401\"\r\n}",
+    "search \"diebold-mariano test python implementation statsmodels\": HTTP 401: {\r\n  \"message\": \"Bad credentials\",\r\n  \"documentation_url\": \"https://docs.github.com/rest\",\r\n  \"status\": \"401\"\r\n}",
+    "search \"purged embargo walk-forward cross validation python mlfinlab\": HTTP 401: {\r\n  \"message\": \"Bad credentials\",\r\n  \"documentation_url\": \"https://docs.github.com/rest\",\r\n  \"status\": \"401\"\r\n}",
+    "search \"PIT histogram reliability diagram python forecasting calibration\": HTTP 401: {\r\n  \"message\": \"Bad credentials\",\r\n  \"documentation_url\": \"https://docs.github.com/rest\",\r\n  \"status\": \"401\"\r\n}",
+    "search \"pydantic frozen discriminated union verdict abstain fail reasons\": HTTP 401: {\r\n  \"message\": \"Bad credentials\",\r\n  \"documentation_url\": \"https://docs.github.com/rest\",\r\n  \"status\": \"401\"\r\n}"
+  ]
+}

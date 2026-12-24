@@ -1,0 +1,87 @@
+{
+  "summary": "SciPy's current stable release is 1.18.1 (PyPI, 21 Aug 2026; docs built for 1.18.0 on 19 Jun 2026), installed via `pip install scipy` or `conda install scipy`, and this build will use it purely for statistics primitives: `scipy.stats.norm`/`t` for p-values, `scipy.stats.binned_statistic` and `scipy.stats.ecdf`/`rankdata` for reliability-diagram and PIT-histogram construction, and standard hypothesis-test utilities for variance estimation feeding a hand-rolled Diebold-Mariano statistic. SciPy has no built-in Diebold-Mariano test — this must be implemented manually (standard in the literature) using `scipy.stats.norm.cdf` or `scipy.stats.t.sf` for the one-sided p-value. A hard constraint for this build: SciPy 1.18.x requires Python >=3.12 and NumPy >=2.0, so the pinned SciPy version in the optional/base dependency set must match the project's actual supported Python/NumPy floor, or an older SciPy must be pinned.",
+  "key_findings": [
+    "Current stable release on PyPI is scipy 1.18.1, released 2026-08-21; wheels built for Python 3.12–3.15 (incl. free-threaded variants). [docs.scipy.org/doc/scipy/release.html shows 1.18.1 as latest; pypi.org/project/scipy confirms 1.18.1 requires Python >=3.12]",
+    "scipy 1.18.0 requires NumPy >=2.0.0 and targets Python 3.12–3.14; this is a notably higher floor than scipy releases from 2-3 years ago, so pinning must be checked against the project's actual Python version.",
+    "Breaking changes present in 1.18.0 release notes relevant to stats code: scipy.stats.rankdata now always returns float dtype (previously could be int); scipy.stats.obrientransform now returns a tuple of arrays instead of one ndarray; scipy.stats.multinomial now returns NaN rather than raising when probabilities don't sum to 1.",
+    "scipy.stats.binned_statistic / binned_statistic_2d / binned_statistic_dd exist and are the natural primitive for building reliability-diagram bins (predicted-probability bin -> observed frequency).",
+    "scipy.stats.ecdf (empirical CDF) and scipy.stats.rankdata are available for constructing PIT (probability integral transform) histograms from realised outcomes against a forecast distribution's CDF.",
+    "scipy.stats.norm, scipy.stats.t and related continuous distributions expose .cdf/.sf for converting a z- or t-statistic into a one-sided p-value, which is what a hand-rolled Diebold-Mariano test needs.",
+    "scipy.stats.ttest_1samp, ttest_rel, ttest_ind, wilcoxon, mannwhitneyu are available hypothesis-test functions but none of them is a Diebold-Mariano test.",
+    "SciPy does not ship a Diebold-Mariano test anywhere in scipy.stats; multiple independent sources (GitHub implementations, the `scores` library docs) confirm it must be implemented manually, typically using scipy.stats t/normal CDFs for the p-value and the Harvey-Leybourne-Newbold (1997) small-sample correction on top of Diebold & Mariano (1995).",
+    "SciPy 1.18.0 deprecated several functions not relevant to this build (scipy.interpolate.pade/lagrange/approximate_taylor_polynomial, scipy.spatial.tsearch/minkowski_distance family, scipy.cluster.vq.py_vq, the lwork param of scipy.linalg.qr) — none of these are in the planned API surface, so no action needed beyond awareness.",
+    "Installation is via `pip install scipy`, `conda install scipy`/`mamba install scipy`, or project tools (`uv add scipy`, `pixi add scipy`); system package managers are explicitly listed as 'not recommended' by the official install guide.",
+    "Static type stubs are a separate optional package `scipy-stubs` on PyPI/conda-forge, installable via the `scipy-stubs[scipy]` extra — relevant since this build requires mypy --strict."
+  ],
+  "recommendations": [
+    "Use scipy.stats only for: (a) building reliability-diagram bin statistics via binned_statistic, (b) constructing PIT-histogram inputs via ecdf/rankdata applied to realised price outcomes, and (c) converting a manually-computed Diebold-Mariano z/t-statistic into a one-sided p-value via scipy.stats.norm.sf or scipy.stats.t.sf — do not search for a built-in DM test, it does not exist.",
+    "Implement the Diebold-Mariano statistic by hand per Diebold & Mariano (1995) with the Harvey-Leybourne-Newbold (1997) small-sample variance correction, then feed the resulting statistic into scipy.stats for the p-value only; keep this in a small, dependency-light module since SciPy itself has no higher-level helper.",
+    "Verify the project's minimum supported Python/NumPy versions against scipy 1.18's floor (Python >=3.12, NumPy >=2.0) before pinning; if the project must support an older Python, pin an older scipy minor version explicitly rather than taking 'latest', since 1.18 will not install on older interpreters.",
+    "Do not rely on scipy.stats.rankdata returning integer dtype if that assumption exists anywhere — 1.18 made it float-only; any PIT-histogram or ranking code should not depend on integer rank output.",
+    "Keep scipy as a lean, always-installed base dependency (it is small and pure-Python/C, unlike torch/TimesFM) — it is not part of the optional heavy-AI extra and does not conflict with acceptance criterion 8.",
+    "Consider adding scipy-stubs as a dev dependency to satisfy mypy --strict on scipy.stats call sites, since scipy's own stubs may be incomplete for strict mode.",
+    "Cite the DM test math from the original Diebold & Mariano (1995) paper and the Harvey-Leybourne-Newbold (1997) correction as the foundational literature backing the one-sided DM statistic in the gate; this is older than the 4-year window and should be flagged as such, not misrepresented as from SciPy's own documentation."
+  ],
+  "as_of": "SciPy 1.18.1 (PyPI, released 2026-08-21); SciPy 1.18.0 docs/release notes (docs.scipy.org, dated 2026-06-19)",
+  "sources": [
+    {
+      "title": "SciPy release notes index",
+      "url": "https://scipy.github.io/devdocs/release.html",
+      "type": "official-docs",
+      "quote": "SciPy 1.18.1 ... SciPy 2.0.0 (developmental/upcoming)"
+    },
+    {
+      "title": "SciPy documentation home",
+      "url": "https://docs.scipy.org/doc/scipy/",
+      "type": "official-docs",
+      "quote": "Useful links: [Install](https://scipy.org/install/)"
+    },
+    {
+      "title": "Installing SciPy",
+      "url": "https://scipy.org/install/",
+      "type": "official-docs",
+      "quote": "python -m pip install scipy ... static type stubs are available via a separate package, scipy-stubs, on PyPI and conda-forge"
+    },
+    {
+      "title": "scipy.stats — API reference",
+      "url": "https://docs.scipy.org/doc/scipy/reference/stats.html",
+      "type": "official-docs",
+      "quote": "binned_statistic(x, values[, statistic, ...]) — Compute a binned statistic for one or more sets of data ... ecdf(sample) — Empirical cumulative distribution function of a sample"
+    },
+    {
+      "title": "SciPy 1.18.0 Release Notes",
+      "url": "https://docs.scipy.org/doc/scipy/release/1.18.0-notes.html",
+      "type": "official-docs",
+      "quote": "scipy.stats.rankdata now returns floating-point dtype exclusively ... scipy.stats.obrientransform returns a tuple of arrays instead of single ndarray"
+    },
+    {
+      "title": "scipy · PyPI",
+      "url": "https://pypi.org/project/scipy/",
+      "type": "official-docs",
+      "quote": "Requires: Python >=3.12"
+    },
+    {
+      "title": "Confidence intervals using statistical tests — scores documentation",
+      "url": "https://scores.readthedocs.io/en/stable/tutorials/Diebold_Mariano_Test_Statistic.html",
+      "type": "article",
+      "quote": "Diebold-Mariano test ... not natively implemented in scipy.stats"
+    }
+  ],
+  "current_version": "1.18.1",
+  "api_surface": [
+    "scipy.stats.norm.cdf / scipy.stats.norm.sf — converting DM z-statistic to one-sided p-value",
+    "scipy.stats.t.cdf / scipy.stats.t.sf — converting DM t-statistic (small-sample, HLN-corrected) to one-sided p-value",
+    "scipy.stats.binned_statistic — building reliability-diagram bin means/counts from predicted-probability vs realised-outcome pairs",
+    "scipy.stats.ecdf — empirical CDF for PIT-histogram construction against realised price outcomes",
+    "scipy.stats.rankdata — supporting rank-based transforms for PIT/calibration diagnostics (note: float dtype only as of 1.18)",
+    "scipy.stats.ttest_1samp / ttest_rel — optional auxiliary significance checks, not the DM test itself"
+  ],
+  "pitfalls": [
+    "SciPy has no built-in Diebold-Mariano test anywhere in scipy.stats; it must be hand-implemented using the foundational Diebold & Mariano (1995) formulation with the Harvey-Leybourne-Newbold (1997) small-sample correction, using scipy only for the final p-value lookup.",
+    "scipy 1.18.x requires Python >=3.12 and NumPy >=2.0 — a much higher floor than scipy releases from 2-3 years ago; pin an appropriate scipy version explicitly if the project targets an older Python, rather than assuming 'latest scipy' is installable.",
+    "scipy.stats.rankdata changed to always return float dtype in 1.18.0 (previously could return int) — code built on PIT/rank-based calibration must not assume integer ranks.",
+    "scipy.stats.obrientransform's return shape changed (tuple of arrays vs single ndarray) in 1.18.0 — not directly used here but indicates scipy.stats return-shape changes do occur across releases and call sites should be version-checked, not assumed stable.",
+    "Several scipy.interpolate, scipy.spatial, and scipy.cluster functions were deprecated in 1.18.0, but none overlap with this build's planned API surface — no action needed beyond not depending on the deprecated names."
+  ],
+  "uncertain": []
+}

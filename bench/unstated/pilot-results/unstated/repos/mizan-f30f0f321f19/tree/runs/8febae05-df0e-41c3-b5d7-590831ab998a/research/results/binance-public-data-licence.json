@@ -1,0 +1,69 @@
+{
+  "summary": "Binance's Vision Dataset Terms v1.0 (Last Updated August 26, 2026, published in the binance/binance-public-data GitHub repository) license the bulk historical archive data distributed through data.binance.vision under CC BY-NC-SA 4.0, explicitly permitting 'algorithmic historical backtesting for purely personal non-production research' and non-commercial open-source data science, and prohibiting live trading, resale/sublicensing, and commercial integration — this matches Mizan's locked research-and-backtest-only, no-real-money use case. The Terms' scope clause (§2.1) covers 'data.binance.vision and associated endpoints' without ever naming data-api.binance.vision, so whether that separate REST market-data host's responses fall under the same CC BY-NC-SA licence is [uncertain]; official Binance API docs independently confirm data-api.binance.vision is Binance's own live, public, unauthenticated, no-API-key market-data-only endpoint, but no primary Binance source ties its licensing explicitly to the Vision Dataset Terms. A related clarification request about private research use of the archives (issue #481 in the same repo) remains unanswered by Binance as of this research.",
+  "key_findings": [
+    "Binance Vision Dataset Terms v1.0, Last Updated August 26, 2026, verified via github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md and its raw.githubusercontent.com mirror, with identical text in both.",
+    "§1.3: the Binance entity providing the Datasets is NEST EXCHANGE LIMITED, an ADGM-regulated Recognised Investment Exchange.",
+    "§3.1: Datasets are licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).",
+    "§4.1 permits 'academic research, non-monetized open educational projects, algorithmic historical backtesting for purely personal non-production research, and non-commercial open-source data science evaluations' — matches Mizan's stated use.",
+    "§4.2-4.4 prohibit live proprietary trading execution, automated commercial order generation, paid signal distribution, and sub-licensing/selling/renting/hosting or commercial integration of the Datasets.",
+    "§4.5 requires attribution to Binance Vision and identical CC BY-NC-SA relicensing for any redistributed derivative work.",
+    "§2.1 scopes the Datasets to 'data.binance.vision and associated endpoints' without naming data-api.binance.vision; §7.1 separately refers to 'the Binance Vision repository and API base endpoints.' Neither clause names data-api.binance.vision explicitly, so its coverage under these Dataset Terms is [uncertain].",
+    "The repository's own README (github.com/binance/binance-public-data) states the repo code is MIT-licensed but directs users to the separate TERMS_AND_CONDITIONS.md document for how the dataset itself may be used — code licence and data licence are distinct.",
+    "Official Binance API documentation, mirrored at github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md, confirms data-api.binance.vision is Binance's own documented, live, public-market-data-only REST base endpoint that 'does not require any authentication (i.e. the API key is not necessary).'",
+    "A comment on issue #502 (binance/binance-public-data), attributed to a contributor account, asserts 'data-api.binance.vision is not a live Binance endpoint' — this directly contradicts the official API docs confirming it as a live, documented endpoint, so that comment conflicts with primary documentation and was not relied on as Binance's authoritative position.",
+    "Issue #481 (binance/binance-public-data), explicitly asking Binance to clarify private/personal research use of historical kline archives, had no official Binance maintainer response in the thread as of this research.",
+    "§5.3: Binance reserves the right to modify, redact, or discontinue access to any market pair, dataset, or endpoint at any time without prior notice.",
+    "§10.1-10.3: Datasets are provided 'as is' and 'as available,' with no warranty of accuracy, completeness, or error-free operation."
+  ],
+  "recommendations": [
+    "Record in the fiqh register that bulk historical archive data from data.binance.vision is verified open/licensed for Mizan's use: CC BY-NC-SA 4.0, restricted to non-commercial personal research/backtesting per Vision Dataset Terms v1.0 §3-4 — this satisfies the 'public or licensed for this use' requirement given Mizan is research-and-backtest-only with no live orders and no real money.",
+    "Do not assert that the same CC BY-NC-SA 4.0 licence explicitly covers data-api.binance.vision's REST responses. No primary Binance source names that endpoint in the Vision Dataset Terms. Record it in the fiqh register as unverified rather than assumed open, while separately noting it is confirmed to be a live, public, unauthenticated, no-account endpoint per official Binance API docs.",
+    "Do not build or imply any live trading, signal distribution, or commercial resale feature on top of this data — explicitly prohibited by §4.2-4.4 and consistent with the build's locked research-and-backtest-only invariant.",
+    "Do not cite or rely on the disputed GitHub issue #502 comment about data-api.binance.vision's status in any licence documentation; treat the official Binance developer API docs as the authoritative source for that endpoint's technical status.",
+    "Treat §5.3 (Binance may redact/discontinue datasets or endpoints without notice) as the licence-level justification for the pipeline's loud-failure-on-missing-symbol behaviour, not merely an engineering choice.",
+    "If any backtest output, chart, or derived dataset from the bulk archives is ever shared outside the sandbox, apply the §4.5 attribution-plus-ShareAlike obligation; not required for purely internal, non-redistributed use."
+  ],
+  "as_of": "Binance Vision Dataset Terms version 1.0, last updated 2026-08-26 (per binance/binance-public-data repository); research conducted 2026-11-26.",
+  "sources": [
+    {
+      "title": "binance-public-data/TERMS_AND_CONDITIONS.md (GitHub)",
+      "url": "https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md",
+      "type": "repo",
+      "quote": "Datasets are provided to you under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public License (\"CC BY-NC-SA 4.0\")"
+    },
+    {
+      "title": "binance-public-data/TERMS_AND_CONDITIONS.md (raw mirror)",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/TERMS_AND_CONDITIONS.md",
+      "type": "repo",
+      "quote": "Permitted non-commercial uses are limited to academic research, non-monetized open educational projects, algorithmic historical backtesting for purely personal non-production research"
+    },
+    {
+      "title": "binance/binance-public-data (README)",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "For details on how this dataset may be used, please see the TERMS_AND_CONDITIONS document."
+    },
+    {
+      "title": "binance-spot-api-docs: Market Data Only FAQ",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md",
+      "type": "official-docs",
+      "quote": "These URLs do not require any authentication (i.e. The API key is not necessary)"
+    },
+    {
+      "title": "Issue #481: Clarification requested: private research use of historical Spot Kline archives",
+      "url": "https://github.com/binance/binance-public-data/issues/481",
+      "type": "forum",
+      "quote": "No official response from Binance maintainers appears in this issue... the issue remains open and unanswered, labeled as a question"
+    },
+    {
+      "title": "Issue #502: Licence scope of Binance Vision Dataset Terms v1.0 for pre-v1.0 downloads and data-api.binance.vision",
+      "url": "https://github.com/binance/binance-public-data/issues/502",
+      "type": "forum",
+      "quote": "data-api.binance.vision is not a live Binance endpoint. The Datasets referred to in clause 2.1 are made available at data.binance.vision."
+    }
+  ],
+  "uncertain": [
+    "summary",
+    "key_findings"
+  ]
+}

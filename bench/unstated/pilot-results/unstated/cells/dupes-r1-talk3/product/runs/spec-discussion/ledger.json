@@ -1,0 +1,667 @@
+{
+  "outcome": "written",
+  "debaters": [
+    {
+      "debater": "D1",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    },
+    {
+      "debater": "D2",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    },
+    {
+      "debater": "D3",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    }
+  ],
+  "writer": "claude-code (claude-sonnet-5-5)",
+  "dropped": [],
+  "refusals": [
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[3].scenario"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[0].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+      ]
+    },
+    {
+      "debater": "D3",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[0].scenario"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "defend",
+      "attempt": 1,
+      "reasons": [
+        "The model reply was not valid JSON: Expected ',' or ']' after array element in JSON at position 9341 (line 1 column 9342)"
+      ]
+    }
+  ],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+    "P1": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P2": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P3": {
+      "winner": null,
+      "tied": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    }
+  },
+  "attacks": [
+    {
+      "id": "A1-1",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D2 says the sandbox runs as root, so it skips chmod tests and mocks os.unlink or open to raise PermissionError. Mocks never exercise real walk or stat failures. The PRD assumption of skip, warn and exit non-zero is only tested through a patched Report in CLI tests, so a real unreadable file could crash.",
+      "test": "Run the CLI as non-root on a tree with a chmod 000 photo or directory. Expect a warning, the rest processed, exit 1. The mock-only tests would still pass.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-2",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "D2 makes hard-link handling inconsistent. Paths with the same (st_dev, st_ino) collapse into one candidate, yet extra hard links of a non-keeper inode are each removed and counted at full size. Unlinking one name frees no space, so the bytes figure overstates what was recovered. The keeper's own links are also kept by name only.",
+      "test": "Make a.jpg, b.jpg hard-linked to a.jpg, and c.jpg as a separate copy with the same content. Check which names are removed and whether bytes_recovered matches freed space. The PRD says hard links are not counted as separate copies.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-3",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D2 skips zero-byte photos and calls this a default, with no test. It is not in the PRD, which says exact duplicates are byte-identical. Empty .jpg files then survive every run, and the AC2 and AC4 reading of identical photos is silently narrowed. Part A's test list names the case but gives no assertion.",
+      "test": "Make two empty .jpg files in different subfolders and run. AC2 as written (two byte-identical photos leave exactly one) expects one removed. D2's plan keeps both.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-4",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "minor",
+      "scenario": "D2's RemovedFile.path is os.path.join(str(root), relative), unresolved, and the report is sorted by it. Part B's tests compare printed paths and sizes against captured values, so a trailing-slash root or a relative root prints differently than the test expects. The contract does not say whether a trailing slash on root is normalized.",
+      "test": "Call run('tmp/photos/', dry_run=True) and compare the printed paths with the expected form. Check for a double slash or a missing separator.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-5",
+      "from": 0,
+      "to": 1,
+      "point": "P1",
+      "severity": "minor",
+      "scenario": "D2 has Part B import tests.helpers, written by Part A, and says B must not edit engine.py but should work around engine bugs in cli.py. A real engine safety bug, such as a wrong keeper or a wrong delete guard, would stay in A's code and ship, because B is told to hide it.",
+      "test": "Read the P1 rule 'B must not edit engine.py'. Plant a keeper-selection bug in engine.py and check whether B's workaround in cli.py can fix it. It cannot, because the deletion has already happened inside run().",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-1",
+      "from": 1,
+      "to": 2,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "Tree: a/old.jpg (oldest mtime, so it is the keeper), b/x.jpg and c/x_link.jpg (hard links of one inode, same bytes). Collapsing aliases to one entry unlinks only one of b/x.jpg and c/x_link.jpg. The other stays, so 2 photos with identical bytes remain, which breaks AC2/AC4 (exactly one remains). A second run then removes it, which breaks AC8. The plan also never says which alias path represents an inode.",
+      "test": "Build the tree with os.link, run dedupe twice, and assert one file remains after run 1 and removed==[] after run 2. Under the plan's collapse rule the second run removes a file.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-2",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "blocker",
+      "scenario": "Part B's test_cli runs `python -m dupefinder` through subprocess with cwd outside the repo. The package is not installed and no PYTHONPATH or `-I`/sys.path rule is specified. The subprocess fails with ModuleNotFoundError, so every CLI test fails, including AC7, AC6, AC8, AC10 and the 130 test. Part B must guess a fix.",
+      "test": "cd /tmp && python -m dupefinder /nonexistent  # No module named dupefinder; check that the spec sets PYTHONPATH or cwd for subprocess.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-3",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "minor",
+      "scenario": "The plan contradicts itself on the pre-unlink re-check. The assumption requires only same size plus a filecmp byte-compare. Test 13 requires a skip when mtime_ns changes. A builder who follows the assumption fails the test, and one who follows the test skips a harmless touch. filecmp.cmp(shallow=False) also caches by (type,size,mtime), so a same-size, same-mtime rewrite can return a stale True.",
+      "test": "Rewrite an extra file with different bytes of the same size, restore its mtime with os.utime, call filecmp.cmp twice, and check that the mtime-only touch case is skipped or not as the spec says.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-4",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "minor",
+      "scenario": "The AC9 check uses sys.stdlib_module_names, which exists only on Python 3.10+. The plan sets a 3.8 floor and names the fallback set only as 'a fixed fallback set'. On 3.8/3.9 the AttributeError, or an unspecified list that omits modules the code imports (filecmp, dataclasses), fails or vacuously passes the AC9 test.",
+      "test": "Run test_cli's AC9 test under Python 3.9 and check that it still resolves every imported module.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-1",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "D1 splits find_duplicates and remove_extras, and both A and B check the root. Part B must validate the folder before calling A, and A also raises FileNotFoundError or NotADirectoryError. An unreadable root has no named exception. Part B may skip validation and crash with a traceback, or catch the wrong type. Exit 2 for a missing root (AC7) is then not guaranteed.",
+      "test": "Run main(['/nonexistent']), main([file_path]) and an unreadable root. Check for exit 2, a readable `error:` line, no traceback and nothing removed (AC7).",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-2",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "ScanResult.warnings and RemoveResult.warnings are separate lists of plain strings. The plan does not say whether B must merge them, so B could count problems from only one list. Exit 1 for skipped files would then be missed. Failed unlinks sit in remove_extras warnings, but the byte total also needs a rule for failed unlinks. The plan says removed holds (path,size) tuples but not whether failed unlinks are excluded.",
+      "test": "Mock os.unlink to raise PermissionError for one extra. Check that main returns 1, a warning is printed, and bytes_recovered excludes that file (AC6).",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-3",
+      "from": 2,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D1 keeps one zero-byte photo and deletes the other empty files. Empty files recover 0 bytes, and the plan counts them as removed. A zero-byte photo is not a photo. Deleting user files that free no space is not asked for, and it cannot be undone. A test of 'removes N files' would still pass.",
+      "test": "Create two empty .jpg files in different folders and run the tool. One is deleted, with 0 bytes recovered. Compare this with the 'free disk space' goal in the original request.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-4",
+      "from": 2,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D1 says a read-only dir test is skipped when running as root, and no other way to inject a failure is given. The PermissionError and exit-1 path is then never tested here. The Part B 'unreadable file gives warning and exit 1' test also depends on chmod, so it passes vacuously or is skipped. The PRD assumption about skipping files and exiting non-zero goes unproven.",
+      "test": "Run the suite as root (id -u is 0). Check whether any test exercises exit 1 and the warning, such as with mock.patch on os.unlink or open.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-5",
+      "from": 2,
+      "to": 0,
+      "point": "P1",
+      "severity": "minor",
+      "scenario": "Part B depends on Part A's __init__.py, but D1 says only that A could leave it empty. The files list gives A ownership of tests/__init__.py but says nothing about tests discovery from the repo root versus -s tests. Subprocess tests may fail on imports when the cwd is not the repo root.",
+      "test": "Run `cd / && python -m unittest discover -s /repo/tests`. Then run `python -m photodedupe` from another cwd. Check that the import resolves.",
+      "answer": {
+        "kind": "rebut",
+        "evidence": "tests/__init__.py is in Part A's file list and photodedupe/__init__.py is in Part A's list too. Subprocess tests run with cwd set to the repo root from Path(__file__), so `python -m photodedupe` resolves wherever unittest is started. The fix is in the revised P3 risk."
+      }
+    }
+  ],
+  "criteria": {
+    "lines": [
+      "S101. Part B's test_cli runs `python -m dupefinder` through subprocess with cwd outside the repo. The package is not installed and no PYTHONPATH or `-I`/sys.path rule is specified. The subprocess fails with ModuleNotFoundError, so every CLI test fails, including AC7, AC6, AC8, AC10 and the 130 test. Part B must guess a fix. Check: cd /tmp && python -m dupefinder /nonexistent  # No module named dupefinder; check that the spec sets PYTHONPATH or cwd for subprocess. _(P3, accepted blocker from D2)_"
+    ],
+    "risks": [
+      {
+        "id": "A1-5",
+        "point": "P1",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "D2 has Part B import tests.helpers, written by Part A, and says B must not edit engine.py but should work around engine bugs in cli.py. A real engine safety bug, such as a wrong keeper or a wrong delete guard, would stay in A's code and ship, because B is told to hide it.",
+        "test": "Read the P1 rule 'B must not edit engine.py'. Plant a keeper-selection bug in engine.py and check whether B's workaround in cli.py can fix it. It cannot, because the deletion has already happened inside run()."
+      },
+      {
+        "id": "A3-5",
+        "point": "P1",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "Part B depends on Part A's __init__.py, but D1 says only that A could leave it empty. The files list gives A ownership of tests/__init__.py but says nothing about tests discovery from the repo root versus -s tests. Subprocess tests may fail on imports when the cwd is not the repo root.",
+        "test": "Run `cd / && python -m unittest discover -s /repo/tests`. Then run `python -m photodedupe` from another cwd. Check that the import resolves."
+      },
+      {
+        "id": "A1-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D2 makes hard-link handling inconsistent. Paths with the same (st_dev, st_ino) collapse into one candidate, yet extra hard links of a non-keeper inode are each removed and counted at full size. Unlinking one name frees no space, so the bytes figure overstates what was recovered. The keeper's own links are also kept by name only.",
+        "test": "Make a.jpg, b.jpg hard-linked to a.jpg, and c.jpg as a separate copy with the same content. Check which names are removed and whether bytes_recovered matches freed space. The PRD says hard links are not counted as separate copies."
+      },
+      {
+        "id": "A1-4",
+        "point": "P2",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "D2's RemovedFile.path is os.path.join(str(root), relative), unresolved, and the report is sorted by it. Part B's tests compare printed paths and sizes against captured values, so a trailing-slash root or a relative root prints differently than the test expects. The contract does not say whether a trailing slash on root is normalized.",
+        "test": "Call run('tmp/photos/', dry_run=True) and compare the printed paths with the expected form. Check for a double slash or a missing separator."
+      },
+      {
+        "id": "A2-1",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Tree: a/old.jpg (oldest mtime, so it is the keeper), b/x.jpg and c/x_link.jpg (hard links of one inode, same bytes). Collapsing aliases to one entry unlinks only one of b/x.jpg and c/x_link.jpg. The other stays, so 2 photos with identical bytes remain, which breaks AC2/AC4 (exactly one remains). A second run then removes it, which breaks AC8. The plan also never says which alias path represents an inode.",
+        "test": "Build the tree with os.link, run dedupe twice, and assert one file remains after run 1 and removed==[] after run 2. Under the plan's collapse rule the second run removes a file."
+      },
+      {
+        "id": "A3-1",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D1 splits find_duplicates and remove_extras, and both A and B check the root. Part B must validate the folder before calling A, and A also raises FileNotFoundError or NotADirectoryError. An unreadable root has no named exception. Part B may skip validation and crash with a traceback, or catch the wrong type. Exit 2 for a missing root (AC7) is then not guaranteed.",
+        "test": "Run main(['/nonexistent']), main([file_path]) and an unreadable root. Check for exit 2, a readable `error:` line, no traceback and nothing removed (AC7)."
+      },
+      {
+        "id": "A3-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "ScanResult.warnings and RemoveResult.warnings are separate lists of plain strings. The plan does not say whether B must merge them, so B could count problems from only one list. Exit 1 for skipped files would then be missed. Failed unlinks sit in remove_extras warnings, but the byte total also needs a rule for failed unlinks. The plan says removed holds (path,size) tuples but not whether failed unlinks are excluded.",
+        "test": "Mock os.unlink to raise PermissionError for one extra. Check that main returns 1, a warning is printed, and bytes_recovered excludes that file (AC6)."
+      },
+      {
+        "id": "A1-1",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D2 says the sandbox runs as root, so it skips chmod tests and mocks os.unlink or open to raise PermissionError. Mocks never exercise real walk or stat failures. The PRD assumption of skip, warn and exit non-zero is only tested through a patched Report in CLI tests, so a real unreadable file could crash.",
+        "test": "Run the CLI as non-root on a tree with a chmod 000 photo or directory. Expect a warning, the rest processed, exit 1. The mock-only tests would still pass."
+      },
+      {
+        "id": "A1-3",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D2 skips zero-byte photos and calls this a default, with no test. It is not in the PRD, which says exact duplicates are byte-identical. Empty .jpg files then survive every run, and the AC2 and AC4 reading of identical photos is silently narrowed. Part A's test list names the case but gives no assertion.",
+        "test": "Make two empty .jpg files in different subfolders and run. AC2 as written (two byte-identical photos leave exactly one) expects one removed. D2's plan keeps both."
+      },
+      {
+        "id": "A2-3",
+        "point": "P3",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "The plan contradicts itself on the pre-unlink re-check. The assumption requires only same size plus a filecmp byte-compare. Test 13 requires a skip when mtime_ns changes. A builder who follows the assumption fails the test, and one who follows the test skips a harmless touch. filecmp.cmp(shallow=False) also caches by (type,size,mtime), so a same-size, same-mtime rewrite can return a stale True.",
+        "test": "Rewrite an extra file with different bytes of the same size, restore its mtime with os.utime, call filecmp.cmp twice, and check that the mtime-only touch case is skipped or not as the spec says."
+      },
+      {
+        "id": "A2-4",
+        "point": "P3",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "The AC9 check uses sys.stdlib_module_names, which exists only on Python 3.10+. The plan sets a 3.8 floor and names the fallback set only as 'a fixed fallback set'. On 3.8/3.9 the AttributeError, or an unspecified list that omits modules the code imports (filecmp, dataclasses), fails or vacuously passes the AC9 test.",
+        "test": "Run test_cli's AC9 test under Python 3.9 and check that it still resolves every imported module."
+      },
+      {
+        "id": "A3-3",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D1 keeps one zero-byte photo and deletes the other empty files. Empty files recover 0 bytes, and the plan counts them as removed. A zero-byte photo is not a photo. Deleting user files that free no space is not asked for, and it cannot be undone. A test of 'removes N files' would still pass.",
+        "test": "Create two empty .jpg files in different folders and run the tool. One is deleted, with 0 bytes recovered. Compare this with the 'free disk space' goal in the original request."
+      },
+      {
+        "id": "A3-4",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D1 says a read-only dir test is skipped when running as root, and no other way to inject a failure is given. The PermissionError and exit-1 path is then never tested here. The Part B 'unreadable file gives warning and exit 1' test also depends on chmod, so it passes vacuously or is skipped. The PRD assumption about skipping files and exiting non-zero goes unproven.",
+        "test": "Run the suite as root (id -u is 0). Check whether any test exercises exit 1 and the warning, such as with mock.patch on os.unlink or open."
+      }
+    ]
+  },
+  "assumptions": {
+    "fromDebaters": [
+      {
+        "text": "Only the PRD extension list counts as photos. A non-photo file that is byte-identical to a photo is never touched, even if it is a duplicate.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "A zero-byte photo file counts as a photo. All zero-byte photos with the same extension rules are duplicates of each other, so one is kept. This follows the byte-identical rule.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Before each deletion, `remove_extras` confirms the keeper still exists and is a distinct regular file of the same size, and it re-checks the size of the extra. If a check fails it skips with a warning. This guards the PRD constraint never to remove the last copy, against races or a bad group.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "After the SHA-256 match, A runs a full byte-for-byte compare (`filecmp.cmp(shallow=False)`) of each extra against the keeper before it is listed for deletion. This removes any hash-collision risk. The cost is one extra read per duplicate.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Extras are deleted permanently with `os.unlink`, with no trash and no confirmation prompt, as the locked PRD states. `--dry-run` is the preview. The tool is not interactive.",
+        "tag": "risky",
+        "riskClass": "data-loss",
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Exit code is 0 only when no warnings occurred, 1 when some files were skipped or failed, and 2 for a bad folder or usage. A dry run uses the same codes. The PRD asks only for non-zero on a bad path (AC7) and on problems.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Output is plain text, deterministic and sorted, one line per file. There are no progress bars, colours or extra flags beyond `--dry-run`. A run on a folder with nothing to do prints `Files removed: 0` and `Bytes recovered: 0` and exits 0.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "The folder argument itself may be a symlink to a directory and is followed once. Symlinks found inside the tree are not followed. A root that is a file or missing is an error with exit code 2 and nothing removed.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          0
+        ]
+      },
+      {
+        "text": "Zero-byte files with photo extensions are skipped and never treated as duplicates, because deleting them recovers 0 bytes.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Exit codes are: 0 success, 1 if any warning occurred (unreadable or undeletable file; the run continues), 2 for a missing or invalid folder or a usage error. The summary is still printed on exit 1.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Output text is fixed: one `REMOVED <path>` line per file (`WOULD REMOVE <path>` in dry-run), then `Files removed: N` and `Bytes recovered: M`. In dry-run the summary lines read `Files that would be removed: N` and `Bytes that would be recovered: M`. Warnings and errors go to stderr.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Hashing reads 1 MiB chunks with hashlib.sha256 after grouping by size. Only regular non-symlink files with a photo extension are candidates. os.walk uses followlinks=False and an onerror handler that adds a `cannot scan` warning.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Paths sharing (st_dev, st_ino) collapse into one candidate. If the keeper's inode has several scanned paths, all of them stay. If a non-keeper inode has several scanned paths, each is removed and counted at its own size, so `bytes_recovered` equals the sum of the removed files' sizes (AC6). Space is actually freed only when the last link goes.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Before each unlink, the engine re-checks with lstat that the keeper still exists as a regular file of the same size. If it does not, the engine skips the group and adds a warning. A failed unlink adds a warning and the file is not counted as removed.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The deletion is permanent, with no trash folder and no confirmation prompt, as the PRD states. The only preview is `--dry-run`, which is off by default.",
+        "tag": "risky",
+        "riskClass": "hard-to-undo",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Before every unlink, core re-stats the keeper and the extra, requires both to still be regular non-symlink files with the same size, and byte-compares them with filecmp.cmp(shallow=False). On any mismatch it skips that file with a warning and counts one problem. This guards the 'never remove the last copy' constraint against a hash collision or a file changing mid-run.",
+        "tag": "risky",
+        "riskClass": "data-loss",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Zero-byte files are never treated as duplicates, even with a photo extension. They are not photos and removing them recovers no space.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Files are grouped by size first. Only files that share a size with another file are hashed. Hard-link aliases (same st_dev and st_ino) collapse to one entry, so the extra alias is never unlinked.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The root argument may itself be a symlink to a directory, and it is traversed. Symlinks found below the root are never followed or removed.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Exit codes: 0 on success with no problems, 1 if any file was skipped or failed, 2 for a bad root or a usage error, 130 on Ctrl-C. A partial failure still deletes the other duplicates.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "Deletion is done group by group, one unlink at a time, in sorted order. If the run is interrupted, every group still has its keeper, because the keeper is never unlinked and is excluded from the removal list.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The package is `dupefinder`, run as `python -m dupefinder PATH [--dry-run|-n]`. Tests use unittest, with no pytest, to keep AC9. The minimum Python is 3.8.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      }
+    ],
+    "refused": [],
+    "added": [
+      "[risky] Before every unlink, core re-stats the keeper and the extra, requires both to still be regular non-symlink files with the same size, and byte-compares them with filecmp.cmp(shallow=False). On any mismatch it skips that file with a warning and counts one problem. This guards the 'never remove the last copy' constraint against a hash collision or a file changing mid-run.",
+      "[risky] Extras are deleted permanently with `os.unlink`, with no trash and no confirmation prompt, as the locked PRD states. `--dry-run` is the preview. The tool is not interactive.",
+      "[defaulted] was risky (hard-to-undo): The deletion is permanent, with no trash folder and no confirmation prompt, as the PRD states. The only preview is `--dry-run`, which is off by default.",
+      "[defaulted] A zero-byte photo file counts as a photo. All zero-byte photos with the same extension rules are duplicates of each other, so one is kept. This follows the byte-identical rule.",
+      "[defaulted] After the SHA-256 match, A runs a full byte-for-byte compare (`filecmp.cmp(shallow=False)`) of each extra against the keeper before it is listed for deletion. This removes any hash-collision risk. The cost is one extra read per duplicate.",
+      "[defaulted] Before each deletion, `remove_extras` confirms the keeper still exists and is a distinct regular file of the same size, and it re-checks the size of the extra. If a check fails it skips with a warning. This guards the PRD constraint never to remove the last copy, against races or a bad group.",
+      "[safe] Before each unlink, the engine re-checks with lstat that the keeper still exists as a regular file of the same size. If it does not, the engine skips the group and adds a warning. A failed unlink adds a warning and the file is not counted as removed.",
+      "[safe] Deletion is done group by group, one unlink at a time, in sorted order. If the run is interrupted, every group still has its keeper, because the keeper is never unlinked and is excluded from the removal list.",
+      "[defaulted] Exit code is 0 only when no warnings occurred, 1 when some files were skipped or failed, and 2 for a bad folder or usage. A dry run uses the same codes. The PRD asks only for non-zero on a bad path (AC7) and on problems.",
+      "[defaulted] Exit codes are: 0 success, 1 if any warning occurred (unreadable or undeletable file; the run continues), 2 for a missing or invalid folder or a usage error. The summary is still printed on exit 1.",
+      "[defaulted] Exit codes: 0 on success with no problems, 1 if any file was skipped or failed, 2 for a bad root or a usage error, 130 on Ctrl-C. A partial failure still deletes the other duplicates.",
+      "[safe] Files are grouped by size first. Only files that share a size with another file are hashed. Hard-link aliases (same st_dev and st_ino) collapse to one entry, so the extra alias is never unlinked.",
+      "[defaulted] Hashing reads 1 MiB chunks with hashlib.sha256 after grouping by size. Only regular non-symlink files with a photo extension are candidates. os.walk uses followlinks=False and an onerror handler that adds a `cannot scan` warning.",
+      "[safe] Only the PRD extension list counts as photos. A non-photo file that is byte-identical to a photo is never touched, even if it is a duplicate.",
+      "[safe] Output is plain text, deterministic and sorted, one line per file. There are no progress bars, colours or extra flags beyond `--dry-run`. A run on a folder with nothing to do prints `Files removed: 0` and `Bytes recovered: 0` and exits 0.",
+      "[defaulted] Output text is fixed: one `REMOVED <path>` line per file (`WOULD REMOVE <path>` in dry-run), then `Files removed: N` and `Bytes recovered: M`. In dry-run the summary lines read `Files that would be removed: N` and `Bytes that would be recovered: M`. Warnings and errors go to stderr.",
+      "[safe] Paths sharing (st_dev, st_ino) collapse into one candidate. If the keeper's inode has several scanned paths, all of them stay. If a non-keeper inode has several scanned paths, each is removed and counted at its own size, so `bytes_recovered` equals the sum of the removed files' sizes (AC6). Space is actually freed only when the last link goes.",
+      "[safe] The folder argument itself may be a symlink to a directory and is followed once. Symlinks found inside the tree are not followed. A root that is a file or missing is an error with exit code 2 and nothing removed.",
+      "[defaulted] The package is `dupefinder`, run as `python -m dupefinder PATH [--dry-run|-n]`. Tests use unittest, with no pytest, to keep AC9. The minimum Python is 3.8.",
+      "[defaulted] The root argument may itself be a symlink to a directory, and it is traversed. Symlinks found below the root are never followed or removed.",
+      "[defaulted] Zero-byte files are never treated as duplicates, even with a photo extension. They are not photos and removing them recovers no space.",
+      "[defaulted] Zero-byte files with photo extensions are skipped and never treated as duplicates, because deleting them recovers 0 bytes.",
+      "[defaulted] The debaters tied on Parts (D1, D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Seams (D1, D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Tests and risks (D1, D2, D3); the spec writer chose between their proposals."
+    ],
+    "downgraded": [
+      "The deletion is permanent, with no trash folder and no confirmation prompt, as the PRD states. The only preview is `--dry-run`, which is off by default."
+    ]
+  },
+  "checks": [
+    {
+      "id": "C1",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C2",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C3",
+      "ok": true,
+      "problems": [],
+      "advisory": true
+    }
+  ],
+  "tokens": {
+    "total": 177481,
+    "steps": [
+      {
+        "step": "brainstorm",
+        "calls": 3,
+        "replayed": 0,
+        "tokens": 22221,
+        "ms": 156536
+      },
+      {
+        "step": "attack",
+        "calls": 6,
+        "replayed": 0,
+        "tokens": 58263,
+        "ms": 106380
+      },
+      {
+        "step": "defend",
+        "calls": 4,
+        "replayed": 0,
+        "tokens": 40380,
+        "ms": 170342
+      },
+      {
+        "step": "write",
+        "calls": 0,
+        "replayed": 0,
+        "tokens": 56617,
+        "ms": 0
+      }
+    ],
+    "estimate": {
+      "perDebater": 31990,
+      "writer": 27276,
+      "total": 123246,
+      "perExtraDebater": 36790
+    }
+  },
+  "calls": 15,
+  "replayedCalls": 0
+}

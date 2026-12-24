@@ -1,0 +1,34 @@
+{
+  "summary": "On data.binance.vision, every klines archive (daily and monthly, spot and futures) is accompanied by a sidecar file named `<archive-filename>.zip.CHECKSUM` stored in the exact same directory as the zip. The sidecar contains a single line in the standard `sha256sum`/`shasum` output format: a 64-character lowercase hex SHA-256 digest, two spaces, then the zip's filename (e.g. `a9fd53b75add7cc42fb4779a545811606260f79810f3826215d6ebecda11bb36  BTCUSDT-1d-2023-01.zip`). Verification should compute SHA-256 over the downloaded zip bytes and compare against the hex digest parsed from this sidecar; the official repo itself demonstrates this with `sha256sum -c file.zip.CHECKSUM` (Linux) or `shasum -a 256 -c file.zip.CHECKSUM` (macOS). Ingestion should fetch the `.CHECKSUM` file alongside the `.zip`, parse out the hex digest, hash the zip body, and hard-fail (not warn) on mismatch; it should not assume the sidecar always exists for every historical path without an explicit check, since some third-party tooling exposes a strict/non-strict toggle for a missing sidecar.",
+  "key_findings": [
+    "Official binance/binance-public-data README states: 'Each zip file has a .CHECKSUM file together in the same folder to verify data integrity.'",
+    "The CHECKSUM filename pattern is `<original-zip-filename>.CHECKSUM`, e.g. `BNBUSDT-1m-2021-01.zip.CHECKSUM`, placed at the identical path/directory as the corresponding `.zip`.",
+    "Algorithm is SHA-256, per the README's own example commands: `sha256sum -c BNBUSDT-1m-2021-01.zip.CHECKSUM` (Linux) and `shasum -a 256 -c BNBUSDT-1m-2021-01.zip.CHECKSUM` (macOS).",
+    "Directly fetching https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-01.zip.CHECKSUM returned an 88-byte file with content `a9fd53b75add7cc42fb4779a545811606260f79810f3826215d6ebecda11bb36  BTCUSDT-1d-2023-01.zip` -- confirming the standard GNU-coreutils `sha256sum` output format: 64 lowercase hex chars, two spaces, then the exact zip filename, no trailing path components.",
+    "This format is the conventional output of `sha256sum`/`shasum -a 256`, meaning any SHA-256 implementation (e.g. Python's hashlib.sha256) can reproduce and compare the digest without needing the vendor's own CLI tool.",
+    "Third-party reimplementations (e.g. a PR titled 'Download Binance kline files with checksum check' and other community scripts) independently confirm this pattern: download the `.zip`, download the sidecar `.CHECKSUM`, compute SHA-256 of the zip, compare to the parsed hex digest, and treat a mismatch as a hard failure before extracting the CSV."
+  ],
+  "recommendations": [
+    "Fetch `<archive_url>.CHECKSUM` for every `.zip` downloaded from data.binance.vision, parse the first whitespace-delimited token on the single line as the expected 64-char hex SHA-256 digest, and ignore the filename field except for an optional sanity check.",
+    "Compute SHA-256 over the raw bytes of the downloaded zip (not the extracted CSV) and compare case-insensitively (or lowercase both) to the parsed digest; on mismatch, raise a loud ingestion failure rather than silently proceeding -- this aligns with the build's 'no silent skip/no invented data' requirement.",
+    "Do this verification entirely offline/testable: in tests, serve both the fixture zip bytes and a matching precomputed `.CHECKSUM` line via httpx.MockTransport, and include a negative-path test where the mocked `.CHECKSUM` is tampered with to assert the ingestion module rejects it.",
+    "Treat a missing `.CHECKSUM` sidecar (HTTP 404) as an explicit, reported condition rather than a silent pass-through -- decide and document whether the build fails closed (recommended, consistent with 'no substitute symbol / no invented data') or logs a loud warning; do not default to 'skip verification silently.'",
+    "Do not reuse any authenticated or data-api.binance.vision REST endpoint for checksum retrieval -- only the same public data.binance.vision path with `.CHECKSUM` appended, keeping the no-auth, no-key constraint intact."
+  ],
+  "as_of": "2026-11-26 (binance/binance-public-data README content and a live fetch of a BTCUSDT-1d-2023-01.zip.CHECKSUM file from data.binance.vision, both accessed 2026-11-26)",
+  "sources": [
+    {
+      "title": "binance/binance-public-data (official GitHub repo and README)",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "Each zip file has a .CHECKSUM file together in the same folder to verify data integrity."
+    },
+    {
+      "title": "BTCUSDT-1d-2023-01.zip.CHECKSUM (live file fetched from data.binance.vision)",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-01.zip.CHECKSUM",
+      "type": "official-docs",
+      "quote": "a9fd53b75add7cc42fb4779a545811606260f79810f3826215d6ebecda11bb36  BTCUSDT-1d-2023-01.zip"
+    }
+  ],
+  "uncertain": []
+}

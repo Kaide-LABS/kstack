@@ -1,0 +1,73 @@
+{
+  "summary": "DuckDB's Python client exposes both a DB-API style interface (con.execute(sql, parameters) + fetchdf()/fetchall()) and a lazy relational API (con.table(name), con.sql(sql), .filter(), .from_df()) for querying tables such as a candles table; parameter binding should go through execute(), not the relational API's sql(params=...) which DuckDB's own docs say is discouraged for performance reasons. For deterministic synthetic OHLCV fixtures, the standard, verifiable pattern is to build timestamps in SQL with DuckDB's own generate_series(TIMESTAMP, TIMESTAMP, INTERVAL) (closed range, usable as a FROM-clause table function) and to generate the price/volume series in Python with a seeded numpy.random.default_rng(seed) Generator (PCG64 bit generator), which numpy's own docs state yields bit-for-bit identical output across runs given the same seed and is the officially recommended replacement for the legacy global RandomState. I could not inspect the actual mizan candles table schema or existing query code since this task only gave me web tools (no local file access), so the specific column names/DDL used by the project are unverified from my side.",
+  "key_findings": [
+    "DuckDB Python client (docs for v2.0, current LTS as of Nov 2026) provides con.execute(query, parameters) for parameterized prepared-statement execution, and df()/fetch_df()/fetchdf() as equivalent methods to materialize a result as a pandas DataFrame [source: duckdb.org 2.0 Python Client API Reference].",
+    "The relational API (con.table('name'), con.sql('SELECT ...'), .filter(condition_str), .from_df(df)) builds lazy relations; DuckDB's own docs explicitly say passing params= to the relational .sql() method is 'discouraged due to significant performance overhead' -- parameter binding should use the DB-API execute() path instead [source: duckdb.org 1.5 Relational API docs].",
+    "DuckDB 2.0.0 LTS ('Cinnamon Teal') was released 2026-10-21 with support until at least October 2027; a 2.0.1 patch followed 2026-11-20, making 2.0.x the current stable/LTS line as of this research [source: duckdb.org 2.0 announcement blog + release search].",
+    "DuckDB has five TIMESTAMP variants (TIMESTAMP_NS, TIMESTAMP (us, aka DATETIME), TIMESTAMP_MS, TIMESTAMP_S, TIMESTAMPTZ); for fixed-interval OHLCV candle data, TIMESTAMP_S or TIMESTAMP_MS is sufficient precision and avoids unneeded storage overhead; TIMESTAMPTZ stores an absolute instant (seconds since epoch) rather than zone info, useful if candle timestamps must be exchange/UTC-anchored [source: duckdb.org 1.5 TIMESTAMP data type docs].",
+    "generate_series(TIMESTAMP, TIMESTAMP, INTERVAL) produces a closed (inclusive of both endpoints) range of timestamps stepping by the given INTERVAL, and behaves as a table function when placed in a FROM clause (one row per timestamp) versus returning a single LIST when used in a SELECT list -- this is the built-in, deterministic way to generate a candle time axis directly in SQL without external randomness [source: duckdb.org 2.0 Timestamp Functions docs].",
+    "numpy.random.default_rng(seed) constructs a Generator backed by the PCG64 bit generator; per numpy's own docs, an integer seed produces fully reproducible output across runs/machines, and this is the explicitly recommended approach over the legacy global np.random.seed()/np.random.* functions, which the numpy team advises avoiding for anything requiring reproducibility or test isolation [source: numpy.org devdocs Random Generator reference].",
+    "Community/plugin guidance (pytest-duckdb GitHub project, and general pytest+DuckDB writeups) converges on the same offline-test pattern: use duckdb.connect(':memory:') per test (function-scoped fixture) for full isolation with no on-disk state, seed/load fixture rows (CSV or direct INSERT/CREATE TABLE AS SELECT from a DataFrame), and avoid relying on DuckDB's own type inference for fixture columns to prevent flaky schema mismatches [source: GitHub AnnasMazhar/pytest-duckdb + multiple testing-pattern articles, treated as community practice rather than official spec]."
+  ],
+  "recommendations": [
+    "Query the DuckDB candles table through con.execute('SELECT ... FROM candles WHERE token = ? AND ts BETWEEN ? AND ?', params).fetchdf() (or equivalent .df()) for anything parameterized by token/time-window, since the relational API's own docs discourage parameter binding there; reserve con.table()/.filter() for simple, non-parameterized exploratory queries.",
+    "Generate the deterministic fixture's time axis in SQL via generate_series(start_ts, end_ts, INTERVAL) rather than looping in Python, since it is DuckDB-native, inclusive-range, and avoids an extra source of nondeterminism; then join/attach seeded numeric columns (open/high/low/close/volume) generated in Python.",
+    "For the stub forecaster and all synthetic candle fixtures, construct exactly one numpy.random.default_rng(seed) per fixture generation call and thread it explicitly through every draw (no bare np.random.* calls); this is what the acceptance criterion 'identical outputs across two runs with the same seed/input' is actually testing for, and any accidental use of the legacy global RNG or wall-clock/entropy-based seeding will break that test non-deterministically.",
+    "Store candle fixtures using TIMESTAMP_S or TIMESTAMP_MS (not NS) unless sub-second candle granularity is actually needed, to match typical OHLCV interval precision and keep comparisons/joins on timestamp columns exact rather than float-precision-sensitive.",
+    "Use a fresh duckdb.connect(':memory:') per test (function-scoped pytest fixture) to build/populate the candles table from the deterministic generator, rather than sharing one on-disk DuckDB file across tests; this gives the isolation needed for criterion 9's 'no network calls, offline, deterministic' requirement and avoids cross-test state leakage.",
+    "Explicitly declare column types when creating the fixture table (CREATE TABLE candles(ts TIMESTAMP_S, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume DOUBLE, token VARCHAR, ...)) rather than relying on DuckDB's type inference from a DataFrame, to avoid flaky schema drift between test runs.",
+    "I was not able to verify the actual existing candles table DDL, column names, or current query helper functions in the mizan codebase from this research pass (no local file access was available) -- that must be confirmed by reading the project's own source (e.g. mizan/crypto/ or mizan/signal/ modules) before implementing the gate, rather than assumed from this general DuckDB research."
+  ],
+  "as_of": "DuckDB 2.0.1 (released 2026-11-20); numpy Random Generator API as documented on numpy.org devdocs (post-NEP 19, current as of numpy 1.17+ and still the recommended API through late 2026)",
+  "sources": [
+    {
+      "title": "DuckDB Python Client API Reference (2.0)",
+      "url": "https://duckdb.org/docs/2.0/clients/python/reference/",
+      "type": "official-docs",
+      "quote": "Execute the given SQL query, optionally using prepared statements with parameters set ... Fetch a result as DataFrame following execute()"
+    },
+    {
+      "title": "Relational API (DuckDB 1.5 Python docs)",
+      "url": "https://duckdb.org/docs/1.5/clients/python/relational_api",
+      "type": "official-docs",
+      "quote": "Passing params to this method is discouraged due to significant performance overhead."
+    },
+    {
+      "title": "Announcing DuckDB 2.0.0 LTS \"Cinnamon Teal\"",
+      "url": "https://duckdb.org/2026/10/21/announcing-duckdb-200",
+      "type": "official-docs",
+      "quote": "DuckDB 2.0 is a long-term support (LTS) release"
+    },
+    {
+      "title": "DuckDB TIMESTAMP data type docs (1.5)",
+      "url": "https://duckdb.org/docs/1.5/sql/data_types/timestamp",
+      "type": "official-docs",
+      "quote": "Decimal places beyond the supported precision are ignored ... stores the INT64 number of non-leap microseconds since the Unix epoch"
+    },
+    {
+      "title": "DuckDB Timestamp Functions (2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/functions/timestamp",
+      "type": "official-docs",
+      "quote": "Generate a table of timestamps in the closed range, stepping by the interval."
+    },
+    {
+      "title": "Random Generator — NumPy Manual (devdocs)",
+      "url": "https://numpy.org/devdocs/reference/random/generator.html",
+      "type": "official-docs",
+      "quote": "rng = np.random.default_rng(seed=42) ... Same seed produces identical results"
+    },
+    {
+      "title": "pytest-duckdb",
+      "url": "https://github.com/AnnasMazhar/pytest-duckdb",
+      "type": "repo",
+      "quote": "pytest plugin for SQL pipeline testing with DuckDB — load fixtures, run queries, snapshot results. Zero config."
+    },
+    {
+      "title": "Connection is closed when using relation as pytest fixture · Issue #14771",
+      "url": "https://github.com/duckdb/duckdb/issues/14771",
+      "type": "repo",
+      "quote": "DuckDB's in-memory databases make it snappy to stand up a clean new database as a fixture for each test"
+    }
+  ],
+  "uncertain": []
+}

@@ -1,0 +1,44 @@
+{
+  "summary": "The data-api.binance.vision host is Binance's dedicated endpoint for public, unauthenticated ('NONE' security type) market-data calls, and it supports exactly the calls this build needs: GET /api/v3/klines and GET /api/v3/exchangeInfo, with no API key, no account, and no signing ever required. /api/v3/klines returns OHLCV bars for a symbol/interval pair, defaults to 500 rows per call, and caps at 1000 rows per call, so pulling a long history requires paginating forward using startTime/endTime across repeated calls. /api/v3/exchangeInfo returns the full symbol list (status, filters, permissions) and can be used to verify whether a given universe token actually trades as a Binance spot symbol. Rate limiting on this host is IP-based rather than key-based: the documented REQUEST_WEIGHT budget is 6000 per minute, with klines weighted at 2 and exchangeInfo weighted at 20 per call, and the current used weight is returned in the X-MBX-USED-WEIGHT-* response header on every call.",
+  "key_findings": [
+    "Binance's official REST API docs state: 'For APIs that only send public market data, please use the base endpoint https://data-api.binance.vision' — it serves only endpoints with security type NONE. (source: binance/binance-spot-api-docs rest-api.md, opened directly)",
+    "GET /api/v3/klines parameters: symbol (required), interval (required), startTime, endTime, timeZone (optional), limit (optional). Default limit is 500, maximum limit is 1000 rows per call. Valid interval enum includes 1s,1m,3m,5m,15m,30m,1h,2h,4h,6h,8h,12h,1d,3d,1w,1M. Weight = 2.",
+    "GET /api/v3/exchangeInfo parameters: symbol, symbols, permissions, showPermissionSets, symbolStatus (all optional); returns full exchange symbol metadata including trading status and filters. Weight = 20.",
+    "The docs explicitly state 'The limits on the API are based on the IPs, not the API keys,' and every response carries an X-MBX-USED-WEIGHT-(intervalNum)(intervalLetter) header showing current IP usage against the limit.",
+    "The exchangeInfo example rateLimits array in the official doc shows REQUEST_WEIGHT = 6000 per 1 MINUTE interval, consistent with Binance's 2023-08-25 announcement raising the spot API-wide request-weight budget from 1200/min to 6000/min.",
+    "A RAW_REQUESTS limit also exists in the exchangeInfo rateLimits array, but the exact figure is inconsistent across sources I could access: the primary-doc example shows 61000 per 5-minute window while an independent secondary summary cited 300000 per 5 minutes; since current live values are only authoritatively readable by calling exchangeInfo itself, the precise current RAW_REQUESTS cap is [uncertain].",
+    "Both /api/v3/klines and /api/v3/exchangeInfo are listed as NONE security type, meaning no API key, signature, or account is needed to call them on either the main base endpoint or data-api.binance.vision.",
+    "There is no documented 'no limit' pagination cursor for klines; because the 1000-row cap applies per call, bulk history retrieval over data-api.binance.vision must loop calls advancing startTime (or endTime) by limit * interval-duration milliseconds until the full target range is covered."
+  ],
+  "recommendations": [
+    "Use data-api.binance.vision exclusively for all REST calls (klines for backfill/gap-fill and exchangeInfo for per-token symbol/availability checks); never fall back to api.binance.com or any authenticated host, matching the 'no API key, ever' constraint.",
+    "Implement klines pagination explicitly: request with limit=1000, read the last returned open/close time, then advance startTime past it and repeat until reaching the desired endTime or receiving an empty page — do not assume a single call returns full history for any token.",
+    "Call exchangeInfo once per run (or cache it) to resolve, for each of the 14 universe tokens, whether a BASEUSDT/BASEUSD-style spot symbol exists and is status TRADING; treat any token not found or not TRADING as a loud failure/report entry per acceptance criterion 5, never substituting another symbol.",
+    "Respect the IP-based REQUEST_WEIGHT budget (~6000/min, klines=2, exchangeInfo=20) by reading the X-MBX-USED-WEIGHT-1m response header and backing off before hitting 429/418 bans; since the test suite is offline (httpx.MockTransport), simulate this header in fixtures only where backoff logic itself is under test.",
+    "Do not rely on the RAW_REQUESTS numeric cap for client-side throttling logic since its exact current value is unverified from a source I could open; design the client to honor whatever REQUEST_WEIGHT/RAW_REQUESTS values exchangeInfo itself reports at call time rather than hardcoding a number."
+  ],
+  "as_of": "Primary source (binance/binance-spot-api-docs rest-api.md) as fetched 2026-11-26, reflecting the documented REQUEST_WEIGHT increase to 6000/min dated 2023-08-25; current within the 3-year research window.",
+  "sources": [
+    {
+      "title": "binance-spot-api-docs/rest-api.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "For APIs that only send public market data, please use the base endpoint https://data-api.binance.vision"
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api.md (raw) - rate limits example",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "\"rateLimitType\": \"REQUEST_WEIGHT\", \"interval\": \"MINUTE\", \"intervalNum\": 1, \"limit\": 6000"
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api.md (raw) - IP-based limits",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "The limits on the API are based on the IPs, not the API keys"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

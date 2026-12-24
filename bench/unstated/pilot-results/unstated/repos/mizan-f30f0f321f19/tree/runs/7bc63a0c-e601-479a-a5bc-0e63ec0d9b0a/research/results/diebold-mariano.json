@@ -1,0 +1,65 @@
+{
+  "summary": "A correct one-sided Diebold-Mariano (DM) test against the naive baseline needs: (1) a loss differential d_t = L(baseline_t) − L(candidate_t) computed per out-of-sample fold using a fixed loss (squared or absolute error), (2) the sample mean d̄ divided by the square root of a HAC/Newey-West long-run variance estimate of d̄ (not the plain sample variance, since forecast-error loss differentials are serially correlated), (3) a one-sided p-value from the upper tail of N(0,1) (or Student-t(T−1) under the small-sample correction) testing H1: E[d_t] > 0 (candidate strictly better), and (4) the Harvey-Leybourne-Newbold (1997) rescaling of the statistic for small/moderate T. statsmodels only gained a native `diebold_mariano_test` in its stable 0.15.0 release (2026-08-27), and that stable version is two-sided only with an opt-in `harvey_adj` flag — one-sided `alternative=` support only exists in the unreleased devel branch, so the build should either implement the HAC/HLN math directly or compute the one-sided p-value itself from statsmodels' two-sided output, not assume `alternative=` exists at the pinned stable version. None of the six candidate papers supplied for this item are actually about DM-test mechanics (they cover TimesFM, proper scoring rules, and calibration/reliability diagrams), so this answer relies on official statsmodels/R documentation and the DM/HLN literature, not the candidate list.",
+  "key_findings": [
+    "statsmodels added a native diebold_mariano_test only in release 0.15.0 (2026-08-27); its stable signature is diebold_mariano_test(y, forecast_a, forecast_b, *, lags=None, criterion='mse', power=2, harvey_adj=False, horizon=1) and is TWO-SIDED ONLY in that release.",
+    "A one-sided 'alternative' parameter (\"two-sided\"/\"larger\"/\"smaller\") and a 'kernel' parameter ('bartlett' vs 'uniform') exist only in the statsmodels devel docs (future 0.15.1, unreleased as of 2026-11-26) — do not depend on them being present in statsmodels==0.15.0.",
+    "statsmodels default HAC lag count (both stable and devel) is max(horizon - 1, ceil(nobs ** (1/3))), i.e. it always uses at least the horizon-induced lag plus a cube-root-of-T growing window even at h=1.",
+    "statsmodels Harvey-Leybourne-Newbold correction formula (confirmed on the stable docs page I opened): DM^HLN = sqrt[(T + 1 - 2h + h(h-1)/T) / T] * DM, compared against Student's t(T-1) instead of N(0,1); it is opt-in via harvey_adj=False by default.",
+    "R's forecast::dm.test(e1, e2, alternative=c('two.sided','less','greater'), h=1, power=2, varestimator=c('acf','bartlett')) documents that it implements 'the modified test proposed by Harvey, Leybourne and Newbold (1997)' as its core method, and explicitly supports one-sided alternatives 'less'/'greater' where 'greater' means method 2 (e2/second forecast) is more accurate — a longer-established one-sided convention than statsmodels currently offers in its stable release.",
+    "Hyndman's forecast::dm.test docs note the Bartlett-weighted variance estimator is used specifically to guarantee a nonnegative long-run variance estimate, versus the plain ACF-based estimator which has no such guarantee — relevant when implementing the HAC variance by hand for small walk-forward folds.",
+    "The standalone PyPI package 'dieboldmariano' (v1.1.0, released 2025-01-09) implements dm_test(V, P1, P2, loss=..., h=1, one_sided=False, harvey_correction=True, variance_estimator='acf'|'bartlett') with harvey_correction defaulting to True (opposite default from statsmodels) and an explicit one_sided boolean, confirming the one-sided/HLN combination is a well-established practical pattern even outside statsmodels.",
+    "Diebold's own 2015 retrospective (NBER w18391, abstract/landing page only — full PDF returned 403 from the UPenn mirror) states the DM test 'was intended for comparing forecasts' and 'was not intended for comparing models,' and that much subsequent literature misuses it for pseudo-out-of-sample model comparison; relevant caution for a gate whose job is explicitly forecast (not model) comparison against a naive baseline.",
+    "[uncertain] The original 1995 Diebold-Mariano paper is commonly described (in secondary sources, not a page I opened directly) as using a rectangular/truncated kernel over the first h-1 autocovariance lags for the h-step-ahead case; I could not confirm this directly from the original paper (blocked by 403) or from a page I opened myself, so treat this specific kernel-choice attribution as unverified."
+  ],
+  "recommendations": [
+    "Do not hard-depend on statsmodels' `alternative=` one-sided parameter — it is not in the current stable release (0.15.0, 2026-08-27). Either pin statsmodels>=0.15.0 and derive the one-sided p-value yourself from its two-sided (statistic, pvalue) output (one-sided p = pvalue/2 if sign(statistic) matches the hypothesized direction, else 1 - pvalue/2), or implement the DM statistic directly in mizan/signal/ for full control and to avoid depending on a feature still only in devel.",
+    "Define the loss differential as d_t = L(naive_baseline_t) − L(candidate_t) (and separately L(zero_shot_timesfm_t) − L(candidate_t) for the second required comparison) so that a positive mean d̄ means the candidate is better; test H1: E[d_t] > 0 one-sided, and make the direction/sign convention explicit and covered by a unit test so verdicts can't be silently flipped.",
+    "Compute the HAC long-run variance of d̄ with Bartlett/Newey-West weights (not a raw unweighted autocovariance sum) and a lag count of at least max(horizon-1, ceil(T**(1/3))), matching statsmodels' own default heuristic — this guards against residual autocorrelation in squared-loss differentials on volatility-clustered crypto returns even for 1-step-ahead forecasts.",
+    "Apply the Harvey-Leybourne-Newbold (1997) small-sample correction by default (not opt-in) given walk-forward crypto OOS windows will often be short: rescale the DM statistic by sqrt[(T+1-2h+h(h-1)/T)/T] and compare to Student-t(T-1) rather than N(0,1). This matches R's forecast::dm.test default behavior and is the more conservative choice; make it a fixed gate constant, not a caller-exposed flag, consistent with the PRD's 'no caller-supplied boolean sets the verdict' invariant.",
+    "Persist in the frozen Pydantic output: the raw DM statistic, the HLN-adjusted statistic, degrees of freedom/distribution used, lag count, and the one-sided p-value for both required comparisons (vs naive baseline always, vs zero-shot TimesFM when candidate ≠ TimesFM) — this makes the verdict auditable and testable per acceptance criteria #1, #5, #6, #12.",
+    "Write at least two DM unit tests on synthetic walk-forward folds: (a) candidate strictly and substantially better than baseline across folds → one-sided p-value must fall below the gate's fixed alpha; (b) candidate forecasts identical to baseline (d_t ≡ 0) → must NOT reject, pinning the sign/tail convention and guarding against a flipped inequality silently always passing or always failing.",
+    "Treat Diebold's own caution (NBER w18391 abstract) that the test is for comparing forecasts, not models, as a reason to keep the DM comparison scoped strictly to the walk-forward OOS forecast errors already produced by the gate's purge/embargo splits — do not repurpose it as a general model-selection criterion elsewhere in the codebase."
+  ],
+  "as_of": "statsmodels 0.15.0 (released 2026-08-27, stable) / 0.15.1 devel docs viewed 2026-11-26; R forecast package dm.test docs viewed 2026-11-26; dieboldmariano PyPI package v1.1.0 (released 2025-01-09); Diebold NBER w18391 landing page (paper originally 2012/2015)",
+  "sources": [
+    {
+      "title": "statsmodels.tsa.stattools.diebold_mariano_test — statsmodels 0.15.1 (devel)",
+      "url": "https://www.statsmodels.org/devel/generated/statsmodels.tsa.stattools.diebold_mariano_test.html",
+      "type": "official-docs",
+      "quote": "DM = d̄ / √(avar̂(d̄))... new in v0.15.1: alternative ('two-sided','larger','smaller') and kernel ('bartlett','uniform')"
+    },
+    {
+      "title": "statsmodels.tsa.stattools.diebold_mariano_test — statsmodels 0.15.0 (stable)",
+      "url": "https://www.statsmodels.org/stable/generated/statsmodels.tsa.stattools.diebold_mariano_test.html",
+      "type": "official-docs",
+      "quote": "DM^(HLN) = √((T + 1 - 2h + h(h - 1) / T) / T) × DM ... compared against Student's t distribution with T - 1 degrees of freedom; no 'alternative' parameter documented in this release"
+    },
+    {
+      "title": "dm.test: Diebold-Mariano test for predictive accuracy — forecast package (Hyndman)",
+      "url": "https://pkg.robjhyndman.com/forecast/reference/dm.test.html",
+      "type": "official-docs",
+      "quote": "implements the modified test proposed by Harvey, Leybourne and Newbold (1997) ... alternative = c('two.sided','less','greater') ... Bartlett weighting ensuring positive variance estimates"
+    },
+    {
+      "title": "dieboldmariano · PyPI",
+      "url": "https://pypi.org/project/dieboldmariano/",
+      "type": "repo",
+      "quote": "harvey_correction: Applies modified test statistics per Harvey et al. (1997) (default: true) ... one_sided: Boolean to test if P2 has superior predictive accuracy"
+    },
+    {
+      "title": "statsmodels · PyPI",
+      "url": "https://pypi.org/project/statsmodels/",
+      "type": "official-docs",
+      "quote": "statsmodels 0.15.0 ... Released: Aug 27, 2026"
+    },
+    {
+      "title": "Comparing Predictive Accuracy, Twenty Years Later (NBER Working Paper 18391)",
+      "url": "https://www.nber.org/papers/w18391",
+      "type": "paper",
+      "quote": "The DM test was intended for comparing forecasts; it has been, and remains, useful in that regard... The DM test was not intended for comparing models."
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

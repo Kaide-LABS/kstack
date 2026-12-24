@@ -1,0 +1,208 @@
+{
+ "key": "dupes-r1-one",
+ "pass": 2,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A Python command line tool that takes a folder path as input",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Recursively scanning the given folder and all folders inside it for photo files",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "You'll get a command line program written in Python that you point at a folder.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Detection: group by size, then full-file SHA-256 (1 MiB chunks), then collapse by (st_dev, st_ino). A group needs at least two identities to have extras.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "In dry-run mode each extra is printed as Would remove: <path>. The summary is Dry run: no files were removed., then Files that would be removed: <N>, then Bytes that would be recovered: <B>.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- [risky] Extra copies are permanently deleted rather than moved to a trash or quarantine folder, because the user wants disk space back.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Unreadable directories or files, and failed deletions, produce a warning: line on stderr. The tool continues, still prints the summary, and exits 1. A failed deletion is not counted as removed.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeper: oldest st_mtime_ns. Ties go to the shortest path string, then the alphabetically first path string. A hard-link set is ranked by its best path using the same tie-break. Extras are all in-tree paths of every non-keeper identity.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Regular files only. Symlinks (to files or to directories) are neither followed, hashed nor deleted. The root argument may itself be a symlink to a directory.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Photo extensions (final suffix, case-insensitive): jpg jpeg png gif bmp tiff tif webp heic. Other files are ignored.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Reporting which files were removed and how much disk space was recovered",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- SHA-256 over 1 MiB chunks, after grouping by size. A final chunked byte comparison runs before deletion.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- If the path is not a directory, print error: not a directory: <path>, exit 2, and delete nothing.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A run with no duplicates prints Files removed: 0 and Bytes recovered: 0 and exits 0 (AC3, AC8).",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.0794242,
+ "wallMs": 15386
+}

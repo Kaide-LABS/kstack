@@ -1,0 +1,69 @@
+{
+  "summary": "httpx's `stream()` / `Client.stream()` context manager lets you read a response as chunks via `response.iter_bytes()` (or `iter_raw()` for pre-decoding bytes) without loading the whole body, so you can accumulate a byte counter and abort (raise and let the `with` block close the connection) the moment it exceeds a configured cap. Status code, header access (`response.headers`, a case-insensitive multidict, e.g. `response.headers.get('date')`), and the response object itself are all available as soon as the response line/headers arrive, before the body is streamed, so these can be captured even if the byte cap is hit mid-stream. httpx never follows redirects unless `follow_redirects=True` is explicitly passed (default is `False` for both `Client` and the top-level `httpx.stream`/`httpx.get` functions), so the simplest way to 'disable redirects to other hosts' is to simply never enable `follow_redirects` — httpx has no built-in same-host-only redirect policy, so partial redirect-following with a host allowlist would have to be hand-rolled by inspecting `Location` headers yourself rather than relying on httpx's follower. For offline testing, `httpx.MockTransport(handler)` takes a sync-or-async handler that receives the `httpx.Request` and must return an `httpx.Response` (or raise an httpx exception such as `httpx.ConnectError(message, request=request)` to simulate a network failure); it's injected via `httpx.Client(transport=...)` / `httpx.AsyncClient(transport=...)` and works for both the success and failure paths used in tests.",
+  "key_findings": [
+    "`httpx.stream(method, url, ...)` and `client.stream(...)` return a context manager; inside it you can call `for chunk in response.iter_bytes(): ...` to pull the body incrementally without buffering it all (python-httpx.org Quickstart, 'Streaming Responses').",
+    "`iter_raw()` yields bytes before HTTP content-decoding (gzip/deflate/br/zstd) is applied, which is the relevant method if you need to cap *compressed/transport* bytes rather than decoded bytes (python-httpx.org Quickstart).",
+    "Response metadata (`response.status_code`, `response.headers`) is populated as soon as the response headers are received and is readable while still inside the stream, before the body is consumed — the docs' own example checks `r.headers['Content-Length']` before deciding whether to call `r.read()` (python-httpx.org Quickstart).",
+    "`response.headers` is a case-insensitive multidict, so `response.headers.get('date')` (or `.get('Date')`) retrieves the server `Date` header regardless of casing (python-httpx.org API Reference).",
+    "`httpx.Client`/`httpx.AsyncClient` and the module-level `httpx.stream`/`httpx.get` all default to `follow_redirects=False`; redirects are only followed if you explicitly opt in, and there is no documented built-in option to restrict following to the same host — any host-scoping logic has to be implemented by the caller (python-httpx.org API Reference, 'Redirection and History').",
+    "`response.history` lists any redirect `Response` objects that *were* followed, in order, when `follow_redirects=True` is used (python-httpx.org Quickstart).",
+    "Event hooks are registered as `httpx.Client(event_hooks={'request': [fn], 'response': [fn]})`; the request hook receives the prepared `Request` before it's sent, and the response hook receives the `Response` after it's received but before it's returned to the caller. Response hooks run before the body is read, so reading `response.text`/`.json()` inside a response hook requires calling `response.read()` (or `.aread()` for async) first (python-httpx.org, 'Event Hooks').",
+    "`httpx.MockTransport.__init__(self, handler)` stores a sync-or-async handler callable; `handle_request` calls it and validates the returned `httpx.Response`, and `handle_async_request` awaits the handler's result if it's a coroutine, so one handler function can serve both `Client` and `AsyncClient` tests (github.com/encode/httpx `_transports/mock.py`).",
+    "To simulate a network/connection failure with `MockTransport`, the handler simply raises an httpx transport exception, e.g. `def handler(request): raise httpx.ConnectError(\"boom\", request=request)`, which propagates out of the client call exactly as a real connection failure would (confirmed via a GitHub issue reproducing this pattern against httpx/supabase-py).",
+    "httpx's default `User-Agent` header is built from the constant `USER_AGENT = f\"python-httpx/{__version__}\"` defined in `httpx/_client.py`, and is included automatically on every client/request unless overridden by the caller's own `headers=` (github.com/encode/httpx `httpx/_client.py`)."
+  ],
+  "recommendations": [
+    "Implement the byte cap as a running counter over `response.iter_raw()` (cap on wire/compressed bytes, matching the zip/MD5 verification requirement for GDELT) inside the `with client.stream(...) as response:` block; once the counter exceeds the configured limit, break out and treat it as a failed fetch attempt rather than letting httpx buffer an unbounded body.",
+    "Capture `response.status_code` and `response.headers.get('date')` immediately after the stream context opens (headers are available before the body is read), and persist them on both the success path and the exception path (wrap the streaming loop in try/except so a mid-stream abort or network error still records status/Date-if-present as a failed fetch attempt).",
+    "Do not pass `follow_redirects=True` anywhere in the events-collect HTTP layer; leaving httpx's `False` default in place is sufficient and simplest to satisfy 'no redirects to other hosts' — do not attempt to hand-roll a same-host redirect allowlist unless a source is later found to require redirects, since httpx has no native support for that and it would add unverified complexity.",
+    "Set the custom User-Agent (per-source, no personal name/email per acceptance criterion 21) via `headers={'User-Agent': ...}` on the `Client`/`AsyncClient` construction or per-request, which overrides httpx's default `python-httpx/<version>` string; make it configurable via config/CLI as required.",
+    "For offline tests, build one `httpx.MockTransport(handler)` per test scenario: a handler returning `httpx.Response(status_code, headers={...}, content=...)` for success/HTTP-error cases, and a handler that raises `httpx.ConnectError(...)`/`httpx.ReadTimeout(...)` for network-failure cases; inject via `httpx.Client(transport=transport)` so no real socket is opened, satisfying the 'no real network I/O' constraint.",
+    "If the fetch layer needs to assert on outgoing request details (e.g. HTTPS-only GDELT URLs, SEC User-Agent, 5-second GDELT spacing), use `event_hooks={'request': [capture_fn]}` on the client to record each outgoing `Request` object for inspection in tests, remembering that response hooks see the response before the body is read."
+  ],
+  "as_of": "python-httpx.org docs and github.com/encode/httpx source as of the httpx 0.28.1 era (pinned version in this build); fetched 2026-11-29.",
+  "sources": [
+    {
+      "title": "HTTPX Quickstart — Streaming Responses / Redirection and History",
+      "url": "https://www.python-httpx.org/quickstart/",
+      "type": "official-docs",
+      "quote": "By default, HTTPX will not follow redirects for all HTTP methods, although this can be explicitly enabled."
+    },
+    {
+      "title": "HTTPX Advanced — Transports (MockTransport)",
+      "url": "https://www.python-httpx.org/advanced/transports/",
+      "type": "official-docs",
+      "quote": "The httpx.MockTransport class accepts a handler function, which can be used to map requests onto pre-determined responses"
+    },
+    {
+      "title": "HTTPX API Reference",
+      "url": "https://www.python-httpx.org/api/",
+      "type": "official-docs",
+      "quote": "follow_redirects=False ... .headers — Headers — Returns a case-insensitive multi-dict of HTTP response headers."
+    },
+    {
+      "title": "HTTPX Advanced — Event Hooks",
+      "url": "https://www.python-httpx.org/advanced/event-hooks/",
+      "type": "official-docs",
+      "quote": "Response event hooks are called before determining if the response body should be read or not. If you need access to the response body inside an event hook, you'll need to call response.read()."
+    },
+    {
+      "title": "httpx/_client.py (encode/httpx, master)",
+      "url": "https://github.com/encode/httpx/blob/master/httpx/_client.py",
+      "type": "repo",
+      "quote": "USER_AGENT = f\"python-httpx/{__version__}\""
+    },
+    {
+      "title": "httpx/_transports/mock.py (encode/httpx, master)",
+      "url": "https://github.com/encode/httpx/blob/master/httpx/_transports/mock.py",
+      "type": "repo",
+      "quote": "def __init__(self, handler: SyncHandler | AsyncHandler) -> None: self.handler = handler"
+    },
+    {
+      "title": "Auth network errors escape as raw httpx exceptions and sign the user out · Issue #1806 · supabase/supabase-py",
+      "url": "https://github.com/supabase/supabase-py/issues/1806",
+      "type": "repo",
+      "quote": "def handler(request): raise httpx.ConnectError('boom', request=request)"
+    }
+  ],
+  "uncertain": []
+}

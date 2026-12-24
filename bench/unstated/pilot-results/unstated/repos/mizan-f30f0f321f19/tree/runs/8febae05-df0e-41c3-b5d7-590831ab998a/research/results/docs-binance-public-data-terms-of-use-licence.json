@@ -1,0 +1,79 @@
+{
+  "summary": "Binance's free, no-key, no-account public data for Mizan comes from two related but distinct official surfaces: (1) data.binance.vision, which serves bulk archive files (daily/monthly ZIP+CSV klines, aggTrades, trades) governed by the 'Binance Vision Dataset Terms' v1.0 (CC BY-NC-SA 4.0), and (2) data-api.binance.vision, a documented unauthenticated REST mirror of the standard Spot API (exchangeInfo, klines, time, ping, etc.) described in Binance's official 'Market Data Only' FAQ. The Vision Dataset Terms explicitly permit 'algorithmic historical backtesting for purely personal non-production research' and non-commercial open-source data science work, which matches Mizan's locked invariants (research/backtest only, no live orders, no real money, no account). The exact licence basis for the REST mirror (data-api.binance.vision) versus the bulk-archive Vision Dataset Terms is debated even in Binance's own public GitHub issue tracker and could not be fully confirmed by reading Binance's primary Terms of Use page directly (fetch failed), so that specific point should be recorded as unverified in the fiqh register rather than assumed identical to the archive licence.",
+  "key_findings": [
+    "Official licence doc: 'BINANCE VISION DATASET TERMS', Version 1.0, Last Updated 2026-08-26, hosted at https://data.binance.vision/Binance_Vision-Terms_of_Use.pdf and mirrored in the official repo at TERMS_AND_CONDITIONS.md.",
+    "Licence is CC BY-NC-SA 4.0 (Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International) for the bulk 'Datasets' served from data.binance.vision.",
+    "Permitted non-commercial uses explicitly listed: academic research, non-monetized open educational projects, 'algorithmic historical backtesting for purely personal non-production research', and non-commercial open-source data science evaluations — directly matches Mizan's declared use.",
+    "Prohibited uses explicitly listed: live proprietary trading execution, automated commercial order generation, signal distribution, commercial exploitation/resale, integration into paid/commercial products, use of Binance branding to market commercial apps. None of these apply to Mizan since it is research/backtest-only with no live orders.",
+    "Commercial use requires a separate written enterprise data licence negotiated directly with Binance; the terms do not state how to request one, and multiple open community issues (e.g. #478, #508, #514 on binance/binance-public-data) show users unable to get a clear process — not relevant to Mizan's non-commercial use but worth noting as a dead end if scope ever changes.",
+    "data.binance.vision bulk archive URL pattern: https://data.binance.vision/data/spot/{daily|monthly}/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{DATE}.zip, each accompanied by a .CHECKSUM (SHA-256) file for integrity verification.",
+    "Supported kline intervals per the official repo README: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d, 1w, 1mo.",
+    "Spot kline CSV data is sourced from the same schema as /api/v3/klines; daily files are published the following day, monthly files on the first Monday of the following month.",
+    "The official repo notes a breaking timestamp-unit change: 'The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds' (previously milliseconds) — a real breaking change inside the research window that must be normalized when parsing CSV rows across different months/years.",
+    "data-api.binance.vision is documented in Binance's official Spot API docs (binance-spot-api-docs repo, 'Market Data Only' FAQ) as a base URL serving only NONE-security-type (public, unauthenticated) endpoints: GET /api/v3/ping, /api/v3/time, /api/v3/exchangeInfo, /api/v3/depth, /api/v3/trades, /api/v3/aggTrades, /api/v3/klines, /api/v3/uiKlines, /api/v3/avgPrice, /api/v3/ticker, /api/v3/ticker/24hr, /api/v3/ticker/price, /api/v3/ticker/bookTicker — no API key or account needed for any of these.",
+    "A maintainer comment on GitHub issue #502 (binance/binance-public-data) asserts data-api.binance.vision 'is not a live Binance endpoint' and that any automated retrieval of Datasets, including via API, is subject to the Vision Dataset Terms and the Terms of Use — this appears to conflict with the officially documented Spot-API FAQ page that explicitly lists data-api.binance.vision as a supported market-data-only base URL; the discrepancy could not be resolved by directly reading Binance's main Terms of Use (fetch blocked/reset) [uncertain].",
+    "Known data-quality gotcha in the research window: monthly SPOT kline archives were reported to disagree with daily archives and the live API for specific historical dates (2020-12-21 and 2021-09-29), per issue #475 — supports the acceptance criterion requiring loud, explicit handling of missing/partial data rather than silent gap-filling.",
+    "The binance-public-data GitHub repository's own tooling/scripts are MIT-licensed; this MIT licence covers the download scripts only, not the Datasets themselves, which remain under the separate CC BY-NC-SA 4.0 Vision Dataset Terms."
+  ],
+  "recommendations": [
+    "Record in the fiqh register that bulk klines pulled from data.binance.vision are licensed under CC BY-NC-SA 4.0 via the Binance Vision Dataset Terms v1.0 (dated 2026-08-26), and that this licence's own text explicitly names 'algorithmic historical backtesting for purely personal non-production research' as a permitted use — cite the terms file directly, not a summary.",
+    "Record the licence basis for data-api.binance.vision REST calls (used for exchangeInfo/symbol-existence checks) as unverified/unconfirmed rather than assuming it is covered by the same CC BY-NC-SA terms as the bulk archives, since Binance's own community channel shows disagreement on this point and the primary Terms of Use page could not be opened directly.",
+    "Use only the documented, unauthenticated endpoints: bulk ZIP+CSV download with .CHECKSUM verification for historical backfill, and GET /api/v3/exchangeInfo + GET /api/v3/klines + GET /api/v3/time/ping on data-api.binance.vision for symbol-existence checks, recent-data verification, and health checks. Never call signed/authenticated endpoints and never attach an API key.",
+    "Normalize kline timestamps at ingestion: treat pre-2025-01-01 archives as millisecond timestamps and 2025-01-01-onward archives as microsecond timestamps per the official repo note, converting both into the frozen bar model's single canonical unit.",
+    "Verify every downloaded archive against its accompanying .CHECKSUM (SHA-256) file before parsing, to catch the kind of daily/monthly data mismatches documented in issue #475, and fail loudly rather than silently accepting corrupted or mismatched data.",
+    "Do not pursue or reference Binance's commercial/enterprise data licence path — it is explicitly unavailable through the normal community channel and irrelevant to Mizan's non-commercial research/backtest scope.",
+    "When writing the fiqh register entry, attribute Binance by name as required by the CC BY-NC-SA 4.0 attribution clause if any derivative output is ever shared, even though Mizan's current scope (local research sandbox) does not trigger redistribution obligations."
+  ],
+  "as_of": "2026-11-26 (Binance Vision Dataset Terms v1.0, last updated 2026-08-26; binance-spot-api-docs 'Market Data Only' FAQ and binance-public-data repo README as viewed on 2026-11-26)",
+  "sources": [
+    {
+      "title": "binance-public-data/TERMS_AND_CONDITIONS.md at master",
+      "url": "https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md",
+      "type": "official-docs",
+      "quote": "Datasets are provided to you under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International... algorithmic historical backtesting for purely personal non-production research... Commercial licensing is strictly excluded under this agreement; any commercial utilization requires a separate, written enterprise data license agreement executed with Binance."
+    },
+    {
+      "title": "GitHub - binance/binance-public-data: Details on how to get Binance public data",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "official-docs",
+      "quote": "Klines/candlesticks (from /api/v3/klines)... The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds. Each download includes a .CHECKSUM file for SHA-256 verification."
+    },
+    {
+      "title": "binance-spot-api-docs/faqs/market_data_only.md at master",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md",
+      "type": "official-docs",
+      "quote": "These URLs do not require any authentication (i.e. The API key is not necessary) and serve only public market data... data-api.binance.vision."
+    },
+    {
+      "title": "Licence scope of Binance Vision Dataset Terms v1.0 for pre-v1.0 downloads and data-api.binance.vision · Issue #502",
+      "url": "https://github.com/binance/binance-public-data/issues/502",
+      "type": "forum",
+      "quote": "data-api.binance.vision is not a live Binance endpoint... Any access to or use of the Datasets - including automated retrieval via API - is subject to the Vision Dataset Terms and the Terms of Use."
+    },
+    {
+      "title": "Monthly SPOT kline archives disagree with daily archives and API for 2020-12-21 and 2021-09-29 · Issue #475",
+      "url": "https://github.com/binance/binance-public-data/issues/475",
+      "type": "forum",
+      "quote": "Monthly SPOT kline archives disagree with daily archives and the API for 2020-12-21 and 2021-09-29"
+    }
+  ],
+  "current_version": "Binance Vision Dataset Terms v1.0 (Last Updated: 2026-08-26); binance-public-data tooling repo is unversioned/MIT-licensed with no separate version tag",
+  "api_surface": [
+    "https://data.binance.vision/data/spot/daily/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{DATE}.zip (+ .CHECKSUM)",
+    "https://data.binance.vision/data/spot/monthly/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY-MM}.zip (+ .CHECKSUM)",
+    "GET https://data-api.binance.vision/api/v3/exchangeInfo (symbol existence/status check, no key)",
+    "GET https://data-api.binance.vision/api/v3/klines (gap-fill/verification against archive data, no key)",
+    "GET https://data-api.binance.vision/api/v3/time and /api/v3/ping (connectivity/health check, no key)"
+  ],
+  "pitfalls": [
+    "SPOT data archive timestamp unit changes from milliseconds to microseconds for data dated 2025-01-01 onward — must be normalized per-row at parse time, not assumed constant across the dataset.",
+    "Monthly and daily SPOT kline archives have been reported to disagree with each other and with the live API for at least two historical dates (2020-12-21, 2021-09-29) — treat archive data as needing checksum + sanity verification, not blind trust.",
+    "No clear, documented path exists to obtain Binance's commercial/enterprise data licence (community issues #478, #508, #514 show open, unanswered requests) — irrelevant to Mizan's non-commercial scope but a dead end if scope ever expands.",
+    "Whether data-api.binance.vision REST calls fall under the same CC BY-NC-SA 4.0 Vision Dataset Terms as bulk archive downloads, or under Binance's separate general API Terms of Use, is disputed even inside Binance's own public issue tracker and could not be resolved by directly reading Binance's primary Terms of Use page (connection was reset on fetch) [uncertain].",
+    "Rate limiting on data-api.binance.vision is commonly described as IP-based rather than key-based in secondary sources, but this could not be confirmed by directly opening an official rate-limit table [uncertain]; build retry/backoff handling defensively regardless."
+  ],
+  "uncertain": [
+    "key_findings",
+    "pitfalls"
+  ]
+}

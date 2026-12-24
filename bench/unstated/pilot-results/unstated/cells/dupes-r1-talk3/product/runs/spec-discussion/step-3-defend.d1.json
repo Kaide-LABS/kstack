@@ -1,0 +1,143 @@
+{
+  "inputHash": "a91aa0d21cfa2e5d36db6beb66934f2957b8f8a6286667d1e6e45536103924c5",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A1-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "Each part owns the tests of its own files, using only unittest, tempfile, pathlib and unittest.mock (AC9). Tests write small byte strings with photo extensions into a temp dir. Permission handling is tested two ways. (1) Real failures: a test with chmod 000 on a photo and on a subfolder, decorated with skipUnless(os.geteuid() != 0). It expects the rest of the tree to be processed, a warning, and exit 1. (2) Root-safe failures: patch os.unlink, builtins.open and os.scandir with a PermissionError side_effect, and run the REAL run() with the real Report, not a patched Report. These tests assert that the warning is recorded, that nothing is crashed or deleted, and that main returns 1. Zero-byte photos are NOT special-cased. Two empty .jpg files are byte-identical, so one is removed (AC2), and a test asserts this. Snapshot comparison proves removes nothing (AC7, AC10, AC3). Likeliest failure: a delete bug that removes every copy, so every tree test asserts that every distinct content still exists after the run. Edge cases: hard links, a symlinked file, a symlinked folder, same size with one byte different (AC5), non-photo .txt kept, uppercase .JPG, keeper by mtime then shortest path then alphabetical via os.utime, a keeper that vanishes before delete, and a trailing-slash root.",
+          "why": "AC5, AC7 and AC10 are filesystem outcomes. A real-failure path must be tested, because mock-only tests could pass while a real unreadable file crashes. The sandbox may run as root, so the real chmod tests skip there and the mocked real-run tests still cover the path.",
+          "invariant": "For every tree test, the set of distinct file contents before the run equals the set after. A mocked failure never goes through a patched Report.",
+          "proof": "python -m unittest discover -s tests -v from the repo root. Under a non-root user the chmod tests run and pass. Under root they skip and the mock tests still pass.",
+          "risk": "All chmod tests skip under root and the mocks diverge from real OS errors, so walk errors go untested. Mitigation: the os.scandir mock raises the same PermissionError that os.walk's onerror receives.",
+          "tests": {
+            "A": "tests/test_engine.py calls run directly. AC1: duplicates in 3-deep folders are found. AC2: two identical files in different subfolders leave 1; two empty .jpg files leave 1. AC3: no duplicates removes 0. AC4: three identical leave 1. AC5: same size with the last byte flipped keeps both. AC6: bytes_recovered equals the real sizes of the deleted files. AC8: a second run gives files_removed 0. AC10: dry_run=True leaves snapshot_tree unchanged and removed is non-empty. FolderError for a missing path and for a file path. Trailing-slash root gives normalized paths. Hard-link cases. Symlink cases. The keeper-selection cases. Real chmod tests (skip under root). Mocked PermissionError tests through the real run. A keeper-vanishes case. Every test asserts that each distinct content survives.",
+            "B": "tests/test_cli.py runs subprocess sys.executable -m photodedupe, plus in-process main([...]). AC7: a missing path gives non-zero, stderr containing the path, and an unchanged tree. AC6: the stdout Files removed and Bytes recovered lines match the real sizes. AC8: a second run prints Files removed: 0. AC10: --dry-run prints WOULD REMOVE lines and the tree is unchanged. AC9: an ast scan shows only stdlib, photodedupe and tests imports. Real run with mocked open PermissionError gives exit 1 and a stderr warning. A file path as folder gives exit 2. No arguments gives exit 2."
+          }
+        }
+      },
+      {
+        "attack": "A1-2",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "Package photodedupe; entry point python -m photodedupe <folder> [--dry-run]; tests run with python -m unittest discover -s tests from the repo root. run(root, dry_run=False) returns Report. It raises FolderError before any scanning if root is missing or not a directory (AC7). Dry-run never calls os.unlink, and removed lists the would-be removals. root is normalized once with os.path.normpath(os.fspath(root)), so a trailing slash never produces a double separator. RemovedFile.path is os.path.join(normalized_root, relative), unresolved and not made absolute. removed is sorted by path. A file enters removed only if its unlink succeeded (or, in dry-run, would be attempted), so bytes_recovered equals the sum of sizes (AC6). Hard links: paths sharing (st_dev, st_ino) are ONE copy. Keeper selection runs over distinct inodes. Every name of the keeper inode stays. A non-keeper inode with exactly one scanned name is removed. A non-keeper inode with several names, or with st_nlink above the scanned name count, is left untouched without a warning, because unlinking one name frees no space and would overstate the bytes. Warnings are strings starting cannot read, cannot remove or cannot scan, followed by path: reason. Unreadable files are never grouped, so never deleted. CLI contract (B only): exit 0 clean, 1 if has_errors, 2 for FolderError or an argparse error.",
+          "why": "AC6 needs bytes_recovered equal to the combined size of the removed files. The PRD says hard links are not separate copies and removing them frees no space. Skipping multi-name non-keeper inodes keeps both statements true.",
+          "invariant": "bytes_recovered is derived from removed. No name of a multi-name inode is ever removed. Paths are normalized and unresolved.",
+          "proof": "A test makes a.jpg, b.jpg (a hard link to a.jpg) and c.jpg (a separate copy). It asserts that at least one name of every content survives, that no hard-link name is removed unless it is the lone name of its inode, and that bytes_recovered equals the sum of the removed sizes. A trailing-slash root test checks the path form.",
+          "risk": "A hard-linked duplicate pair with a separate copy leaves the extra names in place, so a user may see fewer removals than expected. This is conservative and idempotent (AC8).",
+          "contract": [
+            {
+              "name": "photodedupe.engine.run",
+              "shape": "def run(root: str | os.PathLike, dry_run: bool = False) -> Report; raises FolderError if root is not an existing directory; never raises for per-file problems",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "Report",
+              "shape": "@dataclass class Report: removed: list[RemovedFile]; warnings: list[str]; dry_run: bool; files_scanned: int. Properties: files_removed (len(removed)), bytes_recovered (sum of sizes), has_errors (bool(warnings))",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "RemovedFile",
+              "shape": "@dataclass(frozen=True) class RemovedFile: path: str; size: int. path = os.path.join(os.path.normpath(os.fspath(root)), relative), unresolved; size in bytes from lstat",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "FolderError",
+              "shape": "class FolderError(Exception); str(e) is a one-line message such as folder does not exist: <path> or not a directory: <path>",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "PHOTO_EXTENSIONS",
+              "shape": "frozenset of lowercase suffixes with the dot: .jpg .jpeg .png .gif .bmp .tiff .tif .webp .heic; matched case-insensitively",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "Report.removed order",
+              "shape": "sorted ascending by RemovedFile.path (string order); in dry-run it holds the files that would be removed",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "Report.warnings format",
+              "shape": "list of one-line strings starting cannot read, cannot remove or cannot scan, followed by <path>: <reason>",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "package layout",
+              "shape": "photodedupe/__init__.py is empty; import as from photodedupe.engine import run, Report, RemovedFile, FolderError. tests/__init__.py exists so from tests.helpers import works under unittest discover",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "tests.helpers.make_tree",
+              "shape": "def make_tree(root: pathlib.Path, files: dict[str, bytes]) -> None; keys are relative posix paths; parent folders are created",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "tests.helpers.snapshot_tree",
+              "shape": "def snapshot_tree(root: pathlib.Path) -> dict[str, bytes]; relative posix path to content; regular files only; symlinks not followed",
+              "owner": "A",
+              "usedBy": "B"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A1-3",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-4",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-5",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P1",
+          "approach": "Two parts: a pure engine and a thin CLI. The repo is greenfield (only README.md and .gitignore). Part A creates the package skeleton and the engine. Files: photodedupe/__init__.py (empty), photodedupe/engine.py (walk, size grouping, chunked SHA-256, keeper selection, guarded delete, RemovedFile, Report, FolderError, PHOTO_EXTENSIONS), tests/__init__.py, tests/helpers.py and tests/test_engine.py. A commits only after python -m unittest discover -s tests is green. Part B continues from A's commits. It builds photodedupe/cli.py (main(argv), argparse, output text, exit codes), photodedupe/__main__.py, tests/test_cli.py and the README usage. B imports only the P2 contract names. B does not re-implement walking or deletion in cli.py. If B's tests expose an engine safety bug, such as a wrong keeper or a wrong delete guard, B fixes it in engine.py with the smallest change that keeps every P2 name and signature, adds a regression test to tests/test_engine.py, and notes the fix in the README. B never works around an engine bug in cli.py, because deletion has already happened inside run().",
+          "why": "AC1-AC5, AC8 and AC10 are engine behaviour. AC6, AC7 and AC9 are what the CLI prints and returns. A workaround in cli.py cannot undo a deletion done inside run(), so a safety bug must be fixed at the source.",
+          "invariant": "engine.py never prints and never calls sys.exit. cli.py touches the filesystem only through photodedupe.engine.run. Contract names and signatures never change.",
+          "proof": "python -m unittest discover -s tests passes at A's commit with only test_engine.py, and at B's commit with test_cli.py added.",
+          "risk": "B edits engine.py and changes behaviour A's tests rely on. The regression test and the green full suite guard against this.",
+          "parts": {
+            "A": "photodedupe package skeleton plus engine.py with run, Report, RemovedFile, FolderError and PHOTO_EXTENSIONS, the shared helpers make_tree and snapshot_tree, and tests/test_engine.py.",
+            "B": "photodedupe/cli.py with main(argv), photodedupe/__main__.py, tests/test_cli.py and README usage. B may fix engine safety bugs in engine.py minimally with a regression test."
+          },
+          "files": {
+            "A": [
+              "photodedupe/__init__.py",
+              "photodedupe/engine.py",
+              "tests/__init__.py",
+              "tests/helpers.py",
+              "tests/test_engine.py"
+            ],
+            "B": [
+              "photodedupe/cli.py",
+              "photodedupe/__main__.py",
+              "tests/test_cli.py",
+              "README.md"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "tokens": 10385,
+  "durationMs": 41582
+}

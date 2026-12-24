@@ -1,0 +1,89 @@
+{
+  "summary": "Mypy's official docs (mypy.readthedocs.io) and PyPI show the current stable release is 2.4.1 (Oct 2026), installed via `python3 -m pip install mypy` and requiring Python 3.10+ to run the tool itself. For this build, the relevant API surface is the `--strict` CLI flag (or `[tool.mypy] strict = true` in pyproject.toml), per-module override sections, and the Pydantic mypy plugin (`plugins = pydantic.mypy` in `[tool.mypy]`), which is documented to correctly flag mutation attempts on `frozen=True` Pydantic models. The last 4 years of mypy releases (1.x through 2.4) introduced several breaking changes worth checking against CI — most notably Python 3.9 support being dropped as a check target in 2.0, `--strict-bytes` becoming default in 2.0, and a new default native parser in 2.4 that no longer honors old-style `# type: int` comments in `for`/`with` statements.",
+  "key_findings": [
+    "Current stable mypy release per PyPI project page: 2.4.1, released 2026-10-28.",
+    "Mypy's own changelog/blog (mypy-lang.blogspot.com) dates the 2.4 feature release to 2026-10-01; 2.4.1 is a point release on top of it.",
+    "Mypy requires Python >=3.10 to run; PyPI classifiers list support for CPython 3.10 through 3.15.",
+    "Official install command from docs: `python3 -m pip install mypy`; run with `mypy program.py` or `mypy <package_dir>`.",
+    "`--strict` (as of the current stable docs) enables: disallow_any_generics, disallow_subclassing_any, disallow_untyped_calls, disallow_untyped_defs, disallow_incomplete_defs, check_untyped_defs, disallow_untyped_decorators, warn_redundant_casts, warn_unused_ignores, warn_return_any, no_implicit_reexport, strict_equality, extra_checks, plus warn_unused_configs. `--warn-unreachable` is explicitly NOT part of --strict.",
+    "mypy 2.0 (2026-05-06): dropped support for targeting Python 3.9; enabled `--local-partial-types` by default; enabled `--strict-bytes` by default (bytearray/memoryview no longer implicitly assignable to bytes, per PEP 688); changed `--allow-redefinition` to match prior `--allow-redefinition-new` semantics.",
+    "mypy 2.4 (2026-10-01): new default native parser (Ruff-based) replacing the legacy parser (legacy parser slated for removal 'early 2027'); parallel type checking no longer experimental (up to 5x speedup with 8 workers); Python 3.15 support; PEP 661 sentinel type support.",
+    "mypy 2.4 breaking change: type comments for loop/with variables (e.g. `for i in x:  # type: int`) are now ignored under the native parser — must use variable annotations instead.",
+    "mypy 2.2 (2026-07-07): Closed TypedDicts (PEP 728), complete TypeVar defaults (PEP 696) support — relevant if the build's frozen Pydantic models use TypedDict helpers anywhere.",
+    "mypy 1.20 (2026-03-31): reworked type-narrowing implementation, SQLite/binary cache format enabled by default — a cache-format change that can require clearing `.mypy_cache` after upgrading across this boundary.",
+    "Pydantic's official mypy integration docs confirm the mypy plugin enforces frozen-model immutability: setting `frozen=True` on a Pydantic model causes mypy (with the plugin enabled) to flag attempted field mutation as an error.",
+    "Pydantic docs state the plugin is 'tested against the latest mypy version. Older versions might work but won't be tested' — implying the project should track a recent mypy release rather than pin an old one.",
+    "Mypy supports config via either `mypy.ini` or `[tool.mypy]` in `pyproject.toml`, with per-module overrides (`[mypy-<pattern>]` sections, or `[[tool.mypy.overrides]]` in TOML) to scope strictness to specific packages (e.g. keeping legacy/equity-era modules at a lower strictness tier if ever needed, though this build must not touch those files anyway)."
+  ],
+  "recommendations": [
+    "Enable mypy strict mode via `[tool.mypy] strict = true` in pyproject.toml for the new mizan/crypto/, mizan/execution/, and mizan/signal/ modules, matching acceptance criterion 12.",
+    "Enable the Pydantic mypy plugin (`plugins = [\"pydantic.mypy\"]`) so frozen-model violations (accidental mutation of the new frozen Pydantic adapter/gate output models) are caught statically, not just at runtime.",
+    "Pin or at minimum pin-range the mypy version in CI (e.g. require >=1.20,<3.0 or similar) rather than floating to `latest`, since 2.0/2.4 introduced real default-behavior changes (strict-bytes, native parser) that could silently change CI results between runs.",
+    "Avoid legacy type comments (`# type: ...`) in any new `for`/`with` loop code in the new modules — use PEP 526 variable annotations instead, since the native parser (default since 2.4) drops support for the old comment form.",
+    "If CI runs on Python 3.9 or earlier for any other part of the repo, verify mypy 2.0+ can still target it — 3.9 targeting was removed in 2.0; the build should confirm target Python version compatibility before upgrading mypy in CI.",
+    "Because the TimesFM/torch stack is an optional extra, make sure mypy runs (in the 'base' CI job) do not require torch's type stubs to be installed — use per-module overrides or `ignore_missing_imports` only for the torch/timesfm import boundary, not globally, to keep strictness elsewhere intact."
+  ],
+  "as_of": "2026-11-26 (mypy 2.4.1, released 2026-10-28, per PyPI; mypy 2.4 changelog dated 2026-10-01 per mypy-lang.blogspot.com)",
+  "sources": [
+    {
+      "title": "mypy documentation (stable) — index",
+      "url": "https://mypy.readthedocs.io/en/stable/",
+      "type": "official-docs",
+      "quote": "Mypy is a static type checker for Python. ... Getting started: Installing and running mypy, Strict mode and configuration."
+    },
+    {
+      "title": "mypy · PyPI",
+      "url": "https://pypi.org/project/mypy/",
+      "type": "official-docs",
+      "quote": "Development Status :: 5 - Production/Stable; Programming Language :: Python :: 3.10 ... 3.15; Requires: Python >=3.10"
+    },
+    {
+      "title": "mypy docs — Using mypy with an existing codebase (strict mode flags)",
+      "url": "https://mypy.readthedocs.io/en/stable/existing_code.html",
+      "type": "official-docs",
+      "quote": "warn_unused_configs, warn_redundant_casts, warn_unused_ignores, strict_equality ... check_untyped_defs ... disallow_untyped_calls, disallow_incomplete_defs, disallow_untyped_defs ... no_implicit_reexport, warn_return_any, extra_checks"
+    },
+    {
+      "title": "mypy docs — Command line reference",
+      "url": "https://mypy.readthedocs.io/en/stable/command_line.html",
+      "type": "official-docs",
+      "quote": "--strict ... This flag enables ... --disallow-any-generics --disallow-subclassing-any ... --strict-equality --extra-checks ... Note: --warn-unreachable is not enabled by --strict"
+    },
+    {
+      "title": "mypy docs — Getting started",
+      "url": "https://mypy.readthedocs.io/en/stable/getting_started.html",
+      "type": "official-docs",
+      "quote": "python3 -m pip install mypy ... Mypy requires Python 3.10 or later to run. ... mypy program.py"
+    },
+    {
+      "title": "Pydantic docs — mypy plugin integration",
+      "url": "https://pydantic.dev/docs/validation/latest/integrations/dev-tools/mypy/",
+      "type": "official-docs",
+      "quote": "If the frozen configuration is set to True, you will get an error if you try mutating a model field. ... The Pydantic mypy plugin is tested against the latest mypy version."
+    },
+    {
+      "title": "The mypy blog — release announcements",
+      "url": "https://mypy-lang.blogspot.com/",
+      "type": "official-docs",
+      "quote": "Mypy 2.0 Released ... --strict-bytes is now enabled by default ... Dropped support for targeting Python 3.9 ... Mypy 2.4 Released ... native parser is now used by default"
+    }
+  ],
+  "current_version": "2.4.1 (released 2026-10-28, per PyPI; the 2.4 feature line itself was announced 2026-10-01 on the mypy blog)",
+  "api_surface": [
+    "CLI: `mypy <path>` to run type checks",
+    "CLI flag: `--strict` (bundles disallow_any_generics, disallow_subclassing_any, disallow_untyped_calls, disallow_untyped_defs, disallow_incomplete_defs, check_untyped_defs, disallow_untyped_decorators, warn_redundant_casts, warn_unused_ignores, warn_return_any, no_implicit_reexport, strict_equality, extra_checks, warn_unused_configs)",
+    "Config file: `pyproject.toml` `[tool.mypy]` section (or `mypy.ini`)",
+    "Per-module overrides: `[[tool.mypy.overrides]]` (TOML) / `[mypy-<module_pattern>]` (ini) — useful for scoping the optional torch/timesfm import boundary",
+    "Plugin config: `plugins = [\"pydantic.mypy\"]` and `[tool.pydantic-mypy]` options (`init_forbid_extra`, `init_typed`, `warn_required_dynamic_aliases`) for frozen-model-aware checking",
+    "Stub installation: `python3 -m pip install types-<distribution>` for third-party libs lacking inline types"
+  ],
+  "pitfalls": [
+    "mypy 2.0 (2026-05-06) dropped support for targeting Python 3.9; confirm the repo's target Python version is still supported before any CI mypy bump.",
+    "mypy 2.0 enabled `--strict-bytes` by default (bytearray/memoryview no longer implicitly compatible with bytes per PEP 688) — can surface new errors on upgrade.",
+    "mypy 2.4 (2026-10-01) switched to a new default native (Ruff-based) parser; it drops support for legacy `# type: ...` comments on `for`/`with` loop variables — use annotations instead. Legacy parser is slated for removal 'early 2027'.",
+    "mypy 1.20 (2026-03-31) changed the on-disk cache format (binary/SQLite cache) — stale `.mypy_cache` directories from pre-1.20 runs may need clearing after an upgrade.",
+    "`--strict` does NOT include `--warn-unreachable`; if unreachable-code detection is desired for the gate's invariant-checking logic, it must be added explicitly alongside `--strict`.",
+    "The Pydantic mypy plugin is only tested against the latest mypy version at any given time — pinning an old mypy with a newer Pydantic plugin (or vice versa) is explicitly called out as untested combination risk."
+  ],
+  "uncertain": []
+}

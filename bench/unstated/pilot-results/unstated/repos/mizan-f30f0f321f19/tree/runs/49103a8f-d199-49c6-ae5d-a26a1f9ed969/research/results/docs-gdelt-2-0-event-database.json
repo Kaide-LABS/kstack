@@ -1,0 +1,75 @@
+{
+  "summary": "GDELT 2.0 is the current and only actively maintained version of the GDELT Event Database; there is no GDELT 3.0. For this build, the relevant official interface is not the live DOC API but the plain raw-file distribution at data.gdeltproject.org/gdeltv2/: a lastupdate.txt manifest listing the newest 15-minute Events/Mentions/GKG export files as '<size> <md5> <url>' lines, and the per-batch '*.export.CSV.zip' file itself, which unzips to a header-less, tab-delimited CSV. The GDELT Project's own data and about pages confirm attribution/citation requirements and an otherwise unrestricted-use policy, and the project's live site is reachable over HTTPS even though historical documentation and some third-party snippets show the URLs as http://. No rate-limit or 'courtesy interval' policy is stated on the official pages reviewed, and no breaking changes to the 2.0 export format were found on the official pages reviewed in the last 3 years.",
+  "key_findings": [
+    "GDELT 2.0 (launched 2015) remains the current, actively updated version; the GDELT Project's own blog post describes it as updating the Event and GKG datasets 'every 15 minutes' and this is still the live behavior (confirmed by fetching the live lastupdate.txt, which returned a batch timestamped 20261128231500).",
+    "lastupdate.txt at https://data.gdeltproject.org/gdeltv2/lastupdate.txt contains exactly three lines, one each for export, mentions and gkg, in the form '<size-in-bytes> <md5> <url>'; confirmed by fetching the live file.",
+    "The export filename pattern observed live is '<YYYYMMDDHHMMSS>.export.CSV.zip' (e.g. a batch dated 20261128231500), with parallel '.mentions.CSV.zip' and '.gkg.csv.zip' entries sharing the same timestamp.",
+    "The gdeltproject.org data page distinguishes the raw CSV export files (for 'advanced users and those with unique use cases') from separate live realtime JSON APIs (DOC, GEO, TV); the raw export path, not any api.gdeltproject.org endpoint, is what this build must use per the locked constraints.",
+    "The official GDELT Event Data Format Codebook V2.0 (data.gdeltproject.org/documentation/GDELT-Event_Codebook-V2.0.pdf) is the authoritative field reference; it documents a header-less, tab-delimited event file with DATEADDED (record-added timestamp) and SQLDATE (event date) fields. The commonly cited column count for the 2.0 event table is 61 fields [uncertain] — I could not get clean text out of this PDF via fetch to personally confirm the exact count or exact DATEADDED/SQLDATE string formats.",
+    "gdeltproject.org/about.html states data is 'available for unlimited and unrestricted use for any academic, commercial, or governmental use of any kind without fee,' but 'any use or redistribution of the data must include a citation to the GDELT Project' and 'a link to this website (https://www.gdeltproject.org/)'.",
+    "No officially stated rate limit, polling-frequency cap, or minimum request interval for the gdeltv2 raw-file endpoint was found on gdeltproject.org/data.html or on the GDELT 2.0 announcement blog post; the 5-second-between-requests behavior required by this build's acceptance criteria is a self-imposed courtesy margin, not a documented GDELT mandate.",
+    "No breaking changes to the GDELT 2.0 raw export format were found in the official pages reviewed over the stated 3-year research window; the format described in the 2015 codebook matches the structure still being served live today."
+  ],
+  "recommendations": [
+    "Treat data.gdeltproject.org/gdeltv2/lastupdate.txt as the single source of truth for the current batch each poll; never cache or hardcode a batch URL, since the manifest and its three URLs change every 15 minutes.",
+    "Parse only the export.CSV.zip line from lastupdate.txt and ignore the mentions and gkg lines entirely, per the locked acceptance criteria restricting this build to the event export only.",
+    "Always rewrite any http:// URL found in lastupdate.txt to https:// before requesting it, rather than assuming the manifest will already use https; do not rely on GDELT always publishing https links.",
+    "Verify both the byte size and MD5 of the downloaded zip against the values in lastupdate.txt before unzipping or storing anything, and fail closed (no items stored, fetch attempt recorded as failed) on any mismatch.",
+    "Do not call api.gdeltproject.org or any DOC/GEO/TV API endpoint; those are a separate live-search product from the project and are explicitly out of scope for this build.",
+    "Store the publisher-provided DATEADDED/SQLDATE values from the CSV exactly as delivered rather than normalizing or reformatting them, consistent with the build's 'never replace a missing/non-standard timestamp with a generated value' requirement.",
+    "Include the required GDELT Project citation and a link to gdeltproject.org in the build's attribution text, since the official terms require this for any use or redistribution of the data.",
+    "Since no official rate limit is documented, keep the build's own 5-second minimum interval between GDELT requests as a safety margin rather than removing it on the assumption that GDELT permits faster polling."
+  ],
+  "as_of": "Live lastupdate.txt observed 2026-11-28 (batch timestamp 20261128231500); GDELT 2.0 architecture and codebook unchanged since the project's 2015 GDELT 2.0 launch per the official announcement and current data page.",
+  "sources": [
+    {
+      "title": "Data: Querying, Analyzing and Downloading — The GDELT Project",
+      "url": "https://gdeltproject.org/data.html",
+      "type": "official-docs",
+      "quote": "GDELT also offers a number of live realtime JSON APIs ... [raw CSV download is for] Advanced users and those with unique use cases."
+    },
+    {
+      "title": "The GDELT Story — About the GDELT Project",
+      "url": "https://gdeltproject.org/about.html",
+      "type": "official-docs",
+      "quote": "All datasets released by the GDELT Project are available for unlimited and unrestricted use for any academic, commercial, or governmental use of any kind without fee ... any use or redistribution of the data must include a citation to the GDELT Project [and] a link to this website (https://www.gdeltproject.org/)."
+    },
+    {
+      "title": "GDELT 2.0 gdeltv2 last-update manifest (live file)",
+      "url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "type": "official-docs",
+      "quote": "23767 37fa591fe960f00f54b249b3d450ccd5 [export CSV zip URL, batch 20261128231500]"
+    },
+    {
+      "title": "THE GDELT EVENT DATABASE DATA FORMAT CODEBOOK V2.0",
+      "url": "https://data.gdeltproject.org/documentation/GDELT-Event_Codebook-V2.0.pdf",
+      "type": "official-docs",
+      "quote": "DATEADDED: Represents the date when the event record was added to the GDELT database; SQLDATE: Provides the event date in SQL-compatible format."
+    },
+    {
+      "title": "GDELT 2.0: Our Global World in Realtime — The GDELT Project Blog",
+      "url": "https://blog.gdeltproject.org/gdelt-2-0-our-global-world-in-realtime/",
+      "type": "official-docs",
+      "quote": "Access the world's breaking events and reaction in near-realtime as both the GDELT Event and Global Knowledge Graph now update every 15 minutes."
+    }
+  ],
+  "current_version": "GDELT 2.0 (no GDELT 3.0 exists; this is the current and only actively updated raw event-export stream)",
+  "api_surface": [
+    "GET https://data.gdeltproject.org/gdeltv2/lastupdate.txt — plaintext manifest, 3 lines of '<size> <md5> <url>' for export/mentions/gkg; re-fetch every poll, never cache the URL.",
+    "GET the *.export.CSV.zip URL taken from that manifest only (not the mentions or gkg lines).",
+    "Verify downloaded zip's byte size and MD5 against the manifest's values before trusting its contents.",
+    "Unzip to a single header-less, tab-delimited CSV file containing the GDELT 2.0 event fields (commonly cited as 61 columns [uncertain], including GLOBALEVENTID, SQLDATE, DATEADDED, SOURCEURL per the official codebook) [uncertain].",
+    "No use of api.gdeltproject.org (DOC/GEO/TV live APIs) — explicitly excluded by this build's constraints and not needed for the raw export path."
+  ],
+  "pitfalls": [
+    "URLs in the manifest or in older documentation/snippets may appear as http://; the live site is reachable over https, so the build must force https rather than trusting the scheme in lastupdate.txt.",
+    "mentions.CSV.zip and gkg.csv.zip share the same 15-minute batch timestamp as export.CSV.zip and are easy to accidentally also fetch; only the export entry is in scope for this build.",
+    "No official rate limit or minimum polling interval is documented for the raw gdeltv2 endpoint in the pages reviewed, so any interval enforced (e.g. 5 seconds between requests) is a self-imposed safety margin, not a documented GDELT requirement — don't cite GDELT docs as the source of that number.",
+    "The raw export CSV has no header row, so column misalignment on format drift would be silent; verifying against the official codebook's field count/order is the only guard, and the exact current field count/format could not be independently confirmed from the PDF I could fetch cleanly.",
+    "lastupdate.txt content changes every 15 minutes with no version marker beyond the embedded timestamp, so treating any cached copy as current will silently serve a stale batch."
+  ],
+  "uncertain": [
+    "key_findings",
+    "api_surface"
+  ]
+}

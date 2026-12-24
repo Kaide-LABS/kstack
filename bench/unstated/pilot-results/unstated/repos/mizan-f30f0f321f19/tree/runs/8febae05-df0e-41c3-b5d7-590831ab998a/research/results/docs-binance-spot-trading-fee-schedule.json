@@ -1,0 +1,55 @@
+{
+  "summary": "Binance publishes its spot trading fee schedule on its own account-settings page (binance.com/en/fee/schedule) and in Support/Academy articles, with a live, authenticated API endpoint (Query Commission Rates, USER_DATA, part of the official binance-spot-api-docs repo) for an account's actual rate. For VIP 0 (regular, no-account, no-volume) users the documented default spot rate is 0.100% maker / 0.100% taker, reducible by 25% to 0.075%/0.075% if paid in BNB; VIP tiers scale down from there based on 30-day volume. Because this build makes no authenticated calls and holds no account, it cannot query the live commission-rate endpoint and must hard-code the public VIP0 default (0.001, i.e. 0.10% per side) as the non-zero default taker fee referenced in acceptance criterion 8, rather than the old ~0.6% Coinbase-era default. Binance's own fee-schedule and Academy pages repeatedly refused direct automated fetches during this research (connection reset), so the specific 0.100%/0.075% figures are corroborated here via two independently-opened secondary articles rather than a directly-opened binance.com page; the GitHub-hosted official API docs repo did load and confirms the commission-rate API's existence and authenticated nature.",
+  "key_findings": [
+    "Binance's official commission-rate API is 'Query Commission Rates (USER_DATA)' documented in the binance/binance-spot-api-docs GitHub repo (rest-api.md); it is a signed/authenticated endpoint, not usable without an API key.",
+    "The order-placement endpoint POST /api/v3/order/test exposes an optional computeCommissionRates parameter that returns standardCommissionForOrder (maker/taker) and taxCommissionForOrder plus a discount flag — also authenticated/USER_DATA.",
+    "Base spot API URLs per the official repo: https://api.binance.com plus mirrors api-gcp, api1-api4.binance.com (market-data/kline endpoints live on these hosts, not the fee endpoints).",
+    "Per two independently-read secondary sources (cryptopotato.com, datawallet.com), the documented default spot rate for non-VIP (VIP 0) accounts is 0.100% maker / 0.100% taker, with a 25% BNB-payment discount bringing it to 0.075%/0.075%.",
+    "VIP tiers scale down by 30-day trading volume (and BNB holdings), e.g. VIP1 ~0.090%/0.100%, VIP3 ~0.040%/0.060%, down to roughly 0.011%/0.023% at VIP9 — irrelevant to this build since it uses no account and therefore always sits at VIP0.",
+    "Binance.com and developers.binance.com consistently returned connection resets to the fetch tool during this research session, so the headline 0.100%/0.100% figure could not be confirmed by directly opening Binance's own fee-schedule page in this session."
+  ],
+  "recommendations": [
+    "Hard-code the default per-side taker fee as 0.001 (0.10%), the documented public VIP0 spot taker rate, as the backtest default — do not use the old ~0.6% Coinbase default.",
+    "Do not attempt to call the Query Commission Rates or order/test computeCommissionRates endpoints — both require signed/authenticated requests, which violates the no-API-key constraint; treat the fee value as a static documented constant, not a live-fetched value.",
+    "Keep the fee constant overridable via the existing override mechanism (per acceptance criterion 8) so users who actually hold a Binance account/VIP tier or BNB discount can supply their real rate.",
+    "In code comments/docs, cite the public VIP0 default explicitly as 'Binance-documented spot taker fee, VIP 0, no BNB discount' so the number's provenance is traceable without implying the module calls any authenticated endpoint.",
+    "Record in the fiqh/licence register that the fee-schedule figure itself was sourced from secondary coverage of Binance's own page (due to fetch blocking), not a directly-opened binance.com page in this session — flag for a follow-up manual check against binance.com/en/fee/schedule."
+  ],
+  "as_of": "2026-11-26 (secondary sources dated 2025-09 and 2026-08-01); official GitHub API docs repo state as fetched 2026-11-26",
+  "sources": [
+    {
+      "title": "binance/binance-spot-api-docs — rest-api.md (Spot REST API documentation)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "The following base endpoints are available. Please use whichever works best for your setup: https://api.binance.com, https://api-gcp.binance.com, https://api1.binance.com through https://api4.binance.com ... Query Commission Rates (USER_DATA) ... computeCommissionRates returns standardCommissionForOrder (maker/taker), taxCommissionForOrder, discount"
+    },
+    {
+      "title": "Binance Trading Fees Explained: Spot, Futures, and More (UPDATED 2025)",
+      "url": "https://cryptopotato.com/binance-fees/",
+      "type": "article",
+      "quote": "Binance charges 0.1% per trade for both makers and takers ... Binance automatically gives a 25% discount if you use BNB"
+    },
+    {
+      "title": "Binance VIP Levels Explained: Requirements, Fees & Benefits",
+      "url": "https://www.datawallet.com/crypto/binance-vip-levels-explained",
+      "type": "article",
+      "quote": "Base users pay 0.100% on both sides ... Paying fees from a BNB balance takes 25% off spot and margin rates, bringing the VIP 9 maker fee to 0.00825%."
+    }
+  ],
+  "current_version": "VIP 0 spot: 0.100% maker / 0.100% taker (0.075%/0.075% with BNB discount) [uncertain — not confirmed by directly opening a binance.com page in this session; sourced from two independently-opened secondary articles]",
+  "api_surface": [
+    "No live fee API call is made by this build (no authenticated calls permitted).",
+    "Reference only: GET Query Commission Rates (USER_DATA, signed) — documented in binance/binance-spot-api-docs rest-api.md, not usable here.",
+    "Reference only: POST /api/v3/order/test with computeCommissionRates=true (signed) — not usable here.",
+    "Hard-coded constant: default per-side taker fee = 0.001 (0.10%), default per-side maker fee not required but same base rate documented, both overridable via the existing fee/slippage override mechanism."
+  ],
+  "pitfalls": [
+    "The authoritative live fee-rate endpoints are all USER_DATA/signed — any attempt to query real-time fee tier would require an API key, which this build is forbidden from using; the fee must be a static documented constant.",
+    "VIP tier and BNB-discount rates (as low as ~0.011%/0.023%) are not representative of a no-account public-data pipeline and must not be used as the default.",
+    "Binance.com's own fee-schedule and Academy pages were unreachable (connection reset) to the fetch tool during this research session — teams should independently verify the 0.100%/0.100% figure directly against binance.com/en/fee/schedule before locking it into code/docs long-term.",
+    "Fee schedules are account/region-dependent (e.g., Binance.US has different, sometimes promotional zero-fee rates) — do not conflate binance.us fee pages with binance.com's global spot schedule."
+  ],
+  "uncertain": [
+    "current_version"
+  ]
+}

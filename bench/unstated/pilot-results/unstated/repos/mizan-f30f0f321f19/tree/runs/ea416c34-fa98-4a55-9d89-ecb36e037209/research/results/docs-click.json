@@ -1,0 +1,71 @@
+{
+  "summary": "Click is the Pallets CLI toolkit; current stable release is 8.5.1 (2026-11-06), requiring Python 3.10+. It is installed via `pip install click` and used declaratively via `@click.group()`/`@click.command()` decorators plus `@click.option()`/`@click.argument()` for parameters, `click.echo()` for console output, and `click.progressbar()`/plain echo calls for progress reporting. For the Mizan `mizan gate-run` command this build should raise loud, explicit failures via `click.ClickException`/`sys.exit(code)` rather than silent truncation, and test the CLI offline with `click.testing.CliRunner.invoke()`, which runs entirely in-process (no network needed), satisfying the offline-test constraint.",
+  "key_findings": [
+    "Current stable release: Click 8.5.1, released 2026-11-06 (per PyPI project page); an unreleased 8.6.0.dev exists on main with further deprecations.",
+    "Click 8.5.1 and the 8.x series require Python 3.10 or newer; support for Python 3.7, 3.8, and 3.9 was dropped in Click 8.2.0.",
+    "Install via `pip install click` (standard PyPI package, no extras needed for the CLI functionality itself).",
+    "Core API surface: `click.command()`, `click.group()` for nested subcommands, `click.option()`/`click.argument()` for parameters, `click.echo()` for output, `click.Path` type for directory/file arguments (output dir for gate-run), and `click.progressbar()` or repeated `click.echo()` calls for console progress output.",
+    "Click 8.5.0 (2026-08-24): Windows now enables ANSI terminal styles by default and Colorama is no longer a dependency; `CliRunner.isolated_filesystem()` is deprecated (removal planned for Click 9.0) in favor of temp-directory-based tests with absolute paths; `get_binary_stream()`/`get_text_stream()` deprecated.",
+    "Click 8.4.0 (2026-05-17): `CliRunner` gained a `capture` parameter ('sys' or 'fd' modes); progress bar positioning improved via `update_min_steps`.",
+    "Click 8.4.2 (2026-06-24) fixed a Fish-shell completion regression introduced in 8.4.0, and improved `version_option()` package-name resolution.",
+    "`click.testing.CliRunner.invoke()` executes a command in-process and returns a `Result` with `exit_code`, `output`, and `exception`, making it suitable for fully offline CLI tests — exceptions are caught by default (exit_code=1) unless `catch_exceptions=False` is passed.",
+    "Click's parser internals were deprecated for future removal starting in 8.2.0 (older than the 2-year window but still relevant since it predates the dependency pin likely in use).",
+    "The project's official docs are hosted at click.palletsprojects.com, with a dedicated Changes/changelog page and API reference."
+  ],
+  "recommendations": [
+    "Pin Click to a version >=8.4,<9 (e.g. the already-released 8.5.1) to get Windows ANSI-without-colorama support and the `CliRunner(capture=...)` improvements, while avoiding breaking changes slated for the unreleased 8.6.0/9.0.",
+    "For the `mizan gate-run` command, use `click.group()`/`click.command()` + `click.option()` for symbol-subset selection, `click.Path(exists=True)` for the DuckDB path, and `click.Path(file_okay=False)` for the output directory.",
+    "Implement the 'loud, explicit error' requirements (criteria 9 and 10) by raising `click.ClickException` (or `click.UsageError`) with a clear message rather than letting exceptions propagate silently or returning a verdict; this produces a proper nonzero exit code and clean stderr message in Click's own idiom.",
+    "For console progress output (criterion 12), use `click.echo()` per-symbol/per-step or `click.progressbar()`, since both are intercepted correctly by `CliRunner` in tests.",
+    "Write CLI tests with `click.testing.CliRunner().invoke(cli, [...])` and assert on `result.exit_code` and `result.output`; avoid the deprecated `isolated_filesystem()` context manager and instead use pytest's `tmp_path` fixture to keep tests fully offline and forward-compatible with Click 9.0.",
+    "Do not rely on Colorama-specific behavior on Windows if targeting Click >=8.5.0, since it was removed as a dependency; Click now handles ANSI natively on Windows terminals."
+  ],
+  "as_of": "2026-11-06 (Click 8.5.1); changelog reviewed through unreleased 8.6.0.dev entries",
+  "sources": [
+    {
+      "title": "Click Documentation (stable) — click.palletsprojects.com",
+      "url": "https://click.palletsprojects.com/en/stable/",
+      "type": "official-docs",
+      "quote": "Click is a Python package for creating beautiful command line interfaces in a composable way with as little code as necessary."
+    },
+    {
+      "title": "Changes — Click Documentation (8.6.x)",
+      "url": "https://click.palletsprojects.com/en/stable/changes/",
+      "type": "official-docs",
+      "quote": "Windows now enables ANSI terminal styles by default. Colorama is no longer a dependency. ... Deprecate CliRunner.isolated_filesystem()."
+    },
+    {
+      "title": "click · PyPI project page",
+      "url": "https://pypi.org/project/click/",
+      "type": "official-docs",
+      "quote": "Composable command line interface toolkit ... Requires: Python >=3.10"
+    },
+    {
+      "title": "Testing Click Applications — Click Documentation",
+      "url": "https://click.palletsprojects.com/en/stable/testing/",
+      "type": "official-docs",
+      "quote": "Isolating the file system with pytest is thread-safe: each test, or each thread, works in its own directory through absolute paths, with no shared state."
+    }
+  ],
+  "current_version": "8.5.1 (released 2026-11-06); unreleased 8.6.0.dev exists on main",
+  "api_surface": [
+    "click.group() / click.command() — define the `mizan` CLI and the `gate-run` subcommand",
+    "click.option() / click.argument() — flags for DB path, output dir, symbol subset, horizon",
+    "click.Path(exists=True, dir_okay=False) and click.Path(file_okay=False) — validate DuckDB file and output directory arguments",
+    "click.echo() — console progress output and result summaries",
+    "click.progressbar() — optional per-symbol progress indicator during gate-run",
+    "click.ClickException / click.UsageError — raise loud, explicit, nonzero-exit errors (missing timesfm extra, missing candles)",
+    "click.testing.CliRunner().invoke() — fully offline CLI invocation for pytest",
+    "click.version_option() / custom_version_option() — surface code version in CLI (supports criterion 7's 'code version' field)"
+  ],
+  "pitfalls": [
+    "Click 8.2.0 dropped support for Python 3.7, 3.8, and 3.9 — ensure the project's Python floor is >=3.10 if upgrading Click.",
+    "CliRunner.isolated_filesystem() is deprecated as of 8.5.0 and scheduled for removal in Click 9.0 — new offline tests should use pytest tmp_path/tmp_path_factory with absolute paths instead.",
+    "Click 8.5.0 removed Colorama as a Windows dependency, relying on native ANSI support instead — if the build's Windows CI pins an older Colorama-dependent workflow, behavior may differ across Click versions.",
+    "A Fish-shell completion regression was introduced in Click 8.4.0 and fixed in 8.4.2 — avoid pinning exactly 8.4.0/8.4.1 if shell completion is used.",
+    "Click's underlying parser classes were deprecated in 8.2.0 for future removal — avoid relying on any low-level parser internals, stick to the documented decorator/Command/Group API.",
+    "Unreleased 8.6.0 deprecates `Parameter.human_readable_name` in favor of `Parameter.spec` and deprecates parameter names that aren't valid Python identifiers/keywords — not yet released, but worth avoiding those patterns to stay forward-compatible.",
+    "get_binary_stream() / get_text_stream() utilities are deprecated since 8.5.0 — avoid new usage."
+  ],
+  "uncertain": []
+}

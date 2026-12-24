@@ -1,0 +1,39 @@
+{
+  "summary": "Binance's spot fee schedule is tiered by 30-day trading volume and BNB holdings: Regular User (VIP 0) pays 0.1000% maker / 0.1000% taker, which is the published starting/base rate that applies to any account with no volume history. Fees fall as volume rises (e.g. VIP 3 at ≥$20M/30d drops to 0.040%/0.060%, down to VIP 9 at 0.011%/0.023%), and a 25% BNB-fee-payment discount can reduce the Regular User rate to 0.075%/0.075%. For a backtest with no real account, volume, or BNB balance, the only defensible 'documented' default is the Regular User taker rate of 0.1000% (0.001 as a fraction) per side — it is Binance's own baseline rate, not a VIP-discounted or BNB-discounted one, and is far more conservative (higher) than the old 0.6% Coinbase-style assumption would have been for Binance. I was unable to directly open binance.com's own fee page myself (repeated connection resets, likely bot-blocking), so the exact percentages below are corroborated by two independently-opened secondary articles that each state they verified the numbers against Binance's official schedule, rather than by my own read of binance.com.",
+  "key_findings": [
+    "Binance Spot fee schedule structure: tiers run Regular User → VIP 1 through VIP 9, gated by rolling 30-day spot trading volume and BNB balance held; Regular User (no volume requirement) pays 0.1000% maker / 0.1000% taker [uncertain]",
+    "VIP 1 (≥$1M 30-day volume, 5 BNB): 0.090% maker / 0.100% taker — taker fee does not drop below Regular User until VIP 3 [uncertain]",
+    "VIP 2 (≥$5M, 25 BNB): 0.080% maker / 0.100% taker [uncertain]",
+    "VIP 3 (≥$20M, 100 BNB): 0.040% maker / 0.060% taker — first tier where taker fee itself decreases [uncertain]",
+    "VIP 9 (≥$4B, 5,500 BNB): fees bottom out at 0.011% maker / 0.023% taker [uncertain]",
+    "Binance offers a 25% fee discount at every tier when 'Use BNB to pay for fees' is enabled, turning the Regular User 0.100%/0.100% into an effective 0.075%/0.075% [uncertain]",
+    "One secondary source (ernie55ernie.github.io, dated 2026-07-10) presents the full tier table and cites it as drawn from 'Binance's published Spot and Margin fee schedule' at binance.com/en/fee/trading",
+    "A second, independently-opened secondary source (mexc.com/learn, article states data verified 2026-09-07) reports the identical Regular User (0.10%/0.10%) and VIP 9 (0.011%/0.023%) figures, cross-confirming the first source",
+    "Binance's own fee schedule and FAQ pages (www.binance.com/en/fee/schedule and the 'how to calculate spot trading fee' FAQ) could not be fetched directly in this session — every attempt returned a connection reset, so these primary-source numbers are confirmed only via the two secondary articles, not by my own reading of binance.com"
+  ],
+  "recommendations": [
+    "Set the backtest's default per-side taker fee to 0.001 (0.1000%) — Binance's Regular User/VIP 0 taker rate with no BNB discount applied — as the documented, non-zero, conservative default; do not default to 0.6% (that is a Coinbase-style rate with no Binance basis) and do not default to a VIP-discounted or BNB-discounted rate, since the build has no account, no volume history, and no BNB balance.",
+    "Keep the fee and slippage override mechanism so power users can plug in VIP-tier or BNB-discounted rates if they want a more optimistic simulation, but the shipped default must stay at the undiscounted Regular User taker rate.",
+    "In code comments/docs citing this default, note it as 'Binance Regular User (VIP 0) spot taker fee, 0.10% per side, no BNB discount' and flag that the exact source page could not be independently re-verified in this research pass due to binance.com blocking automated fetches — recommend a human spot-check of binance.com/en/fee/schedule before treating the number as fully primary-sourced.",
+    "Do not use the maker fee (0.090%–0.100% depending on tier) for a taker-fee default; the build's taker assumption should stay distinct from any maker-side number.",
+    "Because fee tiers depend on 30-day volume/BNB balance that this read-only, no-account research sandbox will never have, do not attempt to model tiered fees dynamically — a single conservative flat default (Regular User taker) plus the override hook is sufficient and matches acceptance criterion 8."
+  ],
+  "as_of": "Secondary-source snapshots dated 2026-07-10 and 2026-09-07, both describing themselves as verified against Binance's official fee schedule at binance.com/en/fee/trading (schedule); Binance's own page was not directly reachable in this session, so treat the specific percentages as current-as-of the secondary sources' stated verification dates rather than as a direct primary-source read.",
+  "sources": [
+    {
+      "title": "Binance VIP Levels: Qualification, Fees, and Benefits",
+      "url": "https://ernie55ernie.github.io/trading/2026/07/10/binance-vip.html",
+      "type": "article",
+      "quote": "Regular User | < USD 1M | 0 | 0.100% | 0.100% ... VIP 9 | ≥ USD 4B | 5,500 | 0.011% | 0.023% — citing Binance's published Spot and Margin fee schedule as of July 10, 2026, linking to binance.com/en/fee/trading"
+    },
+    {
+      "title": "Binance Fees Explained: What a $1,000 Trade Really Costs on Spot, Futures and Withdrawal",
+      "url": "https://www.mexc.com/learn/article/binance-fees-explained-what-a-1-000-trade-really-costs-on-spot-futures-and-withdrawal/1",
+      "type": "article",
+      "quote": "regular users (less than 1,000,000 USD of 30-day spot volume) pay Maker: 0.10% / Taker: 0.10% ... With BNB deduction: 0.075% ... Data verified as of 7 September 2026 against Binance's official fee schedule and Deposit/Withdrawal page"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

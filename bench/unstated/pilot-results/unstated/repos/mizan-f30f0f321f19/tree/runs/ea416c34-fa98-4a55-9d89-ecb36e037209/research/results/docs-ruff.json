@@ -1,0 +1,76 @@
+{
+  "summary": "Ruff is an Astral-maintained, Rust-based Python linter and formatter with official docs at docs.astral.sh/ruff. The current stable version is 0.17.6 (released 2026-11-19). It's installed via pip/pipx/uv (`pip install ruff` or `uv tool install ruff`) and invoked as two subcommands, `ruff check` (lint) and `ruff format` (format), configured via `[tool.ruff]`/`[tool.ruff.lint]`/`[tool.ruff.format]` in pyproject.toml or a standalone ruff.toml/.ruff.toml. For this build, the relevant surface is just the CLI (`ruff check mizan/`, `ruff format` if used) plus pyproject.toml config keys (target-version, line-length, select/extend-select/ignore) — no Python API is needed since the acceptance criteria only require 'ruff' to pass as a CLI gate. The main pitfall in the last 2 years is the v0.17.0 release which shifted default target-version from py310 to py311, changed default syntax-error checking target to py315, disabled several flake8-datetimez rules by default, and removed the legacy ruff-lsp support — any pinned/older ruff config in Mizan should be checked against these new defaults.",
+  "key_findings": [
+    "Current stable version: ruff 0.17.6, released 2026-11-19 (confirmed on PyPI and GitHub Releases).",
+    "Two primary subcommands: `ruff check` (linting) and `ruff format` (formatting); both read the same config file hierarchy.",
+    "Config file formats, in precedence order when co-located: `.ruff.toml` > `ruff.toml` > `pyproject.toml` (`[tool.ruff]` table).",
+    "Default `target-version` is py311; default `line-length` is 88 (matches Black); default `indent-width` is 4.",
+    "Lint-specific settings live under `[tool.ruff.lint]` (select, extend-select, ignore, fixable, unfixable, per-file-ignores); format-specific settings live under `[tool.ruff.format]` (quote-style, indent-style, skip-magic-trailing-comma, docstring-code-format).",
+    "Installation options include pip (`pip install ruff`), pipx, uv (`uv tool install ruff@latest`, `uv add --dev ruff`), standalone curl/PowerShell installers (since v0.5.0+), Homebrew, conda-forge, and `uvx ruff` for ad hoc runs without installing.",
+    "v0.17.0 (2026-10-09) changed default target-version from py310 to py311, and default syntax-error-check target from py314 to py315.",
+    "v0.17.0 disabled seven flake8-datetimez rules (DTZ001, DTZ005, DTZ006, DTZ007, DTZ011, DTZ012, DTZ901) by default, while enabling F406 (undefined-local-with-nested-import-star-usage) by default.",
+    "v0.17.0 changed the default `full` output format to always show unsafe fixes/suggestions requiring manual review, regardless of the unsafe-fixes setting (applying them still requires explicit opt-in).",
+    "v0.17.0 removed the conda package's Python dependency, so conda users must invoke `ruff` directly instead of `python -m ruff`.",
+    "Legacy `ruff-lsp` language-server support was removed entirely in a recent release (within the v0.17.x line per the GitHub release notes)."
+  ],
+  "recommendations": [
+    "Pin ruff to a specific version (e.g., via requirements/pyproject dev-dependency or a lockfile) rather than 'latest', since defaults (target-version, enabled rule sets) have changed across the v0.16->v0.17 line and could silently alter gate results.",
+    "Run `ruff check mizan/` (and `ruff format --check` if formatting is also gated) as the CLI invocation for the pass/fail gate described in the build; this matches the two documented subcommands and avoids depending on any Python import API.",
+    "Set `target-version` explicitly in pyproject.toml rather than relying on the default, since the default shifted from py310 to py311 in v0.17.0 and could shift again.",
+    "If any flake8-datetimez (DTZ*) rules were relied on for correctness in TimesFM-related date/time handling, explicitly add them via `extend-select` since seven were disabled by default in v0.17.0.",
+    "Do not configure or depend on `ruff-lsp`; it has been removed — use the `ruff` CLI/server integration documented on docs.astral.sh instead.",
+    "If using conda in CI, invoke `ruff` directly rather than `python -m ruff`, since the conda-forge package no longer depends on Python as of v0.17.0."
+  ],
+  "as_of": "ruff 0.17.6, released 2026-11-19 (checked 2026-11-28)",
+  "sources": [
+    {
+      "title": "Ruff documentation (docs.astral.sh/ruff)",
+      "url": "https://docs.astral.sh/ruff/",
+      "type": "official-docs",
+      "quote": "Ruff is installable via pip... ruff check / ruff format integrate with pyproject.toml for configuration"
+    },
+    {
+      "title": "Ruff GitHub Releases",
+      "url": "https://github.com/astral-sh/ruff/releases",
+      "type": "repo",
+      "quote": "0.17.0 ... Ruff's default Python target version is now 3.11 ... datetimez rules ... no longer enabled by default"
+    },
+    {
+      "title": "Ruff Installation docs",
+      "url": "https://docs.astral.sh/ruff/installation/",
+      "type": "official-docs",
+      "quote": "pip install ruff ... uv tool install ruff@latest ... Standalone Installers (v0.5.0+)"
+    },
+    {
+      "title": "Ruff Configuration docs",
+      "url": "https://docs.astral.sh/ruff/configuration/",
+      "type": "official-docs",
+      "quote": "Ruff supports three configuration file formats... [tool.ruff.lint] ... [tool.ruff.format]"
+    },
+    {
+      "title": "ruff · PyPI",
+      "url": "https://pypi.org/project/ruff/",
+      "type": "official-docs",
+      "quote": "The current version of ruff listed on PyPI is 0.17.6, released on November 19, 2026."
+    }
+  ],
+  "current_version": "0.17.6 (released 2026-11-19)",
+  "api_surface": [
+    "`ruff check <path>` — lint command (e.g. `ruff check mizan/`)",
+    "`ruff format <path>` / `ruff format --check <path>` — formatter command",
+    "pyproject.toml `[tool.ruff]` table: target-version, line-length, indent-width, exclude",
+    "pyproject.toml `[tool.ruff.lint]` table: select, extend-select, ignore, fixable, unfixable, per-file-ignores",
+    "pyproject.toml `[tool.ruff.format]` table: quote-style, indent-style, skip-magic-trailing-comma, docstring-code-format",
+    "Alternative standalone config files: ruff.toml, .ruff.toml"
+  ],
+  "pitfalls": [
+    "v0.17.0 (2026-10-09): default target-version moved from py310 to py311 — rule applicability can change silently if not pinned.",
+    "v0.17.0: default syntax-error-check target moved to py315.",
+    "v0.17.0: seven flake8-datetimez rules (DTZ001, DTZ005, DTZ006, DTZ007, DTZ011, DTZ012, DTZ901) disabled by default; F406 enabled by default.",
+    "v0.17.0: default `full` output format now always shows unsafe fixes/suggestions requiring manual review (but still requires explicit opt-in to apply them) — CI log output may look different than before even though behavior is unchanged.",
+    "v0.17.0: conda-forge package no longer depends on Python; must call `ruff` directly, not `python -m ruff`, in conda environments.",
+    "Legacy `ruff-lsp` language server support has been removed — any editor/CI integration still referencing ruff-lsp will break.",
+    "Config file precedence when multiple files coexist in one directory: .ruff.toml > ruff.toml > pyproject.toml — unexpected config can be picked up if stray config files are left in the repo."
+  ],
+  "uncertain": []
+}

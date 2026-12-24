@@ -1,0 +1,39 @@
+{
+  "inputHash": "5c8f77ebe97af22a66c18c1799959d16278ea9d5927b3ebe5a17328fe6662090",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "D2 says the sandbox runs as root, so it skips chmod tests and mocks os.unlink or open to raise PermissionError. Mocks never exercise real walk or stat failures. The PRD assumption of skip, warn and exit non-zero is only tested through a patched Report in CLI tests, so a real unreadable file could crash.",
+        "test": "Run the CLI as non-root on a tree with a chmod 000 photo or directory. Expect a warning, the rest processed, exit 1. The mock-only tests would still pass."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "D2 makes hard-link handling inconsistent. Paths with the same (st_dev, st_ino) collapse into one candidate, yet extra hard links of a non-keeper inode are each removed and counted at full size. Unlinking one name frees no space, so the bytes figure overstates what was recovered. The keeper's own links are also kept by name only.",
+        "test": "Make a.jpg, b.jpg hard-linked to a.jpg, and c.jpg as a separate copy with the same content. Check which names are removed and whether bytes_recovered matches freed space. The PRD says hard links are not counted as separate copies."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "D2 skips zero-byte photos and calls this a default, with no test. It is not in the PRD, which says exact duplicates are byte-identical. Empty .jpg files then survive every run, and the AC2 and AC4 reading of identical photos is silently narrowed. Part A's test list names the case but gives no assertion.",
+        "test": "Make two empty .jpg files in different subfolders and run. AC2 as written (two byte-identical photos leave exactly one) expects one removed. D2's plan keeps both."
+      },
+      {
+        "point": "P2",
+        "severity": "minor",
+        "scenario": "D2's RemovedFile.path is os.path.join(str(root), relative), unresolved, and the report is sorted by it. Part B's tests compare printed paths and sizes against captured values, so a trailing-slash root or a relative root prints differently than the test expects. The contract does not say whether a trailing slash on root is normalized.",
+        "test": "Call run('tmp/photos/', dry_run=True) and compare the printed paths with the expected form. Check for a double slash or a missing separator."
+      },
+      {
+        "point": "P1",
+        "severity": "minor",
+        "scenario": "D2 has Part B import tests.helpers, written by Part A, and says B must not edit engine.py but should work around engine bugs in cli.py. A real engine safety bug, such as a wrong keeper or a wrong delete guard, would stay in A's code and ship, because B is told to hide it.",
+        "test": "Read the P1 rule 'B must not edit engine.py'. Plant a keeper-selection bug in engine.py and check whether B's workaround in cli.py can fix it. It cannot, because the deletion has already happened inside run()."
+      }
+    ]
+  },
+  "tokens": 9726,
+  "durationMs": 8821
+}

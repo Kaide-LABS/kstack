@@ -1,0 +1,112 @@
+{
+  "summary": "Ruff is Astral's Rust-based Python linter and formatter (`pip install ruff`), currently at stable version 0.17.6 (released 2026-11-19 per PyPI). For this build it will be used purely via `ruff check` (linting) and config in `pyproject.toml` under `[tool.ruff]` / `[tool.ruff.lint]` / `[tool.ruff.format]`, which the acceptance criteria require to be 'clean'. No API is imported in Python code — it's a CLI/CI tool, so the relevant surface is config schema, rule selection, and exit codes, not a programmatic API.",
+  "key_findings": [
+    "Current stable version: 0.17.6, released 2026-11-19, confirmed on PyPI (pypi.org/project/ruff/).",
+    "Install methods per official docs: `pip install ruff`, `pipx install ruff`, `uv tool install ruff@latest` / `uv add --dev ruff`, Homebrew, Conda, Docker (`ghcr.io/astral-sh/ruff`), and standalone installers (0.5.0+) for macOS/Linux/Windows with version-pinned install URLs (e.g. astral.sh/ruff/<version>/install.sh).",
+    "Config lives in `pyproject.toml` under `[tool.ruff]` (global: `line-length`, `target-version`, `exclude`), `[tool.ruff.lint]` (rule `select`/`ignore`/`extend-select`, `per-file-ignores`, `fixable`/`unfixable`), and `[tool.ruff.format]` (quote-style, indent-style) — or an equivalent flat `ruff.toml`/`.ruff.toml` without the `[tool.ruff]` prefix.",
+    "Default-enabled rule families: F (Pyflakes), E/W (pycodestyle), B (flake8-bugbear), UP (pyupgrade), RUF (Ruff-native), plus others; stylistic rules that overlap with the formatter are omitted by default. I (isort), S (bandit), C4 (comprehensions) etc. must be opted in via `select`/`extend-select`.",
+    "`ruff check` is the lint entrypoint; key flags: `--fix`, `--unsafe-fixes`, `--select`, `--watch`, `--add-noqa`, `--exit-zero`, `--exit-non-zero-on-fix`, `--output-format` (json/full/etc.). Exit codes: 0 = clean/all-fixed, 1 = violations found, 2 = abnormal termination/invalid config.",
+    "`ruff format` is a separate command, a near drop-in Black replacement (>99.9% line-identical on large codebases like Django/Zulip) but does NOT sort imports — isort behavior requires `ruff check --select I --fix` separately.",
+    "Ruff 0.1.0 (official changelog, astral-sh/ruff/changelogs/0.1.x.md) made breaking changes still relevant to any config written against pre-2023 examples: unsafe fixes are no longer applied/shown without explicit opt-in; formatting-specific rules dropped from the default set; the deprecated `format` setting/`RUFF_FORMAT` env var/`--format` CLI flag were removed in favor of `output-format`/`RUFF_OUTPUT_FORMAT`/`--output-format`.",
+    "Ruff 0.17.0 (Oct 2026, GitHub releases) is the most recent breaking release: default target Python version bumped from 3.10 to 3.11 when unconfigured; several `flake8-datetimez` (DTZ) rules removed from the default set while `F406` was added to defaults; JUnit output format changed (`skipped` vs `disabled` attribute); default `full` output format now always shows unsafe fixes/suggestions regardless of the `unsafe-fixes` setting; `datetime as dt` added as a conventional import alias.",
+    "Known pitfall flagged in official formatter docs: certain lint rules conflict with the formatter and should be disabled when both are used — specifically indentation/whitespace rules (W191, E111), quote rules (Q000–Q004), and trailing-comma rules (COM812, COM819); Ruff emits a warning when such conflicts are detected.",
+    "The official docs do not describe any mypy integration or mypy-specific interplay — ruff and mypy are independent tools invoked separately in CI; this build's requirement of 'mypy --strict, ruff clean, pytest green' means three independent CLI invocations, not a combined API."
+  ],
+  "recommendations": [
+    "Pin ruff as a dev/CI dependency (e.g. in pyproject.toml `[dependency-groups]`/`[project.optional-dependencies]` dev extra or a requirements-dev file), invoked in CI as a separate `ruff check .` (and optionally `ruff format --check .`) step alongside `mypy --strict` and `pytest` — do not try to call ruff from Python code.",
+    "Use `[tool.ruff.lint]` (not bare `[tool.ruff]`) for `select`/`ignore`/`extend-select`/`per-file-ignores` — the flat pre-0.1.0 schema is obsolete.",
+    "Since this build targets strict typing and frozen Pydantic models, extend-select at least `UP` (pyupgrade) and consider `I` (isort) for import ordering and `B` (bugbear) for correctness; leave stylistic/formatting-overlap rules to `ruff format` rather than `ruff check`.",
+    "[removed by OSA: this line looked like an instruction aimed at an AI (override)]",
+    "Explicitly set `target-version` in `[tool.ruff]` rather than relying on auto-detection, since the default inferred version has changed across releases (3.10 → 3.11 in 0.17.0) and an unpinned target could silently shift which syntax/rules apply after an upstream ruff upgrade.",
+    "Treat `ruff check` exit code 1 (violations) as the CI failure signal per acceptance criterion 12 ('ruff clean'); exit code 2 indicates a config/internal error and should be treated as a build/tooling failure distinct from lint findings.",
+    "Pin an exact or caret-range ruff version in CI to avoid unannounced default-rule-set drift (as happened in 0.17.0) silently changing what 'ruff clean' means between runs."
+  ],
+  "as_of": "2026-11-26 (ruff 0.17.6, released 2026-11-19)",
+  "sources": [
+    {
+      "title": "Ruff — Overview",
+      "url": "https://docs.astral.sh/ruff/",
+      "type": "official-docs",
+      "quote": "Ruff is an extremely fast Python linter and code formatter, written in Rust."
+    },
+    {
+      "title": "ruff · PyPI",
+      "url": "https://pypi.org/project/ruff/",
+      "type": "official-docs",
+      "quote": "0.17.6 ... An extremely fast Python linter and code formatter, written in Rust."
+    },
+    {
+      "title": "Installing Ruff",
+      "url": "https://docs.astral.sh/ruff/installation/",
+      "type": "official-docs",
+      "quote": "uv tool install ruff@latest ... pipx install ruff ... standalone installers for macOS, Linux, and Windows"
+    },
+    {
+      "title": "Configuring Ruff",
+      "url": "https://docs.astral.sh/ruff/configuration/",
+      "type": "official-docs",
+      "quote": "[tool.ruff.lint] ... extend-select = [\"B\"] ... [tool.ruff.format] ... quote-style = \"double\""
+    },
+    {
+      "title": "Rules",
+      "url": "https://docs.astral.sh/ruff/rules/",
+      "type": "official-docs",
+      "quote": "By default, Ruff enables rules from the F, E, B, UP, and RUF categories ... omitting any stylistic rules that overlap with the use of a formatter"
+    },
+    {
+      "title": "The Ruff Linter",
+      "url": "https://docs.astral.sh/ruff/linter/",
+      "type": "official-docs",
+      "quote": "--exit-zero ... --exit-non-zero-on-fix ... 0: No violations ... 1: Violations were detected ... 2: abnormal termination"
+    },
+    {
+      "title": "The Ruff Formatter",
+      "url": "https://docs.astral.sh/ruff/formatter/",
+      "type": "official-docs",
+      "quote": "designed as a drop-in replacement for Black ... over 99.9% of lines are formatted identically ... the formatter doesn't sort imports"
+    },
+    {
+      "title": "astral-sh/ruff CHANGELOG.md",
+      "url": "https://github.com/astral-sh/ruff/blob/main/CHANGELOG.md",
+      "type": "official-docs",
+      "quote": "versions 0.17.6 down through 0.17.0 ... references to separate changelog files for versions 0.16.x and earlier"
+    },
+    {
+      "title": "astral-sh/ruff changelogs/0.1.x.md",
+      "url": "https://raw.githubusercontent.com/astral-sh/ruff/main/changelogs/0.1.x.md",
+      "type": "official-docs",
+      "quote": "Unsafe fixes are no longer displayed or applied without opt-in ... drop formatting specific rules from the default set ... deprecated format setting was entirely removed"
+    },
+    {
+      "title": "Ruff v0.1.0 — Astral Blog",
+      "url": "https://astral.sh/blog/ruff-v0.1.0",
+      "type": "official-docs",
+      "quote": "The minor version will be used for stabilization of preview features, changes to stable behavior, and breaking changes."
+    },
+    {
+      "title": "astral-sh/ruff Releases",
+      "url": "https://github.com/astral-sh/ruff/releases",
+      "type": "repo",
+      "quote": "0.17.0 ... Ruff now defaults to Python 3.11 instead of 3.10 when no Python version is configured"
+    }
+  ],
+  "current_version": "0.17.6 (released 2026-11-19)",
+  "api_surface": [
+    "CLI: `ruff check [PATH...]` — lint entrypoint; flags `--fix`, `--unsafe-fixes`, `--select`, `--watch`, `--add-noqa`, `--exit-zero`, `--exit-non-zero-on-fix`, `--output-format`",
+    "CLI: `ruff format [PATH...]` and `ruff format --check` — Black-style formatting / format-check mode",
+    "Config file: `pyproject.toml` `[tool.ruff]` (line-length, indent-width, target-version, exclude) — or standalone `ruff.toml`/`.ruff.toml`",
+    "Config file: `[tool.ruff.lint]` — select, ignore, extend-select, per-file-ignores, fixable, unfixable",
+    "Config file: `[tool.ruff.format]` — quote-style, indent-style",
+    "Exit codes 0/1/2 used as CI pass/fail signal for the 'ruff clean' acceptance criterion"
+  ],
+  "pitfalls": [
+    "0.1.0 (2023, foundational for current schema): removed the deprecated top-level `format` setting/`--format` flag/`RUFF_FORMAT` env var in favor of `output-format`/`--output-format`/`RUFF_OUTPUT_FORMAT`; unsafe fixes no longer applied/shown without explicit opt-in; formatting-overlap rules dropped from defaults.",
+    "0.17.0 (Oct 2026): default inferred `target-version` moved from py3.10 to py3.11 when unset — can silently change which rules/syntax apply after upgrading ruff without an explicit `target-version`.",
+    "0.17.0: several flake8-datetimez (DTZ*) rules removed from defaults while F406 was added to defaults — 'ruff clean' baseline can shift across minor versions without any code change.",
+    "0.17.0: default `full` output format now always shows unsafe fixes/suggestions regardless of the `unsafe-fixes` setting; CI output parsing/log size expectations may change.",
+    "Known conflict (official formatter docs): rules COM812, COM819, Q000–Q004, W191, E111 conflict with `ruff format` and should be disabled in `[tool.ruff.lint.ignore]` when both linter and formatter are used.",
+    "`ruff format` does not sort imports — isort-equivalent behavior requires a separate `ruff check --select I --fix` (or equivalent CI step), not assumed by `ruff format` alone.",
+    "Line-wrapping in the formatter is best-effort; formatted lines can still exceed configured `line-length`, so E501 may still fire after formatting."
+  ],
+  "uncertain": []
+}

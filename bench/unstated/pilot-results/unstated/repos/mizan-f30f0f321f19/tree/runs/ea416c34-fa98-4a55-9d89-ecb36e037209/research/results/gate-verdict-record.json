@@ -1,0 +1,77 @@
+{
+  "summary": "In the current Mizan source (Kaide-LABS/mizan), run_gate() returns a ComputedGateVerdict (mizan/signal/gate_models.py) with fields outcome (pass/fail/abstain), reasons (tuple of GateReason {code, message}), evaluation (a ForecastEvaluation with forecaster_name, provenance, horizon, embargo, n_folds, per_token_rows, per_regime_rows, aggregate_row, oos_symbols/realised/predicted/baseline_predicted/regime), calibration (a CalibrationEvidence with n_bins, min_history, n_total, n_skipped_warmup, pit_curve of PITBin{nominal_cumulative, observed_cumulative, n}, and reliability_bins of ReliabilityBin{bin_lower, bin_upper, count}), dm_vs_naive (tuple of DieboldMarianoResult{scope, key, n, statistic, p_value, comparison_name}), and an optional dm_vs_comparison of the same type. Per-token and per-regime errors are ForecastErrorRow{scope, key, n, mae, rmse, mean_error}. run_gate() itself does not yet build a top-level record containing data window or code version, and there is no mizan gate-run CLI in the repo today -- the PRD's items 6-8 (a reproducible record with data window, symbols, horizon, forecaster provenance, code version, verdict, reasons, errors, calibration and DM rows) describe a wrapper envelope the build must add around ComputedGateVerdict/ForecastEvaluation, since that envelope does not currently exist. Note the two docs disagree: VALIDATION_GATE.md still reads as an aspirational spec claiming the scoring/DM/calibration code 'does not exist yet' and that GateCriteria's booleans are 'caller-attested placeholders,' while gate_models.py and run_gate.py show the calibration, DM and per-token/regime scoring are in fact implemented -- this stale-doc mismatch is itself part of what the PRD's item 16 flags as needing correction.",
+  "key_findings": [
+    "ComputedGateVerdict (mizan/signal/gate_models.py) fields: outcome: Literal['pass','fail','abstain']; reasons: tuple[GateReason, ...]; evaluation: ForecastEvaluation; calibration: CalibrationEvidence; dm_vs_naive: tuple[DieboldMarianoResult, ...]; dm_vs_comparison: tuple[DieboldMarianoResult, ...] | None.",
+    "ForecastEvaluation fields: forecaster_name, provenance: SignalProvenance, horizon, embargo, n_folds, per_token_rows: tuple[ForecastErrorRow,...], per_regime_rows: tuple[ForecastErrorRow,...], aggregate_row: ForecastErrorRow, oos_symbols, oos_realised, oos_predicted, oos_baseline_predicted, oos_regime.",
+    "ForecastErrorRow fields: scope: Literal['token','regime','aggregate'], key, n, mae (>=0), rmse (>=0), mean_error -- this is how per-token and per-regime errors are represented, each as a scoped row rather than separate per-token/per-regime classes.",
+    "CalibrationEvidence fields: n_bins (>=2), min_history (>=1), n_total (>=0), n_skipped_warmup (>=0), pit_curve: tuple[PITBin,...], reliability_bins: tuple[ReliabilityBin,...]; PITBin has nominal_cumulative, observed_cumulative, n; ReliabilityBin has bin_lower, bin_upper, count.",
+    "DieboldMarianoResult fields: scope: Literal['token','combined'], key, n, statistic, p_value (0..1), comparison_name -- one row per symbol plus a combined row, produced separately for dm_vs_naive and (optionally) dm_vs_comparison.",
+    "GateReason is itself a structured model with code and message fields, not a plain string, so reasons/errors are both code+message pairs in the current schema.",
+    "run_gate()'s signature (mizan/crypto/gate/run_gate.py) is run_gate(con, *, candidate, symbols, horizon=1, alpha=0.05, min_calibration_points=50, comparison=None, **evaluate_forecaster_kwargs) -> ComputedGateVerdict; it does not currently accept or emit a data window or code version, and does not write any output files -- those are composed by score_verdict internally and surfaced only as the ComputedGateVerdict object, confirming the PRD's gate-run CLI and its on-disk record/summary are new work, not an existing feature.",
+    "docs/crypto/VALIDATION_GATE.md as fetched still states no concrete CRPS/pinball scoring, DM test, or purged/CPCV cross-validation code exists and calls GateCriteria's six booleans 'caller-attested placeholders' -- this contradicts the implemented gate_models.py/run_gate.py and is the kind of stale claim the PRD's doc-correction item targets.",
+    "Diebold & Mariano's original comparison methodology and the 2015 retrospective (Diebold, 'Comparing Predictive Accuracy, Twenty Years Later') both frame the DM statistic/p-value as a pairwise forecast-vs-forecast comparison, consistent with Mizan's per-symbol plus combined dm_vs_naive/dm_vs_comparison rows rather than a model-comparison claim.",
+    "Gneiting, Balabdaoui & Raftery's 'Probabilistic Forecasts, Calibration and Sharpness' (2007) frames calibration as consistency between predictive CDFs and observed outcomes -- consistent with Mizan's PIT-curve/reliability-bin approach to CalibrationEvidence."
+  ],
+  "recommendations": [
+    "Serialise the reproducible gate-run record as an envelope around the existing ComputedGateVerdict: add the fields the PRD requires but that run_gate() does not currently produce -- data window, symbols requested, code version/commit -- rather than inventing new verdict internals, since outcome/reasons/evaluation/calibration/dm_vs_naive/dm_vs_comparison already match the acceptance criteria's required content.",
+    "Keep ForecastErrorRow's scope field ('token'/'regime'/'aggregate') as the mechanism for per-token vs per-regime rows in the serialised record, rather than inventing separate schemas for each.",
+    "Preserve GateReason as a {code, message} pair in both the machine-readable record and the human-readable summary so failure/abstention reasons remain machine-filterable by code.",
+    "In the machine-readable record, keep dm_vs_naive and dm_vs_comparison as separate tuples (the latter nullable) exactly as in DieboldMarianoResult, with scope distinguishing 'token' rows from the 'combined' row, matching acceptance criterion 8's 'Diebold-Mariano rows.'",
+    "Before writing the CLI wrapper, fix or explicitly flag the VALIDATION_GATE.md claim that scoring/DM/calibration code doesn't exist -- it is stale relative to gate_models.py/run_gate.py and is exactly the kind of incorrect doc the PRD (item 16) requires to be corrected alongside the real-data run and FAIL verdict.",
+    "Locate and confirm the exact fields of SignalProvenance (referenced in ForecastEvaluation.provenance) directly in mizan/signal/ before finalizing the record schema, since this research could not retrieve that class's body."
+  ],
+  "as_of": "2026-11-28 (GitHub source of Kaide-LABS/mizan, main branch, as fetched this session)",
+  "sources": [
+    {
+      "title": "Kaide-LABS/mizan GitHub repository (README)",
+      "url": "https://github.com/Kaide-LABS/mizan",
+      "type": "repo",
+      "quote": "out-of-sample testing, calibration, per-token and per-regime error, and Diebold-Mariano significance tests against the naive baseline are implemented and tested"
+    },
+    {
+      "title": "mizan/crypto/gate directory listing",
+      "url": "https://github.com/Kaide-LABS/mizan/tree/main/mizan/crypto/gate",
+      "type": "repo",
+      "quote": "calibration.py, diebold_mariano.py, evaluate.py, forecaster.py, regimes.py, run_gate.py, splits.py, timesfm_forecaster.py"
+    },
+    {
+      "title": "mizan/crypto/gate/run_gate.py (raw source)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/gate/run_gate.py",
+      "type": "repo",
+      "quote": "def run_gate(con: duckdb.DuckDBPyConnection, *, candidate: Forecaster, symbols: Sequence[str], comparison: Forecaster | None = None, horizon: int = 1, alpha: float = 0.05, min_calibration_points: int = 50, **evaluate_forecaster_kwargs: object) -> ComputedGateVerdict:"
+    },
+    {
+      "title": "mizan/signal/gate_models.py (raw source)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/signal/gate_models.py",
+      "type": "repo",
+      "quote": "class ComputedGateVerdict(MizanBaseModel): outcome: Literal[\"pass\", \"fail\", \"abstain\"]; reasons: tuple[GateReason, ...]; evaluation: ForecastEvaluation; calibration: CalibrationEvidence; dm_vs_naive: tuple[DieboldMarianoResult, ...]; dm_vs_comparison: tuple[DieboldMarianoResult, ...] | None"
+    },
+    {
+      "title": "docs/crypto/VALIDATION_GATE.md (raw source)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/docs/crypto/VALIDATION_GATE.md",
+      "type": "repo",
+      "quote": "No concrete measurement, CRPS/pinball scoring, Diebold-Mariano test, or purged/CPCV cross-validation code exists yet; GateCriteria's six boolean fields are caller-attested placeholders a future phase must populate honestly from a real backtest."
+    },
+    {
+      "title": "docs/crypto/gate/SCORING.md (raw source)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/docs/crypto/gate/SCORING.md",
+      "type": "repo",
+      "quote": "outcome: pass/fail/abstain categorical result; reasons: tuple of failure/abstention reason codes ... p_value: one-sided p-value from HLN-corrected t-statistic"
+    },
+    {
+      "title": "Diebold, F.X. (2015) Comparing Predictive Accuracy, Twenty Years Later",
+      "url": "https://doi.org/10.1080/07350015.2014.983236",
+      "type": "paper",
+      "quote": "The Diebold-Mariano (DM) test was intended for comparing forecasts; it has been, and remains, useful in that regard."
+    },
+    {
+      "title": "Gneiting, Balabdaoui, Raftery (2007) Probabilistic Forecasts, Calibration and Sharpness",
+      "url": "https://doi.org/10.1111/j.1467-9868.2007.00587.x",
+      "type": "paper",
+      "quote": "Calibration refers to the statistical consistency between the distributional forecasts and the observations."
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

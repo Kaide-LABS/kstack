@@ -1,0 +1,54 @@
+{
+  "summary": "Binance changed the timestamp unit used in its public SPOT historical archives (data.binance.vision daily/monthly kline ZIPs) from milliseconds to microseconds, with Binance's own repo stating the cutover applies 'from January 1st 2025 onwards'; futures archives stayed on milliseconds. Independent reverse-engineering by third parties found the real-world cutover is not a clean, uniform date — it drifts per dataset/symbol between roughly late 2023 and January 2025 and is undocumented and unannounced, with no header/column rename, so a hardcoded date table is unsafe and will go stale as Binance regenerates historical files. The live REST market-data endpoint (same API surface used by data-api.binance.vision for public-only requests) is unaffected in the way archives are: it still defaults to milliseconds and only emits microseconds if the caller opts in via the `X-MBX-TIME-UNIT: MICROSECOND` request header, so the default live-data path stays millisecond-only unless the ingestion code explicitly sets that header. Ingestion must therefore detect the archive file's unit by timestamp magnitude (ms values are ~13 digits for any contemporary date, µs values are ~16 digits) rather than by file date, normalize every row to one canonical unit (milliseconds, matching the existing frozen bar model) before writing to the DuckDB candles table, and never send the time-unit header on REST calls so the two sources stay unit-consistent.",
+  "key_findings": [
+    "Binance's own binance-public-data repo README states directly: 'The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds,' showing an example value of 1735693199999999 (16 digits) versus the prior millisecond format (13 digits); futures archives are explicitly unaffected. (opened github.com/binance/binance-public-data)",
+    "The REST API docs (rest-api.md / rest-api_CN.md in binance/binance-spot-api-docs) state all JSON timestamp fields default to milliseconds, and microsecond output is strictly opt-in via the request header `X-MBX-TIME-UNIT:MICROSECOND` (or lowercase); `startTime`/`endTime`/`timestamp` request parameters can be supplied in either unit. The same document lists data-api.binance.vision as the dedicated base URL for 'applications that only send public market data requests,' i.e. the same REST surface and same millisecond-default/opt-in-header behaviour apply to the public-data mirror the build is restricted to. (opened raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md and rest-api_CN.md)",
+    "[uncertain] Multiple independently-opened third-party fixes (ml4t/data PR #162, c9s/bbgo PR #2668) report that the real archive ms→µs transition is not clean on 2025-01-01: timestamps drift into microseconds for some spot datasets as early as ~2023-11, the column is not renamed, there is no CSV header to distinguish the two, and Binance regenerates historical archive files over time — so any date-keyed lookup table 'would be wrong the day it was written.' This is corroborated by multiple independent community repos but not by an official Binance statement admitting the inconsistency, so treat the exact drift window as community-observed rather than vendor-confirmed.",
+    "The fix adopted in both opened PRs is magnitude-based unit detection, not date-based: for any contemporary date, millisecond epoch values are on the order of 13 digits, microsecond values ~16 digits, nanosecond (seen in some legacy futures files) ~19 digits — three clean orders of magnitude apart, making a numeric threshold (e.g. value >= 1e14 implies microseconds) an exact, file-content-driven test rather than a guess. (opened github.com/c9s/bbgo pull/2668)",
+    "ml4t/data PR #162 shows the concrete failure mode of getting this wrong: when archive timestamps are mis-decoded as milliseconds, date-range filtering silently discards valid bars (no exception raised) rather than failing loudly, which directly conflicts with this build's 'never silently drop bars' requirement. The fix normalizes all archive timestamps to UTC microseconds before merging daily/monthly files, keeping futures on its existing millisecond path. (opened github.com/ml4t/data/pull/162)"
+  ],
+  "recommendations": [
+    "Do not hardcode a date cutover (e.g. 'files dated before 2025-01-01 are ms') for the Binance archive ingestion path; detect the unit per file/per row by magnitude of the open_time/close_time integer (ms is ~13 digits, µs ~16 digits — a threshold such as value >= 1e14 is safe for any contemporary date) and normalize every row to one canonical unit before constructing the frozen bar model.",
+    "Apply the detected unit consistently to both open_time and close_time within a row (they share the same unit), and normalize the whole file to milliseconds (or whichever unit the existing bar model already uses) so downstream code never has to branch on unit again.",
+    "For the REST fallback/live path against data-api.binance.vision's /api/v3/klines, do not send the `X-MBX-TIME-UNIT` header at all (or set it explicitly to `millisecond`) so the response stays millisecond-denominated and matches the normalized archive path — avoids a second source of unit drift between the two ingestion sources.",
+    "Add regression test fixtures (as required by the no-network/offline constraint) covering at least three cases: a pre-cutover archive file with pure millisecond timestamps, a post-cutover file with microsecond timestamps, and a REST response fixture in milliseconds — asserting all three decode to identical, correctly-ordered bar timestamps after normalization.",
+    "Keep this normalization scoped to spot klines only; do not build any futures-specific unit handling, since futures archives remain millisecond-only and futures/derivatives are out of scope for this build entirely.",
+    "Treat any row whose magnitude doesn't cleanly fall into the expected ms/µs bands as a loud ingestion failure (per acceptance criterion 6's 'neither silently drop nor invent bars'), rather than guessing a unit."
+  ],
+  "as_of": "binance/binance-public-data README and binance-spot-api-docs rest-api.md as read 2026-11-26; archive timestamp-unit behaviour documented by Binance as applying from 2025-01-01 onward, with community-observed drift reported as early as ~2023-11 in third-party repos (ml4t/data, c9s/bbgo) accessed the same day",
+  "sources": [
+    {
+      "title": "binance/binance-public-data (GitHub repo README)",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds."
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api.md at master",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "All time and timestamp related fields in the JSON responses are in milliseconds by default. To receive the information in microseconds, please add the header X-MBX-TIME-UNIT:MICROSECOND or X-MBX-TIME-UNIT:microsecond."
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api_CN.md at master",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api_CN.md",
+      "type": "official-docs",
+      "quote": "For market data only... https://data-api.binance.vision ... all time and timestamp-related fields in JSON responses use milliseconds as the default unit."
+    },
+    {
+      "title": "Keep Binance spot bars after the 2025 archive timestamp change · Pull Request #162 · ml4t/data",
+      "url": "https://github.com/ml4t/data/pull/162",
+      "type": "repo",
+      "quote": "The synchronous and asynchronous public fetch paths interpreted those values as milliseconds, so filtering to the requested dates silently discarded valid bars... normalizing archive timestamp values to UTC microseconds before combining files."
+    },
+    {
+      "title": "FEATURE: [marketdata] add archive reader and HTTP cache (2/8) · Pull Request #2668 · c9s/bbgo",
+      "url": "https://github.com/c9s/bbgo/pull/2668",
+      "type": "repo",
+      "quote": "the units are three orders of magnitude apart (ms is 13 digits, µs 16, ns 19 for any contemporary date)... This content-based detection avoids a date-keyed lookup table, which would become obsolete as Binance regenerates historical files."
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

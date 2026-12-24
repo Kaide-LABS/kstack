@@ -1,0 +1,48 @@
+{
+  "summary": "The official TimesFM 2.5 PyTorch API requires an explicit `model.compile(ForecastConfig(max_context=..., max_horizon=...))` call before any `forecast()` calls; this compile step is tied to the (context, horizon) shape, and changing that shape forces a recompile under torch.compile. A documented GitHub issue shows that leaving `max_context`/`max_horizon` at mismatched defaults (plus missing `per_core_batch_size`) made TimesFM 2.5 run ~15x slower per call (28s vs 1.7s) than TimesFM 2.0, and that the fix was to compile once with correct, fixed values rather than let shape vary call to call; once compiled correctly, repeated `forecast()` calls in a loop did not re-pay that cost. A third-party (non-Google) benchmarking project separately measured first-call torch.compile time at roughly several seconds to about a minute per distinct input shape, versus tens of milliseconds per call once compiled -- directionally consistent with, but not a substitute for, Google's own numbers. For thousands of walk-forward calls, this makes compiling once at a fixed context ceiling (and recompiling only when horizon changes) the only configuration that avoids paying a multi-second-to-minute compile tax repeatedly instead of a one-time setup cost.",
+  "key_findings": [
+    "TimesFM 2.5's official API (google-research/timesfm) exposes an explicit `model.compile(ForecastConfig(max_context=..., max_horizon=..., per_core_batch_size=...))` step, separate from `forecast()`; the compiled shape is fixed by these config values (github.com/google-research/timesfm#328).",
+    "In google-research/timesfm#313, a user reported TimesFM 2.5 at ~15x slower than TimesFM 2.0 (28s vs 1.7s per call) on GPU, caused by default `max_context`/`max_horizon` (1024/256) and missing `per_core_batch_size`; GPU utilization was only 25% for 2.5 vs 99% for 2.0 under the misconfigured setup.",
+    "Maintainer rajatsen91 confirmed in the same issue that with corrected config (fixed max_context/max_horizon matching actual use, plus `per_core_batch_size=1024` on an L4 GPU), TimesFM 2.5 is only ~2x slower than TimesFM 2.0 -- i.e. most of the apparent slowdown was compile/config mismatch, not fundamental model cost.",
+    "The same issue's reporter tested calling `forecast()` repeatedly in a loop after a single compile and found each call still took the same ~28s under the misconfigured setup, i.e. the slow path was not re-triggering recompilation per call -- compilation cost under this API attaches to the compile step and the chosen shape, not to each subsequent forecast call.",
+    "[uncertain] A third-party, non-Google benchmarking repo (vinli0921/vTSFM, issue #17) measured on an RTX A6000 that first-call torch.compile took roughly several seconds to about a minute per distinct input shape, while steady-state per-call latency after compiling was 102.8ms eager vs 36.4ms compiled (2.8x) for a batch-1 C2048/H96 forecast; this is directional third-party evidence, not an official Google-measured figure, and may not transfer exactly to Mizan's hardware or call pattern.",
+    "The same third-party repo notes TimesFM's decode path performs many device-to-host copies (161 for one batch-1 C2048/H96 forecast) each followed by a `cudaStreamSynchronize`, and that any Python-side read of a value mid-decode forces a torch.compile graph break and recompile -- reinforcing that varying input shape (context length) across calls is the expensive failure mode to avoid."
+  ],
+  "recommendations": [
+    "Mizan's TimesFM25Forecaster should call `model.compile(ForecastConfig(max_context=<fixed ceiling>, max_horizon=<horizon>))` exactly once per forecaster instance at a fixed context ceiling, and only recompile when the horizon changes, matching acceptance criterion 2 and the official API's intended compile-then-forecast usage pattern.",
+    "Fix the context ceiling explicitly at construction time rather than letting it be inferred from the first call's input length, since the reported bug class (shape mismatch from varying context) is exactly what caused the documented 15x slowdown when config did not match actual usage.",
+    "Do not silently truncate context above the ceiling (AC3): log or raise explicitly, since silently changing the effective shape is the same class of problem that caused unexpected recompiles and slowdowns upstream, and masking it would hide both correctness and performance regressions.",
+    "Treat the compile step as a one-time setup cost for the lifetime of the forecaster (paid once per fixed ceiling), not a per-walk-forward-call cost; for thousands of calls this amortizes a multi-second-to-tens-of-seconds (or, per third-party report, up to roughly a minute) one-time cost across all calls instead of paying it repeatedly.",
+    "Avoid citing exact millisecond/second recompile-cost figures in Mizan's own docs as authoritative, since no official Google-published benchmark quantifies per-call recompile cost directly; if referenced, attribute such numbers explicitly to the third-party source and keep them as supporting rationale, not as measured Mizan results."
+  ],
+  "as_of": "2026-11-28 (GitHub issues google-research/timesfm#313 and #328 and vinli0921/vTSFM#17 as read on this date; no explicit TimesFM 2.5 version tag given in the issues)",
+  "sources": [
+    {
+      "title": "TimesFM-2.5 is ~15x slower than TimesFM-2.0 · Issue #313 · google-research/timesfm",
+      "url": "https://github.com/google-research/timesfm/issues/313",
+      "type": "repo",
+      "quote": "with all options as above and per_core_batch_size=1024 on L4 timesfm-2.5 should only be 2x slower than timesfm-2.0"
+    },
+    {
+      "title": "Problem with model predictions failing (flatlining) when running on H100s · Issue #328 · google-research/timesfm",
+      "url": "https://github.com/google-research/timesfm/issues/328",
+      "type": "repo",
+      "quote": "max_context=15360 and max_horizon=1024 were previously used in the compile config following the timesfm2.5 notebook"
+    },
+    {
+      "title": "[Perf] CUDA graphs / torch.compile for the batch-1 forward pass · Issue #17 · vinli0921/vTSFM",
+      "url": "https://github.com/vinli0921/vTSFM/issues/17",
+      "type": "repo",
+      "quote": "TimesFM batch-1 forecast (C2048/H96) does 161 small device-to-host copies, each followed by a cudaStreamSynchronize"
+    },
+    {
+      "title": "README.md · google/timesfm-2.5-200m-pytorch",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/blob/816f64fb93ae11b0245ff2ddb96c58ddcf99423b/README.md",
+      "type": "official-docs",
+      "quote": "model.compile(timesfm.ForecastConfig(max_context=1024, max_horizon=256, ...))"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

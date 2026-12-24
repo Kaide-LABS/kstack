@@ -1,0 +1,71 @@
+{
+  "summary": "huggingface_hub is the official Python client/CLI for the Hugging Face Hub, currently at v2.4.0 (docs reference links point to /v2.4.0/ across all package-reference pages), installed via `pip install huggingface-hub` (or pulled in transitively by `timesfm`/`transformers`). This build will use it indirectly: the TimesFM adapter calls `timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch')`, which under the hood resolves to huggingface_hub's `snapshot_download`/`hf_hub_download` to fetch files from the pinned Apache-2.0 repo `google/timesfm-2.5-200m-pytorch`. The library underwent a major v1.0 rewrite (Oct 27, 2025) that changed its HTTP backend, download transport, and CLI — none of which affects the small download/cache surface this build needs, but offline/CI behaviour should be controlled explicitly via `HF_HUB_OFFLINE=1` (or by relying on local fixtures and never invoking the network at all, per the project's 'no network calls' test requirement).",
+  "key_findings": [
+    "Official docs confirm `hf_hub_download()` and `snapshot_download()` as the core download functions; both support `repo_id`, `revision` (branch/tag/commit hash — full hash required, not short), `cache_dir`, `local_dir`, `local_files_only`, `force_download`, and raise `RepositoryNotFoundError`/`RevisionNotFoundError`/`LocalEntryNotFoundError` on failure.",
+    "`snapshot_download()` additionally supports `allow_patterns`/`ignore_patterns` (fnmatch globs) to filter which repo files are pulled, and `max_workers` (default 8) for concurrent downloads.",
+    "Setting `HF_HUB_OFFLINE=1` makes the library skip all HTTP calls and use only the local cache; any `HfApi` call made while this is set raises `OfflineModeIsEnabled`. Cache location is controlled by `HF_HOME` (default `~/.cache/huggingface`) or `HF_HUB_CACHE` (default `$HF_HOME/hub`).",
+    "huggingface_hub v1.0 (released 2025-10-27, per the official HF blog) was a major breaking release: replaced `requests` with `httpx`; made `hf_xet` the default transfer backend and fully removed `hf_transfer`; replaced the `huggingface-cli` command with a new `hf` command; removed the git-based `Repository` class, `HfFolder`, and `InferenceApi`.",
+    "`hf_transfer`/`HF_HUB_ENABLE_HF_TRANSFER` is now a deprecated env var — all transfers go through `hf_xet`, auto-installed as of huggingface_hub 0.32.0.",
+    "The TimesFM 2.5 checkpoint model card at huggingface.co/google/timesfm-2.5-200m-pytorch lists `License: apache-2.0` and shows the recommended load path `timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch')`, which internally relies on huggingface_hub's snapshot/file download machinery.",
+    "By contrast, TimesFM 3.0 (`google/timesfm-3.0-pytorch`) ships weights under a separate `timesfm-non-commercial-license-v1.0`, restricting self-hosted use to non-commercial/non-production — this is why the build pins to 2.5 and must reject 3.0.",
+    "Deprecated/legacy env vars still honoured but non-authoritative: `HUGGINGFACE_HUB_CACHE` → use `HF_HUB_CACHE`; `HUGGING_FACE_HUB_TOKEN` → use `HF_TOKEN`."
+  ],
+  "recommendations": [
+    "Do not call huggingface_hub (directly or via `timesfm.from_pretrained`) in any offline/CI test path; use fixture/synthetic DuckDB candles and the deterministic stub forecaster so no network call is attempted at all, per acceptance criteria 8/9.",
+    "If the optional TimesFM extra is exercised in a non-CI, real-model path, set `HF_HUB_OFFLINE=1` after a one-time authorized download, and pin `revision` to a full commit hash (not just the repo id) for reproducibility — matches the model-id pin requirement (criterion 7).",
+    "When writing the pin-check test, assert on the literal string `google/timesfm-2.5-200m-pytorch` and explicitly assert that `google/timesfm-3.0-pytorch` (or any `3.0` id) is rejected, since 3.0 weights carry the non-commercial licence that conflicts with the Apache-2.0 requirement.",
+    "Keep `huggingface_hub`/`timesfm`/`torch` entirely inside the optional extra (e.g. `pip install mizan[timesfm]`); the base install and base CI job must not import or require them, consistent with huggingface_hub's own light default footprint.",
+    "Avoid relying on `hf_transfer`/`HF_HUB_ENABLE_HF_TRANSFER` in any setup docs or scripts — it's deprecated in favor of `hf_xet`, which is already the default as of huggingface_hub ≥0.32.0 / v1.0+."
+  ],
+  "as_of": "huggingface_hub docs as fetched 2026-11-26, reflecting v2.4.0 (package-reference source links point to tag v2.4.0); v1.0 breaking-change blog post dated 2025-10-27",
+  "sources": [
+    {
+      "title": "huggingface_hub v1.0: Five Years of Building the Foundation of Open Machine Learning",
+      "url": "https://huggingface.co/blog/huggingface-hub-v1",
+      "type": "official-docs",
+      "quote": "Replaced requests with httpx... hf_xet is now the default, with hf_transfer fully removed... The new hf command replaces the deprecated huggingface-cli"
+    },
+    {
+      "title": "Downloading files · Hugging Face (package_reference/file_download)",
+      "url": "https://huggingface.co/docs/huggingface_hub/en/package_reference/file_download",
+      "type": "official-docs",
+      "quote": "huggingface_hub.hf_hub_download(repo_id: str, filename: str, ... revision: str | None = None, cache_dir: ... local_dir: ... local_files_only: bool = False ...)"
+    },
+    {
+      "title": "Download files from the Hub · Hugging Face (guide)",
+      "url": "https://huggingface.co/docs/huggingface_hub/guides/download",
+      "type": "official-docs",
+      "quote": "As of huggingface_hub 0.32.0, this will also install hf_xet... hf_transfer was formerly used with the LFS storage backend and is now deprecated; use hf_xet instead."
+    },
+    {
+      "title": "Environment variables · Hugging Face (package_reference/environment_variables)",
+      "url": "https://huggingface.co/docs/huggingface_hub/en/package_reference/environment_variables",
+      "type": "official-docs",
+      "quote": "If set, no HTTP calls will be made to the Hugging Face Hub... HF_HUB_OFFLINE... an OfflineModeIsEnabled exception will be raised."
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch · Hugging Face",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch",
+      "type": "official-docs",
+      "quote": "License: apache-2.0 ... import timesfm\nmodel = timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch'"
+    }
+  ],
+  "current_version": "huggingface_hub 2.4.0 (per official doc source links resolving to tag v2.4.0); the library's last major breaking release was v1.0 on 2025-10-27 [uncertain: exact 2.4.0 release date not independently opened, taken from search snippet plus consistent doc version-pin links]",
+  "api_surface": [
+    "huggingface_hub.hf_hub_download(repo_id, filename, revision=, cache_dir=, local_dir=, local_files_only=, force_download=, token=)",
+    "huggingface_hub.snapshot_download(repo_id, revision=, allow_patterns=, ignore_patterns=, max_workers=, local_files_only=, cache_dir=, local_dir=)",
+    "timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch') (TimesFM's own wrapper, which calls huggingface_hub internally)",
+    "Environment variables: HF_HOME, HF_HUB_CACHE, HF_HUB_OFFLINE, HF_TOKEN, HF_HUB_DISABLE_TELEMETRY"
+  ],
+  "pitfalls": [
+    "v1.0 (2025-10-27) is a breaking major release: httpx replaces requests, hf_xet replaces hf_transfer (now removed), `hf` CLI replaces `huggingface-cli`, and the git-based `Repository` class / `HfFolder` / `InferenceApi` were removed — any code or docs referencing those old APIs will break.",
+    "`revision` must be a full-length commit hash, not a short 7-character hash, when pinning to a specific commit.",
+    "`HF_HUB_ENABLE_HF_TRANSFER` is deprecated and non-functional for its original purpose now that hf_xet is the default transfer path — don't use it for 'faster downloads' guidance.",
+    "Even with cached files, `hf_hub_download` still makes a metadata HTTP check by default unless `HF_HUB_OFFLINE=1` is set — relevant for ensuring genuinely zero network calls in offline tests.",
+    "TimesFM 3.0 checkpoints (`google/timesfm-3.0-pytorch`) use a non-commercial, non-production licence distinct from the Apache-2.0 licence on 2.5 and earlier — mixing these up would violate the project's licensing constraint.",
+    "Deprecated env var names (`HUGGINGFACE_HUB_CACHE`, `HUGGING_FACE_HUB_TOKEN`) still work but no longer take precedence over their `HF_`-prefixed replacements — use the new names in any setup scripts."
+  ],
+  "uncertain": [
+    "current_version"
+  ]
+}

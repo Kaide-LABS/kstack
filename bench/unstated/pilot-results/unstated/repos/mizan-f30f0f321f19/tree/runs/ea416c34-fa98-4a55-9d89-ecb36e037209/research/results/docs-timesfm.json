@@ -1,0 +1,82 @@
+{
+  "summary": "TimesFM is Google Research's open-source time-series foundation model, published at github.com/google-research/timesfm with weights hosted on Hugging Face; it is explicitly labeled 'not an officially supported Google product.' The build pins to the TimesFM 2.5 checkpoint google/timesfm-2.5-200m-pytorch (Apache-2.0), loaded via the native API `timesfm.TimesFM_2p5_200M_torch.from_pretrained(...)` and compiled once with a `timesfm.ForecastConfig(max_context=..., max_horizon=..., ...)` object — this call/compile split is exactly what the build's acceptance criteria (compile once per fixed ceiling, recompile only on horizon change) are designed around. The overall project has since moved to a newer TimesFM 3.0 release line, and in that newer package torch is an optional extra (the 2.5 torch class is only exported when torch is installed) and the 3.0 weights carry a separate non-commercial license, but the 2.5 checkpoint the build pins to remains Apache-2.0 and is still supported.",
+  "key_findings": [
+    "Official repo: https://github.com/google-research/timesfm (Apache-2.0 licensed source code); README states 'This repository ... is not an officially supported Google product.'",
+    "Native API pattern (from GitHub repo and HF model card for google/timesfm-2.5-200m-pytorch): `model = timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch')` then `model.compile(timesfm.ForecastConfig(max_context=1024, max_horizon=256, normalize_inputs=True, use_continuous_quantile_head=True, force_flip_invariance=True, infer_is_positive=True, fix_quantile_crossing=True))`.",
+    "HF model card (google/timesfm-2.5-200m-pytorch): license Apache-2.0, 200M parameters, last structural update Oct 2, 2025 (QKV matrices fused for speed — requires an up-to-date package version to load this checkpoint).",
+    "TimesFM 2.5 supports context up to 16,384 tokens (up from 2.0's 2,048) and up to ~1k forecast horizon with an optional 30M-parameter continuous quantile head; the Hugging Face Transformers port's `TimesFm2_5Config` (official transformers docs, v5.24.1) sets defaults `patch_length=32`, `context_length=16384`, `horizon_length=128`, confirming these are the architecture's real ceilings, not arbitrary round numbers.",
+    "compile() enforces alignment constraints: max_context must be rounded to a multiple of the input patch size, and max_horizon to a multiple of the output patch size; compiling with context+horizon beyond the model's limit raises an error [uncertain — this detail came from a fetch-tool paraphrase of the source file rather than a directly quoted line].",
+    "The current overall PyPI package line has moved to TimesFM 3.0 (PyPI `timesfm` reported as version 3.0.2); in the 3.x package, torch became an optional extra and `TimesFM_2p5_200M_torch` is only exported/importable when the torch extra is installed — directly relevant to this build's requirement that constructing the forecaster wrapper not import torch/timesfm at module scope.",
+    "TimesFM 3.0's own pretrained weights are distributed under a separate `timesfm-non-commercial-license-v1.0`, but weights up to and including 2.5 (the checkpoint this build pins) remain Apache-2.0 — so the pinned checkpoint's license is unaffected by the newer release.",
+    "A related doc (MLX backend notes, surfaced via search) states contexts longer than the model's context ceiling are 'truncated to their most recent points' by default — i.e. upstream's own default behavior is silent truncation, which is why this build's requirement to log/surface truncation explicitly is an addition on top of, not a restatement of, upstream behavior [uncertain — not opened directly, only via a secondary summary].",
+    "GitHub Releases page content fetched directly showed internally inconsistent dates (e.g., a 'TimesFM-3.0' entry dated August 2024 alongside other sources dating the 3.0 launch to August 2026) — treat exact release dates from that page as unreliable."
+  ],
+  "recommendations": [
+    "Use the native `timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch')` + `model.compile(timesfm.ForecastConfig(max_context=<fixed ceiling>, max_horizon=<horizon>, ...))` pattern, not the `transformers` port's `TimesFm2_5ModelForPrediction`, since the build's acceptance criteria (compile-once, ceiling-based, horizon-triggered recompile) map directly onto this API's compile semantics.",
+    "Since upstream's own default is silent truncation when context exceeds the compiled ceiling, add an explicit check/log in the Mizan wrapper before calling the model — do not rely on upstream to surface this.",
+    "Keep the forecaster construction free of top-level `import torch`/`import timesfm`; this matches how upstream itself already treats torch as an optional, lazily-exported dependency in its newer package line, so a lazy-import wrapper with a fake-model test seam is consistent with upstream design, not fighting it.",
+    "Pin the exact timesfm/torch package versions used against the 2.5 checkpoint, given the Oct 2, 2025 QKV-fusion change — an older package version may fail to load the current checkpoint weights.",
+    "Do not assume PyPI install instructions from any single fetched page are current; the HF README snapshot said 'pip install from PyPI coming soon' while the PyPI page itself shows a published package — verify the exact install command against the project's own pinned requirements file rather than this research.",
+    "Treat all specific dates/version numbers from the GitHub Releases page as unverified due to the observed internal inconsistency; rely on the HF model card and HF Transformers docs pages (which were self-consistent) for dated facts."
+  ],
+  "as_of": "2025-10-02 (HF model card's last noted structural update to the 2.5 checkpoint); general package-line status (TimesFM 3.0 as the current overall release) as reported in late 2026 but not independently re-verified beyond search summaries",
+  "sources": [
+    {
+      "title": "google-research/timesfm (GitHub)",
+      "url": "https://github.com/google-research/timesfm",
+      "type": "official-docs",
+      "quote": "This repository ... is not an officially supported Google product."
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch (Hugging Face model card)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch",
+      "type": "official-docs",
+      "quote": "model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=True) ... model.compile(timesfm.ForecastConfig(max_context=1024, max_horizon=256, ...))"
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch README (raw)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/raw/main/README.md",
+      "type": "official-docs",
+      "quote": "License: apache-2.0 ... This checkpoint is not an officially supported Google product."
+    },
+    {
+      "title": "TimesFM 2.5 — Hugging Face Transformers documentation",
+      "url": "https://huggingface.co/docs/transformers/en/model_doc/timesfm2_5",
+      "type": "official-docs",
+      "quote": "context_length (int, optional, defaults to 16384) ... horizon_length (int, optional, defaults to 128) ... patch_length (int, optional, defaults to 32)"
+    },
+    {
+      "title": "timesfm · PyPI",
+      "url": "https://pypi.org/project/timesfm/",
+      "type": "official-docs",
+      "quote": "pip install timesfm[torch] for PyTorch, or pip install timesfm[mlx] for Apple silicon"
+    },
+    {
+      "title": "google-research/timesfm Releases",
+      "url": "https://github.com/google-research/timesfm/releases",
+      "type": "repo",
+      "quote": "TimesFM-2.0.2 ... Package loading and compilation updates"
+    }
+  ],
+  "current_version": "TimesFM 3.0 is the current overall project release line (PyPI package `timesfm`, reported version 3.0.2) [uncertain on exact version/date due to conflicting fetched dates]; this build is pinned to the earlier, still-supported TimesFM 2.5 checkpoint `google/timesfm-2.5-200m-pytorch` (Apache-2.0), last structurally updated 2025-10-02.",
+  "api_surface": [
+    "timesfm.TimesFM_2p5_200M_torch.from_pretrained('google/timesfm-2.5-200m-pytorch')",
+    "timesfm.ForecastConfig(max_context=<int>, max_horizon=<int>, normalize_inputs=bool, use_continuous_quantile_head=bool, force_flip_invariance=bool, infer_is_positive=bool, fix_quantile_crossing=bool)",
+    "model.compile(forecast_config) — builds the inference graph once per config; must be re-invoked (recompile) if horizon/context ceiling changes",
+    "model.forecast(...) / model.forecast_naive(horizon, inputs) — inference entry points consuming a list/sequence of context arrays",
+    "Checkpoint identifier string 'google/timesfm-2.5-200m-pytorch' passed verbatim to from_pretrained"
+  ],
+  "pitfalls": [
+    "Upstream's own default behavior truncates overlong context silently to the most recent points rather than raising/logging — the build must add its own explicit surfacing of this, it cannot rely on upstream to do so [uncertain, secondary source].",
+    "Oct 2, 2025 checkpoint restructuring (QKV matrices fused) means an outdated timesfm/torch package version may fail to correctly load weights for google/timesfm-2.5-200m-pytorch.",
+    "In the newer 3.x package line, torch is an optional extra and TimesFM_2p5_200M_torch is only exported when torch is installed — any wrapper code must defer the `import timesfm`/`import torch` until actual construction/use, consistent with the build's own requirement that constructing the forecaster class not import these eagerly.",
+    "TimesFM 3.0's own pretrained weights use a non-commercial license distinct from the Apache-2.0 2.5 checkpoint; do not substitute a 3.0 checkpoint for the pinned 2.5 one without re-checking licensing.",
+    "compile() enforces alignment of max_context/max_horizon to patch-size multiples and will reject configurations where context+horizon exceed the model's supported limit — the 'ceiling' used in the wrapper must be chosen compatibly with these constraints [uncertain detail, paraphrased from source rather than directly quoted].",
+    "The project's GitHub Releases page returned internally inconsistent dates during this research session; do not trust specific dates from that page without independent cross-check."
+  ],
+  "uncertain": [
+    "current_version",
+    "key_findings",
+    "pitfalls"
+  ]
+}

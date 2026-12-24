@@ -1,0 +1,75 @@
+{
+  "summary": "Ruff is Astral's Rust-based Python linter/formatter, officially documented at docs.astral.sh/ruff, currently at stable version 0.17.6 (released 2026-11-19). It is installed via `pip install ruff` (or pipx/uv) and used via two CLI subcommands, `ruff check` (lint) and `ruff format` (formatting), configured through a `[tool.ruff]` / `[tool.ruff.lint]` / `[tool.ruff.format]` section in pyproject.toml (or standalone ruff.toml/.ruff.toml). For this build, 'ruff clean on mizan/' means running `ruff check mizan/` with zero reported violations under whatever rule-set/config is already in the repo's pyproject.toml, excluding the four named pre-existing-error test files. The most relevant recent pitfall is the v0.17.0 (2026-10-09) default-Python-version bump (target-version default moved from py310 to py311, syntax-error checking default moved to py315) and the disabling-by-default of several DTZ (datetime) rules — both can silently change what `ruff check` flags without any config change on the project's side.",
+  "key_findings": [
+    "Current stable version: 0.17.6, released 2026-11-19 (per GitHub releases page); 0.17.0 landed 2026-10-09 as the prior minor.",
+    "Install: `pip install ruff` (also distributable via pipx, uv, conda-forge); official docs state it is 'installable via pip' as the primary method.",
+    "Two primary CLI entry points: `ruff check` (linting, replaces Flake8/isort/pyupgrade/etc.) and `ruff format` (formatting, Black-compatible).",
+    "Config file precedence when multiple exist in the same directory: `.ruff.toml` > `ruff.toml` > `pyproject.toml`; all three share an equivalent schema.",
+    "Default `line-length` = 88 (matches Black); default `indent-width` = 4; default `target-version` = py311 as of v0.17.0 (previously py310).",
+    "Lint config lives under `[tool.ruff.lint]`: `select`, `ignore`, `extend-select`, `fixable`, `unfixable`, `per-file-ignores`, `dummy-variable-rgx`.",
+    "Format config lives under `[tool.ruff.format]`: `quote-style`, `indent-style`, `line-ending` (default `auto`).",
+    "CLI flags override config files; `--config` accepts either a file path or inline `KEY=VALUE` overrides.",
+    "v0.17.0 breaking changes: DTZ001/005/006/007/011/012/901 (datetime-aware-by-default rules) no longer enabled by default; F406 (undefined-local-with-nested-import-star-usage) became enabled by default; flake8-import-conventions now treats `datetime as dt` as conventional.",
+    "v0.17.0 also changed line-length computation to consistently ignore trailing pragma comments (e.g. `# type: ignore`, `# noqa`), which can reflow previously-stable import blocks.",
+    "v0.17.0 dropped support for ruff-lsp (the deprecated standalone language server) and removed `python -m ruff` from the conda-forge build (Python is no longer a build dependency there).",
+    "Ruff does not use semantic versioning: it has no major version yet; minor-version bumps are reserved for backwards-incompatible changes (removed options, changed stable-rule behavior, formatter-output changes, dropped EOL-Python support); patch releases are frequent and should not break stable behavior.",
+    "Preview-gated rules/behaviors carry no stability guarantee at all and can change or be removed in any release — a rule must spend at least one minor release in preview before it can stabilize.",
+    "Ruff's formatter itself only became stable in v0.1.0 (2023-10-05) [uncertain, older than the 3-year research window boundary of 2023-11-26] — prior to that, formatting was preview-only."
+  ],
+  "recommendations": [
+    "Pin an explicit `target-version` in `[tool.ruff]` (e.g. the repo's actual minimum supported Python) rather than relying on the default, since the default shifted py310->py311 in v0.17.0 and will likely move again.",
+    "Pin the ruff version used in CI/dev (e.g. via `ruff==0.17.6` in a requirements/dev-dependency file or a tool-version pin) so a future minor release's default-rule changes (like the DTZ rule disablement in v0.17.0) don't silently alter what 'ruff clean' means for mizan/.",
+    "Keep rule selection explicit via `select`/`extend-select` in `[tool.ruff.lint]` in pyproject.toml rather than relying on Ruff's shifting defaults, especially since datetime-related ingestion/clock code in this build may care about DTZ rules that are no longer on by default.",
+    "Exclude only the four named pre-existing-error test files via `[tool.ruff.lint.per-file-ignores]` (or `extend-exclude`) rather than a blanket repo-wide suppression, to keep the rest of mizan/ fully enforced.",
+    "Run `ruff check mizan/` and `ruff format --check mizan/` (or whatever the repo already standardizes on) as the actual 'ruff clean' gate — do not just run the formatter without the linter, since they check different things.",
+    "Because Ruff is not semver and minor releases can change default-enabled rules, re-verify 'ruff clean' after any ruff version bump rather than assuming a previously-clean run stays clean."
+  ],
+  "as_of": "2026-11-19 (ruff v0.17.6); docs.astral.sh pages fetched 2026-11-26 reflect the current live docs for that version line",
+  "sources": [
+    {
+      "title": "Ruff Documentation (docs.astral.sh/ruff)",
+      "url": "https://docs.astral.sh/ruff/",
+      "type": "official-docs",
+      "quote": "an extremely fast Python linter and code formatter, written in Rust ... installable via pip"
+    },
+    {
+      "title": "Ruff Configuration — docs.astral.sh",
+      "url": "https://docs.astral.sh/ruff/configuration/",
+      "type": "official-docs",
+      "quote": "Ruff supports pyproject.toml, ruff.toml, and .ruff.toml ... .ruff.toml takes precedence, followed by ruff.toml, then pyproject.toml"
+    },
+    {
+      "title": "Versioning — docs.astral.sh/ruff",
+      "url": "https://docs.astral.sh/ruff/versioning/",
+      "type": "official-docs",
+      "quote": "We reserve the right to make changes to any behavior gated by the [preview] mode ... Minor version bumps ... removing a deprecated option"
+    },
+    {
+      "title": "astral-sh/ruff Releases — GitHub",
+      "url": "https://github.com/astral-sh/ruff/releases",
+      "type": "repo",
+      "quote": "0.17.0 ... default target-version bumped from py310 to py311 ... several DTZ rules no longer enabled by default"
+    }
+  ],
+  "current_version": "0.17.6 (released 2026-11-19)",
+  "api_surface": [
+    "CLI: `ruff check <path>` — lint entry point used to gate mypy/ruff-clean acceptance criterion",
+    "CLI: `ruff format <path>` / `ruff format --check <path>` — formatter entry point",
+    "Config section: `[tool.ruff]` in pyproject.toml — `line-length`, `target-version`, `exclude`",
+    "Config section: `[tool.ruff.lint]` — `select`, `ignore`, `extend-select`, `fixable`, `unfixable`, `per-file-ignores`, `dummy-variable-rgx`",
+    "Config section: `[tool.ruff.format]` — `quote-style`, `indent-style`, `line-ending`",
+    "CLI override flags: `--config` (path or inline `KEY=VALUE`), which take precedence over any config file"
+  ],
+  "pitfalls": [
+    "v0.17.0 (2026-10-09): default `target-version` moved py310 -> py311 and default syntax-error-check target moved to py315 — can change which syntax ruff accepts/flags without a config edit.",
+    "v0.17.0: DTZ001/005/006/007/011/012/901 datetime rules no longer enabled by default; F406 became enabled by default — rule-set drift on upgrade.",
+    "v0.17.0: formatter/line-length calculation now ignores trailing pragma comments (e.g. noqa/type:ignore) when measuring line length, which can reflow previously-stable lines/imports on upgrade.",
+    "v0.17.0: ruff-lsp support dropped entirely (legacy language server no longer usable with current ruff).",
+    "v0.17.0: conda-forge build dropped Python as a dependency, eliminating `python -m ruff` invocation on that distribution channel specifically.",
+    "Ruff is not semver: minor-version bumps (not just majors) can be breaking (deprecated-option removal, stable-rule-behavior changes, formatter-output changes) — unpinned ruff in CI can silently change pass/fail status for the project's 'ruff clean' gate on any minor upgrade.",
+    "Preview-mode rules/behaviors have zero stability guarantee and can be altered or removed in any release, including patch releases — should not be relied on for a long-lived acceptance gate."
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

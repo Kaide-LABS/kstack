@@ -1,0 +1,86 @@
+{
+  "summary": "xml.etree.ElementTree and xml.parsers.expat (pyexpat) are both Python standard-library modules — no install step, just `import xml.etree.ElementTree as ET` / `import xml.parsers.expat` on Python 3.11+. The official docs (current stable Python 3.15.2, released 2026-10-25) state that ElementTree does not expand external entities by default and raises ElementTree.ParseError if one occurs, and that since Python 3.7.1 external general entities are not processed by default — so classic XXE is not possible via ET.parse/fromstring/iterparse out of the box. Billion-laughs and quadratic-blowup protection depends on the bundled/system Expat version (safe from Expat 2.4.1+; large-token quadratic-runtime DoS fixed from Expat 2.6.0+ via 'reparse deferral'), checkable at runtime via `pyexpat.EXPAT_VERSION`/`version_info`. Despite ElementTree's built-in entity-expansion immunity, the official docs still recommend the third-party `defusedxml` package for any code parsing untrusted XML, as defense-in-depth against decompression bombs and reliance on an older system Expat.",
+  "key_findings": [
+    "Current stable CPython is 3.15.2, released 2026-10-25 as an expedited security maintenance release of the 3.15 line (3.15.0 released 2026-10-09).",
+    "xml.etree.ElementTree and xml.parsers.expat are stdlib — no package install; simply import them. Target build is Python 3.11+, and the documented API/behavior described here has been stable across 3.11–3.15.",
+    "Official docs, footnote (2) of the xml.html 'XML vulnerabilities' table: 'xml.etree.ElementTree doesn't expand external entities and raises a ParseError when an entity occurs.' This is the key XXE-prevention guarantee for ET.parse/fromstring/iterparse.",
+    "Footnote (5): 'Since Python 3.7.1, external general entities are no longer processed by default' (applies to sax/pulldom-class modules too).",
+    "Footnote (1): 'Expat 2.4.1 and newer is not vulnerable to the billion laughs and quadratic blowup vulnerabilities. Items still listed as vulnerable due to potential reliance on system-provided libraries. Check pyexpat.EXPAT_VERSION.'",
+    "Footnote (6): 'Expat 2.6.0 and newer is not vulnerable to denial of service through quadratic runtime caused by parsing large tokens' (CVE-2023-52425). Mitigation mechanism is Expat's 'reparse deferral', exposed via xmlparser.SetReparseDeferralEnabled()/GetReparseDeferralEnabled() (added Python 3.13, 'has been backported to some prior releases of CPython as a security fix').",
+    "Decompression-bomb row in the vulnerability table: sax/etree/minidom/pulldom are 'Safe'; xmlrpc.client is 'Vulnerable' — ElementTree itself has no built-in decompression-bomb exposure, but that only covers XML-level entity decompression, not an HTTP response body or a .zip payload decompressing to something huge (that limit must be enforced by the HTTP/zip-handling code, not by ElementTree).",
+    "Official docs explicitly recommend a third-party package despite ElementTree's XXE immunity: 'defusedxml is a pure Python package with modified subclasses of all stdlib XML parsers that prevent any potentially malicious operation. Use of this package is recommended for any server code that parses untrusted XML data.'",
+    "pyexpat.ParserCreate() produces a single-use parser instance: 'the xmlparser instance returned can only be used to parse a single XML document. Call ParserCreate for each document.'",
+    "ExternalEntityRefHandler carries an explicit warning: implementing it to access local files/network 'may create a vulnerability to external entity attacks if xmlparser is used with user-provided XML content' — i.e. the risk only appears if the application itself registers this handler and resolves entities; leaving it unset (ElementTree's default) is the safe posture.",
+    "SetParamEntityParsing(flag) on pyexpat.xmlparser controls whether parameter entities/DTDs are parsed at all — leaving this at its default (no param-entity parsing) is part of why DTD retrieval shows 'Safe' for ElementTree in the vulnerability table.",
+    "New in Python 3.15 (not available on 3.11–3.14): pyexpat.xmlparser gained explicit, configurable amplification-based protections — SetBillionLaughsAttackProtectionActivationThreshold/MaximumAmplification (default activation threshold ~8 MiB) and SetAllocTrackerActivationThreshold/MaximumAmplification (default ~64 MiB) — on top of Expat's existing built-in, non-configurable protection. Docs warn activation thresholds below 4 MiB 'are known to break support for DITA 1.3 payload.' [uncertain: whether this API exists back-ported to 3.11–3.14 target runtime]",
+    "ElementTree.ParseError exposes `code` (numeric Expat error code) and `position` (line, column) attributes, usable to classify/log a rejected feed without crashing the collector."
+  ],
+  "recommendations": [
+    "Use only stdlib `xml.etree.ElementTree` (as ET) for parsing RSS fixtures/responses — do not register a custom target or ExternalEntityRefHandler, and do not call pyexpat.SetParamEntityParsing with any entity-parsing-enabling flag; the documented default behavior (raise ParseError on any entity reference, no param-entity/DTD processing) already satisfies acceptance criterion 18's 'rejected or parsed without expansion, no file/network access' requirement.",
+    "For the billion-laughs/quadratic-blowup fixture test (criterion 18), do not rely solely on the ambient Expat version being protected — the docs say protection depends on whether CPython's bundled/system Expat is >=2.4.1 (and >=2.6.0 for large-token DoS), which is an environment fact, not a guaranteed stdlib contract across all platforms. Add a deterministic, version-independent safety net in the RSS parsing path: a hard cap on input byte size before parsing (reused for criterion 19) and treat any ET.ParseError or exception during parse as 'rejected, no items stored' rather than asserting on a specific exception type tied to Expat internals.",
+    "Optionally log/assert `pyexpat.EXPAT_VERSION` at startup or in a diagnostic path so a too-old system Expat is visible, since the official docs flag this as the one dimension where 'safe by default' is not absolute.",
+    "Do not add `defusedxml` as a new dependency unless the user wants it — the official stdlib docs' XXE/entity guarantees for ElementTree (footnotes 2 and 5 above) already cover the project's RSS-parsing threat model (no external entity expansion, ever, regardless of Expat version); defusedxml would mainly add defense-in-depth against decompression-bomb/DTD edge cases that don't apply to ElementTree per the same table, so it's an optional hardening step rather than a requirement — flag this as a build decision point for the user rather than deciding it unilaterally.",
+    "Enforce response-size and decompressed-zip-size limits (criterion 19) at the httpx/zip layer, not the XML layer — ElementTree's safety guarantees are about entity expansion inside a parsed document, not about the size of the byte stream handed to it.",
+    "Use ParseError.code/position to record a structured failure reason in the fetch-attempt log when an RSS fixture fails to parse, rather than a generic exception message."
+  ],
+  "as_of": "Python 3.15.2 (released 2026-10-25), docs.python.org/3 current stable documentation; table/footnote text cross-checked against the Python 3.12.14 documentation mirror since behavior is unchanged across 3.11–3.15",
+  "sources": [
+    {
+      "title": "xml.etree.ElementTree — The ElementTree XML API",
+      "url": "https://docs.python.org/3/library/xml.etree.elementtree.html",
+      "type": "official-docs",
+      "quote": "If you need to parse untrusted or unauthenticated data, see XML security."
+    },
+    {
+      "title": "xml.etree.ElementTree.XMLParser",
+      "url": "https://docs.python.org/3/library/xml.etree.elementtree.html#xml.etree.ElementTree.XMLParser",
+      "type": "official-docs",
+      "quote": "It uses xml.parsers.expat for efficient, event-based parsing of XML."
+    },
+    {
+      "title": "xml.parsers.expat — Fast XML parsing using Expat",
+      "url": "https://docs.python.org/3/library/pyexpat.html",
+      "type": "official-docs",
+      "quote": "Implementing a handler that accesses local files and/or the network may create a vulnerability to external entity attacks if xmlparser is used with user-provided XML content."
+    },
+    {
+      "title": "xml — XML Processing Modules (current)",
+      "url": "https://docs.python.org/3/library/xml.html",
+      "type": "official-docs",
+      "quote": "The XML processing modules are not secure against maliciously constructed data."
+    },
+    {
+      "title": "xml — XML Processing Modules (3.12)",
+      "url": "https://docs.python.org/3.12/library/xml.html",
+      "type": "official-docs",
+      "quote": "xml.etree.ElementTree doesn't expand external entities and raises a ParseError when an entity occurs. / defusedxml ... Use of this package is recommended for any server code that parses untrusted XML data."
+    },
+    {
+      "title": "Python Release Python 3.15.2",
+      "url": "https://www.python.org/downloads/release/python-3152/",
+      "type": "official-docs",
+      "quote": "the second maintenance release of Python 3.15 ... an expedited security release"
+    }
+  ],
+  "current_version": "Python 3.15.2 (stdlib xml.etree.ElementTree / xml.parsers.expat, no separate package version; Expat engine version varies by build, check via pyexpat.EXPAT_VERSION, recommended >=2.6.0)",
+  "api_surface": [
+    "xml.etree.ElementTree.parse(source, parser=None) -> ElementTree",
+    "xml.etree.ElementTree.fromstring(text, parser=None) -> Element",
+    "xml.etree.ElementTree.iterparse(source, events=None, parser=None) -> iterator of (event, elem)",
+    "xml.etree.ElementTree.ParseError (attributes: code, position)",
+    "xml.etree.ElementTree.Element.iter(tag=None), .findall(match, namespaces=None), .get(key, default=None)",
+    "xml.etree.ElementTree.XMLParser(target=None) (left at default TreeBuilder target; no custom ExternalEntityRefHandler)",
+    "xml.parsers.expat.EXPAT_VERSION / version_info (for runtime version check only, not for custom parser construction)"
+  ],
+  "pitfalls": [
+    "Billion-laughs/quadratic-blowup safety is conditional on Expat >=2.4.1 being the actual engine in use (system vs bundled) — not an absolute stdlib guarantee; must not be the sole protection in a deterministic offline test.",
+    "Large-token quadratic-runtime DoS (CVE-2023-52425) is only fixed from Expat 2.6.0+ via 'reparse deferral'; SetReparseDeferralEnabled()/GetReparseDeferralEnabled() were added in Python 3.13 and backported as a security fix to some earlier point releases — do not assume availability or default-enabled state without checking at runtime.",
+    "pyexpat.xmlparser instances are single-use per document; reusing one across multiple parses is not supported.",
+    "New Python 3.15 configurable amplification thresholds (SetBillionLaughsAttackProtectionActivationThreshold etc.) are not available on 3.11–3.14, so code must not depend on them if the project targets Python 3.11+.",
+    "Decompression-bomb protection is not an ElementTree/Expat concern at all — it must be handled at the HTTP response / zip-extraction layer (relevant directly to acceptance criterion 19), since the official vulnerability table only scores XML-internal entity-expansion attacks, not outer transport/compression size.",
+    "The vulnerability table explicitly still exists and is unchanged in spirit in the 3.12 docs mirror; I was unable to get a reliable direct quote/table confirmation from the live 3.15 docs page itself through fetching (the fetched summary reported the table as 'not present' in that pass, likely a page-length/summarization artifact rather than real removal) — treat the table's continued presence on today's live docs.python.org/3/library/xml.html as [uncertain]."
+  ],
+  "uncertain": [
+    "pitfalls"
+  ]
+}

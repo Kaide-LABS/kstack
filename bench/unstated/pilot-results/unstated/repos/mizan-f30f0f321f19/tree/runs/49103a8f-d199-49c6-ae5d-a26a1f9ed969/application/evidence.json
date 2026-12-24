@@ -1,0 +1,8 @@
+{
+  "passed": false,
+  "results": [],
+  "unmet": [],
+  "downgraded": [],
+  "couldNotRun": "opencode-cli: The AI provider took too long to answer and was stopped.",
+  "notes": ""
+}

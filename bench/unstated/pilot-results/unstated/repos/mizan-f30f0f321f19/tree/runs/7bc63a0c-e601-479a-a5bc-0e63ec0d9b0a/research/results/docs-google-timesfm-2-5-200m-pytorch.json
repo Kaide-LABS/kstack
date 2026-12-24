@@ -1,0 +1,77 @@
+{
+  "summary": "The build should use the Hugging Face checkpoint google/timesfm-2.5-200m-pytorch, whose weights and source code are Apache-2.0 licensed, loaded via the `timesfm` PyPI/GitHub package's `TimesFM_2p5_200M_torch.from_pretrained()` class, configured with `model.compile(ForecastConfig(...))`, and run via `model.forecast(horizon=..., inputs=[...])` returning point and quantile forecasts. Google has since released TimesFM 3.0 (PyPI 3.0.2, ~Aug–Sept 2026) as the new flagship, but 3.0's self-hosted weights are under a non-commercial license, which is exactly why this build must pin the checkpoint id to the 2.5-200m-pytorch Apache-2.0 release and explicitly reject 3.0. The `timesfm` package should be installed only via an optional extra (`pip install timesfm[torch]`), never as a base dependency, consistent with the gate's requirement to keep torch/TimesFM optional.",
+  "key_findings": [
+    "google/timesfm-2.5-200m-pytorch model weights are licensed Apache-2.0, per the Hugging Face model card.",
+    "TimesFM 3.0 (PyPI 3.0.2, released ~Aug/Sept 2026) is now the latest release; its self-hosted weights use a separate 'timesfm-non-commercial-license-v1.0' license restricting non-Cloud use to non-commercial/non-production purposes — this directly supports the build's requirement to pin 2.5 (Apache-2.0) and reject 3.0.",
+    "Loading pattern: `timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=True)`.",
+    "The model must then be configured via `model.compile(ForecastConfig(...))` with fields including `max_context` (example default 1024), `max_horizon` (example default 256), `normalize_inputs=True`, `use_continuous_quantile_head=True`, `force_flip_invariance=True`, `infer_is_positive=True`, `fix_quantile_crossing=True`.",
+    "Inference call: `point_forecast, quantile_forecast = model.forecast(horizon=12, inputs=[...])`, returning `point_forecast.shape == (batch, horizon)` and `quantile_forecast.shape == (batch, horizon, 10)` where column 0 is the mean and columns 1-9 are deciles 0.1 through 0.9.",
+    "Training data cutoffs cited for the checkpoint: Wikimedia Pageviews through November 2023, Google Trends through end of 2022, plus the GiftEvalPretrain dataset and synthetic/augmented series.",
+    "On 2 October 2025 the repository fused the model's QKV matrices for a speed optimisation; the authors state numerical results are unchanged but users must reinstall the latest `timesfm` package to get the change, meaning package version and checkpoint id should both be pinned to avoid silent drift.",
+    "PyPI `timesfm` package install extras observed on the current listing: `[torch]`, `[mlx]`, `[flax]`, `[xreg]`; requires Python >=3.10.",
+    "A direct fetch of the GitHub repo's README specifically for the 2.5-200m checkpoint usage example failed (HTTP 503) on one attempt, and a root README fetch instead surfaced a 3.0-era code example rather than a 2.5-specific one; the Hugging Face model card was the more reliable, consistently-reproducible source for the exact 2.5 usage snippet used above. [uncertain: whether this reflects a genuine documentation reorganisation toward 3.0 or a transient fetch failure]",
+    "One fetched source reported a much larger maximum context length (up to ~16,384 steps) for the 2.5 checkpoint than the 1024 example default shown in the model card's ForecastConfig snippet; the true hard maximum context for this exact pinned checkpoint was not independently confirmed from a single authoritative page opened directly. [uncertain: exact maximum supported context length for timesfm-2.5-200m-pytorch]"
+  ],
+  "recommendations": [
+    "Install `timesfm` only via an optional extras group (e.g. `mizan[forecast]` wrapping `timesfm[torch]`), never as a base dependency, so the base package and CI base job stay free of torch/TimesFM (AC #8).",
+    "In the adapter, load with `timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=False)` for test/CI determinism; make `torch_compile` configurable but default off outside production-perf paths.",
+    "Pass `ForecastConfig` fields explicitly (max_context, max_horizon, normalize_inputs, use_continuous_quantile_head, force_flip_invariance, infer_is_positive, fix_quantile_crossing) rather than relying on library defaults, since defaults may shift between `timesfm` releases.",
+    "Treat `model.forecast()`'s returned `quantile_forecast` as informational only — never as the probability source for calibration. Compute PIT-histogram and reliability-diagram data from the adapter's point forecast versus realised candle closes instead, which directly satisfies AC #3.",
+    "Add a unit test asserting the pinned adapter model id equals exactly the string `\"google/timesfm-2.5-200m-pytorch\"`, and a second test that rejects any configuration pointing at a 3.0 checkpoint id, satisfying AC #7 and reflecting the real license split found above.",
+    "Pin an exact `timesfm` package version alongside the checkpoint id (not just a loose version range) given the October 2025 QKV-fusion change, so a future package upgrade cannot silently alter model internals for the frozen offline fixtures.",
+    "Keep the deterministic stub forecaster path (AC #9, #10) fully independent of the `timesfm` import — the gate/adapter interface must be satisfiable by a stub with no torch or network dependency.",
+    "Since TimesFM 3.0 is now the actively developed headline release, capture the exact 2.5-200m-pytorch usage snippet and ForecastConfig fields in this project's own internal docs/tests now, rather than depending on the upstream README continuing to document the superseded 2.5 checkpoint in the same place."
+  ],
+  "as_of": "2026-11-26 (checked against Hugging Face model card, GitHub repo, and PyPI package listing for timesfm, with timesfm package currently at 3.0.2 per PyPI; pinned checkpoint google/timesfm-2.5-200m-pytorch remains published and Apache-2.0)",
+  "sources": [
+    {
+      "title": "google/timesfm-2.5-200m-pytorch (Hugging Face model card)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch",
+      "type": "official-docs",
+      "quote": "TimesFM (Time Series Foundation Model) is a pretrained time-series foundation model developed by Google Research for time-series forecasting... License: Apache 2.0."
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch README (Hugging Face)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/blob/main/README.md",
+      "type": "official-docs",
+      "quote": "model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=True) ... point_forecast, quantile_forecast = model.forecast(horizon=12, inputs=[...])"
+    },
+    {
+      "title": "google-research/timesfm (GitHub repository)",
+      "url": "https://github.com/google-research/timesfm",
+      "type": "repo",
+      "quote": "Weights 1.0-2.5: Apache-2.0. Weights 3.0: Non-commercial license (timesfm-non-commercial-license-v1.0). Commercial/production use permitted through Google Cloud (BigQuery ML, Vertex AI)."
+    },
+    {
+      "title": "google-research/timesfm README (master branch)",
+      "url": "https://github.com/google-research/timesfm/blob/master/README.md",
+      "type": "repo",
+      "quote": "TimesFM 2.5 gets rid of the frequency indicator compared to version 2.0. ... pip install timesfm[torch] / pip install timesfm[mlx]."
+    },
+    {
+      "title": "timesfm · PyPI",
+      "url": "https://pypi.org/project/timesfm/",
+      "type": "official-docs",
+      "quote": "Current Version: 3.0.2. Available Extras: torch, mlx, flax, xreg. Python: >=3.10. ... version 3.0 weights are restricted to 'non-commercial, non-production use' under a separate license."
+    }
+  ],
+  "current_version": "timesfm package: 3.0.2 (PyPI, current listing); build-pinned checkpoint: google/timesfm-2.5-200m-pytorch, a stable, still-published, Apache-2.0-licensed checkpoint superseded as flagship by the now non-commercially-licensed 3.0.",
+  "api_surface": [
+    "timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=...)",
+    "model.compile(ForecastConfig(max_context=..., max_horizon=..., normalize_inputs=True, use_continuous_quantile_head=True, force_flip_invariance=True, infer_is_positive=True, fix_quantile_crossing=True))",
+    "model.forecast(horizon=int, inputs=list[np.ndarray]) -> (point_forecast: shape (batch, horizon), quantile_forecast: shape (batch, horizon, 10))",
+    "pip install timesfm[torch] (optional extra; also timesfm[mlx], timesfm[flax], timesfm[xreg] exist)"
+  ],
+  "pitfalls": [
+    "TimesFM 3.0 self-hosted weights carry a non-commercial license (timesfm-non-commercial-license-v1.0); only Google Cloud-hosted 3.0 usage is commercially permitted — reinforces why this build pins 2.5 (Apache-2.0) and must reject any 3.0 model id.",
+    "On 2 October 2025 the repo fused the model's QKV matrices for speed; numerical results are claimed unchanged, but the `timesfm` package must be reinstalled — pin exact package version plus checkpoint id to avoid silent drift in frozen offline fixtures.",
+    "`model.forecast()`'s `quantile_forecast` output (mean + deciles 0.1-0.9) must not be used as the probability source for calibration per the build's acceptance criteria; PIT/reliability data must be derived independently from realised prices.",
+    "Documented example defaults for `ForecastConfig` (max_context=1024, max_horizon=256) are much smaller than a context-length figure (~16,384) reported for the 2.5 checkpoint elsewhere; the exact supported maximum for this pinned checkpoint was not independently confirmed from one authoritative page, so do not assume the larger figure without empirical verification. [uncertain]",
+    "`torch_compile=True` is used in the official loading example, which requires an active torch/CUDA-capable environment — confirms this dependency must stay strictly inside the optional extra, never the base install.",
+    "Upstream documentation now foregrounds TimesFM 3.0; one GitHub README fetch for 2.5-specific usage 503'd and another surfaced a 3.0-flavoured example instead of 2.5 — treat the Hugging Face model card as the more durable reference for 2.5 usage syntax going forward. [uncertain]"
+  ],
+  "uncertain": [
+    "key_findings",
+    "pitfalls"
+  ]
+}

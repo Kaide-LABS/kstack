@@ -1,0 +1,51 @@
+{
+  "summary": "The google/timesfm-2.5-200m-pytorch checkpoint's documented maximum supported context length is 16,384 timesteps (often described as '16k'), up from 2,048 in TimesFM 2.0/2.1. This is confirmed both in the model's architecture config (context_length and max_position_embeddings both default to 16384) and in the google-research/timesfm GitHub repo's own release note and system-requirements doc. The native timesfm pytorch quickstart example configures ForecastConfig with max_context=1024 purely as a practical/memory-conscious runtime setting, not as the model's hard ceiling — the repo explicitly states such max_context tiers are 'conservative recommendations based on memory-performance tradeoffs, not hard limits.' For the fixed compile-time ceiling in Mizan's forecaster, 16,384 is the correct documented maximum to treat as the architectural ceiling (with any lower operational value being a deliberate, logged choice rather than the model's true limit).",
+  "key_findings": [
+    "HF transformers' TimesFm2_5Config (the official transformers port of this checkpoint) defines context_length: int = 16384 and max_position_embeddings: int = 16384 as defaults, per https://huggingface.co/docs/transformers/model_doc/timesfm2_5 — 'context_length (int, optional, defaults to 16384): The length of the input context' and 'max_position_embeddings (int, optional, defaults to 16384): The maximum sequence length that this model might ever be used with.'",
+    "The google-research/timesfm GitHub repo's README 'Update - Sept. 15, 2025' section (TimesFM 2.5 release note) states the model 'supports up to 16k context length, up from 2048' — this is the primary announcement of the 16,384 ceiling for this checkpoint generation.",
+    "The repo's own system_requirements.md states: 'TimesFM 2.5 supports up to 16,384 context points, but smaller values are recommended for most use cases,' and explicitly: 'The max_context values in each tier are conservative recommendations based on memory-performance tradeoffs, not hard limits' — meaning 1024/2048/4096 examples seen elsewhere are tuning choices, not the model's documented max.",
+    "The native timesfm pytorch package's own quickstart example (seen on the HF model card/README for google/timesfm-2.5-200m-pytorch) configures ForecastConfig(max_context=1024) when calling model.compile() — this is a configurable runtime parameter the user sets, distinct from the architectural ceiling of 16384.",
+    "config.json for google/timesfm-2.5-200m-pytorch on Hugging Face (main branch) lists context_length: 16384, alongside horizon_length: 128, patch_length: 32, hidden_size: 1280, num_hidden_layers: 20 — consistent with the transformers config defaults above.",
+    "The checkpoint identifier itself (google/timesfm-2.5-200m-pytorch) is unaffected by this; no renaming or versioning implications were found that would conflict with the acceptance criterion to keep it unchanged."
+  ],
+  "recommendations": [
+    "Use 16,384 as the documented architectural maximum context length for google/timesfm-2.5-200m-pytorch when deciding the fixed compile-time ceiling referenced in acceptance criteria 2–3.",
+    "Do not conflate the quickstart example's max_context=1024 with the model's true maximum — that figure is a memory/performance tuning choice from the repo's own example, not a hard limit; cite the system_requirements.md language ('conservative recommendations... not hard limits') if documenting this distinction in code comments or docs.",
+    "If Mizan's fixed ceiling ends up being some value lower than 16384 for memory/performance reasons (e.g. matching the ~365-bar daily-candle use case), document explicitly in code/docs that the chosen ceiling is an operational choice below the checkpoint's documented 16384 maximum, and ensure any context exceeding that chosen ceiling is logged/surfaced per acceptance criterion 3.",
+    "When verifying compile/call counts per acceptance criterion 2, be aware context_length and max_position_embeddings are both 16384 by default in the transformers port, but the native timesfm.ForecastConfig path recompiles based on max_context/max_horizon passed to .compile() — confirm which of the two APIs (native timesfm package vs transformers TimesFm2_5ModelForPrediction) Mizan actually uses, since the compile semantics differ."
+  ],
+  "as_of": "google-research/timesfm GitHub README 'Update - Sept. 15, 2025' section; HF transformers docs for TimesFm2_5Config as of transformers v5.24.1 documentation page (fetched 2026-11-28); HF config.json for google/timesfm-2.5-200m-pytorch main branch (fetched 2026-11-28)",
+  "sources": [
+    {
+      "title": "TimesFM 2.5 — Hugging Face Transformers documentation (TimesFm2_5Config)",
+      "url": "https://huggingface.co/docs/transformers/model_doc/timesfm2_5",
+      "type": "official-docs",
+      "quote": "context_length (int, optional, defaults to 16384) : The length of the input context. ... max_position_embeddings (int, optional, defaults to 16384) : The maximum sequence length that this model might ever be used with."
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch · Hugging Face (config.json)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/blob/main/config.json",
+      "type": "official-docs",
+      "quote": "\"context_length\": 16384"
+    },
+    {
+      "title": "google-research/timesfm GitHub repository README (Update - Sept. 15, 2025)",
+      "url": "https://github.com/google-research/timesfm",
+      "type": "repo",
+      "quote": "supports up to 16k context length, up from 2048"
+    },
+    {
+      "title": "timesfm-forecasting/references/system_requirements.md — google-research/timesfm",
+      "url": "https://github.com/google-research/timesfm/blob/master/timesfm-forecasting/references/system_requirements.md",
+      "type": "repo",
+      "quote": "TimesFM 2.5 supports up to 16,384 context points, but smaller values are recommended for most use cases. ... The max_context values in each tier are conservative recommendations based on memory-performance tradeoffs, not hard limits."
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch · Hugging Face (model card / README, quickstart)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/blob/main/README.md",
+      "type": "official-docs",
+      "quote": "model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(\"google/timesfm-2.5-200m-pytorch\", torch_compile=True) ... max_context=1024"
+    }
+  ],
+  "uncertain": []
+}

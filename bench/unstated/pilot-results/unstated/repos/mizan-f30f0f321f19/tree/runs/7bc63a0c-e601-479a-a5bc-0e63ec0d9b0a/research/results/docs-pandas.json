@@ -1,0 +1,75 @@
+{
+  "summary": "The official pandas documentation (pandas.pydata.org) currently lists pandas 3.1.1 as the stable release, installable via `pip install pandas` (optionally with extras like `pandas[parquet]`, `pandas[performance]`, or `pandas[all]`), and requiring Python 3.11+ and NumPy ≥2.0.2. For this build, pandas will be used for DataFrame/Series manipulation of candle data, DatetimeIndex-based rolling/expanding windows to implement walk-forward splits with purge/embargo gaps, `.iloc` integer-position slicing for train/test window boundaries, and `groupby` for per-token/per-regime breakdowns. The major pitfall for a project started in 2026 is that pandas 3.0 (the first version after the 2.x series) made Copy-on-Write the default and non-optional behavior, changed default string inference to a dedicated `str` dtype, switched default datetime resolution from nanoseconds to microseconds, replaced `pytz` with `zoneinfo`, and dropped support for Python <3.11 — all of which affect how candle-timestamp data and chained assignments must be written.",
+  "key_findings": [
+    "Official pandas install docs (pandas.pydata.org/docs/getting_started/install.html) state the current stable version is pandas 3.1.1, installed via `pip install pandas`; optional extras include `pandas[parquet]`, `pandas[performance]`, `pandas[excel]`, or `pandas[all]`.",
+    "Required dependencies per the install docs: NumPy ≥2.0.2, python-dateutil ≥2.9.0, tzdata (Windows/Pyodide only).",
+    "pandas 3.0.0 whatsnew (pandas.pydata.org/docs/whatsnew/v3.0.0.html) confirms Python support was dropped below 3.11 as part of the 3.0 release.",
+    "pandas 3.0.0 makes Copy-on-Write (CoW) the permanent default: every indexing/slicing operation behaves as a copy, chained assignment (`df[col][row] = value`) no longer mutates the original, and `SettingWithCopyWarning` was removed entirely.",
+    "pandas 3.0.0 infers string columns as a dedicated `str` dtype by default instead of `object`; missing values in `str` columns are always `NaN`, and the dtype can only hold strings or NA (not arbitrary Python objects).",
+    "pandas 3.0.0 changes default datetime/timedelta resolution from nanoseconds to microseconds (resolution is now inferred from input precision), which changes integer-cast values by a factor of 1000 for timestamp columns.",
+    "pandas 3.0.0 switches default timezone representation from `pytz` to the standard-library `zoneinfo`; `pytz` is no longer a required dependency and ambiguous/nonexistent-time errors are now `ValueError` instead of pytz exceptions.",
+    "pandas 3.0.0 removed legacy offset aliases `M`, `Q`, `Y`, `BM`, `BQ`, `BY` in favor of `ME`, `QE`, `YE`, `BME`, `BQE`, `BYE` (these aliases were deprecated starting in the 2.x series).",
+    "The `rolling()` window API (pandas.pydata.org/docs/user_guide/window.html) accepts an integer `window` (observation count) or a time-offset string (e.g. `'2D'`) when the index is a monotonic `DatetimeIndex`; `min_periods` defaults to 1 for time-based windows and to `window` for fixed windows; `closed` controls endpoint inclusion (`'right'`, `'left'`, `'both'`, `'neither'`).",
+    "`pandas.api.indexers.FixedForwardWindowIndexer` and the custom `BaseIndexer` subclass mechanism (user guide, same page) allow building forward-looking or custom gap/embargo window logic directly on top of `.rolling()`.",
+    "`DataFrame.iloc` (pandas.pydata.org/docs/reference/api/pandas.DataFrame.iloc.html) is purely integer-position based, accepts integers, lists/arrays of integers, int slices, boolean arrays, and callables, and raises `IndexError` for out-of-bounds integer access (but allows out-of-bounds slices per NumPy/Python semantics) — useful for exact train/test boundary slicing in walk-forward splits."
+  ],
+  "recommendations": [
+    "Pin a pandas version compatible with Python 3.11+ (pandas 3.0+ dropped <3.11 support); confirm the project's declared Python floor matches before upgrading past the 2.x line.",
+    "Build walk-forward purge/embargo splits using explicit integer-position slicing via `.iloc` on a sorted/monotonic DatetimeIndex rather than label-based time arithmetic, to make the no-overlap/no-adjacency test deterministic and easy to assert on positional gaps.",
+    "If using `rolling()`/`expanding()` for any windowed feature or statistic, use time-offset windows (e.g. `'2D'`) only on a verified monotonic DatetimeIndex and set `min_periods` explicitly — do not rely on the fixed-window default of `min_periods=window`.",
+    "Avoid chained assignment patterns (`df[col][row] = x`) anywhere in new crypto/signal code since Copy-on-Write (default since pandas 2.x, permanent in 3.0) silently breaks them; use `.loc`/`.at` single-step assignment instead.",
+    "Treat all timestamp columns pulled from DuckDB's candles table explicitly: verify the resolution (µs vs ns) pandas infers on `to_datetime()`/`date_range()`, since pandas 3.0 changed the default from ns to µs, which can silently change integer timestamp math used in purge/embargo gap calculations.",
+    "Use `groupby()` on token and regime columns to produce the required per-token and per-regime rows as distinct records, rather than manually looping — this keeps aggregation logic consistent with the aggregate rows.",
+    "Because pandas' own type stubs are incomplete, plan for `pandas-stubs` or targeted `# type: ignore[...]` with justification where mypy --strict flags pandas call sites, since this is a known friction point with frozen Pydantic models holding pandas-derived data.",
+    "Do not use deprecated/removed offset aliases (`M`, `Q`, `Y`, `BM`, `BQ`, `BY`) anywhere in time-based windowing or resampling code; use `ME`, `QE`, `YE`, etc."
+  ],
+  "as_of": "pandas official docs as fetched 2026-11-26; stable version 3.1.1, with breaking-change baseline documented in the pandas 3.0.0 whatsnew",
+  "sources": [
+    {
+      "title": "Installation — pandas documentation",
+      "url": "https://pandas.pydata.org/docs/getting_started/install.html",
+      "type": "official-docs",
+      "quote": "pip install pandas ... Required dependencies: NumPy, python-dateutil, tzdata"
+    },
+    {
+      "title": "What's new in 3.0.0 — pandas documentation",
+      "url": "https://pandas.pydata.org/docs/whatsnew/v3.0.0.html",
+      "type": "official-docs",
+      "quote": "Copy-on-Write ... every indexing operation and method now behaves as a copy in terms of the user API ... Support for Python < 3.11 removed"
+    },
+    {
+      "title": "Window Operations — pandas user guide",
+      "url": "https://pandas.pydata.org/docs/user_guide/window.html",
+      "type": "official-docs",
+      "quote": "window : int, timedelta, str, offset, or BaseIndexer subclass ... min_periods : int, default None ... Minimum number of observations in window required to have a value"
+    },
+    {
+      "title": "pandas.DataFrame.iloc — pandas documentation",
+      "url": "https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.iloc.html",
+      "type": "official-docs",
+      "quote": "Purely integer-location based indexing for selection by position. .iloc[] is primarily integer position based (from 0 to length-1 of the axis)"
+    }
+  ],
+  "current_version": "pandas 3.1.1 (per official install docs opened on 2026-11-26)",
+  "api_surface": [
+    "pandas.DataFrame / pandas.Series as the core candle-data container",
+    "DataFrame.iloc[...] for integer-position-based train/test/purge/embargo window slicing",
+    "DatetimeIndex and pandas.to_datetime() for candle timestamps",
+    "DataFrame.rolling(window=..., min_periods=..., closed=...) / .expanding() for any windowed statistics",
+    "pandas.api.indexers.BaseIndexer / FixedForwardWindowIndexer for custom purge/embargo gap window logic",
+    "DataFrame.groupby(['token']) and .groupby(['regime']) for per-token and per-regime row breakdowns",
+    "DataFrame.loc[...] / .at[...] for safe (non-chained) assignment under Copy-on-Write",
+    "DataFrame.sort_index() / is_monotonic_increasing checks before time-based rolling or split logic"
+  ],
+  "pitfalls": [
+    "pandas 3.0 made Copy-on-Write permanent and default: chained assignment (df[col][row]=x) silently fails to mutate; must use .loc/.at",
+    "pandas 3.0 infers a dedicated `str` dtype by default instead of `object` for string columns, changing behavior around missing-value handling (always NaN)",
+    "pandas 3.0 changed default datetime/timedelta resolution from nanoseconds to microseconds, which can change integer-cast timestamp values by 1000x",
+    "pandas 3.0 replaced pytz-based timezones with zoneinfo by default; ambiguous/nonexistent local times now raise ValueError instead of pytz-specific exceptions",
+    "Legacy frequency/offset aliases M, Q, Y, BM, BQ, BY were removed in 3.0 in favor of ME, QE, YE, BME, BQE, BYE",
+    "pandas 3.0 requires Python 3.11+; projects pinning older Python must stay on pandas 2.x",
+    "Time-based rolling windows (e.g. window='2D') require a monotonic DatetimeIndex or results are undefined/incorrect",
+    "pandas' own type stubs are incomplete, which commonly causes friction under mypy --strict and may require pandas-stubs or scoped ignores"
+  ],
+  "uncertain": []
+}

@@ -1,0 +1,70 @@
+{
+  "summary": "Build offline fixtures with httpx.MockTransport(handler), where the handler inspects request.url.path (and request.url.params for query-string REST calls) to branch between the two Binance surfaces: data.binance.vision zip downloads and data-api.binance.vision JSON REST calls. For zip downloads, construct the fixture by writing kline CSV rows (no header, Binance's 12-column schema) into an in-memory zipfile.ZipFile backed by io.BytesIO via writestr(), then return httpx.Response(200, content=buffer.getvalue()) from the handler so the ingestion code's own unzip-and-parse path is exercised end-to-end. For REST calls (e.g. exchangeInfo, klines), return httpx.Response(200, json=...) with hand-built JSON matching Binance's documented response shape. Pass the MockTransport into the httpx.Client/AsyncClient under test via the transport= argument so no real socket is ever opened, and use separate handler branches (or distinct mounts) to simulate 200/404/partial-content cases for missing days, delisted symbols, and partially available months.",
+  "key_findings": [
+    "httpx.MockTransport(handler) takes a single callable; a sync handler is used with httpx.Client, an async handler (async def handler(request): ...) is used with httpx.AsyncClient — confirmed on the official Transports doc.",
+    "The handler signature is handler(request) -> httpx.Response; inside it you can inspect request.url.path, request.url.params, and request.method to branch per-endpoint before building the mocked Response.",
+    "httpx.Response supports a content= kwarg for raw bytes, which is the mechanism to return zip-file bytes as the mocked body instead of json=; this is standard httpx Response API usage, not something zip-specific.",
+    "To build the zip fixture offline: open zipfile.ZipFile(io.BytesIO(), mode='w'), add the CSV payload with writestr('<SYMBOL>-<INTERVAL>-<YYYY-MM>.csv', csv_bytes), close/flush, then call buffer.getvalue() to get the bytes to hand to httpx.Response(content=...).",
+    "Binance kline CSV rows (as distributed under data.binance.vision) have no header row and 12 columns: open_time, open, high, low, close, volume, close_time, quote_volume, trades, taker_buy_base_volume, taker_buy_quote_volume, ignore.",
+    "Binance's public bulk-data URL convention is .../spot/monthly/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-YYYY-MM.zip for monthly files and the equivalent daily path with YYYY-MM-DD, per the binance/binance-public-data repo structure — useful for shaping the mock handler's path-matching logic.",
+    "data-api.binance.vision exposes unauthenticated GET /api/v3/exchangeInfo and GET /api/v3/klines (JSON) with no API key required, confirmed via Binance's official developer docs — these are the REST endpoints to mock with json= responses for symbol-existence and range checks.",
+    "For third-party/richer mocking needs, the official httpx docs point to the respx library and the pytest-httpx plugin as alternatives to hand-rolled MockTransport, though plain MockTransport is sufficient and dependency-light for this build.",
+    "Binance's public documentation states that from 2025-01-01 onward, SPOT data timestamps in the bulk files shift from milliseconds to microseconds; this detail did not come with an explicit effective-date confirmation beyond the search snippet itself."
+  ],
+  "recommendations": [
+    "Use one httpx.MockTransport per test (or a dict of per-host mounts) with a handler that dispatches on request.url.host and request.url.path, so zip-download requests to data.binance.vision and JSON REST requests to data-api.binance.vision are handled by clearly separate code branches in the fixture.",
+    "Build zip fixtures with zipfile.ZipFile over io.BytesIO and writestr(), writing header-less CSV rows that match Binance's 12-column kline schema exactly, so the ingestion module's real unzip/parse code runs unmodified against the fixture.",
+    "Return httpx.Response(404) (or whatever status Binance actually returns for a missing symbol/date combination) from the mock handler to drive the 'missing days / delisted / not-yet-listed' test cases required by the acceptance criteria, rather than raising inside the handler.",
+    "For partially-available-month cases, return a zip fixture whose CSV rows cover only a subset of the expected days, and assert the ingestion code reports the gap explicitly rather than back-filling or dropping silently.",
+    "Pass transport=httpx.MockTransport(handler) explicitly into the client constructor used by the ingestion module (do not monkeypatch global httpx state), keeping the test fully hermetic and compatible with mypy --strict typing of the client.",
+    "Do not reach for respx or pytest-httpx unless plain MockTransport proves insufficient — they add a dependency the PRD does not require, and MockTransport alone is enough to cover both the zip-download and REST-JSON surfaces."
+  ],
+  "as_of": "2026-11-26 (sources reflect httpx's current advanced-transports docs and Binance's current public-data/API docs; no explicit version pin was shown on the httpx transports page)",
+  "sources": [
+    {
+      "title": "Transports - HTTPX",
+      "url": "https://www.python-httpx.org/advanced/transports/",
+      "type": "official-docs",
+      "quote": "httpx.MockTransport(handler) ... def handler(request): return httpx.Response(200, json={\"text\": \"Hello, world!\"})"
+    },
+    {
+      "title": "Market Data endpoints - Binance Developers",
+      "url": "https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints",
+      "type": "official-docs",
+      "quote": "GET /api/v3/exchangeInfo ... GET /api/v3/klines ... data-api.binance.vision"
+    },
+    {
+      "title": "Market Data Only - Binance Spot API FAQ",
+      "url": "https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only",
+      "type": "official-docs",
+      "quote": "Market data endpoints ... do not require any authentication"
+    },
+    {
+      "title": "binance/binance-public-data (via DeepWiki: Data Organization)",
+      "url": "https://deepwiki.com/binance/binance-public-data/1.2-data-organization",
+      "type": "repo",
+      "quote": "klines monthly files follow .../spot/monthly/klines/{SYM}/{INT}/{SYM}-{INT}-YYYY-MM.zip ... daily files follow .../spot/daily/klines/{SYM}/{INT}/{SYM}-{INT}-YYYY-MM-DD.zip"
+    },
+    {
+      "title": "A Technical Guide to Downloading and Managing Binance Historical Crypto Market Data",
+      "url": "https://dev.to/pi19404/a-technical-guide-to-downloading-and-managing-binance-historical-crypto-market-data-d82",
+      "type": "article",
+      "quote": "The timestamp for SPOT Data from January 1st, 2025 onwards will be in microseconds."
+    },
+    {
+      "title": "Python: Create in Memory Zip File",
+      "url": "https://www.gaudreault.ca/create-in-memory-zip-file/",
+      "type": "article",
+      "quote": "Open a ZipFile on a BytesIO buffer for writing, add entries with writestr, close the ZipFile, then obtain the resulting bytes with buffer.getvalue()."
+    },
+    {
+      "title": "Colin-b/pytest_httpx - pytest fixture to mock HTTPX",
+      "url": "https://github.com/Colin-b/pytest_httpx",
+      "type": "repo",
+      "quote": "httpx_mock.add_response(content=b\"This is my bytes content\")"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

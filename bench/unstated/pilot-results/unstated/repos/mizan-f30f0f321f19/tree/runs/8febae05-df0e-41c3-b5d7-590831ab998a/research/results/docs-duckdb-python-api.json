@@ -1,0 +1,101 @@
+{
+  "summary": "The official DuckDB Python documentation (duckdb.org/docs/2.0/) covers the current stable release, DuckDB 2.0.1 (LTS), released 2026-10-21 and supported through at least October 2027. It is installed via `pip install duckdb` (requires Python >=3.11) and exposes a DB-API-style connection (`duckdb.connect(database, read_only, config)`), `execute()`/`executemany()` with `?`, `$1`, or `$name` parameter styles, `fetchall()`/`df()` for reads, a context-managed `Appender` for efficient bulk row inserts, and native `INSERT ... ON CONFLICT` / `INSERT OR REPLACE` upsert support that requires a PRIMARY KEY or UNIQUE constraint — directly usable for this build's candle-table upsert and persistent-file cache needs. Key things to watch: the 2.0 storage format is forward-only (older DuckDB can't read 2.0 files), `fetchone()` was removed from the lazy Relation API in 2.0, and DuckDB enforces a single-writer-process model for a given database file (fine for this build's single-process ingestion pipeline).",
+  "key_findings": [
+    "Current stable: DuckDB 2.0.1 (LTS), released 2026-10-21 (PyPI shows 2.0.1 dated 2026-11-20); LTS supported through at least October 2027.",
+    "Install: `pip install duckdb` (or `pip install --upgrade duckdb`); PyPI package requires Python >=3.11.0 (3.11–3.15 classifiers listed); free-threaded CPython builds are not supported.",
+    "`duckdb.connect(database, read_only=False, config={...})` opens a persistent file-backed connection; using `':memory:'` gives an in-memory DB. Data written to a persistent connection is reloadable by reconnecting to the same file.",
+    "DB-API surface: `execute()`, `executemany()`, `fetchall()`, `fetchone()`, `fetchmany(size)`, `df()`; parameter placeholders support `?` (positional list), `$1`/`$2` (positional reusable), and `$name` (dict-based named params).",
+    "Bulk/table creation: `CREATE TABLE ... AS SELECT * FROM <registered_df_or_relation>`, plus `duckdb.register()` to expose a pandas/Polars/Arrow object under a SQL name for querying or INSERT-ing into existing tables.",
+    "Appender API: `with duckdb.appender('table_name') as appender: appender.append_row(...)` is the documented efficient bulk-insert pattern (context manager auto-commits).",
+    "Upsert: `INSERT ... ON CONFLICT (...) DO UPDATE SET ... = EXCLUDED....` or shorthand `INSERT OR REPLACE INTO` / `INSERT OR IGNORE INTO`; ON CONFLICT requires a PRIMARY KEY or UNIQUE constraint on the target table.",
+    "CSV/Parquet ingestion helpers: `duckdb.read_csv()`, `read_parquet()`, `read_json()`, and direct SQL-from-file (`SELECT * FROM 'file.csv'`) — relevant for reading cached/extracted kline CSVs before loading into DuckDB.",
+    "Concurrency model: a DuckDB database file supports exactly one writer process at a time (that process may use multiple threads via `con.cursor()` for separate cursors/transactions); multi-process concurrent read-write is not supported in standard single-file mode (new 2.0 server/'Quack protocol' or DuckLake+Postgres are the documented workarounds, neither relevant to this build's single-process pipeline).",
+    "Breaking change (2.0): `fetchone()` was removed from the Relation API because relations are lazy and re-execute on each access; `fetchone()` remains available on the cursor/DB-API `execute()` result, so do not call `.fetchone()` directly on a `con.sql(...)` relation object.",
+    "Breaking change (2.0): storage file format changed — DuckDB <2.0 cannot open database files written by 2.0 (2.0 can still read/write older-format files), a one-way compatibility pitfall if the dev machine or CI ever pins an older duckdb package.",
+    "Breaking change (2.0): integer division/modulo by zero now raises an error instead of returning NULL; build requires C++17 (up from C++11) in source builds; osx_amd64 (Intel macOS) support is being phased out starting 2.1.",
+    "Multi-threaded Python use: each thread must get its own cursor via `con.cursor()`; reusing one connection object across threads concurrently raises `ResourceInUseException`."
+  ],
+  "recommendations": [
+    "Pin/verify the ingestion environment uses Python >=3.11, since duckdb 2.0.1 on PyPI will not install/import on older interpreters.",
+    "Use parameterized `execute()` (with `?` or `$name` placeholders) for all writes to avoid SQL injection and to match the existing candle-table schema/upsert pattern; use `INSERT ... ON CONFLICT (symbol, open_time) DO UPDATE SET ...` for idempotent candle upserts, which requires a PRIMARY KEY/UNIQUE constraint on those columns.",
+    "For bulk-loading parsed kline rows (from the in-memory CSV/zip fixtures and in real runs), prefer the Appender API or a `CREATE TABLE ... AS SELECT * FROM <registered arrow/pandas object>` pattern over row-by-row `execute()` loops for performance.",
+    "Do not call `.fetchone()` on a lazy `con.sql(...)` Relation object (removed in 2.0); use `con.execute(...).fetchone()` (cursor path) or materialize with `.fetchall()`/`.df()` instead.",
+    "Keep ingestion as a single writer process (as this build already does — one CLI/pipeline process per run); don't attempt concurrent multi-process writes to the same DuckDB candles file, since that isn't supported outside DuckDB's new server/Quack-protocol mode.",
+    "If the raw cache or candles DB file needs to be portable/opened by an older DuckDB version elsewhere, be aware the 2.0 storage format is one-way incompatible with pre-2.0 DuckDB — confirm the dev machine and any CI share the same DuckDB major version."
+  ],
+  "as_of": "DuckDB 2.0.1 (LTS), released 2026-10-21; PyPI metadata checked 2026-11-20; docs pages fetched under the /docs/2.0/ path",
+  "sources": [
+    {
+      "title": "DuckDB Python Client Overview",
+      "url": "https://duckdb.org/docs/2.0/clients/python/overview.html",
+      "type": "official-docs",
+      "quote": "DuckDB requires Python 3.11 or newer. Free-threaded builds of CPython are not supported."
+    },
+    {
+      "title": "DuckDB Installation",
+      "url": "https://duckdb.org/docs/2.0/installation.html",
+      "type": "official-docs",
+      "quote": "latest long-term support release is 2.0.1 (LTS)"
+    },
+    {
+      "title": "DuckDB SQL INSERT statement",
+      "url": "https://duckdb.org/docs/2.0/sql/statements/insert.html",
+      "type": "official-docs",
+      "quote": "an ON CONFLICT clause can be used to perform a certain action on conflicts that arise from UNIQUE or PRIMARY KEY constraints"
+    },
+    {
+      "title": "Announcing DuckDB 2.0.0 LTS \"Cinnamon Teal\"",
+      "url": "https://duckdb.org/2026/10/21/announcing-duckdb-200",
+      "type": "official-docs",
+      "quote": "DuckDB versions before 2.0 cannot read database files created by DuckDB 2.0"
+    },
+    {
+      "title": "DuckDB Concurrency",
+      "url": "https://duckdb.org/docs/2.0/connect/concurrency.html",
+      "type": "official-docs",
+      "quote": "one process can both read and write to the database ... multiple writer threads [supported only] within that single writer process"
+    },
+    {
+      "title": "DuckDB Python DB API",
+      "url": "https://duckdb.org/docs/2.0/clients/python/dbapi.html",
+      "type": "official-docs",
+      "quote": "Give each thread its own cursor ... use the cursor() method to open additional connections with separate transactions and session settings."
+    },
+    {
+      "title": "Data Ingestion into DuckDB from Python",
+      "url": "https://duckdb.org/docs/2.0/clients/python/data_ingestion.html",
+      "type": "official-docs",
+      "quote": "with duckdb.appender(\"people\") as appender: appender.append_row(1, \"Mark\")"
+    },
+    {
+      "title": "duckdb · PyPI",
+      "url": "https://pypi.org/project/duckdb/",
+      "type": "official-docs",
+      "quote": "Latest Version: 2.0.1 ... Supported Python Versions: Python >=3.11.0"
+    }
+  ],
+  "current_version": "2.0.1 (LTS)",
+  "api_surface": [
+    "duckdb.connect(database, read_only=False, config={...})",
+    "con.execute(sql, parameters) / con.executemany(sql, seq_of_parameters)",
+    "con.fetchall() / con.fetchone() / con.fetchmany(size) / con.df()",
+    "con.sql(query) — lazy Relation API (no fetchone(); re-executes per use)",
+    "con.register(name, df_or_arrow_or_relation) for querying in-memory objects",
+    "duckdb.appender(table_name) context manager with append_row(...)",
+    "CREATE TABLE ... AS SELECT * FROM <registered object/relation>",
+    "INSERT INTO table (...) VALUES (...) ON CONFLICT (...) DO UPDATE SET col = EXCLUDED.col",
+    "INSERT OR REPLACE INTO / INSERT OR IGNORE INTO (upsert shorthand)",
+    "con.cursor() for per-thread connections/transactions",
+    "duckdb.read_csv(path) / read_parquet(path) / read_json(path) and SQL-from-file (SELECT * FROM 'file.csv')"
+  ],
+  "pitfalls": [
+    "duckdb 2.0.1 requires Python >=3.11; older interpreters cannot install/import it.",
+    "2.0 storage format is forward-only compatible: pre-2.0 DuckDB builds cannot open files written by 2.0 (2.0 can still read/write older files).",
+    "fetchone() was removed from the lazy Relation API in 2.0 (con.sql(...).fetchone() no longer works); use the cursor/execute() path instead.",
+    "Integer division/modulo by zero now raises an error instead of returning NULL (behavior change from pre-2.0).",
+    "A single DuckDB database file supports only one writer process at a time; concurrent multi-process writes to the same file are not supported without the new server/Quack-protocol mode.",
+    "Single-arrow lambda syntax (x -> x+1) is disabled by default in 2.0 SQL; not directly relevant to Python client code but relevant if any SQL in the pipeline used that syntax.",
+    "Reusing a single connection object across multiple Python threads concurrently raises ResourceInUseException; each thread needs its own cursor()."
+  ],
+  "uncertain": []
+}

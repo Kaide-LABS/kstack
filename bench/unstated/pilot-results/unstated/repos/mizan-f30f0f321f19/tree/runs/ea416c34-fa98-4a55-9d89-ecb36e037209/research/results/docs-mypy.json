@@ -1,0 +1,95 @@
+{
+  "summary": "The official mypy documentation at mypy.readthedocs.io/en/stable (current stable release 2.4.1, dated 28 Oct 2026 on PyPI) installs via `pip install mypy` and is run as `mypy --strict <paths>` or via a `[mypy]`/`[tool.mypy]` config file with `strict = True`. For this build, the relevant surface is the `mypy --strict mizan/` CLI invocation (or equivalent pyproject.toml `[tool.mypy]` strict=true config), which enables a fixed bundle of flags including `--disallow-untyped-defs`, `--disallow-any-generics`, `--warn-return-any`, and `--strict-equality`. The most significant changes in the last 2 years are the mypy 2.0 release (6 May 2026), which dropped `--python-version 3.9` support and changed several defaults (`--local-partial-types`, `--strict-bytes` per PEP 688, redesigned `--allow-redefinition`), and mypy 2.4 (1 Oct 2026), which made the native parser default and silently ignores `for`/`with` type comments.",
+  "key_findings": [
+    "Current stable mypy version is 2.4.1, released 28 Oct 2026 per PyPI; mypy 2.4 itself was released 1 Oct 2026 per the official news page.",
+    "Mypy 2.4.1 requires Python 3.10+ and supports CPython 3.10 through 3.15 per the PyPI project page [uncertain].",
+    "Install via `pip install mypy` or `python3 -m pip install mypy` per the official Getting Started guide; optional extras include `dmypy`, `mypyc`, `reports`, `install-types`, `faster-cache`, `native-parser` [uncertain].",
+    "`--strict` in 2.4.1 enables: --disallow-any-generics, --disallow-subclassing-any, --disallow-untyped-calls, --disallow-untyped-defs, --disallow-incomplete-defs, --check-untyped-defs, --disallow-untyped-decorators, --warn-redundant-casts, --warn-unused-ignores, --warn-return-any, --no-implicit-reexport, --strict-equality, --extra-checks, per the official command_line.html docs; the doc explicitly warns this list 'may change over time' and that --warn-unreachable is NOT included.",
+    "Explicitly specifying an individual flag on the command line overrides the corresponding --strict-implied setting, regardless of flag order (official command_line.html).",
+    "Config files are discovered in order mypy.ini, .mypy.ini, pyproject.toml ([tool.mypy]), setup.cfg ([mypy]); there is no merging across config files (official config_file.html).",
+    "Mypy 2.0 (6 May 2026) dropped support for `--python-version 3.9` (3.10+ required), enabled `--local-partial-types` and `--strict-bytes` (PEP 688: bytearray/memoryview no longer assignable to bytes) by default, redesigned `--allow-redefinition` to behave like the old `--allow-redefinition-new`, removed `--force-uppercase-builtins` and `--force-union-syntax`, and made `--ignore-missing-imports` apply consistently to previously-special-cased bundled stubs — confirmed by directly reading the official mypy blog post at mypy-lang.blogspot.com/2026/05/mypy-20-relased.html.",
+    "Mypy 2.4 (per the official readthedocs changelog) made the native parser the default (legacy parser via --no-native-parser, to be removed in early 2027) and silently ignores type comments on for/with statements in favor of variable annotations; it also added Python 3.15 support.",
+    "No explicit breaking changes were called out for mypy 2.1–2.3 in the official changelog beyond incremental feature additions and preparation for the native-parser default [uncertain]."
+  ],
+  "recommendations": [
+    "Run `mypy --strict mizan/` (or set `strict = true` under `[tool.mypy]` in pyproject.toml) exactly as the acceptance criteria require; do not hand-pick individual flags, since any explicit flag overrides the corresponding strict-implied setting.",
+    "Pin or verify the project's Python target is 3.10+ in mypy config (`python_version`), since mypy 2.0+ refuses to type-check with `--python-version 3.9` or lower.",
+    "Because the forecaster must construct without importing torch/timesfm, guard those imports behind TYPE_CHECKING or lazy imports and ensure mypy --strict still resolves types for the optional dependency surface (e.g. via stub-only imports under `if TYPE_CHECKING:`), avoiding `--disallow-untyped-calls`/`--warn-return-any` failures on the fake-model test path.",
+    "If upgrading mypy versions during this build, check whether `--strict-bytes` (default since 2.0) affects any bytes/bytearray handling in the checksum or archive-download code, since bytearray/memoryview are no longer implicitly assignable to bytes.",
+    "Do not rely on the legacy parser long-term; it will be removed in early 2027 per the 2.4 changelog, so avoid depending on `--no-native-parser` behavior in CI config.",
+    "Use a pinned mypy version in CI/dev requirements rather than always-latest, since 2.0 and 2.4 both changed default behavior in ways that could silently alter strict-mode results between runs."
+  ],
+  "as_of": "mypy 2.4.1 (PyPI release 28 Oct 2026); mypy 2.4 changelog entry (1 Oct 2026); mypy 2.0 blog post (6 May 2026)",
+  "sources": [
+    {
+      "title": "Mypy documentation — Welcome to mypy documentation!",
+      "url": "https://mypy.readthedocs.io/en/stable/",
+      "type": "official-docs",
+      "quote": "Mypy is a static type checker for Python... occasional changes may break backward compatibility."
+    },
+    {
+      "title": "PyPI — mypy",
+      "url": "https://pypi.org/project/mypy/",
+      "type": "official-docs",
+      "quote": "pip install mypy"
+    },
+    {
+      "title": "Mypy documentation — The mypy command line",
+      "url": "https://mypy.readthedocs.io/en/stable/command_line.html",
+      "type": "official-docs",
+      "quote": "--strict ... This flag enables a defined subset of optional error-checking flags... the exact list of flags enabled by running --strict may change over time."
+    },
+    {
+      "title": "Mypy documentation — Getting started",
+      "url": "https://mypy.readthedocs.io/en/stable/getting_started.html",
+      "type": "official-docs",
+      "quote": "You can install mypy using pip: python3 -m pip install mypy"
+    },
+    {
+      "title": "Mypy documentation — The mypy configuration file",
+      "url": "https://mypy.readthedocs.io/en/stable/config_file.html",
+      "type": "official-docs",
+      "quote": "It is important to understand that there is no merging of configuration files, as it would lead to ambiguity."
+    },
+    {
+      "title": "Mypy documentation — Release notes (changelog)",
+      "url": "https://mypy.readthedocs.io/en/stable/changelog.html",
+      "type": "official-docs",
+      "quote": "Native parser is now the default... Type comments for for and with statements are now silently ignored."
+    },
+    {
+      "title": "The Mypy Blog — Mypy News",
+      "url": "https://mypy-lang.org/news.html",
+      "type": "official-docs",
+      "quote": "Mypy 2.4 (1 Oct 2026); Mypy 2.0 (6 May 2026)"
+    },
+    {
+      "title": "The Mypy Blog — Mypy 2.0 Released",
+      "url": "https://mypy-lang.blogspot.com/2026/05/mypy-20-relased.html",
+      "type": "official-docs",
+      "quote": "Mypy no longer supports type checking code with --python-version 3.9. Use --python-version 3.10 or newer."
+    }
+  ],
+  "current_version": "2.4.1",
+  "api_surface": [
+    "CLI: `mypy --strict mizan/` or `mypy --strict <files>`",
+    "Config: `[tool.mypy]` section in pyproject.toml with `strict = true`",
+    "Per-module overrides: `[[tool.mypy.overrides]]` with `module = \"...\"` (or `[mypy-PATTERN]` in ini-style config) — e.g. to relax rules for a torch/timesfm optional-import shim",
+    "`python_version` config option to pin target Python (must be 3.10+ for mypy 2.0+)",
+    "Flags bundled under --strict: --disallow-any-generics, --disallow-subclassing-any, --disallow-untyped-calls, --disallow-untyped-defs, --disallow-incomplete-defs, --check-untyped-defs, --disallow-untyped-decorators, --warn-redundant-casts, --warn-unused-ignores, --warn-return-any, --no-implicit-reexport, --strict-equality, --extra-checks",
+    "`--ignore-missing-imports` (now applied consistently per module, no legacy bundled-stub exceptions since 2.0) for optional/untyped third-party deps like timesfm"
+  ],
+  "pitfalls": [
+    "mypy 2.0 (6 May 2026) drops --python-version 3.9 support — the project's mypy config/python_version target must be 3.10+.",
+    "mypy 2.0 enables --strict-bytes by default: bytearray/memoryview are no longer assignable to bytes (PEP 688) — relevant if checksum/archive code passes bytearray where bytes is typed.",
+    "mypy 2.0 enables --local-partial-types by default, changing type inference for partially-typed variables across scopes; legacy inference can diverge from strict-mode expectations.",
+    "mypy 2.0 redesigns --allow-redefinition to behave like the old --allow-redefinition-new and disallows re-annotating the same variable within one scope.",
+    "mypy 2.0 removes --force-uppercase-builtins and --force-union-syntax flags.",
+    "mypy 2.4 (1 Oct 2026) makes the native parser the default; the legacy parser (--no-native-parser) is slated for removal in early 2027.",
+    "mypy 2.4 silently ignores type comments on for/with statements — must use variable annotations instead.",
+    "The exact set of flags implied by --strict is explicitly documented as subject to change across releases, and any individually-specified flag on the command line overrides the strict-implied value regardless of ordering — pin the mypy version used in CI to avoid silent strict-mode drift."
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

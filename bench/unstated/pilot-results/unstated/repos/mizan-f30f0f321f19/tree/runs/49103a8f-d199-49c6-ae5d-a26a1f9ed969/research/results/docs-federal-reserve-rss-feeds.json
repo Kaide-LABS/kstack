@@ -1,0 +1,87 @@
+{
+  "summary": "The Federal Reserve Board does not publish a conventional versioned API for its news content; it offers a documented, stable page of static RSS 2.0 XML feeds at https://www.federalreserve.gov/feeds/feeds.htm, including per-category press-release feeds (all releases, monetary policy, enforcement actions, banking orders, other announcements), speeches/testimony, research paper series, and statistical release announcements. Each feed is plain RSS 2.0 (UTF-8 declaration, <rss version=\"2.0\"><channel>...<item>) with title, link, guid, description, category and RFC-822-format pubDate fields, verified directly on the live press_all.xml and press_monetary.xml feeds. 'Installation' is simply an HTTPS GET of a feed URL with a standard HTTP client -- no auth, SDK or API key. The domain has no robots.txt (404 on both www and apex), and the public disclaimer states content is in the public domain and may be copied/distributed without permission, with no documented rate limit, scraping policy, or API terms, so this build's 10 req/s SEC-style or courtesy throttling is a self-imposed choice for the Fed feeds, not a documented Fed requirement.",
+  "key_findings": [
+    "Official feed index page: https://www.federalreserve.gov/feeds/feeds.htm, listing News (Press Releases: All, Banking and Consumer Regulatory Policy, Enforcement Actions, Monetary Policy, Orders on Banking Applications, Other Announcements; Speeches and Testimony), Other feeds (Credit and Liquidity Programs, Current FAQs, Inspector General, Regulatory Reform, Board Meetings, Reporting Forms, Supervision and Regulation letters, COVID-19), Research Paper Feeds (FEDS, IFDP, FEDS Notes, all working papers), and 20+ statistical release feeds (H.10, H.15, H.3, H.8, G.19, Z.1, etc.).",
+    "Confirmed by direct fetch: https://www.federalreserve.gov/feeds/press_all.xml and https://www.federalreserve.gov/feeds/press_monetary.xml are both well-formed RSS 2.0 (<?xml version=\"1.0\" encoding=\"utf-8\" ?><rss version=\"2.0\"><channel>) with <item> elements containing title, link (CDATA-wrapped URL), guid (same URL, used as the stable identifier), description, category, and pubDate.",
+    "pubDate is RFC 822 format, e.g. 'Tue, 24 Nov 2026 19:00:00 GMT' and 'Wed, 25 Nov 2026 20:00:00 GMT' -- always present and in GMT on the items inspected.",
+    "https://www.federalreserve.gov/robots.txt and https://federalreserve.gov/robots.txt both return HTTP 404 -- no robots.txt file exists on the domain, so there is no documented crawl-delay or disallow rule to respect.",
+    "https://www.federalreserve.gov/disclaimer.htm states Board website content is in the public domain and 'may be copied and distributed without permission' unless otherwise indicated; it permits hyperlinking but not framing, and states the site is 'subject to monitoring' for lawful government purposes. It does not mention automated access, scraping, bots, or rate limits.",
+    "https://www.federalreserve.gov/website-linking-policies.htm addresses only inbound/outbound hyperlinking criteria (content relevance, no endorsement implied), not machine access to feeds.",
+    "No evidence found of any Federal Reserve Board RSS feed being discontinued or restructured in the 2024-2026 window; the only nearby retirement found was the unrelated US Treasury OFAC RSS feed, retired 2025-01-31, which is a different agency and out of scope for this build."
+  ],
+  "recommendations": [
+    "Treat the Fed feeds as a fixed, documented set of plain RSS 2.0 URLs under federalreserve.gov/feeds/*.xml; use guid (the article URL) as the stable per-item identifier for revision tracking, and store pubDate exactly as delivered (RFC 822 string) without reformatting or regenerating it if absent.",
+    "Do not build or assume any JSON/REST API for the Fed -- there isn't one for this content; httpx GET + an XML parser is the entire integration surface.",
+    "Because there is no published rate limit or robots.txt, apply the same conservative, self-imposed pacing and declared non-personal User-Agent used for the other sources rather than assuming unlimited access is sanctioned.",
+    "Record the required attribution text for the Fed Board per the locked PRD even though the disclaimer only requires permission-free copying; attribution is a build requirement, not a site requirement, so do not treat the public-domain statement as removing the need for citation.",
+    "Re-verify the feeds.htm page and robots.txt periodically since this is a government site without a versioned-API change log; no formal deprecation notice mechanism was found."
+  ],
+  "as_of": "2026-11-29 (feeds.htm last-updated 2025-09-16 per search index; live feed items observed dated 2026-11-24 and 2026-11-25)",
+  "sources": [
+    {
+      "title": "Federal Reserve Board - RSS Feeds",
+      "url": "https://www.federalreserve.gov/feeds/feeds.htm",
+      "type": "official-docs",
+      "quote": "RSS (Really Simple Syndication) is an XML-based format for distributing web content... Press Releases: All, Banking and Consumer Regulatory Policy, Enforcement Actions, Monetary Policy, Orders on Banking Applications, Other Announcements"
+    },
+    {
+      "title": "FRB Press Release Feed - All Releases (press_all.xml)",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "type": "official-docs",
+      "quote": "<title>Agencies announce dollar thresholds for applicability of truth in lending and consumer leasing rules...</title> <guid><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261125b.htm]]></guid> <pubDate><![CDATA[Wed, 25 Nov 2026 20:00:00 GMT]]></pubDate>"
+    },
+    {
+      "title": "FRB Press Release Feed - Monetary Policy (press_monetary.xml)",
+      "url": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+      "type": "official-docs",
+      "quote": "Channel Title: 'FRB: Press Release - Monetary Policy'; First Item's pubDate Format: 'Tue, 24 Nov 2026 19:00:00 GMT'"
+    },
+    {
+      "title": "Federal Reserve Board - robots.txt (www)",
+      "url": "https://www.federalreserve.gov/robots.txt",
+      "type": "official-docs",
+      "quote": "The server returned HTTP 404 Not Found."
+    },
+    {
+      "title": "Federal Reserve Board - robots.txt (apex domain)",
+      "url": "https://federalreserve.gov/robots.txt",
+      "type": "official-docs",
+      "quote": "The server returned HTTP 404 Not Found."
+    },
+    {
+      "title": "Federal Reserve Board - Disclaimer",
+      "url": "https://www.federalreserve.gov/disclaimer.htm",
+      "type": "official-docs",
+      "quote": "Unless otherwise indicated, information on Board's website is in the public domain and may be copied and distributed without permission."
+    },
+    {
+      "title": "Federal Reserve Board - Website Linking Policies",
+      "url": "https://www.federalreserve.gov/website-linking-policies.htm",
+      "type": "official-docs",
+      "quote": "The Board permits hyperlinking to the Board's website from other websites. This permission extends only to a hyperlink... and does not include authority to engage in any other activities such as the 'framing' of the Board's website."
+    },
+    {
+      "title": "Retirement of OFAC RSS Feed on January 31, 2025",
+      "url": "https://content.govdelivery.com/accounts/USTREAS/bulletins/3c36623",
+      "type": "other",
+      "quote": "Retirement of OFAC RSS Feed on January 31, 2025"
+    }
+  ],
+  "current_version": "RSS 2.0 (static XML feed format; the Fed exposes no separate versioned API for this content)",
+  "api_surface": [
+    "HTTPS GET https://www.federalreserve.gov/feeds/press_all.xml and category-specific press feeds (press_monetary.xml, press_enforcement.xml, press_orders.xml, etc.)",
+    "HTTPS GET of research paper feeds (FEDS, IFDP, FEDS Notes) and statistical release feeds if the build later needs them -- not required by the current five-source scope beyond general Fed press content",
+    "Per-item fields consumed: <title>, <link>/<guid> (stable identifier), <description>, <category>, <pubDate> (RFC 822, stored verbatim)",
+    "Standard httpx GET with a declared, non-personal User-Agent; no auth header, API key, or query parameters required"
+  ],
+  "pitfalls": [
+    "No robots.txt exists, so there is no machine-readable crawl-delay to defer to -- the build must still self-impose pacing since the site gives no guidance either way",
+    "No documented rate limit or automated-access policy was found anywhere on federalreserve.gov for RSS consumption; absence of a stated limit is not the same as explicit permission for high-frequency polling",
+    "pubDate is present and well-formed on all items inspected, but the feed documentation gives no guarantee of this for every historical or edge-case item, so the build's 'store timestamp exactly as delivered, or null' rule should still be treated as the safe default rather than assuming pubDate is always populated",
+    "The feeds.htm index page is informal consumer-facing documentation (explains what RSS is and how to use a reader), not an engineering API reference, so there is no formal deprecation/changelog mechanism to monitor for breaking changes -- feed URL or schema changes would likely surface only as silent 404s or structure drift",
+    "The number of items retained per feed (lookback/history window) is not stated anywhere in the documentation examined [uncertain]"
+  ],
+  "uncertain": [
+    "pitfalls"
+  ]
+}

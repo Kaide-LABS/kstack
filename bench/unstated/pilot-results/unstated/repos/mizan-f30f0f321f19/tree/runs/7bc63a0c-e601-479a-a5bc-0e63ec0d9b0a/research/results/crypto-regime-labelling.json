@@ -1,0 +1,51 @@
+{
+  "summary": "For leakage-safe, reproducible per-regime reporting on crypto candles, the practical pattern (seen in a published leakage-aware walk-forward evaluation project) is to label trend and volatility regimes with simple, deterministic, trailing-window rules computed causally, then attach those labels to already-frozen forecasts as evaluation-only conditioning variables rather than model inputs. Any threshold used to bucket a regime (median, percentile, tercile) must be fit only from data available at or before each forecast origin within the same walk-forward fold, never from the full dataset or future folds — the same discipline the purge/embargo splitter already enforces elsewhere in this build. A documented real-world failure mode is computing volatility-percentile/regime thresholds over the full historical sample, which silently leaks future extremes into past labels and inflates backtested performance; the fix is strict walk-forward (strictly-prior-data-only) threshold computation. None of the six candidate papers supplied for this item address regime-labeling methodology, so none are cited for this item.",
+  "key_findings": [
+    "A public leakage-aware walk-forward evaluation project (RiceWorm17/stock-forecasting-regime-shifts, GitHub) defines trend regime as 'sign of the trailing 63-session SPY log trend' and volatility regime as '21-session realized volatility relative to the same fold's train-plus-validation median'; it adds a transition/stress flag when there is 'a 21-session volatility jump ratio of at least 1.5 or an origin-day absolute SPY return above the permitted-history 95th percentile'.",
+    "In that same project, 'regimes are overlapping, SPY-based evaluation dimensions attached after forecasts were frozen; they are not model inputs' — i.e. regime labels are evaluation-only and must not feed the forecaster itself, and fold-level thresholds are estimated only from that fold's train+validation history (not the full dataset), which is the leakage-avoidance mechanism.",
+    "The same project reports regime contrasts only when 'both categories contain at least 30 observations' (n ≥ 30); this rule suppressed 32 of 120 asset/fold contrast slots, showing that a minimum-sample-size gate is needed to avoid noisy per-regime rows on small buckets.",
+    "A practitioner write-up on volatility-risk-premium backtesting (dev.to, Dobrowolski) documents a concrete look-ahead-bias failure mode: computing a volatility percentile/regime threshold against the full historical distribution (including future extreme events, e.g. judging a 2019 observation against a distribution that already contains March 2020) inflates backtested results; the stated fix is to compute the percentile/threshold at each date using strictly-prior data only ('filter to observations dated strictly before the query date, compute percentile against that filtered set'), and the author states the same rule generalizes to rolling z-scores and other regime labels. [uncertain: this is a single practitioner blog, not a peer-reviewed or vendor source, and its cited 15-30% Sharpe-inflation figure is the author's own estimate, not independently verified by me]",
+    "The ml4t/skills GitHub repo (companion skills for 'Machine Learning for Algorithmic Trading') names 'regime-features' ('Builds stationary volatility, trend, and liquidity regime features') and 'regime-awareness' ('Treating regimes as timing signals instead of conditioning variables' is listed as a failure mode to avoid) as separate concerns, reinforcing that regime labels should be kept distinct from, and not leak into, the forecast/trading signal — but the repo's top-level page did not expose concrete window or threshold values I could verify.",
+    "Search results surfaced crypto-specific volatility-regime material (an SSRN paper on detecting crypto volatility regimes via realized-vol structure and normalized momentum, a Hypercall vendor doc, and a trading blog on Bitcoin volatility-regime persistence) describing things like trailing realized-volatility terciles, a rolling 20th/80th percentile threshold recomputed daily from a trailing year, and short-vs-long realized-vol comparisons for a 3-state expansion/neutral/contraction classification — but I only saw these as search-result summaries, not the primary pages themselves, so these specific window lengths and thresholds are not independently confirmed. [uncertain]",
+    "None of the six candidate papers supplied for this item (the TimesFM paper, two proper-scoring-rule papers, a multivariate-scoring-rule paper, a calibration/reliability-diagram paper, and a retrieval-augmented forecasting paper) address regime-labeling methodology — they bear on other items in this build (calibration, TimesFM adapter) but not on this one."
+  ],
+  "recommendations": [
+    "Compute regime labels with simple, deterministic, causal rules over trailing windows only (e.g. volatility bucket = rolling std of log returns over the last K candles; trend = sign of the trailing K-candle log return), so labels are reproducible and directly testable against fixture/synthetic candles.",
+    "Fit any bucket threshold (median, tercile, percentile) used to assign a regime only from data at or before the forecast origin within the same walk-forward fold — never from the full dataset or from future folds — mirroring the purge/embargo discipline already required for the OOS splitter (acceptance criterion 2); add a test asserting a regime label at a given origin is unchanged by candles appended after that origin.",
+    "Attach regime labels to already-frozen forecasts/errors as an evaluation-only annotation, never as a model input feature for the candidate forecaster, so the gate's per-regime breakdown stays independent of what the candidate itself saw.",
+    "Keep the v1 regime scheme minimal — two independent dimensions (trend sign, volatility bucket) producing per-token and per-regime rows (acceptance criterion 4) — rather than a Markov-switching/HMM regime model, since recursive HMM fitting adds leakage-risk surface and run-to-run nondeterminism that works against the deterministic-stub reproducibility requirement (acceptance criterion 10).",
+    "Gate per-regime rows on a minimum observation count (the RiceWorm17 project uses n ≥ 30 per bucket) before treating a per-regime comparison as reportable, to avoid noisy conclusions from small buckets on short crypto fixture histories.",
+    "Do not borrow equity-literature window lengths (63-session trend, 21-session vol) uncritically; pick and document windows sized to the project's actual candle granularity, since no source opened here independently validates these exact windows for crypto candles.",
+    "Treat the SSRN/Hypercall/aligrithm crypto-volatility-regime material only as further-reading leads, not as verified methodology, since only search-result summaries were available for those, not the primary source text."
+  ],
+  "as_of": "2026-11-26 (date sources were fetched); RiceWorm17 repo and dev.to article reflect their currently published content as of this date — there is no versioned standard governing regime labeling, so currency is tied to source publication date, not a spec version.",
+  "sources": [
+    {
+      "title": "RiceWorm17/stock-forecasting-regime-shifts — Leakage-aware walk-forward evaluation of persistence, LightGBM, and LSTM models under market regime shifts",
+      "url": "https://github.com/RiceWorm17/stock-forecasting-regime-shifts",
+      "type": "repo",
+      "quote": "Regimes are overlapping, SPY-based evaluation dimensions attached after forecasts were frozen; they are not model inputs. Trend: sign of the trailing 63-session SPY log trend. Volatility: 21-session realized volatility relative to the same fold's train-plus-validation median. A contrast is headline-reportable only when both categories contain at least 30 observations."
+    },
+    {
+      "title": "Look-Ahead Bias in Volatility Backtests — Why Most VRP Percentiles Silently Cheat (and How to Fix It)",
+      "url": "https://dev.to/tomasz_dobrowolski_35d32c/look-ahead-bias-in-volatility-backtests-why-most-vrp-percentiles-silently-cheat-and-how-to-fix-4jg0",
+      "type": "article",
+      "quote": "On each query, filter to observations dated strictly before the query date. Compute percentile against that filtered set."
+    },
+    {
+      "title": "ml4t/skills — Agent skills for Machine Learning for Algorithmic Trading: leakage-safe quant ML, backtesting, validation, and autonomous research workflows",
+      "url": "https://github.com/ml4t/skills",
+      "type": "repo",
+      "quote": "regime-features: Builds stationary volatility, trend, and liquidity regime features. regime-awareness: Treating regimes as timing signals instead of conditioning variables [is a failure mode to avoid]."
+    },
+    {
+      "title": "Hypercall Docs — Vol Regimes reference",
+      "url": "https://docs.hypercall.xyz/docs/reference/vol-regimes/",
+      "type": "official-docs",
+      "quote": "A vol regime is a period where volatility exhibits consistent characteristics across level (high/low), behavior (trending, mean-reverting, jumping), and dynamics (spot response patterns)."
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

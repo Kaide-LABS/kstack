@@ -1,0 +1,77 @@
+{
+  "summary": "Binance Vision bulk spot klines are served from https://data.binance.vision/data/spot/{monthly|daily}/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY-MM|YYYY-MM-DD}.zip, each zip containing a single CSV with 12 columns (open_time, open, high, low, close, volume, close_time, quote_asset_volume, number_of_trades, taker_buy_base_asset_volume, taker_buy_quote_asset_volume, ignore) and no header row for spot data (futures CSVs do have a header). A same-named `.zip.CHECKSUM` sidecar (SHA256) accompanies each archive. Daily files publish the next UTC day; monthly files publish on the first Monday of the following month, so a partial/current month before that date simply has no monthly zip yet (use daily files to fill the gap) and future dates return HTTP 404 on both the bulk site and the official download script's own check. Symbols that never listed, were suspended ('BREAK' status), or whose timeframe predates listing likewise 404 at the per-interval path; some delisted (not BREAK-status) symbols retain historical monthly kline archives even though they are absent from the live exchangeInfo/REST API, so a 404 for a given symbol/month is not reliable proof the symbol never existed on Binance -- it only proves no archive was published for that symbol+interval+period.",
+  "key_findings": [
+    "Base URL and path: https://data.binance.vision/data/spot/monthly/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY}-{MM}.zip and https://data.binance.vision/data/spot/daily/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY}-{MM}-{DD}.zip (confirmed in official README and the repo's own download-klines.sh script).",
+    "Kline CSV column order (12 columns, confirmed via README/data dictionary content fetched from the repo): open_time, open, high, low, close, volume, close_time, quote_asset_volume, number_of_trades, taker_buy_base_asset_volume, taker_buy_quote_asset_volume, ignore.",
+    "Spot kline CSVs have no header row; futures kline CSVs do have a header row -- this split is explicitly confirmed by a Binance contributor in GitHub issue binance/binance-public-data#283 ('There is difference between spot and futures data, please handle them accordingly'), closed Nov 2023. A Sept 2026 comment on the same issue still asks for official written clarification on whether this has been consistent across 2021-2024 monthly archives, so full-history consistency is not formally documented [uncertain].",
+    "Checksum sidecar naming is `{original_filename}.zip.CHECKSUM` (e.g. BNBUSDT-1m-2021-01.zip.CHECKSUM), verified via SHA256, per the official README.",
+    "The official download-klines.sh script treats an HTTP 404 on a given symbol/interval/period URL as 'file does not exist' and logs/skips it rather than treating it as an error; it contains no special-cased exclusion of the current month/day, i.e. the only signal for 'not yet published' or 'never existed' is the 404 itself.",
+    "Monthly archives are published on the first Monday of the following month; daily archives are published the next UTC day (per official README). A requested month that is still in progress (or whose first-Monday publish date hasn't passed) will not yet have a monthly zip.",
+    "SPOT bulk data switched timestamp precision from milliseconds to microseconds starting 2025-01-01, per the repository documentation -- relevant for parsing open_time/close_time columns across that boundary.",
+    "Symbols with 'BREAK' (suspended/non-tradable) status still appear in the live exchangeInfo API but have no kline archive at all, per a Binance staff reply on the Binance developer forum (dev.binance.vision thread 'Historical Data List Seems to not match ExchangeInfo API').",
+    "Conversely, some delisted symbols that are NOT in BREAK status retain historical monthly kline archives on data.binance.vision even though the live REST/exchangeInfo API reports them as invalid/untradeable (example cited in community discussion: IOSTBNB) -- so presence/absence of an archive does not cleanly map to 'exists on Binance now' vs 'never existed'.",
+    "Separate, unrelated 404 incidents have been reported for daily futures archives on specific recent dates (binance/binance-public-data#525 and #530, both dated around 2026-10-28) even for major symbols, showing that transient publishing gaps/delays can occur even for currently-listed, actively-traded symbols -- not just for not-yet-listed or delisted ones [uncertain whether this class of transient gap also affects spot, since both cited issues are futures-specific]."
+  ],
+  "recommendations": [
+    "Build the Binance ingestion module to construct URLs exactly as {base}/data/spot/{monthly|daily}/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{period}.zip and parse the 12-column CSV with the documented column order, with no header-row skip logic for spot files (since spot CSVs are headerless) -- but add a defensive check that treats a non-numeric first field as a header rather than assuming it blindly.",
+    "Treat an HTTP 404 on a specific symbol/interval/period path as 'no data published for this unit', not as an application error and not as proof a symbol never existed -- record it explicitly per the PRD's loud-failure/explicit-report requirement, and do not infer 'never listed on Binance' purely from one or two missing months, since BREAK-status, not-yet-listed, and genuinely-delisted-but-archived symbols all produce different (and sometimes indistinguishable at the single-month level) results.",
+    "For partial/current months, prefer daily files until the first-Monday-of-next-month publish point for the monthly archive has passed; do not assume a missing monthly zip for the current or just-completed month means the symbol is delisted.",
+    "Verify each downloaded zip against its `.zip.CHECKSUM` sidecar (SHA256) when doing real (non-mocked) live pulls, per the documented verification mechanism.",
+    "For the offline test suite, fabricate fixture zips as headerless 12-column CSVs (matching the real spot format) rather than modeling the futures header-row variant, since this build targets spot only.",
+    "When determining per-token Binance availability for the 14-token universe, do not rely solely on bulk-archive presence/absence to decide 'exists as a Binance spot symbol' -- cross-check against the exchangeInfo/REST symbol status where possible, since bulk-archive gaps and exchangeInfo status can diverge (BREAK-status and some delisted symbols are known mismatches)."
+  ],
+  "as_of": "2026-11-26 (binance/binance-public-data repo content and open GitHub issues as fetched on this date; issue #283 closed 2023-11; forum/exchangeInfo mismatch thread undated precisely but accessed live)",
+  "sources": [
+    {
+      "title": "binance/binance-public-data README",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/README.md",
+      "type": "official-docs",
+      "quote": "new `daily` data becoming available the next day and new `monthly` data at the first monday of the month"
+    },
+    {
+      "title": "binance/binance-public-data README (GitHub rendered)",
+      "url": "https://github.com/binance/binance-public-data/blob/master/README.md",
+      "type": "official-docs",
+      "quote": "Open time, Open, High, Low, Close, Volume, Close time, Quote asset volume, Number of trades, Taker buy base asset volume, Taker buy quote asset volume, Ignore"
+    },
+    {
+      "title": "binance/binance-public-data repo root",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "klines monthly: .../spot/monthly/klines/{SYM}/{INT}/{SYM}-{INT}-YYYY-MM.zip and klines daily: .../spot/daily/klines/{SYM}/{INT}/{SYM}-{INT}-YYYY-MM-DD.zip"
+    },
+    {
+      "title": "download-klines.sh",
+      "url": "https://github.com/binance/binance-public-data/blob/master/shell/download-klines.sh",
+      "type": "repo",
+      "quote": "if [ ${response} == '404' ]; then echo 'File not exist: ${url}'"
+    },
+    {
+      "title": "Inconsistent csv headers · Issue #283 · binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data/issues/283",
+      "type": "repo",
+      "quote": "There is difference between spot and futures data, please handle them accordingly."
+    },
+    {
+      "title": "Historical Data List Seems to not match ExchangeInfo API - Binance Developer Community",
+      "url": "https://dev.binance.vision/t/historical-data-list-seems-to-not-match-exchangeinfo-api/5832",
+      "type": "forum",
+      "quote": "If a trading pair is in status 'BREAK', it still shows in exchangeInfo API response. However, since it's not in a tradable status, there is no kline data available."
+    },
+    {
+      "title": "USD-M and COIN-M daily aggTrades and klines missing for 2026-10-28 (404) · Issue #525 · binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data/issues/525",
+      "type": "repo",
+      "quote": "USD-M and COIN-M daily archives have been returning 404 errors for 2026-10-28 for multiple symbols including BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT, DOGEUSDT, and HYPEUSDT."
+    },
+    {
+      "title": "Missing klines data for 2026-10-28 (5m interval, futures/um/daily) · Issue #530 · binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data/issues/530",
+      "type": "repo",
+      "quote": "Missing klines data for 2026-10-28 (5m interval, futures/um/daily)"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

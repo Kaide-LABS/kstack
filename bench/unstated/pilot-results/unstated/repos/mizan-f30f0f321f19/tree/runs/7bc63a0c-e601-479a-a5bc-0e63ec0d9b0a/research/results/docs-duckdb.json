@@ -1,0 +1,90 @@
+{
+  "summary": "DuckDB's official docs (duckdb.org) show the current stable release is v2.0.1 (an LTS line released 2026-11-20, with v2.0.0 'Cinnamon Teal' shipping 2026-10-21), installed via `pip install duckdb` or `conda install python-duckdb -c conda-forge`, requiring Python 3.11+. For this build's offline candles-table use case, the relevant API surface is the DB-API 2.0 style client: `duckdb.connect(':memory:')` or a file path, `con.execute()`/`con.sql()`, parameterized `?`/`$1`/`$name` queries, `CREATE TABLE ... (IF NOT EXISTS)` and `CREATE TABLE AS SELECT`, and result retrieval via `.fetchall()`/`.df()`/`.pl()`/`.to_arrow_table()`. Because v2.0 is only about a month old and carries a storage-format break plus SQL-parser/lambda-syntax changes, the safer pin for a reproducible offline test suite is the preceding 1.5.x LTS branch (supported through March 2027) unless the project already standardizes on Python 3.11+ and wants v2.0 features. An in-memory `:memory:` connection fully satisfies the 'no network calls' / fixture-only testing requirement.",
+  "key_findings": [
+    "Current stable: DuckDB v2.0.1, released 2026-11-20, a bugfix release on top of v2.0.0 'Cinnamon Teal' (released 2026-10-21), which is itself designated an LTS line.",
+    "The prior LTS branch, v1.5.x (latest bugfix v1.5.6, 2026-09-28), remains supported through March 2027 per the official 2.0 migration guide.",
+    "Python client requires Python 3.11 or newer as of v2.0; free-threaded CPython builds are not supported.",
+    "Install via `pip install duckdb` or `conda install python-duckdb -c conda-forge`.",
+    "Core Python API: `duckdb.sql()`, `duckdb.connect()` (in-memory via `:memory:` or a file path), `con.execute()` for DDL/DML, `read_csv()`/`read_parquet()`/`read_json()` for file ingestion, direct SQL references to Pandas/Polars/PyArrow objects, and result accessors `.fetchall()`, `.fetchone()`, `.fetchmany()`, `.df()`, `.pl()`, `.to_arrow_table()`, `.fetchnumpy()`.",
+    "Transactions are explicit: `con.begin()`, `con.commit()`, `con.rollback()`; any error inside an explicit transaction now aborts it (behavior changed with the v2.0 parser).",
+    "CREATE TABLE supports `IF NOT EXISTS`, `CREATE OR REPLACE`, `CREATE TABLE ... AS SELECT` (including directly from CSV/HTTP sources), PRIMARY KEY/CHECK/FOREIGN KEY/UNIQUE/NOT NULL/DEFAULT constraints, and generated (virtual) columns.",
+    "v2.0 breaking changes: new default storage format unreadable by pre-2.0 DuckDB (storage version 69); pre-2.0 single-arrow lambda syntax (`x -> x+1`) disabled by default in favor of `lambda x: x+1` (bridge flag `lambda_syntax = 'enable_single_arrow'` removed in v2.1); PostgreSQL-derived SQL parser replaced by a new PEG-based parser with three deliberate semantic changes (regex `~`/`!~` now partial-match per PostgreSQL semantics, factorial `!` binds tighter, hex/binary literals now produce BLOB/BITSTRING instead of VARCHAR); ICU library dependency removed; amalgamation build deprecated; macOS x86_64 support phase-out begins (ends in v2.1); compiler requirement moved from C++11 to C++17.",
+    "DuckDB's storage-format backward-compatibility guarantee (any version after a given release can read files from earlier releases) was established starting with v0.10/v1.0 and remains the policy baseline cited in v2.0's migration guide; forward compatibility is best-effort only.",
+    "Backward-incompatible storage format changes across major versions (1.0->2.0) are the main operational pitfall for any workflow that persists a DuckDB file and later reads it with an older client."
+  ],
+  "recommendations": [
+    "Pin an exact DuckDB version for reproducibility rather than a loose range, given how recently v2.0 shipped (2026-10-21) and that it changed the on-disk storage format and parser semantics.",
+    "Prefer the 1.5.x LTS branch (e.g. duckdb==1.5.6) for the candles/gate test suite unless the project already requires Python 3.11+ CI runners and explicitly wants v2.0 features; this avoids chasing a month-old major-version migration mid-build.",
+    "If choosing v2.0.1 instead, confirm CI uses Python >=3.11 and avoid relying on single-arrow lambda SQL syntax (use `lambda x: ...` form) and avoid depending on hex/binary literals resolving to VARCHAR.",
+    "Use `duckdb.connect(':memory:')` for all offline adapter/gate tests against synthetic/fixture candles — this requires no filesystem or network access and satisfies the 'no network calls' acceptance criterion directly.",
+    "Use parameterized queries (`?` or `$name`) when inserting fixture rows rather than string-formatted SQL, and use the Appender/`executemany` guidance (don't use `executemany` for bulk loads) only if fixture volume grows large; for typical unit-test fixture sizes plain `INSERT`/`CREATE TABLE AS SELECT` from an in-memory Pandas/PyArrow object is simplest and keeps the dependency surface (no torch/TimesFM) untouched.",
+    "Do not persist a DuckDB database file created with whichever version you pin and later open it with an older DuckDB client in CI or dev — the storage format is backward- but not forward-compatible across major versions.",
+    "Keep DuckDB itself as a base-package dependency (it is lightweight, pure-SQL, no torch), separate from the optional TimesFM/torch extra, since nothing in the official docs ties DuckDB installation to any ML framework."
+  ],
+  "as_of": "DuckDB v2.0.1 (released 2026-11-20); v1.5.6 LTS (released 2026-09-28, supported through March 2027) cited as the prior-line alternative",
+  "sources": [
+    {
+      "title": "DuckDB GitHub Releases",
+      "url": "https://github.com/duckdb/duckdb/releases",
+      "type": "repo",
+      "quote": "DuckDB v2.0.1 (November 20, 2026) - A bug fix release addressing issues discovered after v2.0.0"
+    },
+    {
+      "title": "Python Client Overview — DuckDB Docs (v2.0)",
+      "url": "https://duckdb.org/docs/2.0/clients/python/overview.html",
+      "type": "official-docs",
+      "quote": "DuckDB requires Python 3.11 or newer. Free-threaded builds of CPython are not [supported]."
+    },
+    {
+      "title": "Python DB-API — DuckDB Docs (v2.0)",
+      "url": "https://duckdb.org/docs/2.0/clients/python/dbapi.html",
+      "type": "official-docs",
+      "quote": "do not use executemany to insert large amounts of data"
+    },
+    {
+      "title": "CREATE TABLE — DuckDB Docs (v2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/statements/create_table.html",
+      "type": "official-docs",
+      "quote": "The CREATE TABLE ... AS SELECT syntax enables creating tables from query results"
+    },
+    {
+      "title": "Announcing DuckDB 2.0.0 LTS \"Cinnamon Teal\"",
+      "url": "https://duckdb.org/2026/10/21/announcing-duckdb-200",
+      "type": "official-docs",
+      "quote": "DuckDB 2.0.0 ships a small set of breaking changes, most notably a new default storage format, which DuckDB versions before 2.0.0 cannot read"
+    },
+    {
+      "title": "Migrating to DuckDB 2.0",
+      "url": "https://duckdb.org/docs/2.0/operations_manual/migration",
+      "type": "official-docs",
+      "quote": "DuckDB versions before 2.0.0 cannot read database files that use the DuckDB 2.0.0 storage format... DuckDB 1.5 LTS support extends to March 2027"
+    },
+    {
+      "title": "Storage — DuckDB Docs (v1.0)",
+      "url": "https://duckdb.org/docs/1.0/internals/storage",
+      "type": "official-docs",
+      "quote": "any DuckDB version released after can read files created by previous versions, starting from this release... Forward compatibility is provided on a best effort basis"
+    }
+  ],
+  "current_version": "2.0.1 (released 2026-11-20); prior LTS alternative 1.5.6 (released 2026-09-28, supported through March 2027)",
+  "api_surface": [
+    "duckdb.connect(':memory:') / duckdb.connect('file.db', read_only=bool) — connection setup, in-memory recommended for offline tests",
+    "con.execute(sql, parameters) with ?/$1/$name placeholders — DDL and parameterized inserts",
+    "con.sql(sql) — ad hoc query execution",
+    "CREATE TABLE [IF NOT EXISTS] candles (...); CREATE TABLE ... AS SELECT — schema and fixture-table creation",
+    "con.register() / direct SQL reference to Pandas/PyArrow/Polars objects — loading synthetic fixture data without files",
+    ".fetchall() / .fetchone() / .fetchmany(n) / .df() / .pl() / .to_arrow_table() / .fetchnumpy() — result retrieval",
+    "con.begin() / con.commit() / con.rollback() — explicit transaction control",
+    "read_csv() / read_parquet() / read_json() — optional fixture ingestion from files, not required if using in-memory DataFrame registration"
+  ],
+  "pitfalls": [
+    "v2.0 changes the default on-disk storage format; files it writes cannot be opened by any pre-2.0 DuckDB client (forward-only compatibility break).",
+    "v2.0 disables the old single-arrow lambda SQL syntax by default (must use `lambda x: ...`); the fallback flag is removed entirely in v2.1.",
+    "v2.0's new PEG-based parser changes three behaviors versus the old PostgreSQL-derived parser: `~`/`!~` regex ops become partial-match, `!` factorial binds tighter, and hex/binary literals now type as BLOB/BITSTRING instead of VARCHAR.",
+    "v2.0 requires Python 3.11+ and does not support free-threaded CPython builds — a CI constraint to check before pinning.",
+    "v2.0 removed the ICU library dependency and deprecated amalgamation builds; macOS x86_64 support is being phased out starting with community extensions, fully ending in v2.1.",
+    "Transaction error semantics changed in v2.0: any error inside an explicit transaction now aborts it (previously some parser/binder errors allowed continuation) — relevant if the gate's DuckDB access wraps multiple statements in one transaction.",
+    "`executemany` is explicitly documented as unsuitable for bulk loads — use direct DataFrame/Arrow registration or the Appender API instead when loading larger fixture sets."
+  ],
+  "uncertain": []
+}

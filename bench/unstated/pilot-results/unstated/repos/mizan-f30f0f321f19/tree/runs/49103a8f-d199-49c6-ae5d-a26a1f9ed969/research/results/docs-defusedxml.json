@@ -1,0 +1,67 @@
+{
+  "summary": "defusedxml's official source is its GitHub repository (tiran/defusedxml) and PyPI project page; there is no separately maintained ReadTheDocs site (readthedocs.io/en/latest/ returns 404). The last final stable release is 0.7.1 (2021-03-08); a 0.8.0rc2 pre-release exists from 2023-09-29 but no final 0.8.0 has been published as of 2026-11-29, so pip installs default to 0.7.1. For this build, the relevant API is defusedxml.ElementTree.parse()/fromstring() (or defusedxml.minidom/sax for other parsers), used as a drop-in replacement for the stdlib equivalents, relying on the default forbid_entities=True and forbid_external=True to block billion-laughs and external-entity/SSRF-style attacks on RSS fixtures. No breaking API changes have landed in the last 3 years; the only notable 0.8.0rc changes are dropped Python 2/3.4/3.5 support and deprecation of the lxml and cElementTree submodules, neither of which affects this build.",
+  "key_findings": [
+    "PyPI (pypi.org/project/defusedxml) lists 0.7.1 as the installable stable release; release history shows 0.8.0rc2 (2023-09-29) and 0.8.0rc1 (2023-09-28) as the newest entries, with no final 0.8.0 ever published.",
+    "Install: `pip install defusedxml` (no extras, no compiled dependencies beyond stdlib pyexpat).",
+    "Primary API for this build: `defusedxml.ElementTree.parse()`, `.fromstring()`, `.iterparse()`, `.XMLParser` -- drop-in replacements for `xml.etree.ElementTree` equivalents, importable by changing only the import path.",
+    "Other parser-family modules exist with the same pattern: defusedxml.minidom, defusedxml.sax, defusedxml.pulldom, defusedxml.expatbuilder -- each exposing parse()/parseString() (sax also exposes make_parser()).",
+    "All parsing entry points accept three keyword arguments: forbid_dtd (default False), forbid_entities (default True), forbid_external (default True) -- meaning entity-expansion (billion laughs) and external-reference attacks are blocked by default without passing any extra arguments.",
+    "Exception classes raised on attack detection: DefusedXmlException (base), DTDForbidden, EntitiesForbidden, ExternalReferenceForbidden, NotSupportedError -- these are the exceptions a test should assert on when feeding malicious RSS fixtures.",
+    "defusedxml.xmlrpc provides monkey_patch()/unmonkey_patch() and enforces a 30MB default data-size limit (MAX_DATA); not needed for this build since no XML-RPC is used.",
+    "The package-level defuse_stdlib() experimentally monkey-patches the whole stdlib xml package but the README explicitly warns against using it because it can break unrelated third-party packages that import xml modules directly.",
+    "defusedxml.cElementTree and defusedxml.lxml are both deprecated (lxml deprecated as of the 0.8.0rc1 pre-release); this build should use defusedxml.ElementTree only, not these deprecated aliases.",
+    "defusedxml is explicitly documented as providing only parsing protections, not a complete drop-in replacement for the stdlib xml package -- non-parsing features (e.g. tree manipulation, writing XML) must still come from the stdlib xml modules.",
+    "No breaking changes to the stable (0.7.x) API surface occurred in the research window (2023-2026); the only changes are in the still-unreleased 0.8.0rc line (Python 2/3.4/3.5 dropped, lxml/cElementTree deprecated), which does not affect a Python 3.11+ build using ElementTree."
+  ],
+  "recommendations": [
+    "Pin defusedxml to the published stable release 0.7.1 (there is no final 0.8.0 to target); re-check PyPI before release in case a final 0.8.0 ships later.",
+    "Use `from defusedxml.ElementTree import parse` (or `fromstring`) as the sole XML entry point for parsing RSS feeds from the Fed, SEC, ECB and EIA -- do not use defusedxml.cElementTree or defusedxml.lxml, which are deprecated.",
+    "Rely on the library defaults (forbid_entities=True, forbid_external=True) rather than defuse_stdlib(); this satisfies acceptance criterion 18 (billion-laughs/external-entity fixtures rejected, no network/file access) without the risk of defuse_stdlib() silently altering unrelated stdlib behavior elsewhere in the process.",
+    "In tests, assert on the specific exception types (EntitiesForbidden, ExternalReferenceForbidden, DTDForbidden) rather than a bare Exception, so the test documents exactly which attack class is being blocked.",
+    "Do not set forbid_dtd=True unless a specific fixture requires rejecting all DOCTYPEs outright -- the default (False) still blocks entity expansion and external refs, which covers the billion-laughs and XXE cases named in the acceptance criteria.",
+    "Treat defusedxml's GitHub README (raw.githubusercontent.com/tiran/defusedxml/main/README.md) and the PyPI project page as the two official sources of truth, since the readthedocs.io site for this project is dead (404) and should not be cited."
+  ],
+  "as_of": "2026-11-29 (PyPI/GitHub checked live; latest final release 0.7.1 dated 2021-03-08; latest pre-release 0.8.0rc2 dated 2023-09-29, no final 0.8.0 published)",
+  "sources": [
+    {
+      "title": "defusedxml · PyPI",
+      "url": "https://pypi.org/project/defusedxml/",
+      "type": "official-docs",
+      "quote": "XML bomb protection for Python stdlib modules. ... pip install defusedxml"
+    },
+    {
+      "title": "defusedxml · PyPI — Release history",
+      "url": "https://pypi.org/project/defusedxml/#history",
+      "type": "official-docs",
+      "quote": "0.8.0rc2 September 29, 2023 ... 0.7.1 March 8, 2021"
+    },
+    {
+      "title": "tiran/defusedxml README (raw)",
+      "url": "https://raw.githubusercontent.com/tiran/defusedxml/main/README.md",
+      "type": "official-docs",
+      "quote": "forbid_dtd (default False) ... forbid_entities (default True) ... forbid_external (default True) ... Instead of: from xml.etree.ElementTree import parse / Use: from defusedxml.ElementTree import parse"
+    },
+    {
+      "title": "Releases · tiran/defusedxml",
+      "url": "https://github.com/tiran/defusedxml/releases",
+      "type": "official-docs",
+      "quote": "Python 2 is deprecate. Support for Python 2 will be removed in 0.8.0."
+    }
+  ],
+  "current_version": "0.7.1 (final stable, released 2021-03-08); 0.8.0rc2 (released 2023-09-29) is the newest published artifact but is a pre-release with no final 0.8.0 on PyPI as of 2026-11-29",
+  "api_surface": [
+    "defusedxml.ElementTree.parse(source, forbid_dtd=False, forbid_entities=True, forbid_external=True)",
+    "defusedxml.ElementTree.fromstring(text, forbid_dtd=False, forbid_entities=True, forbid_external=True)",
+    "defusedxml.ElementTree.iterparse / defusedxml.ElementTree.XMLParser",
+    "defusedxml.DTDForbidden / defusedxml.EntitiesForbidden / defusedxml.ExternalReferenceForbidden exception classes for asserting attack-rejection in tests",
+    "(not used) defusedxml.minidom.parse/parseString, defusedxml.sax.parse/parseString/make_parser, defusedxml.pulldom.parse/parseString -- available but unnecessary since ElementTree alone suffices for RSS"
+  ],
+  "pitfalls": [
+    "There is no final 0.8.0 release; pinning to '>=0.7' is safe but pinning to an 0.8.x range would currently resolve to nothing stable -- pin to 0.7.1 explicitly.",
+    "defuse_stdlib() is explicitly called out as risky/experimental in the official README because it monkey-patches the entire stdlib xml package and can break unrelated third-party code that imports xml modules directly -- avoid it in this build.",
+    "defusedxml.cElementTree and defusedxml.lxml are deprecated; using either would be building on a module slated for removal.",
+    "defusedxml is not a complete drop-in replacement for the stdlib xml package -- it only hardens parsing; any tree-building or serialization still needs stdlib xml, so don't assume full API parity.",
+    "forbid_dtd defaults to False, so a bare DOCTYPE without entities is still allowed by default; only forbid_entities/forbid_external (both True by default) block the billion-laughs and XXE cases relevant to acceptance criterion 18 -- tests should not assume forbid_dtd needs to be set."
+  ],
+  "uncertain": []
+}

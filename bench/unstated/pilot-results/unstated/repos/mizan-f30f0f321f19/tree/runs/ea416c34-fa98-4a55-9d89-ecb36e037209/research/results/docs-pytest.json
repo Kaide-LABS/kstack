@@ -1,0 +1,76 @@
+{
+  "summary": "The official pytest docs (docs.pytest.org) show the current stable release is pytest 9.2.0 (released 2026-10-27), installed via `pip install -U pytest` into a venv, requiring Python >=3.10 (so it is compatible with this build's Python 3.11+ target). The build will use pytest's plain-`assert` introspection, fixtures (including `tmp_path`, `monkeypatch`), `@pytest.mark.parametrize`, `conftest.py`, and `pyproject.toml`/`pytest.ini` configuration plus CLI flags like `-k`/`-q`. Over the last ~3 years pytest moved from 7.x through 8.x to 9.x, dropping Python 3.8 and 3.9 support, making async-test failures hard errors without a plugin, making several `parametrize` arguments keyword-only, and turning various long-deprecated warnings into hard errors in 9.0.0 -- all of which matter for writing forward-compatible tests now.",
+  "key_findings": [
+    "Current stable version per docs.pytest.org/en/stable/changelog.html is pytest 9.2.0, released 2026-10-27.",
+    "PyPI metadata (pypi.org/project/pytest) confirms version 9.2.0 and lists 'Requires-Python >=3.10', with classifiers for Python 3.10 through 3.15 and 'Python :: 3 :: Only'.",
+    "Installation per the official Getting Started guide: create/activate a venv, then `pip install -U pytest`; verify with `pytest --version`.",
+    "Minimal test pattern shown in official docs: plain functions named `test_*` using bare `assert`, in files named `test_*.py` or `*_test.py`, auto-discovered by running `pytest`.",
+    "pytest 9.0.0 dropped Python 3.9 support and turned `PytestRemovedIn9Warning` deprecations into hard errors by default.",
+    "pytest 9.0.0 also deduplicates overlapping test paths (e.g. `pytest a/ a/b` behaves like `pytest a/`).",
+    "pytest 8.4.0 made async tests fail outright (not just warn) if no async plugin (e.g. pytest-asyncio) is installed.",
+    "pytest 9.2.0 made `indirect`, `ids`, and `scope` keyword-only arguments on `@pytest.mark.parametrize`.",
+    "pytest 9.2.0 made the `-c` config-path option error on nonexistent/invalid config files instead of silently ignoring them.",
+    "Native TOML config support (`[tool.pytest]` in pyproject.toml, or standalone pytest.toml) was added as a notable modern feature alongside existing `pytest.ini`/`[tool.pytest.ini_options]` support.",
+    "`yield_fixture` is deprecated and slated for removal in pytest 10 or 11; `_pytest.python.CallSpec2` was renamed to `CallSpec`.",
+    "Configuration occurs via `pytest.ini`, `pyproject.toml`, and `conftest.py`; markers are declared/used via `@pytest.mark.*`."
+  ],
+  "recommendations": [
+    "Pin/require pytest in the project's TOML config to a recent 9.x release (e.g. `pytest>=9.0`) given Python 3.9 support was dropped and the project already targets Python 3.11+.",
+    "Use `pyproject.toml` `[tool.pytest.ini_options]` (or `[tool.pytest]` TOML table) as the single place for pytest config, consistent with the build's 'one TOML config file' constraint.",
+    "Write tests as plain functions with bare `assert` statements (no custom assertion methods) to use pytest's introspection as intended.",
+    "Use `@pytest.mark.parametrize(..., indirect=..., ids=..., scope=...)` with these as keyword arguments only -- required since 9.2.0 made them keyword-only, and this build should write forward-compatible calls.",
+    "Use fixtures (`tmp_path`, `monkeypatch`) for deterministic, network-disabling test setup -- e.g. `monkeypatch.setenv`/patching socket calls -- to help enforce the 'zero network calls' acceptance criterion in tests.",
+    "Avoid `yield_fixture` (deprecated, removal planned for pytest 10/11); use `@pytest.fixture` with `yield` inside the function body instead.",
+    "If any async tool/test code is added later, explicitly install an async plugin (e.g. pytest-asyncio) since pytest 8.4+ hard-fails async tests without one -- otherwise keep all tests synchronous, which fits an offline deterministic CLI tool.",
+    "Do not rely on old deprecated warnings being merely warnings; pytest 9.0+ turns `PytestRemovedIn9Warning` into errors by default, so keep test/plugin code current with 9.x APIs."
+  ],
+  "as_of": "pytest 9.2.0, released 2026-10-27 (per docs.pytest.org changelog, fetched 2026-11-24)",
+  "sources": [
+    {
+      "title": "pytest documentation (stable)",
+      "url": "https://docs.pytest.org/en/stable/",
+      "type": "official-docs",
+      "quote": "only plain `assert` statements are used ... detailed assertion introspection"
+    },
+    {
+      "title": "pytest Release Notes / Changelog",
+      "url": "https://docs.pytest.org/en/stable/changelog.html",
+      "type": "official-docs",
+      "quote": "## pytest 9.2.0 (2026-10-27)"
+    },
+    {
+      "title": "Get Started -- pytest documentation",
+      "url": "https://docs.pytest.org/en/stable/getting-started.html",
+      "type": "official-docs",
+      "quote": "pip install -U pytest ... $ pytest --version"
+    },
+    {
+      "title": "pytest · PyPI",
+      "url": "https://pypi.org/project/pytest/",
+      "type": "official-docs",
+      "quote": "Requires-Python >=3.10"
+    }
+  ],
+  "current_version": "pytest 9.2.0 (released 2026-10-27)",
+  "api_surface": [
+    "plain `assert` statements with pytest's assertion-rewriting introspection",
+    "`@pytest.fixture` / fixture injection (including built-ins `tmp_path`, `monkeypatch`, `capsys`)",
+    "`@pytest.mark.parametrize(argnames, argvalues, *, indirect=, ids=, scope=)` (now keyword-only for indirect/ids/scope)",
+    "`conftest.py` for shared fixtures/hooks",
+    "`pyproject.toml` `[tool.pytest.ini_options]` or `pytest.ini` for configuration",
+    "CLI invocation: `pytest`, `pytest -k EXPR`, `pytest -q`, `pytest --version`",
+    "test/file discovery convention: `test_*.py` / `*_test.py`, functions named `test_*`",
+    "`pytest.approx()` for floating-point (and now datetime/timedelta) comparisons",
+    "markers via `@pytest.mark.<name>` registered in config"
+  ],
+  "pitfalls": [
+    "Python 3.9 support dropped in pytest 9.0.0 -- ensure CI/dev environments use >=3.10 (this build already targets 3.11+, so compatible).",
+    "`indirect`, `ids`, and `scope` on `@pytest.mark.parametrize` became keyword-only in 9.2.0 -- positional usage will break.",
+    "Async tests now hard-fail (since 8.4.0) rather than warn if no async plugin is installed -- relevant if any future async tooling is added.",
+    "`yield_fixture` is deprecated, scheduled for removal in pytest 10 or 11 -- avoid using it in new code.",
+    "`PytestRemovedIn9Warning`-class deprecations are errors by default since 9.0.0, which can break CI if old deprecated patterns are used.",
+    "`-c` invalid/nonexistent config path now raises an error (9.2.0) instead of being silently ignored -- keep the single TOML config path correct.",
+    "Overlapping test path arguments are deduplicated since 9.0.0 (e.g. `pytest a/ a/b` same as `pytest a/`), which can change collection count expectations in scripts."
+  ],
+  "uncertain": []
+}

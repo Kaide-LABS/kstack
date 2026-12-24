@@ -1,0 +1,81 @@
+{
+  "summary": "Typer's official docs (typer.tiangolo.com) and PyPI both confirm the current stable release is 0.29.x (0.29.3 per PyPI, Nov 26 2026); it is installed via `pip install typer` or `uv add typer`, which installs both the library and the `typer` CLI tool. For the gate-run CLI, Mizan will use the core API: `typer.Typer()` to create the app, `@app.command()` to register `gate-run` (and other) subcommands, `typer.Option()`/`typer.Argument()` with type-annotated parameters for flags like symbol subset and output directory, and `app()` as the entry point. Two notable changes in the last ~18 months are directly relevant: Typer vendored Click's source (0.26.0, 2026-05-26) so it no longer depends on Click as a separate package, and 0.29.0 (2026-11-09) moved parameter validation onto Pydantic (now a hard dependency), removing `click_type` from `Option()`/`Argument()` and tightening default-value validation (e.g., some previously-accepted tuple defaults now fail).",
+  "key_findings": [
+    "Current stable version per PyPI (official source) is 0.29.3, released 2026-11-26 [uncertain: exact patch/date volatility].",
+    "Official docs site is https://typer.tiangolo.com; installation is `pip install typer` or `uv add typer`, which installs the library plus the `typer` CLI.",
+    "Supported Python versions per PyPI metadata: 3.11, 3.12, 3.13, 3.14, 3.15 (3.9 support dropped in 0.24.0 2026-02-16; 3.8 support ended in 0.21.0 2025-12-25).",
+    "Core API: `app = typer.Typer()`, `@app.command()` to register a subcommand function, `app.add_typer(sub_app, name=...)` to compose command groups, and `if __name__ == '__main__': app()` to run.",
+    "Since 0.26.0 (2026-05-26) Typer vendors Click's source rather than depending on the external `click` package; custom Click plugins/typecasters are no longer supported.",
+    "0.29.0 (2026-11-09) made Pydantic >=2.5.3 a required dependency and moved to Pydantic for argument/option validation; `click_type` removed from `typer.Option()`/`typer.Argument()`; some previously valid default values (e.g. tuple defaults like `(None, None, None)`) may now raise validation errors; datetime parsing now follows Pydantic's rules (accepts Unix timestamps/timezone offsets).",
+    "0.23.0 (2026-02-11) changed default traceback display to hide local variables by default (less verbose tracebacks) — relevant if gate-run relies on Typer's rich traceback output for error surfacing.",
+    "`typer-slim` was deprecated as a distinct lightweight package since 0.22.0; it now simply installs full Typer.",
+    "Rich-based output can be disabled globally via the `TYPER_USE_RICH` environment variable."
+  ],
+  "recommendations": [
+    "Pin or require typer>=0.26 (post-Click-vendoring) and be aware that >=0.29 pulls in Pydantic as a hard dependency; verify this doesn't conflict with Mizan's existing Pydantic version pin.",
+    "Use the plain core API only (`typer.Typer()`, `@app.command()`, `typer.Option()`, `typer.Argument()`), avoiding any `click_type=` usage or direct Click plugin customization, since that surface was removed/changed in 0.26–0.29.",
+    "For the `mizan gate-run` command's loud, explicit error requirement (criteria 9 and 10), raise `typer.Exit(code=1)` or a custom exception with a clear message printed via Rich/console rather than relying on Typer's traceback-hiding default, since 0.23.0 made tracebacks less verbose by default.",
+    "Confirm Mizan's minimum supported Python version is >=3.11, since recent Typer releases dropped 3.8/3.9 support; if Mizan must support older Python, pin an older Typer version accordingly.",
+    "Use `typer.Typer()` + `@app.command('gate-run')` for a single subcommand (or `app.add_typer()` if gate-run becomes part of a larger command group), per the documented composable-app pattern.",
+    "Double-check any default values passed to `typer.Option()`/`typer.Argument()` (e.g., for symbol-subset or output-dir options) against the stricter Pydantic-based validation introduced in 0.29.0, since previously-valid defaults (like certain tuples) may now fail at import time."
+  ],
+  "as_of": "2026-11-26 (PyPI current version check); release-notes content current through 0.29.0 (2026-11-09)",
+  "sources": [
+    {
+      "title": "typer · PyPI",
+      "url": "https://pypi.org/project/typer/",
+      "type": "official-docs",
+      "quote": "Current Version: 0.29.3 (released Nov 26, 2026) ... Supported Python Versions: Python 3.11 and later ... Core Dependencies: rich, pydantic, shellingham, annotated-doc, colorama (Windows only)"
+    },
+    {
+      "title": "Typer (home page)",
+      "url": "https://typer.tiangolo.com/",
+      "type": "official-docs",
+      "quote": "the FastAPI of CLIs ... The simplest example adds only 2 lines of code to your app: 1 import, 1 function call ... Since version 0.26.0, Typer has incorporated Click's source code directly rather than depending on it as an external package."
+    },
+    {
+      "title": "Typer Release Notes",
+      "url": "https://typer.tiangolo.com/release-notes/",
+      "type": "official-docs",
+      "quote": "Typer no longer depends on Click as a third party dependency, it vendors (includes the source code of) Click. ... Pydantic >=2.5.3 is now a required dependency ... click_type has been removed from typer.Option() and typer.Argument()"
+    },
+    {
+      "title": "Typer Tutorial - First Steps",
+      "url": "https://typer.tiangolo.com/tutorial/first-steps/",
+      "type": "official-docs",
+      "quote": "import typer\n\ndef main():\n    print(\"Hello World\")\n\nif __name__ == \"__main__\":\n    typer.run(main)"
+    },
+    {
+      "title": "Typer Tutorial - SubCommands: Add Typer",
+      "url": "https://typer.tiangolo.com/tutorial/subcommands/add-typer/",
+      "type": "official-docs",
+      "quote": "this way, Typer applications are composable, each typer.Typer() can be a CLI app by itself, but it can also be added as a command group to another Typer app."
+    },
+    {
+      "title": "Typer (installation section)",
+      "url": "https://typer.tiangolo.com/#installation",
+      "type": "official-docs",
+      "quote": "both the Typer library and the typer command in the project's virtual environment ... since version 0.22.0, we have stopped supporting [typer-slim], and typer-slim now simply installs (all of) Typer."
+    }
+  ],
+  "current_version": "0.29.3 (per PyPI, 2026-11-26)",
+  "api_surface": [
+    "typer.Typer() — create the CLI app object",
+    "@app.command() / @app.command('gate-run') — register the gate-run subcommand function",
+    "typer.Argument(...) — positional CLI arguments (e.g., db path)",
+    "typer.Option(...) — flags/options (e.g., --symbols, --output-dir, --horizon)",
+    "app.add_typer(sub_app, name=...) — compose command groups if gate-run joins other subcommands",
+    "app() — entry point invocation, e.g. `if __name__ == '__main__': app()`",
+    "typer.Exit(code=...) / exceptions for explicit, loud failure signaling"
+  ],
+  "pitfalls": [
+    "0.26.0 (2026-05-26): Click vendored into Typer; no longer an external Click dependency, and Click-level plugin/type customizations are no longer supported the same way.",
+    "0.29.0 (2026-11-09): Pydantic >=2.5.3 became a required dependency; `click_type` removed from `Option()`/`Argument()`; stricter default-value validation (some previously-accepted tuple defaults now fail); datetime parsing rules changed to follow Pydantic conventions.",
+    "0.24.0 (2026-02-16): dropped Python 3.9 support; 0.21.0 (2025-12-25) ended Python 3.8 support — current PyPI metadata requires Python >=3.11.",
+    "0.23.0 (2026-02-11): default traceback display no longer shows local variables, which can reduce debug visibility unless explicitly configured.",
+    "typer-slim is deprecated as a distinct lightweight package since 0.22.0 and now just installs full Typer, so there's no smaller-footprint install option anymore."
+  ],
+  "uncertain": [
+    "current_version"
+  ]
+}

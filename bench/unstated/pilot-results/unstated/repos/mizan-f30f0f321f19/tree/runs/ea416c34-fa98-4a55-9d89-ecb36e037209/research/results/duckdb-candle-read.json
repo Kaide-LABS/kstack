@@ -1,0 +1,75 @@
+{
+  "summary": "In Mizan (Kaide-LABS/mizan, main branch), candles are stored in a single DuckDB `candles` table with columns `exchange, symbol, granularity, ts, open, high, low, close, volume, source, ingested_at` and composite primary key `(exchange, symbol, granularity, ts)`; the schema and an `upsert_candles()` writer (atomic `INSERT OR REPLACE INTO candles`) live in `mizan/data/db.py`. For gate-run style reads, `mizan/crypto/gate/candles.py` exposes `read_closes(con, symbol, granularity='1d', exchange=None)`, which runs `SELECT ts, close FROM candles WHERE symbol = ? AND granularity = ? ORDER BY ts` and returns `(timestamps, closes)` ascending by time, raising `AmbiguousExchangeError` if more than one exchange exists for that symbol/granularity and no exchange is given. `mizan/crypto/gate/evaluate.py` is the actual consumer pattern gate-run should follow: it calls `read_closes` per symbol to get the full close series, then slices `context = closes[:t]` for each walk-forward step, and raises `InsufficientCandleHistoryError` (surfaced from `walk_forward_splits()`) when a symbol's history is too short — this is the natural mechanism for acceptance criterion 10 (loud error on missing candles). `mizan/crypto/backtest.py` shows the companion querying idioms used elsewhere in the codebase (`SELECT DISTINCT DATE(ts) FROM candles WHERE symbol IN (...) AND granularity = ? AND DATE(ts) BETWEEN ? AND ?` and `SELECT symbol, close FROM candles WHERE symbol IN (...) AND granularity = ? AND DATE(ts) = ?`), both using parameterized `?` placeholders against the same table.",
+  "key_findings": [
+    "Repo: https://github.com/Kaide-LABS/mizan, package root `mizan/` — this is the actual project the brief describes (halal crypto research/backtest sandbox, TimesFM 2.5 validation gate).",
+    "DuckDB `candles` table schema (defined in `mizan/data/db.py`): columns `exchange, symbol, granularity, ts, open, high, low, close, volume, source, ingested_at`; primary key `(exchange, symbol, granularity, ts)`.",
+    "`upsert_candles(con, bars)` in `mizan/data/db.py` writes via `INSERT OR REPLACE INTO candles` inside an atomic transaction; `mizan/data/db.py`'s docstring calls itself 'the one canonical home' for schema creation so downstream modules import it rather than redefine schema.",
+    "`CandleBar` is a Pydantic model (in `mizan/crypto/models.py`) with fields `exchange: str, symbol: str, granularity: str, ts: datetime (UTC-aware), open/high/low/close: float (>0), volume: float (>=0), source: str (min_length=1)`; granularity is a plain `str`, not an enum, and only `\"1d\"` is currently populated by the Binance ingester.",
+    "`mizan/crypto/gate/candles.py` provides the read path used by the gate: `read_closes(con, symbol, granularity='1d', exchange=None) -> (timestamps, closes)`, SQL `SELECT ts, close FROM candles WHERE symbol = ? AND granularity = ? ORDER BY ts`, and raises `AmbiguousExchangeError` if multiple exchanges match without an explicit `exchange` arg.",
+    "`mizan/crypto/gate/candles.py` also contains `synthetic_candles()` and `build_in_memory_candles()` — deterministic, seeded, offline synthetic candle generators used to populate an in-memory DuckDB for tests without network access, matching the 'all tests run offline' constraint.",
+    "`mizan/crypto/gate/evaluate.py` consumes `read_closes` per symbol, builds walk-forward context via `context = closes[:t]`, calls `forecaster.forecast(context=context, horizon=horizon)[horizon - 1]`, and raises `InsufficientCandleHistoryError` when a symbol's close history is too short for the configured splits/horizon — this is the existing 'loud error on missing/insufficient candles' mechanism (acceptance criterion 10) rather than something gate-run needs to build from scratch.",
+    "`mizan/crypto/backtest.py` queries the same `candles` table with parameterized SQL for date-range and single-date symbol lookups: `_resolve_candle_dates()` and `_resolve_day_closes()`, confirming `symbol`, `granularity`, and `ts`/`DATE(ts)` are the stable filter keys across the codebase.",
+    "`mizan/crypto/ingest_binance.py` fetches `CandleBar` tuples from Binance bulk-archive zips (SHA-256 verified) plus REST klines, and only supports `granularity='1d'`; it performs no direct DuckDB access itself — persistence is a separate step via `upsert_candles()` — and documents fail-closed behaviour: an archive period published without a checksum is never ingested unverified.",
+    "The gate module directory (`mizan/crypto/gate/`) contains `candles.py`, `forecaster.py`, `timesfm_forecaster.py`, `evaluate.py`, `calibration.py`, `diebold_mariano.py`, `regimes.py`, `splits.py`, `run_gate.py` — `run_gate()` takes an already-open `con: duckdb.DuckDBPyConnection` and composes `evaluate_forecaster -> compute_calibration -> diebold_mariano -> score_verdict`; it does not open the DB connection or call `read_closes` itself (that happens inside `evaluate_forecaster`), so a new `mizan gate-run` CLI would open the DuckDB connection, pass it into the existing `run_gate`/`evaluate_forecaster` call chain, and let the existing `read_closes`/`InsufficientCandleHistoryError` path surface missing-data errors."
+  ],
+  "recommendations": [
+    "Reuse `read_closes(con, symbol, granularity, exchange=None)` from `mizan/crypto/gate/candles.py` as the sole read path for gate-run's per-symbol windows; do not write a parallel ad-hoc SQL query in the new CLI — this keeps the primary key `(exchange, symbol, granularity, ts)` semantics and the `AmbiguousExchangeError` guard consistent everywhere.",
+    "Let `InsufficientCandleHistoryError` (raised inside the existing `evaluate.py`/`walk_forward_splits()` path) be the mechanism that satisfies acceptance criterion 10 (loud error on missing candles for `gate-run`); wrap/propagate it with a clear CLI-level message rather than catching and silently continuing.",
+    "When restricting `gate-run` to a chosen subset of the 14-token universe (criterion 11), filter the symbol list passed into the existing `evaluate_forecaster`/`run_gate` call chain before querying, rather than querying all symbols and filtering results — `read_closes` is already per-symbol, so this is a simple list comprehension at the call site.",
+    "Build offline gate-run tests against the in-memory DuckDB from `build_in_memory_candles()`/`synthetic_candles()` in `mizan/crypto/gate/candles.py` — this is the existing, already-deterministic offline fixture pattern and avoids needing network access or real Binance data in tests.",
+    "Do not bypass `upsert_candles()` / the canonical schema in `mizan/data/db.py` when writing new candle rows for any fix (e.g. monthly-archive sourcing); insert through that function so the primary key dedup (`INSERT OR REPLACE`) and column set stay the single source of truth.",
+    "Since `granularity` is a plain `str` field (no enum), gate-run should hardcode/validate `\"1d\"` explicitly at its boundary rather than assuming any enforced constraint exists in the model layer."
+  ],
+  "as_of": "Kaide-LABS/mizan, `main` branch, fetched 2026-11-28 (no version tag observed on the repo; code may change after this date)",
+  "sources": [
+    {
+      "title": "Kaide-LABS/mizan — GitHub repo root README",
+      "url": "https://github.com/Kaide-LABS/mizan",
+      "type": "repo",
+      "quote": "candles are stored in DuckDB, on a 24/7 UTC clock ... mizan/data/ — DuckDB storage and raw cache"
+    },
+    {
+      "title": "mizan/data/db.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/data/db.py",
+      "type": "repo",
+      "quote": "candles — exchange, symbol, granularity, ts, open, high, low, close, volume, source, ingested_at ... Primary key: (exchange, symbol, granularity, ts) ... INSERT OR REPLACE INTO candles"
+    },
+    {
+      "title": "mizan/crypto/gate/candles.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/gate/candles.py",
+      "type": "repo",
+      "quote": "SELECT ts, close FROM candles WHERE symbol = ? AND granularity = ? ORDER BY ts ... Raises AmbiguousExchangeError when multiple exchanges exist for a symbol/granularity pair without explicit exchange specification"
+    },
+    {
+      "title": "mizan/crypto/gate/evaluate.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/gate/evaluate.py",
+      "type": "repo",
+      "quote": "_, closes = read_closes(con, symbol=symbol, granularity=granularity) ... Raises InsufficientCandleHistoryError if any symbol is too short ... context = closes[:t]"
+    },
+    {
+      "title": "mizan/crypto/gate/run_gate.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/gate/run_gate.py",
+      "type": "repo",
+      "quote": "wires evaluate_forecaster -> compute_calibration -> diebold_mariano ... into a single call"
+    },
+    {
+      "title": "mizan/crypto/backtest.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/backtest.py",
+      "type": "repo",
+      "quote": "SELECT DISTINCT DATE(ts) FROM candles WHERE symbol IN (...) AND granularity = ? AND DATE(ts) BETWEEN ? AND ? ORDER BY DATE(ts)"
+    },
+    {
+      "title": "mizan/crypto/ingest_binance.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/ingest_binance.py",
+      "type": "repo",
+      "quote": "an archive period Binance publishes without a checksum is unavailable, never ingested unverified"
+    },
+    {
+      "title": "mizan/crypto/models.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/crypto/models.py",
+      "type": "repo",
+      "quote": "CandleBar ... exchange: str, symbol: str, granularity: str, ts: datetime (must be timezone-aware UTC), open/high/low/close: float (>0.0), volume: float (>=0.0), source: str (min_length=1)"
+    }
+  ],
+  "uncertain": []
+}

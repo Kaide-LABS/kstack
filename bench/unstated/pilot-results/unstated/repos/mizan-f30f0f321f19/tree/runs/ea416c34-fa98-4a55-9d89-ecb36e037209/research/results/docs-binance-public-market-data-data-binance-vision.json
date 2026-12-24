@@ -1,0 +1,61 @@
+{
+  "summary": "Binance's public market-data archive is distributed via the data.binance.vision bulk endpoint, documented and maintained in the official binance/binance-public-data GitHub repository (no semantic version; it is a living dataset/tool, not a versioned library). Mizan's monthly-sourcing fix will hit static zip URLs of the form https://data.binance.vision/data/spot/monthly/klines/{SYMBOL}/{interval}/{SYMBOL}-{interval}-{YYYY-MM}.zip (and the daily equivalent as fallback), each paired with a .CHECKSUM file for SHA-256 verification — exactly the fail-closed checksum and monthly->daily->REST layering the PRD requires preserving. The most important recent pitfall (2025) is that Binance's SPOT archives switched kline timestamp precision from milliseconds to microseconds for all data dated 2025-01-01 onward, while futures archives stayed in milliseconds — a parser that assumes milliseconds will silently misplace 2025+ spot rows. A separate, still-open GitHub issue also shows some futures monthly archives retaining post-settlement rows for delisted contracts, a reminder that checksum-valid files are not a guarantee of semantic correctness.",
+  "key_findings": [
+    "Official docs live in the binance/binance-public-data GitHub repo (README), which is the canonical reference for data.binance.vision; there is no release/version number — it's treated as a continuously updated static-file service, not a versioned SDK.",
+    "URL pattern: https://data.binance.vision/data/{market}/{frequency}/{datatype}/{symbol}/{interval}/{filename}.zip — e.g. spot/monthly/klines/ADABKRW/1h/ADABKRW-1h-2020-08.zip; markets are spot, futures/um (USD-M), futures/cm (COIN-M); frequency is daily or monthly; datatype includes klines, trades, aggTrades.",
+    "Every .zip ships with a sibling .CHECKSUM file for SHA-256 verification: `sha256sum -c FILE.zip.CHECKSUM` (Linux) or `shasum -a 256 -c FILE.zip.CHECKSUM` (macOS) — this is the primary data-integrity mechanism the fail-closed behaviour should rely on.",
+    "Monthly archives for a given month are published on the first Monday of the following month; daily archives for a given day are published the next day — relevant to deciding when a 'completed month' is safe to source from the monthly archive vs. needing daily/REST fallback.",
+    "Kline data itself is sourced from the /api/v3/klines REST endpoint, so monthly/daily archive rows and REST-fetched rows should be schema-compatible, supporting the monthly->daily->REST layering requirement.",
+    "Breaking change (2025): SPOT kline archive timestamps switched from milliseconds to microseconds for all data from 2025-01-01 onward; futures archives (USD-M/COIN-M) continued using milliseconds. A parser hard-coded to milliseconds will silently push 2025+ spot rows out of expected date ranges rather than erroring.",
+    "Separate, still-open issue (binance/binance-public-data#500) reports that some USD-M futures monthly kline/funding archives contain rows dated after a contract's announced delisting/settlement date (e.g. FTMUSDT, MATICUSDT, RNDRUSDT, covering settlement periods July 2024–Jan 2025), with no maintainer resolution as of the last comment — a caution that checksum validity does not guarantee semantic/business-logic correctness of archive contents.",
+    "A general endpoint migration occurred around May 2023: public-data REST/WebSocket endpoints moved to data-api.binance.vision and data-stream.binance.vision respectively (separate from the bulk-download data.binance.vision used for archives) — not directly used by this build's archive-download path, but worth not confusing with the bulk archive host."
+  ],
+  "recommendations": [
+    "Treat data.binance.vision as an unversioned static archive: pin to the documented URL/path scheme in binance/binance-public-data's README rather than any version number, and re-check that README periodically since it is the only normative spec.",
+    "When parsing monthly/daily spot kline archives, detect timestamp units defensively (e.g. by magnitude) rather than assuming milliseconds, since spot archives for 2025-01-01 onward use microseconds while futures archives remain in milliseconds — this directly affects correctness of the monthly-archive sourcing fix.",
+    "Always verify the paired .CHECKSUM (SHA-256) file before trusting a downloaded monthly/daily archive, and fail closed (raise, don't silently skip) on mismatch — consistent with acceptance criteria around preserving fail-closed checksum behaviour.",
+    "Do not assume archive contents are trading-window-correct for delisted/settled symbols; if the locked 14-token universe includes any historically delisted or renamed pairs, add a sanity check (e.g. date-range bounds vs. known delisting date) rather than trusting the archive blindly, per the open #500 issue.",
+    "Keep monthly-vs-daily selection logic aligned with the documented publish schedule (monthly file for month M appears on the first Monday of month M+1); for an ingestion window ending on the last day of a completed month, only source from the monthly archive once that archive is known to exist per this schedule — otherwise fall back to daily/REST as already designed."
+  ],
+  "as_of": "README and repository state as fetched 2026-11-28; the 2025-01-01 spot timestamp microsecond change and GitHub issue #500 are the most recent documented developments within the last 2 years",
+  "sources": [
+    {
+      "title": "binance/binance-public-data (GitHub repository, README)",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "official-docs",
+      "quote": "The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds. ... Each zip file has a .CHECKSUM file together in the same folder to verify data integrity."
+    },
+    {
+      "title": "binance-public-data README.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/README.md",
+      "type": "official-docs",
+      "quote": "https://data.binance.vision/data/{market}/{frequency}/{datatype}/{symbol}/{interval}/{filename}.zip ... new monthly data at the first monday of the month."
+    },
+    {
+      "title": "USD-M archives retain kline/funding timestamps after announced settlement: FTMUSDT, MATICUSDT, RNDRUSDT · Issue #500 · binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data/issues/500",
+      "type": "repo",
+      "quote": "FTMUSDT's January 2025 archive contained 614 rows after the January 6 settlement time, with the last timestamp being January 31."
+    },
+    {
+      "title": "Market Data Only — Binance Spot API FAQs",
+      "url": "https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only",
+      "type": "official-docs",
+      "quote": "API Market data from data.binance.com can now be accessed from data-api.binance.vision, and Websocket Market Data from data-stream.binance.com can now be accessed from data-stream.binance.vision"
+    }
+  ],
+  "current_version": "No formal version number; data.binance.vision / binance-public-data is an unversioned, continuously-updated static archive and companion helper-script repo. Most recent documented schema change: SPOT timestamps moved from milliseconds to microseconds effective 2025-01-01.",
+  "api_surface": [
+    "Static file download: GET https://data.binance.vision/data/spot/monthly/klines/{SYMBOL}/{interval}/{SYMBOL}-{interval}-{YYYY-MM}.zip",
+    "Static file download: GET https://data.binance.vision/data/spot/daily/klines/{SYMBOL}/{interval}/{SYMBOL}-{interval}-{YYYY-MM-DD}.zip",
+    "Paired checksum file: GET .../{filename}.zip.CHECKSUM, verified via sha256sum -c / shasum -a 256 -c",
+    "REST fallback (underlying source of kline archive rows): GET /api/v3/klines on the standard Binance Spot REST API"
+  ],
+  "pitfalls": [
+    "Spot kline archive timestamps changed from milliseconds to microseconds for all data from 2025-01-01 onward; futures (USD-M/COIN-M) archives remained in milliseconds — mixed-precision parsing bugs are easy to introduce and fail silently (data lands in the wrong era rather than erroring).",
+    "Monthly archive files are not published instantly at month end; they appear on the first Monday of the following month, so code that assumes same-day availability for a 'completed month' will hit 404s or stale data if it doesn't wait/fallback correctly.",
+    "Checksum validity does not guarantee business-logic correctness: issue #500 shows monthly futures archives for delisted contracts retaining rows dated after the announced settlement/delisting date, with no official fix as of the last update — relevant if any of the 14-token universe symbols have ever been delisted or renamed.",
+    "The bulk-archive host (data.binance.vision) is distinct from the lighter market-data REST/WebSocket mirrors (data-api.binance.vision, data-stream.binance.vision) introduced around May 2023 — don't conflate the two when building the REST fallback layer."
+  ],
+  "uncertain": []
+}

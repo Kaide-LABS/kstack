@@ -1,0 +1,94 @@
+{
+  "summary": "DuckDB's append-only, dedup-by-content pattern should use a single revisions table with a composite UNIQUE constraint on plain columns (source, item_id, content_hash), inserted via `INSERT ... ON CONFLICT (source, item_id, content_hash) DO NOTHING`, which DuckDB documents as equivalent to `INSERT OR IGNORE` and which never touches the pre-existing row, satisfying byte-identical first-row preservation. A surrogate row id should come from `CREATE SEQUENCE` + `DEFAULT nextval(...)`, since DuckDB has no native autoincrement. Raw content should be stored as BLOB (not VARCHAR, which DuckDB requires to be valid UTF-8 and would risk mangling binary GDELT zips or non-UTF-8 XML), with content_hash computed in the application layer (or via DuckDB's built-in `sha256()`, which returns VARCHAR hex) over the raw bytes. A separate append-only fetch_attempts table (no uniqueness constraint, every call always inserts) gives the required attempt log independent of item dedup. Size-on-disk reporting should use `PRAGMA database_size` / `pragma_database_size()`, whose column set (database_name, database_size, block_size, total_blocks, used_blocks, free_blocks, wal_size, memory_usage, memory_limit) is confirmed stable from DuckDB 1.3 through the current 2.0 docs, so it applies to the pinned 1.5.5.",
+  "key_findings": [
+    "DuckDB INSERT supports `ON CONFLICT (cols) DO NOTHING` and `ON CONFLICT (cols) DO UPDATE SET col = EXCLUDED.col [WHERE ...]`; conflict target must be columns covered by an existing UNIQUE or PRIMARY KEY constraint, and if omitted defaults to the PRIMARY KEY. `INSERT OR IGNORE` is documented shorthand for `ON CONFLICT DO NOTHING`; `INSERT OR REPLACE` for a full-column `DO UPDATE`. Confirmed identical wording in the 1.3 docs and the current 2.0 docs (duckdb.org/docs/1.3/sql/statements/insert, duckdb.org/docs/2.0/sql/statements/insert.html).",
+    "DuckDB has no AUTO_INCREMENT/IDENTITY keyword; the standard pattern is `CREATE SEQUENCE id_sequence START 1;` then `id INTEGER PRIMARY KEY DEFAULT nextval('id_sequence')` on the table (duckdb.org/docs/2.0/sql/statements/create_sequence.html, consistent with the motherduck glossary summary).",
+    "A real, currently-open DuckDB bug (GitHub issue #27553, reproduced on v1.5.6 and v2.0.0-alpha as of 2026-10-20) causes `ON CONFLICT DO NOTHING` / `INSERT OR IGNORE` to incorrectly raise a 'Duplicate key' error when the uniqueness constraint is a UNIQUE INDEX ON AN EXPRESSION (e.g. `upper(u)`). A related bug on plain multi-column UNIQUE constraints (issue #19211, regressed in 1.4.0) was already fixed by PR #19409 well before 1.5.5. This means a plain table-level `UNIQUE(source, item_id, content_hash)` constraint (not an expression index) is the safe choice for the pinned 1.5.5.",
+    "`PRAGMA database_size` / `pragma_database_size()` returns `database_name VARCHAR, database_size VARCHAR (total block count * block_size), block_size BIGINT, total_blocks BIGINT, used_blocks BIGINT, free_blocks BIGINT, wal_size VARCHAR, memory_usage VARCHAR, memory_limit VARCHAR`. Verified identical in both duckdb.org/docs/1.3/configuration/pragmas and duckdb.org/docs/2.0/configuration/pragmas.html, so this is safe to rely on for 1.5.5. `pragma_storage_info(table)` gives per-table row-group/segment/block_id detail for a more granular per-table size if ever needed, but the simple `database_size` PRAGMA is sufficient for an overall disk-use report.",
+    "DuckDB BLOB can hold objects up to 4 GB; official guidance is to reserve BLOB for non-textual/binary content and to keep very large files out of the database (store path + file on disk instead) (duckdb.org/docs/2.0/sql/data_types/blob.html). Given the GDELT export is a binary zip and RSS/XML bytes may carry non-UTF-8 encodings, BLOB is the correct column type for 'stored exactly as it arrived' content rather than VARCHAR (which DuckDB enforces as valid UTF-8).",
+    "DuckDB has a built-in `sha256(value)` scalar function returning a VARCHAR hex digest (duckdb.org/docs/2.0/sql/functions/utility); it is documented for string input with an example on a VARCHAR, so hashing should be computed over bytes in Python (hashlib.sha256) before insert for guaranteed byte-level fidelity rather than relying on in-SQL hashing of a BLOB whose exact type-coercion behavior isn't separately documented.",
+    "DuckDB 2.0 (released 2026-10-21, LTS 'Cinnamon Teal') changed the on-disk file format one-way: files written by 2.0 cannot be reopened by 1.x, though 2.0 can still open 1.x files. Since the build pins duckdb 1.5.5, the environment must not have any tooling that opens the same data file with a newer duckdb Python/CLI version, or the file becomes unreadable by the pinned version going forward (thedataguygeorge.substack.com/p/duckdb-20-upgrade-on-purpose-before; duckdb.org/2026/10/21/announcing-duckdb-200).",
+    "DuckDB's current docs site now defaults to version 2.0 and archived per-version pages (e.g. /docs/1.3/...) exist for back-versions; no 1.5.x-specific archived page was found, but all facts above were independently cross-checked against the 1.3 archive and the 2.0 current docs and found identical, which is strong (though not 1.5.5-exact) evidence of stability across that range."
+  ],
+  "recommendations": [
+    "Define `CREATE SEQUENCE event_item_seq;` and an `event_items` table with `id BIGINT PRIMARY KEY DEFAULT nextval('event_item_seq')`, plus `source VARCHAR, item_id VARCHAR, content_hash VARCHAR, raw_content BLOB, publisher_timestamp VARCHAR (nullable, stored verbatim), first_seen_at TIMESTAMP, previous_success_at TIMESTAMP (nullable)`, and a table-level `UNIQUE(source, item_id, content_hash)` constraint (plain column list, not an expression index, to avoid the open DuckDB bug in issue #27553).",
+    "Insert every parsed item with `INSERT INTO event_items (...) VALUES (...) ON CONFLICT (source, item_id, content_hash) DO NOTHING;` so re-running collect on unchanged content is a true no-op (row count unchanged, acceptance criterion 11) while a changed content_hash for the same (source, item_id) inserts a new revision row and never touches the earlier row's content/first_seen_at/hash (acceptance criterion 12).",
+    "Compute content_hash in Python with hashlib.sha256 over the exact raw bytes before insert, not with DuckDB's SQL `sha256()`, to guarantee no implicit type coercion/encoding step touches the bytes being hashed and stored.",
+    "Store raw_content as BLOB, never VARCHAR/TEXT, since DuckDB VARCHAR must be valid UTF-8 and GDELT payloads are binary zips while RSS/XML bytes may use non-UTF-8 encodings; this is the only way to satisfy 'saved exactly as it arrived' and byte-identical row checks.",
+    "Keep a separate append-only `fetch_attempts` table with no uniqueness constraint (plain `INSERT`, always succeeds) recording source, started_at, status/error, and the server Date header when present; do not try to dedup or constrain this table, since every attempt — success or failure — must be logged per acceptance criterion 15.",
+    "Implement size-on-disk reporting for `events-status` via `PRAGMA database_size;` (or `SELECT * FROM pragma_database_size();`) for the DuckDB file, and a plain filesystem walk (`os.path.getsize`/`Path.stat`) summed over the raw cache directory for the on-disk cache size, since PRAGMA only covers the DuckDB file itself.",
+    "Write an offline test that explicitly asserts the UNIQUE-constraint ON CONFLICT DO NOTHING pattern behaves as expected against the actually-pinned duckdb==1.5.5 build (insert duplicate (source,item_id,content_hash) rows and assert row count does not grow), given the open upstream bug class around ON CONFLICT and uniqueness enforcement; do not assume behavior purely from docs without this regression test.",
+    "Do not install or rely on the DuckDB `crypto`/Query-farm extension for hashing — it is a third-party extension, not part of the pinned core duckdb package, and adds an unnecessary dependency when Python's hashlib is already required at the HTTP layer anyway.",
+    "Pin the duckdb Python package strictly to 1.5.5 everywhere (dev, CI, any tooling that might open the same .duckdb file) to avoid the one-way 2.0 file-format upgrade making the data file unreadable by the pinned version."
+  ],
+  "as_of": "DuckDB 1.5.5 (pinned by the build; bugfix release announced 2026-07-22) and DuckDB 2.0.0 LTS 'Cinnamon Teal' (released 2026-10-21, used as the current docs baseline, on-disk-format-compatible for reading 1.x files but not vice versa)",
+  "sources": [
+    {
+      "title": "INSERT Statement — DuckDB Docs (2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/statements/insert.html",
+      "type": "official-docs",
+      "quote": "The DO NOTHING clause causes the error(s) to be ignored, and the values are not inserted or updated."
+    },
+    {
+      "title": "INSERT Statement — DuckDB Docs (1.3 archive)",
+      "url": "https://duckdb.org/docs/1.3/sql/statements/insert",
+      "type": "official-docs",
+      "quote": "INSERT OR IGNORE ... a shorter syntax alternative to INSERT INTO ... ON CONFLICT DO NOTHING."
+    },
+    {
+      "title": "Pragmas — DuckDB Docs (2.0)",
+      "url": "https://duckdb.org/docs/2.0/configuration/pragmas.html",
+      "type": "official-docs",
+      "quote": "database_size returns information about the file and memory size of each database."
+    },
+    {
+      "title": "Pragmas — DuckDB Docs (1.3 archive)",
+      "url": "https://duckdb.org/docs/1.3/configuration/pragmas",
+      "type": "official-docs",
+      "quote": "database_size returns information about the file and memory size of each database. The column types of the returned results are given below."
+    },
+    {
+      "title": "CREATE SEQUENCE Statement — DuckDB Docs (2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/statements/create_sequence.html",
+      "type": "official-docs",
+      "quote": "Sequences can be used as DEFAULT values in CREATE TABLE statements."
+    },
+    {
+      "title": "BLOB Data Type — DuckDB Docs (2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/data_types/blob.html",
+      "type": "official-docs",
+      "quote": "BLOBs can hold objects up to 4 GB in size ... store the path to the file in the database system in a VARCHAR field."
+    },
+    {
+      "title": "Utility Functions — DuckDB Docs (2.0)",
+      "url": "https://duckdb.org/docs/2.0/sql/functions/utility",
+      "type": "official-docs",
+      "quote": "Returns a VARCHAR with the SHA-256 hash of the string."
+    },
+    {
+      "title": "ON CONFLICT DO NOTHING / INSERT OR IGNORE raise Duplicate key for a UNIQUE index on an expression · Issue #27553",
+      "url": "https://github.com/duckdb/duckdb/issues/27553",
+      "type": "repo",
+      "quote": "DuckDB incorrectly raises a 'Duplicate key' constraint error when using ON CONFLICT DO NOTHING or INSERT OR IGNORE with tables containing unique indexes on expressions ... confirmed in v2.0.0-alpha49003, v1.5.6, v1.4.5 ... labeled as 'reproduced'."
+    },
+    {
+      "title": "INSERT OR IGNORE does not gracefully drop records violating UNIQUE constraints in version 1.4.0 · Issue #19211",
+      "url": "https://github.com/duckdb/duckdb/issues/19211",
+      "type": "repo",
+      "quote": "Fixed and Closed — Developer Mytherin fixed it in pull request #19409 ... making INSERT OR IGNORE correctly handle multiple constraints."
+    },
+    {
+      "title": "Announcing DuckDB 2.0.0 LTS 'Cinnamon Teal'",
+      "url": "https://duckdb.org/2026/10/21/announcing-duckdb-200?amp=",
+      "type": "official-docs",
+      "quote": "the on-disk format changed and it only goes one way: DuckDB 2.0 can open database files written by 1.x, but once 2.0 writes to a file, 1.x can't open it again."
+    },
+    {
+      "title": "Announcing DuckDB 1.5.5",
+      "url": "https://duckdb.org/2026/07/22/announcing-duckdb-155",
+      "type": "official-docs",
+      "quote": "DuckDB v1.5.5 Bugfix Release"
+    }
+  ],
+  "uncertain": []
+}

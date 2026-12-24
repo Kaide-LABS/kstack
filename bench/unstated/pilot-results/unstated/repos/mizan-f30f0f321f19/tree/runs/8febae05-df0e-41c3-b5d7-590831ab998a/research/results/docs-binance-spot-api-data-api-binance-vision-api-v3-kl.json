@@ -1,0 +1,59 @@
+{
+  "summary": "The official Binance Spot API documentation lives in the binance/binance-spot-api-docs GitHub repo (mirrored at developers.binance.com), and it confirms that data-api.binance.vision is a dedicated, authentication-free host that only serves endpoints whose security type is NONE — this includes GET /api/v3/klines (candlesticks) and GET /api/v3/exchangeInfo (symbol/trading-rule metadata), exactly the two calls this build needs. The API has no separate semantic version beyond the 'v3' path segment, which has been stable for years. klines returns at most 1000 bars per call (default 500) so full-history backfills must paginate with startTime/endTime, and exchangeInfo can be scoped to one or many symbols to check whether a universe token currently trades on Binance spot. A live call confirms the endpoints are functioning as documented today.",
+  "key_findings": [
+    "data-api.binance.vision hosts only endpoints with security type NONE; per the official FAQ, 'These URLs do not require any authentication (i.e. The API key is not necessary) and serve only public market data' — and User Data Streams are explicitly excluded from this host.",
+    "GET /api/v3/klines has weight 2; required params are symbol and interval; optional params are startTime, endTime, timeZone (default 0/UTC) and limit (default 500, maximum 1000 per the official rest-api.md).",
+    "Supported kline intervals per the docs: 1s, 1m/3m/5m/15m/30m, 1h/2h/4h/6h/8h/12h, 1d/3d, 1w, 1M.",
+    "Each kline row returned is an array: open time, open, high, low, close, volume, close time, quote asset volume, trade count, taker-buy base volume, taker-buy quote volume, and an ignore field — this is the shape the ingestion parser must map onto the frozen bar model.",
+    "GET /api/v3/exchangeInfo has weight 20; optional params symbol, symbols (array), permissions, symbolStatus, and showPermissionSets (default true) — symbol/symbols is enough to confirm whether each of the 14 universe tokens exists as a spot pair and what its current status is.",
+    "A live, unauthenticated GET to https://data-api.binance.vision/api/v3/exchangeInfo?symbol=BTCUSDT on 2026-11-26 returned a normal response with status 'TRADING', confirming the host and these two endpoints are reachable today with no key or account.",
+    "The same live response's rateLimits array shows REQUEST_WEIGHT 6000/minute and RAW_REQUESTS 300,000/5 minutes at the account/IP level — these are the standard Spot API limits that apply to calls made through data-api.binance.vision as well."
+  ],
+  "recommendations": [
+    "Use only GET /api/v3/klines and GET /api/v3/exchangeInfo against https://data-api.binance.vision — never api.binance.com or any endpoint requiring an API key, consistent with the fiqh/no-account constraint.",
+    "Paginate klines backfills using startTime/endTime with limit=1000 per request rather than relying on a larger single-call limit, since 1000 is the documented maximum.",
+    "Call exchangeInfo with the explicit symbols list for the 14 universe tokens (not a full unscoped exchangeInfo pull) to minimize weight usage and get a direct per-token existence/status check.",
+    "Treat exchangeInfo's symbol status as 'does it currently trade' only — it reflects present-day status, not historical listing/delisting dates; date-range availability for a token must come from the historical kline data itself (first/last returned candle), not inferred from exchangeInfo.",
+    "Build in client-side request throttling and backoff for 429/418-style responses, since weight-based limits (6000/min request weight observed live) apply even on the unauthenticated public host.",
+    "Do not assume data-api.binance.vision will serve bulk historical zip archives — that is the separate data.binance.vision file service; this REST host is for point lookups (klines/exchangeInfo), not bulk downloads."
+  ],
+  "as_of": "2026-11-26 (live exchangeInfo call) / documentation state as reviewed in the binance/binance-spot-api-docs repo and developers.binance.com mirror in November 2026",
+  "sources": [
+    {
+      "title": "binance-spot-api-docs/faqs/market_data_only.md (GitHub)",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md",
+      "type": "official-docs",
+      "quote": "These URLs do not require any authentication (i.e. The API key is not necessary) and serve only public market data."
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api.md (raw, GitHub)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "limit (INT, optional) - Default: 500, maximum: 1000"
+    },
+    {
+      "title": "binance-spot-api-docs/CHANGELOG.md (GitHub)",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/CHANGELOG.md",
+      "type": "official-docs",
+      "quote": "RAW_REQUESTS limit increased to 300,000 per 5 minutes"
+    },
+    {
+      "title": "Live GET /api/v3/exchangeInfo?symbol=BTCUSDT response (data-api.binance.vision)",
+      "url": "https://data-api.binance.vision/api/v3/exchangeInfo?symbol=BTCUSDT",
+      "type": "official-docs",
+      "quote": "Status: \"TRADING\" ... Raw Requests: 300,000 per 5 minutes"
+    }
+  ],
+  "current_version": "Binance Spot REST API v3 (endpoint path /api/v3/...) — no separate semantic version number; this path has been the current stable version for the documented endpoints for several years.",
+  "api_surface": [
+    "GET https://data-api.binance.vision/api/v3/klines?symbol=...&interval=...&startTime=...&endTime=...&limit<=1000",
+    "GET https://data-api.binance.vision/api/v3/exchangeInfo?symbol=... or ?symbols=[...]"
+  ],
+  "pitfalls": [
+    "klines returns at most 1000 bars per call (default 500); historical backfills across years require startTime/endTime pagination, not a single call.",
+    "data-api.binance.vision serves only NONE-security-type endpoints and explicitly excludes User Data Streams — confirms it is structurally impossible to hit an authenticated endpoint through this host, which matches the build's no-account constraint but also means it cannot be used for anything beyond public market data.",
+    "exchangeInfo reflects only current-day symbol status (e.g. TRADING); it does not carry historical listing/delisting date ranges, so symbol-existence checks must be paired with the actual kline history to determine the true available date range per token.",
+    "Weight-based rate limits (observed live: 6000/minute request weight, 300,000/5 minutes raw requests) apply on this public host too; the ingestion client should throttle and handle 429/418 responses rather than assuming the no-auth host is unthrottled."
+  ],
+  "uncertain": []
+}

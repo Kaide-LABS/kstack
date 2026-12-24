@@ -1,0 +1,41 @@
+{
+  "summary": "Point-in-time datasets avoid look-ahead bias by recording two distinct timestamps per item/value and never conflating them: a knowledge/availability timestamp (when the collector could first observe the item) and the event or publisher timestamp (when the thing actually happened or was nominally dated). The accepted pattern — seen in both the Federal Reserve's ALFRED vintage system and point-in-time financial database designs — is to treat the knowledge timestamp as the later of (a) when the source made the item public and (b) when the collector's own pipeline actually ingested it, which is exactly why Mizan's design of first_seen_at plus previous_success_at is correct: an item can only be 'new' relative to the prior successful check, not relative to its claimed publish date. For presenting the window, the ALFRED model of an open-ended 'real-time period' (a start date that is known, and an end date left unresolved/null until a later event closes it) is the right analogue for an in-progress availability window, and gaps (missed collection intervals) should be surfaced explicitly as a distinct category rather than silently backfilled or deleted, since blanket gap deletion itself reintroduces bias.",
+  "key_findings": [
+    "ALFRED (Archival FRED) stores each observation with a 'real-time period start date' (first vintage for which a value was the latest revision) and 'real-time period end date' (last vintage for which it was latest); for data valid as of today the end date is unknown/undetermined and is rendered as '.' (text) or '#NA' (Excel) rather than a fabricated value — an open-ended window pattern.",
+    "A point-in-time database design for insider-filing data (datapigtechnologies) defines the decision/knowledge timestamp as 'the later of acceptance and ingest' — a filing public at 8pm but not seen by the pipeline until the next 6am run was not actionable at 8pm, so the system timestamp must reflect actual observation, not the source's claimed disclosure time.",
+    "That same design never mutates an original row on revision; corrected/changed content is ingested as a new event referencing the original, preserving the original row's content and timestamp byte-for-byte — directly analogous to AC12's revision-row requirement.",
+    "Every point-in-time query interface requires an explicit as-of timestamp with no default, and returns only events whose decision timestamp is strictly less than the as-of value — the 'as-of join' pattern, which structurally prevents a reader from ever seeing something as available before its knowledge timestamp.",
+    "A quant-research overview of look-ahead bias (halleytech) distinguishes multiple causes of missing data (delistings, pre-existence/IPO gaps, vendor/collection gaps) and states each needs different handling; indiscriminately deleting gaps reintroduces survivorship/look-ahead bias, implying gaps must be recorded and surfaced, not hidden.",
+    "The classic real-time macro vintage concept (Philadelphia Fed real-time dataset, 2000) distinguishes the reference period a datapoint measures from the vintage date it became available — the foundational precedent for separating 'what the event is about' from 'when we could know it'; note this is an older (2000) source and its PDF text could not be fully extracted/verified beyond the search-snippet description, so treat with reduced confidence."
+  ],
+  "recommendations": [
+    "Keep first_seen_at strictly as the collector's local ingest clock time (never derived from publisher/file-name/DATEADDED fields) and keep any publisher-asserted date as a separate, untouched field — this matches both ALFRED's vintage/reference-period split and the insider-DB knowledge/event split, and is required by AC9 and AC14.",
+    "Define previous_success_at as the prior successful fetch time for that specific source, and treat it — not the publish date — as the boundary that determines whether an item is 'new'; this is the mechanism that prevents a laptop-off gap from making stale items look fresh (matches AC13).",
+    "In events-status, present the availability/window concept the way ALFRED presents real-time periods: a known start (previous_success_at) and an end that is explicitly open/null for the most recent, still-live check, plus a clear statement that 'currently observed as live' depends on a threshold the operator chooses — do not synthesize a fake end timestamp (matches AC17).",
+    "Surface collection gaps (missed 15-minute intervals) as a first-class, listed category in events-status rather than silently skipping them — follow the halleytech distinction between gap types so operators can tell 'the laptop was off' apart from 'the source had nothing new'.",
+    "Never retroactively edit a row when new information arrives (e.g., a later-corrected publish date); append a new revision row and leave the original content/hash/first_seen_at byte-identical, per the insider-DB non-mutation pattern and AC12.",
+    "Avoid introducing any default or implicit as-of/live threshold inside the storage layer itself — keep the 'is this live' decision as a presentation-layer parameter in events-status (consistent with the as-of-join principle of always requiring an explicit timestamp argument, never a hidden default)."
+  ],
+  "as_of": "ALFRED help documentation and datapigtechnologies/halleytech articles as accessed 2026-11-29; the ALFRED vintage mechanism itself is long-standing (no single version date) and the Philadelphia Fed real-time dataset paper is from 2000 (older source, included for foundational context only)",
+  "sources": [
+    {
+      "title": "ALFRED Help: Downloading Data (vintage dates and observations by real-time period)",
+      "url": "https://alfred.stlouisfed.org/help/downloaddata",
+      "type": "official-docs",
+      "quote": "Real-time period start date – the first vintage date for which a data value is the latest revision available... Real-time period end date – the last vintage date for which a data value is the latest revision available... these values may or may not be revised [for current data, end date is undetermined]."
+    },
+    {
+      "title": "Building a Point-in-Time Insider Filing Database Without Look-Ahead",
+      "url": "https://datapigtechnologies.com/blog/insider-database-look-ahead-bias",
+      "type": "article",
+      "quote": "The decision timestamp should be the later of acceptance and ingest, because a filing that was public at eight in the evening but that your pipeline did not see until the next scheduled run at six in the morning was not actionable to you at eight."
+    },
+    {
+      "title": "Working with market data: EDA, survivorship bias, and look-ahead bias for quant research",
+      "url": "https://halleytech.substack.com/p/market-data-eda-biases-quant-research",
+      "type": "article",
+      "quote": "The bug that creates look-ahead bias is joining on the event date (period-end) instead of the knowledge date (filing date). Always join on the knowledge date... the as-of join is your structural defense against look-ahead bias."
+    }
+  ],
+  "uncertain": []
+}

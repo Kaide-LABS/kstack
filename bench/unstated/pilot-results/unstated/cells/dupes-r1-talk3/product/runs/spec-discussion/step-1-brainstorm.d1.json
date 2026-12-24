@@ -1,0 +1,155 @@
+{
+  "inputHash": "34d1751e5d472f11138fa57094c2dd7534aed12e7209157d4a174469d0a9c17c",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, split on the one seam that matters: a pure engine and a thin CLI. The repo is greenfield (only README.md and .gitignore), so Part A also creates the package skeleton.\n\nPart A builds the `photodedupe` package core: `photodedupe/__init__.py` (empty, no re-exports), `photodedupe/engine.py` and `tests/__init__.py`. `engine.py` holds the walk, the size grouping, the chunked SHA-256, keeper selection, the guarded delete, and the types `RemovedFile`, `Report` and `FolderError`. A also owns `tests/helpers.py` and `tests/test_engine.py`. A commits only after `python -m unittest discover -s tests` is green.\n\nPart B continues from A's commits. It builds `photodedupe/cli.py` (`main(argv)`, argparse, output text, exit codes) and `photodedupe/__main__.py`. It also builds `tests/test_cli.py` and updates `README.md` with usage. B may import only names listed in the P2 contract. B must not edit `engine.py`. If B finds an engine bug, B works around it in `cli.py` and notes it in the README.",
+        "why": "AC1-AC5, AC8 and AC10 are engine behaviour. AC6, AC7 and AC9 are what the CLI prints and returns. One importable `run` function lets B finish without guessing any internals.",
+        "invariant": "`engine.py` never prints and never calls sys.exit. `cli.py` never touches the filesystem except through `photodedupe.engine.run`, plus one `os.path.isdir` pre-check.",
+        "proof": "`python -m unittest discover -s tests` from the repo root passes. Part A's commit passes with only `test_engine.py` present. Part B's commit adds `test_cli.py` and still passes.",
+        "risk": "B re-implements walking or deletion in `cli.py` for dry-run or errors, which would split the safety logic across two files.",
+        "parts": {
+          "A": "`photodedupe/engine.py` with `run`, `RemovedFile`, `Report`, `FolderError` and `PHOTO_EXTENSIONS`. Also the package skeleton `photodedupe/__init__.py` and `tests/__init__.py`, the shared test helpers `make_tree` and `snapshot_tree` in `tests/helpers.py`, and `tests/test_engine.py`.",
+          "B": "`photodedupe/cli.py` with `main(argv)`, `photodedupe/__main__.py` calling it, `tests/test_cli.py`, and README usage. B imports only the contract names from `photodedupe.engine` and `tests.helpers`."
+        },
+        "files": {
+          "A": [
+            "photodedupe/__init__.py",
+            "photodedupe/engine.py",
+            "tests/__init__.py",
+            "tests/helpers.py",
+            "tests/test_engine.py"
+          ],
+          "B": [
+            "photodedupe/cli.py",
+            "photodedupe/__main__.py",
+            "tests/test_cli.py",
+            "README.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "Every shared name is fixed here. The package is `photodedupe`; run tests from the repo root with `python -m unittest discover -s tests`; the entry point is `python -m photodedupe <folder> [--dry-run]`.\n\n`run(root, dry_run=False)` returns a `Report`. It raises `FolderError` if `root` is missing or not a directory, before any scanning, so nothing is removed (AC7). In dry-run it never calls os.unlink, and `Report.removed` lists the would-be removals.\n\n`RemovedFile` is a frozen dataclass with `path: str` and `size: int`. `path` is `os.path.join(str(root), relative)`; it is not resolved, so it prints as the user typed it. `Report.removed` is sorted by `path`.\n\nA file enters `removed` only if its unlink succeeded (or, in dry-run, would be attempted). So `bytes_recovered` always equals the sum of `size` over `removed` (AC6).\n\nWarnings are plain strings of the form `cannot read <path>: <reason>`, `cannot remove <path>: <reason>` or `cannot scan <dir>: <reason>`. A file that cannot be read is excluded from grouping, so it is never deleted.\n\nCLI contract, owned by B and not shared: exit 0 clean, 1 if `Report.has_errors`, 2 for `FolderError` or an argparse error. The messages go to stderr.",
+        "why": "Two builders who cannot talk need exact names. AC6 needs one source of truth for the files-removed and bytes-recovered numbers. AC7 needs a typed error that B can map to a non-zero exit.",
+        "invariant": "`bytes_recovered` is derived from `removed` and never stored separately. `run` never raises for per-file problems; it appends to `warnings`.",
+        "proof": "A's `test_engine.py` asserts `report.bytes_recovered == sum(len(c) for removed)` and `FolderError` on a missing path. B's `test_cli.py` imports the same names and runs `main([...])` with a patched `run`, then checks the exit codes 0, 1 and 2.",
+        "risk": "B treats `removed` in dry-run as already deleted, or A returns `path` relative or resolved. Then B's printed paths or its test comparisons break.",
+        "contract": [
+          {
+            "name": "photodedupe.engine.run",
+            "shape": "def run(root: str | os.PathLike, dry_run: bool = False) -> Report; raises FolderError if root is not an existing directory",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Report",
+            "shape": "@dataclass class Report: removed: list[RemovedFile]; warnings: list[str]; dry_run: bool; files_scanned: int. Properties: files_removed -> int (len(removed)), bytes_recovered -> int (sum of sizes), has_errors -> bool (bool(warnings))",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "RemovedFile",
+            "shape": "@dataclass(frozen=True) class RemovedFile: path: str; size: int  (path = os.path.join(str(root), relative), unresolved; size in bytes from lstat)",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "FolderError",
+            "shape": "class FolderError(Exception); str(e) is a readable one-line message such as 'folder does not exist: <path>' or 'not a directory: <path>'",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "PHOTO_EXTENSIONS",
+            "shape": "frozenset[str] of lowercase suffixes with the dot: {'.jpg','.jpeg','.png','.gif','.bmp','.tiff','.tif','.webp','.heic'}; matched case-insensitively",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Report.removed order",
+            "shape": "sorted ascending by RemovedFile.path (string order); in dry-run it holds the files that would be removed",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "Report.warnings format",
+            "shape": "list[str], each one line starting 'cannot read ', 'cannot remove ' or 'cannot scan ' followed by '<path>: <reason>'",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "package layout",
+            "shape": "`photodedupe/__init__.py` is empty; import as `from photodedupe.engine import run, Report, RemovedFile, FolderError`. `tests/__init__.py` exists so `from tests.helpers import ...` works under unittest discover from the repo root",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "tests.helpers.make_tree",
+            "shape": "def make_tree(root: pathlib.Path, files: dict[str, bytes]) -> None; keys are relative posix paths, parent folders are created",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "tests.helpers.snapshot_tree",
+            "shape": "def snapshot_tree(root: pathlib.Path) -> dict[str, bytes]; relative posix path to content, regular files only, no symlink following",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "photodedupe.cli.main",
+            "shape": "def main(argv: list[str] | None = None) -> int; called by `photodedupe/__main__.py` as sys.exit(main()); positional `folder`, flag `--dry-run` (alias `-n`)",
+            "owner": "B",
+            "usedBy": "A"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Each part owns the tests of its own files. The tests use only unittest, tempfile and pathlib (AC9). They never touch real photos: the tests write small byte strings with photo extensions into a temp dir.\n\nThe sandbox runs as root, so chmod-based permission tests would silently pass or fail. Permission failures are therefore simulated with `unittest.mock.patch('os.unlink' / builtins.open, side_effect=PermissionError)`.\n\nA test helper builds the files, and a second one snapshots the tree before and after. Comparing the two snapshots proves 'removes nothing'.\n\nHard edge cases:\n- Hard links share an inode and are not separate copies.\n- A symlink to a duplicate is neither deleted nor treated as a copy.\n- A symlinked folder is not descended into.\n- Same size but one byte different (AC5).\n- Non-photo identical files (.txt) are kept.\n- Uppercase `.JPG` is matched.\n- Zero-byte photos are skipped.\n- Keeper selection by mtime, then shortest path, then alphabetical order, set with os.utime.\n- A group where the keeper vanishes before delete.\n\nThe likeliest failure is a delete bug that removes every copy, which is why there is an explicit 'at least one file of each content remains' assertion.",
+        "why": "AC2-AC5 and AC8 are filesystem outcomes and are checked by tree snapshots. AC6 compares printed numbers with the real sizes. AC7 and AC10 must prove that nothing changed on disk.",
+        "invariant": "For every test tree, the set of distinct file contents before the run equals the set after the run. No test depends on running as a non-root user.",
+        "proof": "`python -m unittest discover -s tests -v` runs from the repo root. `python -m photodedupe <tmp> --dry-run` leaves `snapshot_tree` unchanged. A second real run prints `Files removed: 0`.",
+        "risk": "Permission or hard-link tests pass vacuously under root or on a filesystem without hard links. Then the 'last copy never removed' guard goes untested.",
+        "tests": {
+          "A": "`tests/test_engine.py` (calls `run` directly): AC1 duplicates in 3-deep nested folders are found; AC2 two identical files in different subfolders leave exactly 1; AC3 no duplicates removes 0; AC4 three identical leave exactly 1; AC5 same size with the last byte flipped keeps both; AC6 `bytes_recovered` equals the sum of the deleted files' sizes; AC8 a second `run` gives `files_removed == 0`; AC10 `dry_run=True` leaves `snapshot_tree` unchanged and `removed` is non-empty; `FolderError` for a missing path and for a file path. Also the edge cases above, with permission failures simulated by mock.",
+          "B": "`tests/test_cli.py` (subprocess `sys.executable -m photodedupe`, plus in-process `main([...])` with `run` patched): AC7 a missing path gives a non-zero exit, a stderr message containing the path, and an unchanged tree; AC6 the stdout lines `Files removed: N` and `Bytes recovered: M` match the real removed sizes; AC8 a second run prints `Files removed: 0`; AC10 `--dry-run` lists `WOULD REMOVE <path>` lines and leaves the tree unchanged; AC9 an ast scan of all `.py` files shows only stdlib, `photodedupe` and `tests` imports; a patched `Report` with warnings gives exit 1; a file path as folder gives exit 2; no arguments gives an argparse exit 2."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "Zero-byte files with photo extensions are skipped and never treated as duplicates, because deleting them recovers 0 bytes.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Exit codes are: 0 success, 1 if any warning occurred (unreadable or undeletable file; the run continues), 2 for a missing or invalid folder or a usage error. The summary is still printed on exit 1.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Output text is fixed: one `REMOVED <path>` line per file (`WOULD REMOVE <path>` in dry-run), then `Files removed: N` and `Bytes recovered: M`. In dry-run the summary lines read `Files that would be removed: N` and `Bytes that would be recovered: M`. Warnings and errors go to stderr.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Hashing reads 1 MiB chunks with hashlib.sha256 after grouping by size. Only regular non-symlink files with a photo extension are candidates. os.walk uses followlinks=False and an onerror handler that adds a `cannot scan` warning.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Paths sharing (st_dev, st_ino) collapse into one candidate. If the keeper's inode has several scanned paths, all of them stay. If a non-keeper inode has several scanned paths, each is removed and counted at its own size, so `bytes_recovered` equals the sum of the removed files' sizes (AC6). Space is actually freed only when the last link goes.",
+        "tag": "safe"
+      },
+      {
+        "text": "Before each unlink, the engine re-checks with lstat that the keeper still exists as a regular file of the same size. If it does not, the engine skips the group and adds a warning. A failed unlink adds a warning and the file is not counted as removed.",
+        "tag": "safe"
+      },
+      {
+        "text": "The deletion is permanent, with no trash folder and no confirmation prompt, as the PRD states. The only preview is `--dry-run`, which is off by default.",
+        "tag": "risky",
+        "riskClass": "hard-to-undo"
+      }
+    ]
+  },
+  "tokens": 7104,
+  "durationMs": 63418
+}

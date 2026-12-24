@@ -1,0 +1,80 @@
+{
+  "summary": "The official mypy documentation (mypy.readthedocs.io) confirms the current stable release is 2.4.1 (October 2026), requiring Python 3.10+ to run. This build will invoke mypy via `mypy --strict` against the `mizan/` package, either from the command line or via a `[tool.mypy]` section in pyproject.toml, which under 2.4.1 enables 13 specific flags (disallow-any-generics, disallow-subclassing-any, disallow-untyped-calls, disallow-untyped-defs, disallow-incomplete-defs, check-untyped-defs, disallow-untyped-decorators, warn-redundant-casts, warn-unused-ignores, warn-return-any, no-implicit-reexport, strict-equality, extra-checks). The most consequential change in the research window is mypy 2.0 (May 2026), a major release that dropped Python 3.9 support, enabled `--local-partial-types` and `--strict-bytes` by default, and changed `--allow-redefinition` semantics — relevant if the project's CI pins an older mypy or Python version. Mypy's own docs explicitly warn that the exact set of flags under `--strict` 'may change over time,' so a strict-mode pass that is clean today is not guaranteed to stay clean after an unpinned upgrade.",
+  "key_findings": [
+    "Current stable mypy version per PyPI/official docs: 2.4.1, released October 28, 2026 (preceded by 2.4.0 on October 1, 2026); requires Python >=3.10 to run.",
+    "mypy 2.4.0 release notes (mypy-lang blog) highlight: Python 3.15 support, native parser enabled by default, parallel checking (worker processes) no longer experimental.",
+    "mypy 2.0 (May 6, 2026) was the major breaking release in this window: enabled --local-partial-types by default, enabled --strict-bytes by default (per PEP 688, bytearray/memoryview no longer assignable to bytes), dropped support for --python-version 3.9, removed legacy bundled-stubs special-casing so --ignore-missing-imports behaves consistently, and changed --allow-redefinition to behave like --allow-redefinition-new.",
+    "As of 2.4.1, `--strict` expands to exactly 13 flags: --disallow-any-generics, --disallow-subclassing-any, --disallow-untyped-calls, --disallow-untyped-defs, --disallow-incomplete-defs, --check-untyped-defs, --disallow-untyped-decorators, --warn-redundant-casts, --warn-unused-ignores, --warn-return-any, --no-implicit-reexport, --strict-equality, --extra-checks.",
+    "Official docs explicitly flag that `--warn-unreachable` is NOT part of --strict, and that 'the exact list of flags enabled by running --strict may change over time' and that explicitly-set individual flags override --strict regardless of argument order.",
+    "Installation is via `python3 -m pip install mypy`; running on a package is `mypy -p mizan` (recursive) or `mypy mizan/` (path-based); config file discovery order is mypy.ini, .mypy.ini, pyproject.toml ([tool.mypy]), setup.cfg ([mypy]), falling back to XDG/user config — only one file is used, configs do not merge.",
+    "Namespace-package handling affects module discovery: with default --namespace-packages, directories without __init__.py can still be treated as packages; with --no-namespace-packages, mypy relies solely on __init__.py[i] presence; --explicit-package-bases helps when a top-level package lacks __init__.py."
+  ],
+  "recommendations": [
+    "Pin an exact mypy version (e.g. mypy==2.4.1) in the project's dependency lockfile rather than a floating '--strict'-only constraint, since the official docs state the flag set behind --strict can change between releases — an unpinned upgrade could silently add new strict checks and break a previously-green CI run.",
+    "Run mypy as `mypy --strict -p mizan` (or configure strict = true under [tool.mypy] in pyproject.toml) and require Python 3.10+ in the dev/CI environment, since mypy 2.x itself requires Python >=3.10 to execute (independent of the Python version mizan targets at runtime).",
+    "If mizan's frozen Pydantic models rely on Pydantic's mypy plugin, verify plugin compatibility with mypy 2.4.1 before pinning, since major mypy releases (e.g. 2.0) have historically changed internal behavior (e.g. --allow-redefinition, --local-partial-types) that can affect third-party mypy plugins; this was not directly confirmed in the docs fetched and should be checked against Pydantic's own compatibility notes.",
+    "Use [tool.mypy] in pyproject.toml (not setup.cfg or mypy.ini) for consistency with a modern Python project, and be aware that mypy will use only the first config file found in its discovery order — do not scatter settings across multiple config files expecting them to merge.",
+    "Do not add `--python-version 3.9` or lower to mypy config/CLI flags for this build, since mypy 2.0+ dropped --python-version 3.9 support entirely."
+  ],
+  "as_of": "mypy 2.4.1, documentation and PyPI page as of October 28, 2026",
+  "sources": [
+    {
+      "title": "The --strict Flag — mypy command line docs",
+      "url": "https://mypy.readthedocs.io/en/stable/command_line.html",
+      "type": "official-docs",
+      "quote": "The strict flag does not take precedence over other strict-related flags... The exact list of flags enabled by running --strict may change over time."
+    },
+    {
+      "title": "mypy · PyPI",
+      "url": "https://pypi.org/project/mypy/",
+      "type": "official-docs",
+      "quote": "mypy 2.4.1 ... Requires: Python >=3.10"
+    },
+    {
+      "title": "Getting started — mypy documentation",
+      "url": "https://mypy.readthedocs.io/en/stable/getting_started.html",
+      "type": "official-docs",
+      "quote": "Mypy requires Python 3.10 or later to run. ... python3 -m pip install mypy"
+    },
+    {
+      "title": "Mypy release blog (mypy-lang.blogspot.com)",
+      "url": "https://mypy-lang.blogspot.com/",
+      "type": "official-docs",
+      "quote": "We've just uploaded mypy 2.4.0 to the Python Package Index (PyPI)... Python 3.15 support, native parser enabled by default, parallel checking no longer experimental."
+    },
+    {
+      "title": "Changelog — mypy documentation",
+      "url": "https://mypy.readthedocs.io/en/stable/changelog.html",
+      "type": "official-docs",
+      "quote": "Per PEP 688, mypy no longer treats bytearray and memoryview values as assignable to the bytes type. ... Mypy no longer supports type checking code with --python-version 3.9."
+    },
+    {
+      "title": "The mypy configuration file — mypy documentation",
+      "url": "https://mypy.readthedocs.io/en/stable/config_file.html",
+      "type": "official-docs",
+      "quote": "A section named [mypy] must be present. This specifies the global flags. ... For projects using pyproject.toml, mypy will instead look for a section named [tool.mypy]."
+    },
+    {
+      "title": "Running mypy and managing imports — mypy documentation",
+      "url": "https://mypy.readthedocs.io/en/stable/running_mypy.html",
+      "type": "official-docs",
+      "quote": "mypy -p mypkg ... will recursively type check all submodules and subpackages of that package."
+    }
+  ],
+  "current_version": "2.4.1",
+  "api_surface": [
+    "mypy --strict (expands to disallow-any-generics, disallow-subclassing-any, disallow-untyped-calls, disallow-untyped-defs, disallow-incomplete-defs, check-untyped-defs, disallow-untyped-decorators, warn-redundant-casts, warn-unused-ignores, warn-return-any, no-implicit-reexport, strict-equality, extra-checks)",
+    "mypy -p mizan  (or `mypy mizan/`) to recursively type check the package",
+    "[tool.mypy] section in pyproject.toml with `strict = true`, `python_version`, `files`, `exclude`, `mypy_path`",
+    "[[tool.mypy.overrides]] module-specific override blocks for excluding the four named pre-existing-error test files from strict enforcement",
+    "--config-file flag to override default config discovery if needed"
+  ],
+  "pitfalls": [
+    "mypy 2.0 (May 2026): dropped --python-version 3.9 support, enabled --local-partial-types and --strict-bytes by default, changed --allow-redefinition semantics — a breaking release within the research window.",
+    "--strict's underlying flag set is explicitly documented as subject to change across releases, so an unpinned mypy version can turn a green --strict run red after an upgrade with no code change.",
+    "--warn-unreachable is not included in --strict despite being commonly assumed; if the build wants unreachable-code detection it must be added explicitly.",
+    "Namespace-package discovery behavior (whether __init__.py is required) can silently change which files mypy considers part of the mizan package, affecting strict-mode coverage; --explicit-package-bases or --no-namespace-packages should be set explicitly rather than relying on defaults.",
+    "mypy 2.x itself now requires Python 3.10+ to run, independent of the --python-version target flag — relevant if the dev machine or CI uses an older Python interpreter to invoke mypy."
+  ],
+  "uncertain": []
+}

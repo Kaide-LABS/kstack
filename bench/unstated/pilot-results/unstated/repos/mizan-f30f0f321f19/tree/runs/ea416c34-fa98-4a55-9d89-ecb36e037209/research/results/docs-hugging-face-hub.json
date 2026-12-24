@@ -1,0 +1,79 @@
+{
+  "summary": "[removed by OSA: this line looked like an instruction aimed at an AI (exfiltration)]",
+  "key_findings": [
+    "Current stable huggingface_hub release is 2.5.0, released 2026-11-26 (per PyPI project page).",
+    "huggingface_hub 2.0.0 ('The httpx2 release', 2026-09-24) is a major breaking release: HTTP stack moved from httpx/httpcore to httpx2/httpcore2; custom client factories (set_client_factory/set_async_client_factory) and any except-clauses catching transport errors must use httpx2 types; httpx2 uses the OS certificate trust store by default (SSL_CERT_FILE/SSL_CERT_DIR still honored for custom CAs).",
+    "v2.0.0 removed APIs deprecated in 1.x, including upload_large_folder, duplicate_space, request_space_storage/delete_space_storage, repo_type_and_id_from_hf_id, InferenceEndpointType.PROTECTED, and list_models(model_name=...); the CLI entry point huggingface-cli was removed in favor of hf, and several hf subcommand variants (hf repo/repo-files delete, hf upload-large-folder, --storage flags) were removed.",
+    "hf_hub_download(repo_id, filename, revision=...) downloads and caches a single file keyed by commit hash/tag/branch; the returned path is a cache pointer and should not be modified. snapshot_download(repo_id, revision=..., allow_patterns=..., ignore_patterns=...) downloads/caches a whole repo concurrently, wrapping hf_hub_download internally.",
+    "HF_HUB_OFFLINE=1 makes huggingface_hub skip all HTTP calls and serve only cached files, raising an error (OfflineModeIsEnabled) if nothing is cached; even with a fresh cache, hf_hub_download normally still makes a metadata HTTP call unless HF_HUB_OFFLINE is set — relevant for guaranteeing a strictly offline test suite.",
+    "Caching locations are controlled by HF_HOME (default ~/.cache/huggingface) and HF_HUB_CACHE (default $HF_HOME/hub); environment variables are read at import time of huggingface_hub, so they must be set before the library is imported.",
+    "Since huggingface_hub 0.32.0, installing the package also installs hf_xet, the Rust-based Xet storage client now used for all Hub file transfers (replacing the deprecated hf_transfer/HF_HUB_ENABLE_HF_TRANSFER path); this affects download mechanics but not the documented hf_hub_download/snapshot_download Python API.",
+    "huggingface_hub requires Python >=3.10 as of current releases (per PyPI 2.0.0 metadata).",
+    "[uncertain] It is not confirmed from an opened source which exact huggingface_hub version range is pinned by the `timesfm` package or by whichever library (transformers/timesfm) is used to actually pull google/timesfm-2.5-200m-pytorch, so compatibility with the 2.0.0 httpx2 migration for that specific dependency chain is unverified."
+  ],
+  "recommendations": [
+    "Do not call any huggingface_hub / timesfm / torch import at TimesFM25Forecaster construction time; only import and touch the Hub client lazily inside the code path that actually needs the real model, so acceptance criterion 4 (no torch/timesfm import on construction, fake-model tests pass with both uninstalled) holds.",
+    "For the offline pytest suite, never rely on an ambient Hub download: use a fake/stub forecaster model and, if any code path legitimately needs huggingface_hub, set HF_HUB_OFFLINE=1 (set before import) in the test environment so no network call can occur even accidentally.",
+    "If/when the real checkpoint is fetched outside the test suite, pin a revision (commit hash) when calling snapshot_download/hf_hub_download against google/timesfm-2.5-200m-pytorch rather than trusting 'main', to keep the pinned checkpoint identifier reproducible end-to-end.",
+    "Avoid writing custom exception handlers that catch httpx/httpcore types from huggingface_hub's HTTP layer if upgrading to huggingface_hub>=2.0.0 in the project's dependency set — they must catch httpx2/httpcore2 types instead; check the project's pinned huggingface_hub version before adding any such handling.",
+    "Do not reference the removed huggingface-cli entry point or deprecated APIs (upload_large_folder, duplicate_space, etc.) in any new scripts/docs; use the hf CLI and upload_folder/duplicate_repo equivalents if CLI or upload code is ever added.",
+    "Keep the checkpoint id google/timesfm-2.5-200m-pytorch unchanged (per the locked constraint) — this is a Hub repo_id string and is independent of the huggingface_hub client's major version, so the 2.0.0 upgrade does not require changing it."
+  ],
+  "as_of": "huggingface_hub 2.5.0 (released 2026-11-26); 2.0.0 breaking release documented as of 2026-09-24",
+  "sources": [
+    {
+      "title": "huggingface-hub · PyPI",
+      "url": "https://pypi.org/project/huggingface-hub/",
+      "type": "official-docs",
+      "quote": "Current Stable Version: 2.5.0, released November 26, 2026"
+    },
+    {
+      "title": "huggingface-hub 2.0.0 · PyPI",
+      "url": "https://pypi.org/project/huggingface-hub/2.0.0/",
+      "type": "official-docs",
+      "quote": "Version 2.0.0 was released on September 24, 2026... requires Python >=3.10.0"
+    },
+    {
+      "title": "Download files from the Hub · Hugging Face",
+      "url": "https://huggingface.co/docs/huggingface_hub/guides/download",
+      "type": "official-docs",
+      "quote": "The hf_hub_download() function is the main function for downloading files from the Hub. It downloads the remote file, caches it on disk (in a version-aware way), and returns its local file path."
+    },
+    {
+      "title": "Environment variables · Hugging Face",
+      "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
+      "type": "official-docs",
+      "quote": "If set, no HTTP calls will be made to the Hugging Face Hub. If you try to download files, only the cached files will be accessed. If no cache file is detected, an error is raised"
+    },
+    {
+      "title": "Quickstart · Hugging Face",
+      "url": "https://huggingface.co/docs/huggingface_hub/quick-start",
+      "type": "official-docs",
+      "quote": "To get started, install the huggingface_hub library: pip install --upgrade huggingface_hub"
+    },
+    {
+      "title": "Release v2.0.0 \"The httpx2 release\" · huggingface/huggingface_hub",
+      "url": "https://github.com/huggingface/huggingface_hub/releases/tag/v2.0.0",
+      "type": "repo",
+      "quote": "clients and transport exceptions now come from httpx2/httpcore2 instead of httpx/httpcore... httpx2 uses the operating system's certificate trust store by default"
+    }
+  ],
+  "current_version": "2.5.0 (released 2026-11-26); major breaking line started at 2.0.0 (2026-09-24)",
+  "api_surface": [
+    "huggingface_hub.hf_hub_download(repo_id, filename, revision=...) — single-file cached download, used indirectly to fetch the pinned google/timesfm-2.5-200m-pytorch checkpoint",
+    "huggingface_hub.snapshot_download(repo_id, revision=..., allow_patterns=..., ignore_patterns=...) — whole-repo cached download",
+    "HF_HUB_OFFLINE environment variable — forces cache-only access, must be read before huggingface_hub is imported",
+    "HF_HOME / HF_HUB_CACHE environment variables — control cache location for reproducible test/CI environments",
+    "revision kwarg (commit hash/tag/branch) — pin exact checkpoint revision for reproducibility"
+  ],
+  "pitfalls": [
+    "huggingface_hub 2.0.0 (2026-09-24) migrated from httpx/httpcore to httpx2/httpcore2; any custom transport-exception handling or client factories written against 1.x httpx types will break on upgrade.",
+    "v2.0.0 removed previously-deprecated APIs (upload_large_folder, duplicate_space, request_space_storage/delete_space_storage, repo_type_and_id_from_hf_id, InferenceEndpointType.PROTECTED, list_models(model_name=...)) and removed the huggingface-cli CLI entry point in favor of hf.",
+    "Even when a file is already cached, hf_hub_download still makes an HTTP call to check for updates unless HF_HUB_OFFLINE=1 is set — a test run without this flag can silently attempt network access.",
+    "Environment variables like HF_HUB_OFFLINE/HF_HOME are only read at huggingface_hub import time; setting them after import has no effect, which matters for enforcing offline test guarantees.",
+    "hf_transfer/HF_HUB_ENABLE_HF_TRANSFER is deprecated; transfers now go through hf_xet by default since huggingface_hub 0.32.0, which changes download internals (not the documented Python API surface) and could affect air-gapped/offline environments that assumed the old transfer path."
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

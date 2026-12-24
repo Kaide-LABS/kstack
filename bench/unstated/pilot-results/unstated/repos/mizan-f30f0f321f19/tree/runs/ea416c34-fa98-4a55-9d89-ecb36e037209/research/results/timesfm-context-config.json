@@ -1,0 +1,70 @@
+{
+  "summary": "ForecastConfig.max_context fixes, at compile() time, the exact input-array length the compiled TimesFM 2.5 decode path expects; forecast() then deterministically truncates any longer raw context to the most recent max_context points (`value[-context:]`) and zero-pads any shorter context on the left, carrying a boolean mask into the torch decode path. Because this truncation/padding key is `self.forecast_config.max_context` (set once by the last compile() call) rather than anything derived from the current call's input length, compiling once at a fixed ceiling and reusing it is exactly how the library is designed to be used — the padding/masking machinery is built to exclude padded positions from running statistics and normalization, so a fixed-ceiling compile should reproduce the same forecast as an exact-length compile for any context at or under that ceiling [uncertain: output-level numerical equivalence inferred from code paths, not independently executed by me]. The library itself does not log or raise on context overflow (only on horizon overflow), so any 'loud' surfacing of truncation required by this build must live in Mizan's own wrapper, not in TimesFM.",
+  "key_findings": [
+    "compile() validates/adjusts max_context to be a multiple of the model's patch size (32), logging an info message when it adjusts a non-multiple value (timesfm_2p5_torch.py, compile()).",
+    "forecast() reads `context = self.forecast_config.max_context` — the value fixed by the most recent compile() call — not anything derived from the current input's own length.",
+    "For each input series of length w: if w >= context, TimesFM keeps only the most recent `context` points via `value = value[-context:]`, silently discarding older history with no log/warning; if w < context, it left-pads with zeros to length context and builds a boolean mask (True = padded) of that length.",
+    "compile() has no guard against repeated calls and no cache keyed by max_context/max_horizon — each call unconditionally overwrites `self.compiled_decode` with a new closure built from the new ForecastConfig. An application that (bug-for-bug) sets max_context from the first call's history length and never recompiles will see every later, longer history silently truncated to that first length — this matches the described Mizan order-dependent shrinkage bug.",
+    "The padding mask is threaded into the torch decode path: `normed_inputs = torch.where(patched_masks, 0.0, normed_inputs)` zeroes padded positions, and per-patch running statistics are updated via `util.update_running_stats(n, mu, sigma, patched_inputs[:, i], patched_masks[:, i])`, i.e. masked/padded positions are structurally accounted for rather than silently corrupting normalization. [uncertain: whether this guarantees bit-identical output to an exact-length compile versus merely numerically-consistent — I read the code path but did not execute a side-by-side forecast comparison myself]",
+    "`_compiled_decode` raises `ValueError` if the requested horizon exceeds the compiled `max_horizon`, but there is no equivalent error, log, or warning path for context exceeding `max_context` — overflow handling is asymmetric between horizon (loud) and context (silent).",
+    "Per Google's own SKILL.md/system_requirements.md and the HF README for google/timesfm-2.5-200m-pytorch: TimesFM 2.5 supports up to 16,384 context points; max_context must be a multiple of 32 and max_horizon a multiple of 128; typical compiled examples use max_context=1024, max_horizon=256.",
+    "A third-party library issue (Albe83/precog #150) independently describes the same truncate-to-most-recent-N behavior from a consumer's perspective ('TimesFM uses only the most recent 15360... batch_context = min(..., global_context)... truncates the oldest values... without alerting users'), corroborating but not required for the primary-source finding above.",
+    "An open, unresolved GitHub issue (google-research/timesfm#328) reports intermittent flatlined/duplicate predictions on H100 GPUs tied to torch.compile; the only maintainer-suggested diagnostic was retrying with torch_compile=False — unrelated to context truncation itself but a relevant caveat if Mizan's forecaster enables torch.compile internally."
+  ],
+  "recommendations": [
+    "Choose a single, fixed max_context ceiling for the Mizan forecaster that is independent of any particular call's input length (a project constant, not len(first_history)) and compile() exactly once against it; only recompile when max_horizon changes, since recompiling on every context-length variation is both unnecessary (padding/masking already handles lengths <= ceiling) and the root-cause pattern of the original bug.",
+    "Never let an actual call's context length flow into the value passed to compile()'s max_context — that is the exact mechanism that produced order-dependent shrinkage; only compiled-config-derived constants should set max_context/max_horizon.",
+    "Because TimesFM silently truncates and never logs/raises on context overflow, implement an explicit pre-check in Mizan's wrapper (`len(context) > max_context`) that logs/raises per acceptance criterion 3 — do not rely on the library to surface this.",
+    "Add an offline test (with a fake/stub model, no real torch/timesfm) asserting identical forecast output for the same raw history regardless of what shorter history was forecast earlier, and asserting compile()/forecast() call counts to catch any reintroduced recompilation-on-every-call or ceiling-drift bug.",
+    "Keep forecaster construction free of top-level `import torch`/`import timesfm`; defer those imports into the method that actually builds/compiles the real model, consistent with the required fake-model-only test path.",
+    "Leave the max_context/max_horizon-must-be-multiples-of-32/128 constraint and the checkpoint id google/timesfm-2.5-200m-pytorch untouched — these are library/checkpoint-level constants, not things this fix should alter."
+  ],
+  "as_of": "google-research/timesfm master branch and google/timesfm-2.5-200m-pytorch Hugging Face README as fetched 2026-11-28 (HF revision bdf1544e93ea960edfa912a4fac2ed0a21302ae8); GitHub issue #328 and precog issue #150 reflect their state as of this fetch date.",
+  "sources": [
+    {
+      "title": "timesfm_2p5_torch.py (google-research/timesfm, master)",
+      "url": "https://raw.githubusercontent.com/google-research/timesfm/master/src/timesfm/timesfm_2p5/timesfm_2p5_torch.py",
+      "type": "repo",
+      "quote": "if fc.max_context % self.model.p != 0: logging.info('When compiling, max context needs to be multiple of the patch size %d. Using max context = %d instead,'); ... def _compiled_decode(horizon, inputs, masks): if horizon > fc.max_horizon: raise ValueError(...)"
+    },
+    {
+      "title": "timesfm_2p5_base.py (google-research/timesfm, master)",
+      "url": "https://raw.githubusercontent.com/google-research/timesfm/master/src/timesfm/timesfm_2p5/timesfm_2p5_base.py",
+      "type": "repo",
+      "quote": "if (w := len(value)) >= context: value = value[-context:] ... mask = np.array([True] * (context - w) + [False] * w); value = np.pad(value, (context - w, 0), 'constant', constant_values=0.0)"
+    },
+    {
+      "title": "timesfm-forecasting/SKILL.md (google-research/timesfm)",
+      "url": "https://github.com/google-research/timesfm/blob/master/timesfm-forecasting/SKILL.md",
+      "type": "repo",
+      "quote": "model.compile(timesfm.ForecastConfig(max_context=1024, max_horizon=256, normalize_inputs=True, use_continuous_quantile_head=True, force_flip_invariance=True, infer_is_positive=True, fix_quantile_crossing=True,))"
+    },
+    {
+      "title": "timesfm-forecasting/references/system_requirements.md (google-research/timesfm)",
+      "url": "https://github.com/google-research/timesfm/blob/master/timesfm-forecasting/references/system_requirements.md",
+      "type": "repo",
+      "quote": "TimesFM 2.5 supports up to 16,384 context points, but smaller values are recommended for most use cases."
+    },
+    {
+      "title": "README.md · google/timesfm-2.5-200m-pytorch (Hugging Face)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch/blob/bdf1544e93ea960edfa912a4fac2ed0a21302ae8/README.md",
+      "type": "official-docs",
+      "quote": "model.compile(timesfm.ForecastConfig(max_context=1024, max_horizon=256, normalize_inputs=True, use_continuous_quantile_head=True, force_flip_invariance=True, infer_is_positive=True, fix_quantile_crossing=True,))"
+    },
+    {
+      "title": "Problem with model predictions failing (flatlining) when running on H100s · Issue #328 · google-research/timesfm",
+      "url": "https://github.com/google-research/timesfm/issues/328",
+      "type": "repo",
+      "quote": "previously I have been using max_context=15360 and max_horizon=1024 following the timesfm2.5 notebook in the gift-eval directory, and the error persists ... try: model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(..., torch_compile=False)"
+    },
+    {
+      "title": "bug(api): enforce effective TimesFM limits and prevent silent input mutation · Issue #150 · Albe83/precog",
+      "url": "https://github.com/Albe83/precog/issues/150",
+      "type": "repo",
+      "quote": "consumer sends 16000 samples -> Precog accepts because 16000 <= 16384 -> TimesFM uses only the most recent 15360 ... truncates the oldest values when the incoming context is longer than that limit"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

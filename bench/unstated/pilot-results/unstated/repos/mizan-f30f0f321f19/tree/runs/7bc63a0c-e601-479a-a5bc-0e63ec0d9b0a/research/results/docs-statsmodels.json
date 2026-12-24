@@ -1,0 +1,86 @@
+{
+  "summary": "statsmodels' current stable release is 0.15.0 (released 2026-08-27), installed via `python -m pip install statsmodels` (or conda-forge), and is BSD-3-Clause licensed, so it poses no licence conflict with the Apache-2.0 requirement on TimesFM weights. For this build the relevant API is `statsmodels.tsa.stattools.diebold_mariano_test`, which is brand new in 0.15.0 and directly produces the DM statistic and p-value needed for AC#5. Critically, the stable 0.15.0 release does NOT yet expose the `alternative=` one-sided parameter — that only exists in the unreleased 0.15.1 dev build — so the one-sided DM requirement in the PRD cannot be satisfied by simply calling the stable function with a one-sided flag; a manual one-sided p-value derivation from the two-sided statistic (or pinning a pre-release) is needed. statsmodels has no built-in reliability-diagram/PIT-histogram or walk-forward/purge-embargo cross-validation utilities, so calibration output and split logic must be implemented in-house.",
+  "key_findings": [
+    "Current stable version is 0.15.0, released 2026-08-27, per the PyPI project page and statsmodels.org/stable [verified by direct fetch].",
+    "Install via `python -m pip install statsmodels` or `conda install -c conda-forge statsmodels`; supports Python 3.9–3.13; runtime deps NumPy>=1.23.5, SciPy>=1.8, pandas>=1.4, Patsy>=0.5.6 [statsmodels.org/stable/install.html].",
+    "`statsmodels.tsa.stattools.diebold_mariano_test(y, forecast_a, forecast_b, *, lags=None, criterion='mse', power=2, harvey_adj=False, horizon=1)` was ADDED IN 0.15.0 — it did not exist in prior releases (0.14.x) [statsmodels.org/stable/generated/statsmodels.tsa.stattools.diebold_mariano_test.html; release notes index].",
+    "In the stable 0.15.0 signature there is NO `alternative` parameter — the test as shipped is two-sided only (null: equal predictive accuracy) [confirmed by fetching the stable-tagged page directly, contrasted against the devel page].",
+    "The devel/unreleased 0.15.1 branch adds `alternative='two-sided'|'larger'|'smaller'` and `kernel='bartlett'|'uniform'` to `diebold_mariano_test`, explicitly documented as 'Added in version 0.15.1' — this is not yet a released stable version [statsmodels.org/devel/generated/...diebold_mariano_test.html].",
+    "Return type is a `DieboldMarianoResult` NamedTuple unpackable as `(statistic, pvalue)`, with an optional Harvey-Leybourne-Newbold small-sample `harvey_adj` correction and a `horizon` parameter controlling default HAC lag count `max(horizon-1, ceil(nobs**(1/3)))`.",
+    "0.15.0 release notes flag several breaking changes: (a) `seed`/`random_state` params across state-space/mixed/nonparametric models are deprecated in favor of `rng=`, raising `FutureWarning`; (b) variable-length tuple returns are migrating to fixed-shape `NamedTuple`s, controllable via `result_object=True/False`, with `FutureWarning` on old unpacking behavior; (c) undocumented short aliases for `alternative` (e.g. '2s','l','s') now raise `FutureWarning` — only 'two-sided'/'larger'/'smaller' are supported going forward.",
+    "0.15.0 also added a Pesaran-Timmermann directional-predictive-accuracy test, a Leybourne-McCabe stationarity test, and switched the build backend from setuptools to meson-python; minimum build-from-source deps now require NumPy>=2.0, SciPy>=1.13, Cython>=3.0.13 (runtime deps are the lower, listed versions above).",
+    "statsmodels' `stats.html` module index contains residual/specification/heteroscedasticity/normality diagnostics (Ljung-Box, Breusch-Godfrey, Jarque-Bera, etc.) but has no reliability-diagram, PIT-histogram, or walk-forward/purged-embargo cross-validation utility — these must be custom-built for this project.",
+    "statsmodels is released under the Modified BSD (3-clause) license, per the project homepage — compatible with, and no conflict against, the Apache-2.0 TimesFM weight requirement."
+  ],
+  "recommendations": [
+    "Pin `statsmodels>=0.15.0` in the optional/base dependency set — this is the minimum version where `diebold_mariano_test` exists at all; do not assume it is present on older pins some environments may still have cached.",
+    "Because the stable release has no one-sided `alternative` parameter, implement the one-sided p-value yourself from the two-sided statistic returned by `diebold_mariano_test`: since the DM statistic is asymptotically standard normal (or Student-t with harvey_adj), the one-sided p-value against 'candidate better than naive' is `pvalue_two_sided/2` if the statistic's sign matches the hypothesized direction, else `1 - pvalue_two_sided/2`. Document this conversion inline since the underlying statsmodels docs do not provide it for the shipped version.",
+    "Do not block the build on waiting for statsmodels 0.15.1 (dev/unreleased) just to get the native `alternative=` kwarg — it is not a stable release as of 2026-11-26 and pinning to it would violate the 'light, stable base install' constraint.",
+    "Pass `horizon=` explicitly for multi-step-ahead forecasts to get correct default HAC lag selection, and consider `harvey_adj=True` given likely small out-of-sample test windows per walk-forward fold.",
+    "When calling any statsmodels API that accepts `alternative` strings elsewhere in the codebase, use the full documented spellings ('two-sided', 'larger', 'smaller') — short aliases are deprecated and will emit `FutureWarning`, which can break a `pytest -W error`/mypy --strict/ruff-clean CI gate.",
+    "If any statsmodels call touches `seed=`/`random_state=` (e.g., bootstrap-based variance estimators), switch to `rng=` to avoid `FutureWarning` noise contaminating the 565-test clean run.",
+    "Build the reliability-diagram and PIT-histogram data derived from realised price entirely in project code (e.g. via NumPy/SciPy binning), since statsmodels offers no such API — this also naturally satisfies AC#3's requirement that TimesFM's own quantile heads are not used as the probability source.",
+    "Build the walk-forward purge/embargo splitter as custom project code; statsmodels has no equivalent utility, so there is no risk of accidentally reaching for a shuffled/k-fold statsmodels helper that would violate AC#2.",
+    "Record statsmodels' BSD-3-Clause license in any dependency/licence inventory alongside TimesFM's Apache-2.0 weights — no conflict, but both should be tracked given AC#11's provenance/licence metadata requirement."
+  ],
+  "as_of": "statsmodels 0.15.0, released 2026-08-27 (stable); devel/unreleased 0.15.1 branch inspected for contrast on the one-sided DM parameter",
+  "sources": [
+    {
+      "title": "statsmodels documentation — statsmodels 0.15.0 (stable index)",
+      "url": "https://www.statsmodels.org/stable/index.html",
+      "type": "official-docs",
+      "quote": "python -m pip install statsmodels"
+    },
+    {
+      "title": "statsmodels.tsa.stattools.diebold_mariano_test — statsmodels 0.15.0 (stable)",
+      "url": "https://www.statsmodels.org/stable/generated/statsmodels.tsa.stattools.diebold_mariano_test.html",
+      "type": "official-docs",
+      "quote": "diebold_mariano_test(y, forecast_a, forecast_b, *, lags=None, criterion='mse', power=2, harvey_adj=False, horizon=1)"
+    },
+    {
+      "title": "statsmodels.tsa.stattools.diebold_mariano_test — statsmodels 0.15.1 (devel)",
+      "url": "https://www.statsmodels.org/devel/generated/statsmodels.tsa.stattools.diebold_mariano_test.html",
+      "type": "official-docs",
+      "quote": "Added in version 0.15.1: The alternative and kernel parameters were introduced."
+    },
+    {
+      "title": "Release 0.15.0 — statsmodels release notes",
+      "url": "https://www.statsmodels.org/stable/release/index.html",
+      "type": "official-docs",
+      "quote": "A Diebold-Mariano test for equal predictive accuracy of two forecasts ... added via statsmodels.tsa.stattools.diebold_mariano_test, including optional Harvey et al. (1997) small-sample correction."
+    },
+    {
+      "title": "statsmodels · PyPI",
+      "url": "https://pypi.org/project/statsmodels/",
+      "type": "official-docs",
+      "quote": "Released: Aug 27, 2026 ... statsmodels 0.15.0"
+    },
+    {
+      "title": "Installing statsmodels — statsmodels 0.15.0",
+      "url": "https://www.statsmodels.org/stable/install.html",
+      "type": "official-docs",
+      "quote": "Python 3.9, 3.10, 3.11, 3.12, and 3.13 ... NumPy >= 1.23.5, SciPy >= 1.8, Pandas >= 1.4"
+    },
+    {
+      "title": "Statistics stats — statsmodels 0.15.0",
+      "url": "https://www.statsmodels.org/stable/stats.html",
+      "type": "official-docs",
+      "quote": "Diebold-Mariano test: Performs a Diebold-Mariano test under the null hypothesis of equal predictive accuracy between two forecasts"
+    }
+  ],
+  "current_version": "0.15.0 (stable, released 2026-08-27); 0.15.1 exists only as an unreleased devel build at time of research",
+  "api_surface": [
+    "statsmodels.tsa.stattools.diebold_mariano_test(y, forecast_a, forecast_b, *, lags=None, criterion='mse', power=2, harvey_adj=False, horizon=1) -> DieboldMarianoResult(statistic, pvalue, ...)",
+    "DieboldMarianoResult unpacking as (statistic, pvalue) for the required naive-baseline and (when candidate != TimesFM) zero-shot-TimesFM DM comparisons",
+    "pip install statsmodels (base install; no optional extras required for diebold_mariano_test)"
+  ],
+  "pitfalls": [
+    "diebold_mariano_test is new in 0.15.0 (Aug 2026) — not available in any 0.14.x release; must pin statsmodels>=0.15.0.",
+    "Stable 0.15.0 diebold_mariano_test has no 'alternative' parameter — it is two-sided only; one-sided testing (needed for AC#5) requires a manual p-value halving/direction-check conversion from the two-sided result, since the native one-sided kwarg only exists in the unreleased 0.15.1 devel branch.",
+    "seed/random_state parameters across several statsmodels modules are deprecated in favor of rng=, emitting FutureWarning in 0.15.0.",
+    "Variable-length tuple returns are migrating to NamedTuple results across the library; old unpacking patterns may emit FutureWarning unless result_object=True/False is set explicitly.",
+    "Undocumented short-form alternative aliases ('2s','l','s') now raise FutureWarning in 0.15.0 — use 'two-sided'/'larger'/'smaller' explicitly.",
+    "statsmodels has no built-in reliability-diagram, PIT-histogram, or purge/embargo walk-forward splitting utility — these must be implemented as project code, not sourced from statsmodels."
+  ],
+  "uncertain": []
+}

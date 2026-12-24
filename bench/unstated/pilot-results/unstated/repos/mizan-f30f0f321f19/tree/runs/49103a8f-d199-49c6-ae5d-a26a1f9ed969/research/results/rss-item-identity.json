@@ -1,0 +1,79 @@
+{
+  "summary": "Across the four feeds actually used, only SEC and ECB/Fed reliably ship a <guid>; EIA is inconsistent (press_rss.xml has guid isPermaLink=\"true\" with a relative path, todayinenergy.xml has no guid at all). The stable-identity rule should be: use <guid> verbatim as an opaque, case-sensitive string if present (never dereference it, even when isPermaLink is true or absent/default-true, and never treat isPermaLink=\"false\" values like SEC's UUIDs as URLs); if no guid, fall back to the item's <link> (resolved to an absolute URL since EIA sometimes emits relative paths); if link is also absent or non-unique, fall back to a hash of normalized title + pubDate. Whatever key is chosen is used only as an internal DB/dedup key — it must never be written back into or substitute for the raw stored content, matching the same 'store exactly as delivered' rule that applies to timestamps.",
+  "key_findings": [
+    "RSS 2.0 spec (rssboard.org, current version): guid is optional, has 'no rules for syntax... aggregators must view them as a string', and isPermaLink defaults to true; if isPermaLink is false 'the guid may not be assumed to be a url, or a url to anything in particular'.",
+    "RFC 4287 (Atom): atom:id is MANDATORY on every entry/feed, MUST be an IRI, MUST NOT change across relocation/republication, and processors MUST compare it character-by-character, case-sensitively.",
+    "Fed press feed (federalreserve.gov/feeds/press_all.xml, fetched 2026-11-29): every item has <guid> (CDATA-wrapped, no isPermaLink attr ⇒ default true) equal to <link>, plus <pubDate> in RFC822 format.",
+    "SEC press feed (sec.gov/news/pressreleases.rss, fetched 2026-11-29): every item has <guid isPermaLink=\"false\">UUID</guid> — an opaque UUID string, NOT a URL — distinct from <link>.",
+    "ECB press/interview feed (ecb.europa.eu/rss/press.html, fetched 2026-11-29): <guid> present with no isPermaLink attribute (defaults true) and equals <link>.",
+    "EIA press-release feed (eia.gov/rss/press_rss.xml, fetched 2026-11-29): <guid isPermaLink=\"true\">/pressroom/releases/pressNNN.php</guid> — a RELATIVE path, equal to the relative <link>.",
+    "EIA Today-in-Energy feed (eia.gov/rss/todayinenergy.xml, fetched 2026-11-29): items have title/link/pubDate/description but NO <guid> element at all — confirms guid cannot be assumed present even within one publisher.",
+    "Practical aggregator convention (nullprogram.com, Chris Wellons' Elfeed post, fetched; theorangeone.net GUID post, fetched): when guid is missing, readers fall back to <link> as the primary secondary key, and only fall back further to title/content-based comparison when link is also missing or non-unique; changing or retroactively adding a guid causes permanent duplicate re-ingestion downstream, so once chosen a key must stay stable."
+  ],
+  "recommendations": [
+    "Per source, prefer in order: Atom atom:id (if the feed is ever Atom) > RSS guid (any isPermaLink value) > absolute-resolved link > SHA-256(normalized title + normalized pubDate). Never skip a tier just because a lower tier looks 'nicer'.",
+    "Treat guid/atom:id as an opaque, case-sensitive string — do not trim, lowercase, or otherwise normalize it beyond stripping XML-artifact whitespace from CDATA (observed on the Fed feed); do not resolve or fetch isPermaLink=\"false\" guids (SEC) as URLs.",
+    "Resolve EIA's relative guid/link paths against the feed's base URL before using them as a key, and detect per-item (not per-feed) whether guid is present — EIA's own two feeds disagree, so this cannot be hardcoded per source id.",
+    "Scope the identity key by source id (store as (source_id, item_key)) since an opaque UUID or relative path from one source could coincidentally collide with another's.",
+    "Never write the derived key back into the stored raw payload, and never fabricate a pubDate/guid when one is absent — store missing fields as null exactly as delivered, consistent with the project's broader 'store exactly as arrived' rule.",
+    "Because a hash-based fallback key changes if title text is corrected, prefer treating link-based fallback as the default secondary key (matches Elfeed/Old-Reader behavior) and reserve the title+pubDate hash for the rare case where link itself is absent or shared across items (e.g. a feed that links every item to a section homepage)."
+  ],
+  "as_of": "Feeds fetched and read directly on 2026-11-29 (observed items dated 2026-11-25 to 2026-11-28); RSS 2.0 spec is the rssboard.org 'current' revision; RFC 4287 is the unrevised 2005 Atom standard, still current.",
+  "sources": [
+    {
+      "title": "RSS 2.0 Specification (Current)",
+      "url": "https://www.rssboard.org/rss-specification",
+      "type": "official-docs",
+      "quote": "guid stands for globally unique identifier. It's a string that uniquely identifies the item... There are no rules for the syntax of a guid."
+    },
+    {
+      "title": "RFC 4287: The Atom Syndication Format",
+      "url": "https://www.rfc-editor.org/rfc/rfc4287.txt",
+      "type": "official-docs",
+      "quote": "When an Atom Document is relocated, migrated, syndicated, republished, exported, or imported, the content of its atom:id element MUST NOT change."
+    },
+    {
+      "title": "FRB: Press Release - All Releases RSS feed",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "type": "official-docs",
+      "quote": "<guid><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261125b.htm]]></guid>"
+    },
+    {
+      "title": "SEC Press Releases RSS feed",
+      "url": "https://www.sec.gov/news/pressreleases.rss",
+      "type": "official-docs",
+      "quote": "<guid isPermaLink=\"false\">44e5413d-75cf-45be-9c2b-c1ca6c06f4dd</guid>"
+    },
+    {
+      "title": "ECB RSS news feed (press/interviews)",
+      "url": "https://www.ecb.europa.eu/rss/press.html",
+      "type": "official-docs",
+      "quote": "<guid>https://www.ecb.europa.eu//press/inter/date/2026/html/ecb.in261128~10e11f78f1.en.html</guid>"
+    },
+    {
+      "title": "EIA Press Releases RSS feed",
+      "url": "https://www.eia.gov/rss/press_rss.xml",
+      "type": "official-docs",
+      "quote": "<guid isPermaLink=\"true\">/pressroom/releases/press594.php</guid>"
+    },
+    {
+      "title": "EIA Today in Energy RSS feed",
+      "url": "https://www.eia.gov/rss/todayinenergy.xml",
+      "type": "official-docs",
+      "quote": "No guid elements present in any items... each item contains title, link, pubDate, and description, but notably omits the optional guid identifier."
+    },
+    {
+      "title": "GUIDs - How I messed up my RSS feed",
+      "url": "https://theorangeone.net/posts/rss-guids",
+      "type": "article",
+      "quote": "the RSS specification leaves it down to the source to ensure it's a unique value... there's nothing I can do to clean up people's feeds - they're stuck like that."
+    },
+    {
+      "title": "Atom vs. RSS (nullprogram.com)",
+      "url": "https://nullprogram.com/blog/2013/09/23/",
+      "type": "article",
+      "quote": "Without a guid tag it's up to the client to guess what items have been seen already... I use a tuple of the feed URL and whatever identifier can be found."
+    }
+  ],
+  "uncertain": []
+}

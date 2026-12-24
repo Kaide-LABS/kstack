@@ -1,0 +1,61 @@
+{
+  "summary": "Binance's global spot market (the one backing data.binance.vision / data-api.binance.vision) quotes almost everything against USDT (plus BTC/ETH/BNB/FDUSD/USDC/various fiats like EUR/TRY/BRL for region-specific markets); true 'XXXUSD' fiat-quoted spot pairs are a Binance.US-specific product on a separate API/data bucket, so for this build the correct default quote asset for the 14 universe tokens is USDT, not USD. Symbol existence is checked via GET /api/v3/exchangeInfo (or the bulk data.binance.vision directory layout): a symbol that never existed returns API error -1121 'Invalid symbol' (or a 404 when probing the bulk file path), while a symbol that exists carries a `status` field — TRADING, HALT, BREAK (and, since 2026-07-01, CANCEL_ONLY) — with BREAK used for both delisted symbols and unscheduled/maintenance downtime and no way to tell the two apart from the API alone; Binance's own Announcements are the authoritative source for 'this was actually delisted.' Listing/first-available-date discovery is done empirically, not via a dedicated 'listed since' field: query klines with `startTime=0, limit=1` (or probe monthly data.binance.vision zip files from the earliest year forward) to find the first candle open time, and symmetrically probe forward/back from 'now' or the BREAK transition to bound the last available date for delisted symbols.",
+  "key_findings": [
+    "exchangeInfo symbol entries expose status (TRADING/HALT/BREAK, plus CANCEL_ONLY added 2026-07-01 per the official changelog), baseAsset, quoteAsset, permissions (array, filter on 'SPOT'), and isSpotTradingAllowed.",
+    "BREAK status is set both for delisted symbols and for scheduled/emergency downtime; per Binance's own developer forum: 'there's no distinct way at the moment whether a symbol is on BREAK due to an emergency downtime or due to it was actually delisted... best is to always check up with Binance Announcements.'",
+    "Requesting exchangeInfo/klines for a symbol that does not exist at all returns error code -1121 'Invalid symbol.' (confirmed in the official binance-spot-api-docs rest-api.md).",
+    "Older schema values AUCTION_MATCH, PRE_TRADING, POST_TRADING existed but were removed from the default exchangeInfo schema in schema version 3:0 (April 2025) — only relevant if parsing historical/legacy responses.",
+    "An optional `symbolStatus` query parameter was added 2024-10-17 (exchangeInfo) and extended 2025-10-28 to several other market-data endpoints for filtering by status; mismatched single-symbol status filtering returns error -1220 SYMBOL_DOES_NOT_MATCH_STATUS.",
+    "Binance.com's quote-asset universe is USDT/BTC/ETH/BNB/FDUSD/USDC plus regional fiats (EUR, TRY, BRL, etc.) — not generic 'USD'; genuine XXXUSD fiat pairs are a Binance.US product on a separate domain/API, outside data.binance.vision scope.",
+    "data.binance.vision bulk klines are laid out as <base>/data/spot/{monthly|daily}/klines/<SYMBOL>/<interval>/<SYMBOL>-<interval>-<year>-<month>.zip, with each zip accompanied by a .CHECKSUM file; daily files land 'the next day', monthly files on 'the first monday of the month' (per the official binance/binance-public-data repo).",
+    "A widely-used, API-semantics-consistent technique for finding a symbol's effective first-available bar is calling klines with startTime=0 and limit=1 — demonstrated directly in python-binance's own test suite against api.binance.com/api/v3/klines?...&startTime=0&symbol=BNBBTC — returning the earliest candle Binance has for that symbol."
+  ],
+  "recommendations": [
+    "Default the quote asset for all 14 universe tokens to USDT (e.g. BTCUSDT, ETHUSDT); do not attempt XXXUSD pairs against data.binance.vision — those don't meaningfully exist outside Binance.US, which is out of scope per the locked data-source constraint.",
+    "For each universe token, first call/cache exchangeInfo (or its offline fixture equivalent) filtered to that symbol: if the call raises -1121/symbol absent, report 'does not exist on Binance spot' and fail loudly per acceptance criterion 5 — do not substitute another quote asset silently.",
+    "If the symbol exists but status is BREAK, treat this as 'listed at some point, currently unavailable' rather than assuming full delisting; surface the status verbatim in the per-token report rather than collapsing BREAK/HALT/TRADING into a boolean, since BREAK is ambiguous between delisting and downtime by Binance's own admission.",
+    "Determine available date range empirically rather than trusting any single metadata field: for the live-data path, use a startTime=0 (or earliest sane epoch)/limit=1 klines query to find first-available bar, and a most-recent-bar query (or last successful monthly file) to find the last-available bar; for the offline test suite, fixture these as known first/last timestamps rather than re-deriving them from real network calls.",
+    "[removed by OSA: this line looked like an instruction aimed at an AI (exfiltration)]",
+    "Never infer delisting confidence purely from BREAK status in automated code; if the build needs a stronger delisting signal, that requires manual cross-reference against Binance Announcements and should be documented as a manual/periodic step, not something the pipeline claims to detect automatically."
+  ],
+  "as_of": "2026-11-26 (binance-spot-api-docs CHANGELOG entries dated through 2026-07-01; binance-public-data and dev.binance.vision forum content undated but consistent with current docs)",
+  "sources": [
+    {
+      "title": "dev.binance.vision — Explanation on Symbol Status",
+      "url": "https://dev.binance.vision/t/explanation-on-symbol-status/118",
+      "type": "forum",
+      "quote": "BREAK is also set for symbols where it has been delisted from the exchange... there's no distinct way at the moment whether a symbol is on BREAK due to an emergency downtime or due to it was actually delisted. Best is to always check up with Binance Announcements."
+    },
+    {
+      "title": "binance-spot-api-docs rest-api.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "If the value provided to symbol or symbols do not exist, the endpoint will throw an error saying the symbol is invalid... error code -1121, message 'Invalid symbol.'"
+    },
+    {
+      "title": "binance-spot-api-docs CHANGELOG.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/CHANGELOG.md",
+      "type": "official-docs",
+      "quote": "2026-07-01: A new symbolStatus value CANCEL_ONLY was introduced in Exchange Information responses... 2025-10-28: An optional symbolStatus parameter was added... error code -1220 SYMBOL_DOES_NOT_MATCH_STATUS."
+    },
+    {
+      "title": "GitHub - binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "new daily data becoming available the next day and new monthly data at the first monday of the month... Each zip file has a .CHECKSUM file together in the same folder."
+    },
+    {
+      "title": "python-binance tests/test_historical_klines.py",
+      "url": "https://github.com/sammchardy/python-binance/blob/master/tests/test_historical_klines.py",
+      "type": "repo",
+      "quote": "https://api.binance.com/api/v3/klines?interval=1m&limit=1&startTime=0&symbol=BNBBTC"
+    },
+    {
+      "title": "Binance spot markets() lists BREAK (delisted) symbols · Issue #223",
+      "url": "https://github.com/tribulnation/sdk/issues/223",
+      "type": "repo",
+      "quote": "The supported values for symbol status are TRADING, HALT, and BREAK."
+    }
+  ],
+  "uncertain": []
+}

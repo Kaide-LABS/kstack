@@ -1,0 +1,59 @@
+{
+  "summary": "argparse is part of the Python standard library (no separate install/pip package); the official docs are at docs.python.org/3/library/argparse.html and track whichever Python version you're running. Since the build targets Python 3.11+, it should only rely on API surface guaranteed since 3.7 (ArgumentParser, add_subparsers(required=True), add_parser, add_argument, parse_args, set_defaults) to stay compatible across 3.11–3.14+. Help (-h/--help) exits 0 after printing usage; parsing errors exit 2 and print to stderr — this directly satisfies the PRD's requirement that `--help` exit 0 with usage text. Recent versions (3.12/3.13) added deprecations (FileType, nested argument groups, BooleanOptionalAction's type/choices/metavar) that this build should simply avoid rather than rely on.",
+  "key_findings": [
+    "argparse is a stdlib module; it has no independent version number or install step — its docs are versioned with the Python release (docs.python.org/3/library/argparge.html for the current doc tree).",
+    "ArgumentParser(prog=..., description=..., epilog=..., add_help=True, exit_on_error=True, allow_abbrev=True) is the entry class.",
+    "Invoking -h/--help prints help text and calls sys.exit(0); a parsing error prints to stderr and calls sys.exit(2) (or raises ArgumentError if exit_on_error=False) — confirmed in the official docs.",
+    "Subparsers: parser.add_subparsers(dest=..., required=True) then subparsers.add_parser('name', help=...) is the documented pattern for multi-command CLIs like `mizan events-collect` / `mizan events-status`; `required=True` on add_subparsers has been available since Python 3.7.",
+    "The common dispatch idiom is `sub.set_defaults(func=handler)` then `args.func(args)` after `parser.parse_args()`, matching an `add_subparser(parser)` registration function pattern.",
+    "Python 3.12 deprecated: type/choices/metavar on BooleanOptionalAction, nested argument groups and nested mutually-exclusive groups; also changed argument-file reading to filesystem encoding (UTF-8 on Windows) instead of locale encoding.",
+    "Python 3.13 added a `deprecated=` kwarg to add_argument()/add_parser() for marking options/subcommands deprecated, and formally deprecated argparse.FileType plus the undocumented prefix_chars kwarg to add_argument_group().",
+    "None of the 3.12/3.13 deprecations (FileType, nested groups, BooleanOptionalAction extras) are needed for this build's simple two-subcommand CLI, so they can be avoided outright rather than worked around.",
+    "parse_args() returns a Namespace; parse_known_args() is available if partial parsing is ever needed, though the PRD doesn't call for it."
+  ],
+  "recommendations": [
+    "Use plain stdlib argparse with no pip dependency; pin nothing — behavior differences across 3.11–3.14 only affect deprecated/edge features this build doesn't use.",
+    "Build a top-level parser in mizan/cli/main.py with parser.add_subparsers(dest='command', required=True), and in mizan/cli/events.py expose an add_subparser(subparsers) function (mirroring mizan/cli/gate.py) that calls subparsers.add_parser('events-collect', ...) and subparsers.add_parser('events-status', ...), each with set_defaults(func=...).",
+    "Do not use argparse.FileType (deprecated in 3.13); handle file paths as plain string arguments and open files manually.",
+    "Do not nest argument groups or mutually-exclusive groups (deprecated since 3.12) — keep each subcommand's arguments flat.",
+    "Rely on the default exit codes (0 for --help, 2 for argument errors) rather than overriding exit_on_error, satisfying acceptance criterion 1 (`--help` exits 0) without extra code.",
+    "For the User-Agent override (criterion 21), add a simple `--user-agent` optional string argument with a config-file/env fallback, not anything argparse-version-specific."
+  ],
+  "as_of": "Documentation reviewed 2026-11-29; reflects the docs.python.org/3/ tree which already describes behavior through Python 3.13 (stable) and previews of 3.14/3.15 features",
+  "sources": [
+    {
+      "title": "argparse — Parser for command-line options, arguments and sub-commands",
+      "url": "https://docs.python.org/3/library/argparse.html",
+      "type": "official-docs",
+      "quote": "If exit_on_error is True ... a parsing error will cause argparse to exit with error info. ... -h/--help ... When parse_args() is called, it checks for ... help actions and prints help and exits."
+    },
+    {
+      "title": "What's New In Python 3.13",
+      "url": "https://docs.python.org/3/whatsnew/3.13.html",
+      "type": "official-docs",
+      "quote": "The argparse module now supports deprecating command-line options, positional arguments, and subcommands through the deprecated keyword argument of add_argument() and add_parser()."
+    }
+  ],
+  "current_version": "argparse has no independent version; it ships with the Python standard library (current stable Python line is 3.13, with 3.14/3.15 documentation already published as of this research) [uncertain]",
+  "api_surface": [
+    "argparse.ArgumentParser(prog, description, add_help=True)",
+    "parser.add_subparsers(dest='command', required=True)",
+    "subparsers.add_parser('events-collect', help=...) / add_parser('events-status', help=...)",
+    "parser.add_argument(...) for flags like --user-agent",
+    "sub.set_defaults(func=handler)",
+    "parser.parse_args(argv)",
+    "args.func(args) dispatch pattern",
+    "sys.exit(0) on --help, sys.exit(2) on argument errors (built-in behavior, not called directly)"
+  ],
+  "pitfalls": [
+    "Python 3.12: argparse.BooleanOptionalAction's type/choices/metavar kwargs deprecated — avoid passing them.",
+    "Python 3.12: nested argument groups / nested mutually-exclusive groups deprecated, pending removal.",
+    "Python 3.12: argument files (the @file convention) now read with filesystem encoding (UTF-8 on Windows) instead of locale/ANSI encoding — irrelevant unless using fromfile_prefix_chars, but worth avoiding to prevent encoding surprises.",
+    "Python 3.13: argparse.FileType deprecated — use plain path strings and open files manually instead.",
+    "Python 3.13: undocumented prefix_chars kwarg to add_argument_group() deprecated — don't pass it.",
+    "General: exit_on_error=False changes failure from sys.exit(2) to raising ArgumentError — don't set this if the PRD's exit-code expectations (0 for help) rely on default behavior."
+  ],
+  "uncertain": [
+    "current_version"
+  ]
+}

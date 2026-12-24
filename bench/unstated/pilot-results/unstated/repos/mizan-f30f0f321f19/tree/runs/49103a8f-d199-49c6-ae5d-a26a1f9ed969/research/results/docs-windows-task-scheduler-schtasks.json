@@ -1,0 +1,56 @@
+{
+  "summary": "schtasks.exe is a built-in Windows command-line utility (no separate installable version — it ships with the OS) for creating, querying, changing, running, ending and deleting Task Scheduler jobs; the official reference is the Microsoft Learn 'schtasks create' page (content dated 2023-10-10, within the research window) plus the older Win32 API reference page (content dated 2018-05-31, pre-dates the window but still current as the canonical parameter list). For a 15-minute recurring job the relevant surface is `schtasks /create /sc minute /mo 15 /tn <name> /tr <path> [/st HH:MM] [/ru <user>] [/f]`; `/ri` (repetition interval) explicitly does NOT apply to the MINUTE schedule type, which is a common point of confusion. No breaking changes to schtasks.exe itself were found in the last 3 years; the only version-gated behavior documented is that several modern switches (/xml, /v1, /f, /rl, /it, /np, /z, /delay, /et, /du, /k) are unavailable on the long-obsolete Windows XP/Server 2003, which is irrelevant to this build's target OS (Windows 11).",
+  "key_findings": [
+    "Official create syntax: `schtasks /Create [/S system [/U username [/P [password]]]] [/RU username [/RP [password]] /SC schedule [/MO modifier] [/D day] [/M months] [/I idletime] /TN taskname /TR taskrun [/ST starttime] [/RI interval] [{/ET endtime | /DU duration} [/K]] [/SD startdate] [/ED enddate] [/IT] [/Z] [/F]` (Win32 reference page, content dated 2018-05-31, still the canonical form).",
+    "For `/SC MINUTE`, the `/MO` modifier accepts 1–1439 and defaults to 1; example from the windows-server doc: `schtasks /create /sc minute /mo 20 /tn \"Security Script\" /tr \\\\central\\data\\scripts\\sec.vbs` runs every 20 minutes (ms.date 2023-10-10, updated_at 2025-10-22).",
+    "`/RI <interval>` (repetition interval, 1–599940 minutes) is explicitly listed as 'not applicable' for the MINUTE, HOURLY, ONSTART, ONLOGON, ONIDLE, and ONEVENT schedule types — recurrence for a MINUTE schedule must use `/MO`, not `/RI`.",
+    "Without `/ST`, the task's first run is `/MO` minutes after the create command completes (current time), not immediately and not aligned to clock boundaries (e.g. :00/:15/:30/:45).",
+    "`/F` suppresses the 'task already exists' warning and overwrites in place — useful for idempotent re-creation of the same task name.",
+    "`/RU` lets the task run as a different account (or `SYSTEM`) without the creating user being logged on; `/IT` restricts the task to run only while that run-as user is interactively logged on. For a background 15-minute job you generally want to omit `/IT`.",
+    "schtasks always prompts for a password unless one is supplied via `/RP`, even for the current local user — relevant if documentation instructs a fully non-interactive setup.",
+    "`/ET`, `/DU`, `/K`, `/XML`, `/V1`, `/F`, `/RL`, `/IT`, `/NP`, `/Z`, `/DELAY`, `/EC` are all marked 'Windows XP and Windows Server 2003: This option is not available' in the Win32 reference — not a concern for a current Windows 11 target, confirming no modern deprecation.",
+    "The Win32 reference page's own 'Requirements' table only states minimum supported client Windows XP / minimum supported server Windows Server 2003 — Microsoft has not republished a newer minimum-version table, so there is no documented recent breaking change to the tool itself.",
+    "schtasks.exe is distinct from the Task Scheduler COM API (ITaskService etc.); the Win32 page cross-links to 'Task Scheduler for developers' for the COM/API model, but this build's docs only need the CLI, consistent with the constraint to avoid any COM/API or service-installation code."
+  ],
+  "recommendations": [
+    "In the project's scheduling documentation, give the exact command `schtasks /create /sc minute /mo 15 /tn \"MizanEventsCollect\" /tr \"<path to python> -m mizan events-collect\" /st 00:00 /f` and explain that `/st 00:00` plus `/mo 15` is what aligns runs to clock-quarter-hours over a full day; without `/st` the first run is simply 15 minutes after the create command, which will drift relative to :00/:15/:30/:45 boundaries that events-status gap detection likely expects.",
+    "Do NOT suggest `/ri` for the 15-minute cadence — it is documented as inapplicable to `/sc minute` and would silently be ignored or rejected; use `/mo 15` only.",
+    "Document that the user must supply a working directory or fully-qualified paths in `/tr`, since schtasks defaults to `%systemroot%\\System32` if no path is given — a likely source of 'command not found' failures for a `mizan` console-script entry point.",
+    "If documenting removal/update of the scheduled task, include `schtasks /change` or `schtasks /delete /tn <name> /f` and `schtasks /query /tn <name> /v` so users can verify and clean up without needing the Task Scheduler GUI.",
+    "Keep all of this strictly inside documentation (e.g. a SCHEDULING.md or README section) — per the locked constraints, no code in the repo should invoke schtasks, the COM API, or install a service; the research confirms the CLI surface needed is simple enough that a short doc snippet suffices and no SDK/API code is required.",
+    "Treat the Win32 reference page (2018 content) as the authoritative parameter list and the windows-server page (2023-10-10) as the authoritative worked examples; where they differ only in presentation (not semantics), prefer the windows-server page's examples for documentation prose."
+  ],
+  "as_of": "windows-server 'schtasks create' doc: ms.date 2023-10-10 (metadata shows updated_at 2025-10-22, likely a periodic revalidation pass, not a content rewrite); win32 'Schtasks.exe' reference: ms.date 2018-05-31 (updated_at 2024-06-13). Both fetched and read on 2026-11-29.",
+  "sources": [
+    {
+      "title": "schtasks create | Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create",
+      "type": "official-docs",
+      "quote": "In a minute schedule, the /sc minute parameter is required. The /mo (modifier) parameter is optional and specifies the number of minutes between each run of the task. The default value for /mo is 1 (every minute)."
+    },
+    {
+      "title": "Schtasks.exe - Win32 apps | Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks",
+      "type": "official-docs",
+      "quote": "/RI interval ... This is not applicable for the following schedule types: MINUTE, HOURLY, ONSTART, ONLOGON, ONIDLE, and ONEVENT. The valid range is 1 - 599940 minutes."
+    }
+  ],
+  "current_version": "N/A [uncertain] — schtasks.exe is a built-in Windows OS command with no independent semantic version; the most recent official doc revision used here is dated 2023-10-10 (windows-server docs), with the parameter reference page dated 2018-05-31 (win32 docs) still current per Microsoft Learn.",
+  "api_surface": [
+    "schtasks /create /sc minute /mo <1-1439> /tn <taskname> /tr <path to mizan CLI invocation> [/st HH:MM] [/ru <user>|System] [/rp <password>] [/f]",
+    "schtasks /query /tn <taskname> [/v] [/fo LIST|TABLE|CSV] — to verify the task after creation",
+    "schtasks /change /tn <taskname> [/tr <taskrun>] [/enable|/disable] — to update or disable the task",
+    "schtasks /delete /tn <taskname> /f — to remove the task"
+  ],
+  "pitfalls": [
+    "/RI is inapplicable to MINUTE schedules — recurrence must use /MO, not /RI; mixing these up silently does the wrong thing.",
+    "Without /ST, the first run time is 'now + /MO minutes' at creation time, not a clock-aligned boundary — documentation should set /ST explicitly if gap-detection in events-status assumes fixed 15-minute wall-clock slots.",
+    "schtasks prompts interactively for a password unless /RP is supplied, even when scheduling under the current user — a script expecting fully non-interactive setup can hang waiting for input.",
+    "Several switches (/XML, /V1, /F, /RL, /IT, /NP, /Z, /DELAY, /EC, /ET, /DU, /K, /ST, /RI, /SD, /ED on some commands) are documented as unavailable on Windows XP/Server 2003 — not relevant to a current Windows 11 target but worth noting if the docs are ever read in a legacy-OS context.",
+    "schtasks does not validate the target program path or stored account password at creation time — a typo in /TR or an expired password creates a task that silently never runs; documentation should tell the user to `schtasks /run /tn <name>` once to confirm it executes.",
+    "No evidence of any recent (last 3 years) breaking change to schtasks.exe's command-line surface itself was found in the official docs; the Win32 reference's version-gating only concerns the already-obsolete XP/Server 2003 era."
+  ],
+  "uncertain": [
+    "current_version"
+  ]
+}

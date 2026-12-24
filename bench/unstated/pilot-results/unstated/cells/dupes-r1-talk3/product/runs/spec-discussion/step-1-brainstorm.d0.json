@@ -1,0 +1,146 @@
+{
+  "inputHash": "ac67446268a2bc58c1cb0ac8468ae7842df16a870e3f5564d70840c995b58b8c",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, split by a pure library and a thin shell. The repo is greenfield (only README.md and .gitignore), so nothing exists to extend. Part A builds `photodedupe/core.py`: walk the tree without following symlinks, filter by the PRD extension list case-insensitively, group by size, then SHA-256 in 1 MiB chunks, dedupe hard links by (st_dev, st_ino), choose the keeper (oldest mtime, then shortest path, then alphabetical), and delete extras. A also writes `tests/test_core.py`. Part B builds `photodedupe/cli.py` (argparse, `main`, output text, exit codes), `photodedupe/__main__.py` so `python -m photodedupe <folder>` works, `tests/test_cli.py` with subprocess end-to-end tests, and a README usage section. B only calls A's public names.",
+        "why": "AC2-AC5 and AC8 are engine behaviour. AC6, AC7, AC9 and AC10 are interface behaviour. The seam is small: two functions and a few dataclasses.",
+        "invariant": "The last copy of any photo is never deleted. `core.py` imports only the standard library. Only `core.py` touches the filesystem destructively, and only through `remove_extras`.",
+        "proof": "`python -m unittest discover -s tests -v` passes from a clean checkout with no installs. `python -m photodedupe <fixture>` run twice removes N files, then 0.",
+        "risk": "B guesses a name or field shape that A did not use. The contract in P2 must be copied exactly. A second risk is that A leaves `photodedupe/__init__.py` empty and B's import path then breaks.",
+        "parts": {
+          "A": "Engine in `photodedupe/core.py`: `PHOTO_EXTENSIONS`, `find_duplicates`, `remove_extras`, and the dataclasses `DupGroup`, `ScanResult`, `RemoveResult`. Also `photodedupe/__init__.py` and `tests/test_core.py`.",
+          "B": "`photodedupe/cli.py` with `main(argv)`, `photodedupe/__main__.py`, `tests/test_cli.py`, and a README usage section. B validates the folder, calls A, prints the report and maps the results to exit codes."
+        },
+        "files": {
+          "A": [
+            "photodedupe/__init__.py",
+            "photodedupe/core.py",
+            "tests/__init__.py",
+            "tests/test_core.py"
+          ],
+          "B": [
+            "photodedupe/cli.py",
+            "photodedupe/__main__.py",
+            "tests/test_cli.py",
+            "README.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "A provides these names in `photodedupe/core.py`, and B imports them with `from photodedupe.core import ...`. Paths are `pathlib.Path`. `find_duplicates` never deletes. `remove_extras` is the only deleting function. With `dry_run=True` it touches nothing and still fills `removed` with the files that would go. Before each unlink it re-checks that the keeper still exists, is a regular file, is not the same inode, and still has the same size. It skips and warns otherwise. A warning is a plain string like `cannot read <path>: <reason>`. B prints warnings to stderr. B owns the exit codes: 0 means clean, 1 means any warning or failure, 2 means a bad folder (missing, not a directory, or unreadable). B checks the folder before calling A. A also raises `NotADirectoryError` or `FileNotFoundError` if called with a bad root.",
+        "why": "AC6 needs the bytes figure to equal the sum of removed sizes, so A computes it once in `RemoveResult.bytes_recovered` and B only prints it. AC7 and AC10 need B to control the exit codes and the dry-run wording.",
+        "invariant": "`RemoveResult.bytes_recovered` equals the sum of the sizes in `removed`. `DupGroup.keep` is never in `DupGroup.extras`. Hard links of the keeper never appear in `extras`.",
+        "proof": "`tests/test_cli.py` imports `main`, runs it on a fixture, and asserts that the printed `Recovered: N bytes` equals the summed `os.path.getsize` of the files captured before the run.",
+        "risk": "B parses A's printed text instead of using the returned fields. B could also compute bytes by calling `stat` after deletion, which fails because the files are gone.",
+        "contract": [
+          {
+            "name": "PHOTO_EXTENSIONS",
+            "shape": "frozenset[str] of lowercase suffixes with a leading dot: {'.jpg','.jpeg','.png','.gif','.bmp','.tiff','.tif','.webp','.heic'}. Matching uses Path.suffix.lower().",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "find_duplicates",
+            "shape": "find_duplicates(root: pathlib.Path) -> ScanResult. Walks recursively with os.walk(followlinks=False). Raises FileNotFoundError or NotADirectoryError for a bad root. Unreadable files or dirs are recorded in ScanResult.warnings.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "ScanResult",
+            "shape": "@dataclass: groups: list[DupGroup] (sorted by keep path); warnings: list[str]; files_scanned: int",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "DupGroup",
+            "shape": "@dataclass: keep: Path; extras: list[Path] (sorted); size: int (bytes of each file). Keeper is oldest st_mtime, then shortest str(path), then alphabetical.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "remove_extras",
+            "shape": "remove_extras(groups: list[DupGroup], dry_run: bool = False) -> RemoveResult. dry_run=True performs no filesystem writes.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "RemoveResult",
+            "shape": "@dataclass: removed: list[tuple[Path, int]] (path, size; in dry run these are the would-remove files); bytes_recovered: int; warnings: list[str]",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "main",
+            "shape": "main(argv: list[str] | None = None) -> int. Returns the exit code and does not call sys.exit. `__main__.py` does sys.exit(main()). CLI form: `python -m photodedupe FOLDER [--dry-run]`.",
+            "owner": "B",
+            "usedBy": "A"
+          },
+          {
+            "name": "EXIT_CODES",
+            "shape": "0 = success with no problems; 1 = ran but at least one warning (skipped or failed file); 2 = invalid folder or bad usage. Defined in cli.py as EXIT_OK, EXIT_PROBLEMS, EXIT_BAD_FOLDER.",
+            "owner": "B",
+            "usedBy": "A"
+          },
+          {
+            "name": "report_lines",
+            "shape": "Stdout format: one line per file, `Removed: <path>` (dry run: `Would remove: <path>`), then the summary `Files removed: N` and `Bytes recovered: M` (dry run: `Files that would be removed: N` and `Bytes that would be recovered: M`). Errors go to stderr as `error: <message>`.",
+            "owner": "B",
+            "usedBy": "A"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Each part tests its own files with `unittest` from the standard library, using `tempfile.TemporaryDirectory` fixtures. The fixtures are small byte strings with photo extensions, not real images. A owns engine tests. B owns end-to-end tests that run `python -m photodedupe` in a subprocess, plus direct `main()` calls. Likeliest failure: a deletion bug that removes every copy, or a bytes figure that disagrees with the deleted sizes. Hard edge cases: hard links to the keeper, a symlink to a photo, a symlinked directory loop, a same-size file that differs by one byte, an uppercase `.JPG` extension, an empty 0-byte photo (all empty files are identical, so keep one), a read-only file or directory, a non-photo file with identical content, a nested empty folder, a root given as a relative path or with a trailing slash, and the root path being a file.",
+        "why": "AC2-AC5 and AC8 are engine invariants. AC6, AC7, AC9 and AC10 are interface behaviours that only an end-to-end run can prove. Hard links and symlinks come from the locked assumptions and carry data-loss risk.",
+        "invariant": "After any run, every distinct content in the fixture still has at least one file. No test touches a path outside its temp directory.",
+        "proof": "`python -m unittest discover -s tests -v` shows every test passing. A grep of imports confirms only standard-library modules, which covers AC9.",
+        "risk": "Tests that only compare file counts miss a keeper-selection or hard-link bug. A POSIX-only chmod test could fail when the tests run as root, so those tests must skip when `os.geteuid()==0`.",
+        "tests": {
+          "A": "`tests/test_core.py`: (AC2) two identical files in sibling subdirs leave exactly 1. (AC4) three identical files in 3 nesting levels leave 1. (AC3) distinct contents remove nothing. (AC5) same size, one byte flipped: both kept. (AC1) a file at depth 3 is found. Keeper rule: oldest mtime wins (set with os.utime), then the shorter path, then alphabetical. Case-insensitive `.JPG` is matched; a `.txt` duplicate is untouched. Symlink to a photo is ignored and the target survives. Hard link to the keeper is not counted as an extra and nothing is deleted. Zero-byte duplicates keep 1. (AC10) `remove_extras(dry_run=True)` leaves the tree byte-identical. `bytes_recovered` equals the summed sizes. (AC8) a second find returns no groups. A read-only dir produces a warning and the run continues, skipped as root.",
+          "B": "`tests/test_cli.py`: (AC1/AC2) a subprocess run of `python -m photodedupe DIR` exits 0 and leaves 1 copy. (AC6) stdout has `Files removed: N` and `Bytes recovered: M`, with M equal to the pre-run summed sizes. (AC7) a missing path exits 2, stderr has `error:`, and the tree is unchanged. A file path as the argument also exits 2. (AC8) a second run prints `Files removed: 0` and `Bytes recovered: 0` and exits 0. (AC10) `--dry-run` lists `Would remove:` lines and leaves the tree unchanged. (AC3) a no-duplicates tree removes 0. No arguments exits 2 with a usage message. An unreadable file gives a warning and exit 1. (AC9) an AST scan of `photodedupe/*.py` finds only standard-library imports."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "Only the PRD extension list counts as photos. A non-photo file that is byte-identical to a photo is never touched, even if it is a duplicate.",
+        "tag": "safe"
+      },
+      {
+        "text": "A zero-byte photo file counts as a photo. All zero-byte photos with the same extension rules are duplicates of each other, so one is kept. This follows the byte-identical rule.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Before each deletion, `remove_extras` confirms the keeper still exists and is a distinct regular file of the same size, and it re-checks the size of the extra. If a check fails it skips with a warning. This guards the PRD constraint never to remove the last copy, against races or a bad group.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "After the SHA-256 match, A runs a full byte-for-byte compare (`filecmp.cmp(shallow=False)`) of each extra against the keeper before it is listed for deletion. This removes any hash-collision risk. The cost is one extra read per duplicate.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Extras are deleted permanently with `os.unlink`, with no trash and no confirmation prompt, as the locked PRD states. `--dry-run` is the preview. The tool is not interactive.",
+        "tag": "risky",
+        "riskClass": "data-loss"
+      },
+      {
+        "text": "Exit code is 0 only when no warnings occurred, 1 when some files were skipped or failed, and 2 for a bad folder or usage. A dry run uses the same codes. The PRD asks only for non-zero on a bad path (AC7) and on problems.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Output is plain text, deterministic and sorted, one line per file. There are no progress bars, colours or extra flags beyond `--dry-run`. A run on a folder with nothing to do prints `Files removed: 0` and `Bytes recovered: 0` and exits 0.",
+        "tag": "safe"
+      },
+      {
+        "text": "The folder argument itself may be a symlink to a directory and is followed once. Symlinks found inside the tree are not followed. A root that is a file or missing is an error with exit code 2 and nothing removed.",
+        "tag": "safe"
+      }
+    ]
+  },
+  "tokens": 6885,
+  "durationMs": 36211
+}

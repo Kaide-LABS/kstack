@@ -1,0 +1,88 @@
+{
+  "summary": "The build's `mypy --strict mizan tests` requirement maps directly onto mypy's officially documented `--strict` flag, which bundles ~13 individual strictness flags. The current stable release is mypy 2.4.1 (released 2026-10-28), installable via `pip install mypy`, requiring Python 3.10+ to run (the build's Python 3.11+ target is comfortably supported). Config should live in `pyproject.toml` under `[tool.mypy]` with `strict = true` and `files`/`packages` pointing at `mizan` and `tests`. The main pitfall for this build's timeframe is mypy 2.4's native (Ruff-based) parser becoming default, which silently drops support for type comments on `for`/`with` loop variables — not relevant if the codebase uses PEP 526 variable annotations, which it should given Python 3.11+.",
+  "key_findings": [
+    "Current stable mypy version is 2.4.1, released 2026-10-28 (confirmed via PyPI and the official mypy blog); mypy requires Python >=3.10 to run itself, with wheels for Python 3.10-3.15.",
+    "Install via `python3 -m pip install mypy` (official Getting Started docs).",
+    "`--strict` in mypy 2.4.1 enables: --disallow-any-generics, --disallow-subclassing-any, --disallow-untyped-calls, --disallow-untyped-defs, --disallow-incomplete-defs, --check-untyped-defs, --disallow-untyped-decorators, --warn-redundant-casts, --warn-unused-ignores, --warn-return-any, --no-implicit-reexport, --strict-equality, --extra-checks. `--warn-unreachable` is NOT part of strict.",
+    "Checking multiple directories is done by passing them as positional args, e.g. `mypy mizan tests`; directories are recursed into by default.",
+    "pyproject.toml config section is `[tool.mypy]` (not `[mypy]`); booleans are lowercase (`strict = true`); `files`/`packages`/`modules` keys control default check targets when none are given on the command line.",
+    "Mypy 2.0 made `--local-partial-types` and `--strict-bytes` default-on behaviors, and changed `--allow-redefinition` semantics (legacy behavior now needs `--allow-redefinition-old`). [uncertain]",
+    "Mypy 1.20 removed the deprecated `--force-uppercase-builtins` and `--force-union-syntax` flags and ended running mypy itself on Python 3.9. [uncertain]",
+    "Mypy 2.4 made the Ruff-based native parser the default; it silently ignores type comments on `for`/`with` loop variables (migrate to variable annotations like `i: int`); the legacy parser (`--no-native-parser`) is slated for removal in early 2027.",
+    "Mypy 2.4 added non-experimental parallel checking with `-n auto`, reporting up to 5x speedup with 8 workers — potentially useful if the test/type-check step is slow, though parallel mode requires the native parser and has minor semantic differences from sequential checking."
+  ],
+  "recommendations": [
+    "Pin or at least record the mypy version used (e.g. 2.4.1) in dev dependencies so `mypy --strict mizan tests` behavior is reproducible, matching how httpx and duckdb are already pinned in this project.",
+    "Configure mypy in `pyproject.toml` under `[tool.mypy]` with `strict = true` plus `packages = [\"mizan\"]` / `files = [\"tests\"]` or simply rely on passing `mizan tests` on the CLI as the acceptance criteria specify.",
+    "Use PEP 526 variable annotations everywhere (not type comments) for loop/context-manager variables, since the native parser (default since 2.4) silently drops type comments on `for`/`with` targets.",
+    "Do not rely on `--allow-redefinition` legacy semantics if used for narrowing patterns around optional/union fetch results; use the new default behavior or be explicit.",
+    "Because `--strict` does not include `--warn-unreachable`, don't assume unreachable-code paths (e.g. in the GDELT fail-closed verification logic) will be flagged by `--strict` alone; add `--warn-unreachable` explicitly if that guarantee matters for safety-critical branches like MD5/size verification."
+  ],
+  "as_of": "2026-11-29 (mypy 2.4.1, released 2026-10-28)",
+  "sources": [
+    {
+      "title": "Mypy Documentation (stable) — Overview",
+      "url": "https://mypy.readthedocs.io/en/stable/",
+      "type": "official-docs",
+      "quote": "Installing and running mypy ... The mypy configuration file ... Config file format"
+    },
+    {
+      "title": "Mypy Documentation — Command line (stable)",
+      "url": "https://mypy.readthedocs.io/en/stable/command_line.html",
+      "type": "official-docs",
+      "quote": "this flag mode enables a defined subset of optional error-checking flags ... --warn-unreachable flag is not automatically enabled by strict mode"
+    },
+    {
+      "title": "Mypy Documentation — Getting started (stable)",
+      "url": "https://mypy.readthedocs.io/en/stable/getting_started.html",
+      "type": "official-docs",
+      "quote": "Mypy requires Python 3.10 or later to run. ... python3 -m pip install mypy"
+    },
+    {
+      "title": "Mypy Documentation — The mypy configuration file (stable)",
+      "url": "https://mypy.readthedocs.io/en/stable/config_file.html",
+      "type": "official-docs",
+      "quote": "The [mypy] section should have tool. prepended to its name. ... Boolean values should be all lower case."
+    },
+    {
+      "title": "mypy · PyPI",
+      "url": "https://pypi.org/project/mypy/",
+      "type": "official-docs",
+      "quote": "Current Version: 2.4.1 ... Supported Python Versions: Python >=3.10"
+    },
+    {
+      "title": "The Mypy Blog: Mypy 2.4 Released",
+      "url": "https://mypy-lang.blogspot.com/2026/10/mypy-24-released.html",
+      "type": "article",
+      "quote": "The native parser is significantly faster than the legacy parser, which uses the stdlib ast module."
+    },
+    {
+      "title": "mypy/CHANGELOG.md · python/mypy",
+      "url": "https://raw.githubusercontent.com/python/mypy/master/CHANGELOG.md",
+      "type": "repo",
+      "quote": "This flag affects the inference of types based on assignments in other scopes ... bytearray and memoryview are no longer treated as assignable to bytes"
+    }
+  ],
+  "current_version": "2.4.1 (released 2026-10-28)",
+  "api_surface": [
+    "CLI: `mypy --strict mizan tests` (positional directory/package args, recursed by default)",
+    "`--strict` flag (bundles 13 sub-flags as listed in key_findings)",
+    "pyproject.toml `[tool.mypy]` section with `strict = true`",
+    "pyproject.toml `files` / `packages` / `modules` keys to scope default checked paths",
+    "`[[tool.mypy.overrides]]` for per-module config (e.g. relaxing strictness for third-party stubs)",
+    "`-n auto` for parallel checking (optional, non-experimental as of 2.4)"
+  ],
+  "pitfalls": [
+    "Native (Ruff-based) parser is default since mypy 2.4 and silently ignores type comments on `for`/`with` loop variables — use variable annotations instead.",
+    "Legacy parser (`--no-native-parser`) is slated for removal in early 2027; don't depend on it long-term.",
+    "`--strict` does not include `--warn-unreachable`; add it explicitly if unreachable-code detection matters.",
+    "mypy 2.0 changed `--allow-redefinition` default semantics; old behavior needs `--allow-redefinition-old`. [uncertain]",
+    "mypy 2.0 made `--strict-bytes` default, so `bytearray`/`memoryview` are no longer assignable to `bytes` per PEP 688 — relevant if the code manipulates raw HTTP/zip bytes. [uncertain]",
+    "mypy 1.20 removed `--force-uppercase-builtins` and `--force-union-syntax`; ensure no build tooling references these removed flags. [uncertain]",
+    "Running mypy itself requires Python 3.10+; the build's Python 3.11+ target is safely above this floor."
+  ],
+  "uncertain": [
+    "key_findings",
+    "pitfalls"
+  ]
+}

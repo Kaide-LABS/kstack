@@ -1,0 +1,47 @@
+{
+  "summary": "Binance's public bulk archives at data.binance.vision/data/<market>/{monthly|daily}/klines/<SYMBOL>/<interval>/ publish daily files the day after each trading day, while monthly files covering a full calendar month are only published on the first Monday of the following month, per the official binance/binance-public-data README. This means a month is only safely 'completed' for monthly-archive sourcing once two conditions hold: the calendar month has fully elapsed (UTC) AND the first-Monday publication of that month's archive has actually occurred -- the archive does not appear the instant the month ends. Each zip ships with a sibling .CHECKSUM file (sha256sum -c / shasum -a 256 -c) that should be used to fail closed on integrity errors. A real, acknowledged data-quality issue (binance/binance-public-data#475) shows monthly archives can diverge from daily archives/API for certain historical ranges and that corrections applied to daily files are not always propagated to monthly files, which supports treating monthly as a bulk-efficiency convenience layer, not a sole source of truth, and layering monthly -> daily -> REST with checksum verification as Mizan's constraints require.",
+  "key_findings": [
+    "Official README states verbatim: 'new daily data becoming available the next day and new monthly data at the first monday of the month.' (source: binance/binance-public-data README, confirmed via raw.githubusercontent.com fetch).",
+    "Monthly kline URL pattern: https://data.binance.vision/data/<market>/monthly/klines/<SYMBOL>/<interval>/<SYMBOL>-<interval>-<YYYY>-<MM>.zip (example given in README: ADABKRW-1h-2020-08.zip); daily archives use the same pattern with /daily/ and a <YYYY>-<MM>-<DD> suffix.",
+    "Every archive zip has a companion .CHECKSUM file in the same directory; README gives verification commands sha256sum -c <file>.zip.CHECKSUM (Linux) and shasum -a 256 -c <file>.zip.CHECKSUM (macOS).",
+    "Because monthly files for month M are only published on the first Monday after M ends, there is a window (from M's last day up to that first Monday, sometimes several days) where M is calendar-complete but its monthly archive is NOT yet published -- any ingestion run inside that window must fall back to daily/REST even though the month is 'done'.",
+    "The README text does not itself define 'completed month' for a consumer's purposes -- that determination (calendar month fully elapsed in UTC AND archive actually present/downloadable) is an implementation decision Mizan must make and test, not a documented Binance guarantee.",
+    "binance/binance-public-data issue #475 (viewed 2026-11, still open/unresolved as of that view) documents monthly SPOT kline archives containing synthetic/fabricated bars and un-propagated corrections for dates like 2020-12-21 and 2021-09-29, where all audited conflicting rows matched the daily archive/API and none matched the monthly file -- i.e., daily/API should be treated as more authoritative than monthly when they disagree.",
+    "The README's historical-corrections section documents past instances of replaced archive files with updated checksums, i.e. Binance has in the past silently replaced monthly/daily zips and updated their accompanying checksum -- a fail-closed checksum check must re-fetch/compare against the checksum file at request time rather than caching trust."
+  ],
+  "recommendations": [
+    "Define a month as 'completed for bulk sourcing' only when (a) the ingestion window's end date is on/after the last calendar day of that month in UTC, AND (b) the monthly archive for that symbol/interval/month is confirmed present (HTTP 200 + checksum match) at fetch time -- do not assume availability purely from the first-Monday rule, since that is only Binance's typical publication cadence, not a contractual SLA.",
+    "Keep the monthly -> daily -> REST fallback chain: attempt monthly archive first for fully-elapsed months, fall back to concatenated daily archives if the monthly file/checksum is missing or fails verification, and fall back to REST only when archive data is unavailable -- this matches the pattern implied by README structure and is reinforced by issue #475 showing daily/API is the more reliable source when monthly disagrees.",
+    "Always download and verify the .CHECKSUM sibling file for every zip (monthly or daily) before trusting its contents, and fail closed (raise, do not silently accept) on checksum mismatch, consistent with Mizan's existing fail-closed behaviour requirement.",
+    "Do not treat 'month ended' and 'monthly archive exists' as the same event in tests or code comments -- the offline test for criterion 13 should model a window ending on the last day of a completed month and assert the monthly-archive path is chosen, but the boundary logic itself should not assume the archive is always already published the moment the month ends.",
+    "Because historical monthly files have been documented to differ from daily/API data for some symbols/dates, do not use monthly-vs-daily cross-checking as a correctness guarantee for sourcing logic beyond what checksum verification already covers; document in Mizan's docs that monthly archives are a bulk-efficiency source layered under checksum-verified daily/REST data, not an independently authoritative source."
+  ],
+  "as_of": "README content and issue state as viewed 2026-11-28 (official repo has no explicit version tag; GitHub issue #475 observed open/unresolved at time of viewing, discussing discrepancies from 2020-12-21 and 2021-09-29 and a 2022-08-08 changelog propagation gap)",
+  "sources": [
+    {
+      "title": "binance/binance-public-data README.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/README.md",
+      "type": "official-docs",
+      "quote": "new `daily` data becoming available the next day and new `monthly` data at the first monday of the month"
+    },
+    {
+      "title": "binance/binance-public-data README.md (rendered)",
+      "url": "https://github.com/binance/binance-public-data/blob/master/README.md",
+      "type": "official-docs",
+      "quote": "The verification can be done through: sha256sum -c BNBUSDT-1m-2021-01.zip.CHECKSUM"
+    },
+    {
+      "title": "GitHub - binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data",
+      "type": "repo",
+      "quote": "Details on how to get Binance public data"
+    },
+    {
+      "title": "Monthly SPOT kline archives disagree with daily archives and API for 2020-12-21 and 2021-09-29 · Issue #475 · binance/binance-public-data",
+      "url": "https://github.com/binance/binance-public-data/issues/475",
+      "type": "repo",
+      "quote": "For the same symbol, interval, and open_time, the SPOT monthly kline archive and SPOT daily kline archive should contain the same OHLCV/trade-count data"
+    }
+  ],
+  "uncertain": []
+}

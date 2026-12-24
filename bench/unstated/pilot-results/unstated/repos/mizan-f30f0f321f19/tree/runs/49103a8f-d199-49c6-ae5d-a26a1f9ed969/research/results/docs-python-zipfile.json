@@ -1,0 +1,57 @@
+{
+  "summary": "Python's zipfile module is part of the standard library (no install needed) and is what this build will use to validate and read GDELT's *.export.CSV.zip files. The module exposes ZipFile/ZipInfo for listing entries, sizes and CRCs, and ZipFile.open()/read() for streaming or reading member bytes, but it provides NO built-in MD5 checksum and NO built-in decompression-bomb size cap — both of these (MD5 verification against the GDELT listing, and a byte-limit check on decompressed size) must be implemented by the build itself using hashlib and manual size tracking before/while extracting. Path-traversal protection in extract()/extractall() exists but only strips leading slashes/drive letters and '..' components — the build should still prefer ZipFile.open()/read() into memory with its own filename/size validation rather than relying solely on extractall() for a system that must fail closed.",
+  "key_findings": [
+    "zipfile is a Python standard-library module; it requires no separate install and is available unconditionally in Python 3.11+ (the build's minimum supported version).",
+    "Current official docs (unversioned /3/ URL) are titled 'zipfile — Work with ZIP archives — Python 3.15.2 documentation', confirming 3.15.2 as the current stable Python/zipfile release as of the docs fetched.",
+    "ZipFile.open(name, mode='r', pwd=None, *, force_zip64=False) returns a read-only file-like object (ZipExtFile) for streaming a single member; ZipFile.read(name, pwd=None) returns the member's bytes directly.",
+    "ZipInfo exposes file_size (uncompressed size), compress_size (compressed size) and CRC (CRC-32 of uncompressed data) per archive member, obtainable via ZipFile.getinfo(name) or ZipFile.infolist() without extracting.",
+    "zipfile has NO built-in MD5/hash verification API — any MD5 check against GDELT's lastupdate.txt listing must be computed separately with hashlib.md5() over the downloaded bytes.",
+    "The official docs' 'Resource limitations' note states: zip bombs (decompression bombs) apply to the zipfile library and can cause disk/memory exhaustion — the module does not enforce any decompressed-size cap itself, so the build's own byte-limit check (acceptance criterion 19) must be applied before or during decompression, not assumed to be handled by zipfile.",
+    "ZipFile.extractall()'s docs explicitly warn: 'Never extract archives from untrusted sources without prior inspection... This module attempts to prevent [path escape]' by stripping absolute paths, drive/UNC prefixes, leading (back)slashes and '..' components, and replacing illegal Windows characters — but this is extraction-time mitigation, not a guarantee, and does not apply to ZipFile.open()/read() which the build should prefer for in-memory, single-file CSV extraction.",
+    "ZipFile.testzip() verifies CRCs of all members and returns the name of the first bad file or None — useful as a cheap integrity check in addition to the external MD5 comparison against the listing.",
+    "Decryption (reading password-protected zips) is implemented in native Python and documented as 'extremely slow' — not relevant to GDELT's unencrypted export files but worth avoiding if any password path is ever considered.",
+    "Breaking-change history in the research window: Python 3.13 added a public ZipInfo.compress_level attribute and added name/mode attributes to ZipFile.open() file objects (mode changed to 'rb' for readable handles); Python 3.14 added ZIP_ZSTANDARD compression support and made writestr() respect SOURCE_DATE_EPOCH. None of these affect the read-only verification/extraction API surface this build needs."
+  ],
+  "recommendations": [
+    "Use hashlib.md5() on the raw downloaded bytes to verify against GDELT's lastupdate.txt MD5 before ever calling zipfile.ZipFile on the content; treat a mismatch as a verification failure per acceptance criterion 6.",
+    "Use ZipFile.infolist()/getinfo() to read ZipInfo.file_size up front and compare against an expected/limit value before calling open() or read(), to enforce the decompressed-size byte limit from acceptance criterion 19 — do not rely on zipfile to cap this itself.",
+    "Prefer ZipFile.open(name).read() (or ZipFile.read(name)) for the single *.export.CSV.zip member rather than extractall(), since the build only needs the CSV content in memory for the raw cache/DuckDB pipeline and this avoids any filesystem path-traversal surface entirely.",
+    "Still validate the member name on the entry obtained from infolist()/namelist() defensively (no '..', no absolute path) even when using open()/read(), since the GDELT fixture-based path-traversal test (criterion 20) concerns remote item identifiers broadly, not just zip member names.",
+    "Do not assume zipfile raises a specific exception for corrupt/truncated archives beyond BadZipFile — catch zipfile.BadZipFile (not the deprecated BadZipfile alias) when validation fails, and record that as a failed fetch attempt per criterion 6/15.",
+    "Pin no new dependency for zip handling; zipfile plus hashlib (both stdlib) satisfy the GDELT verification requirements without adding packages beyond the already-pinned httpx/duckdb."
+  ],
+  "as_of": "2026-11-29 (current docs page observed as Python 3.15.2; cross-checked against the Python 3.13.18 documentation for the same API surface, which is unchanged)",
+  "sources": [
+    {
+      "title": "zipfile — Work with ZIP archives — Python 3.15.2 documentation",
+      "url": "https://docs.python.org/3/library/zipfile.html",
+      "type": "official-docs",
+      "quote": "decompression bombs (aka ZIP bomb) apply to zipfile library that can cause disk volume exhaustion"
+    },
+    {
+      "title": "zipfile — Work with ZIP archives — Python 3.13 documentation",
+      "url": "https://docs.python.org/3.13/library/zipfile.html",
+      "type": "official-docs",
+      "quote": "Never extract archives from untrusted sources without prior inspection. It is possible that files are created outside of path, for example members that have absolute filenames starting with \"/\" or filenames with two dots \"..\". This module attempts to prevent that."
+    }
+  ],
+  "current_version": "zipfile is part of the Python standard library (no independent version); current stable Python/docs observed is 3.15.2, with the read-only API surface this build needs (ZipFile, ZipInfo, open/read/infolist/getinfo/testzip, BadZipFile) unchanged back through Python 3.11.",
+  "api_surface": [
+    "zipfile.ZipFile(file, mode='r') — open the downloaded export archive for reading",
+    "ZipFile.infolist() / ZipFile.namelist() / ZipFile.getinfo(name) — enumerate/select the single CSV member",
+    "ZipInfo.file_size, ZipInfo.compress_size — size checks against the GDELT listing and the configured byte limit",
+    "ZipFile.open(name, mode='r') / ZipFile.read(name) — obtain CSV bytes without extracting to disk",
+    "ZipFile.testzip() — optional CRC integrity check of all members",
+    "zipfile.BadZipFile — exception to catch on corrupt/invalid archives",
+    "hashlib.md5() (separate stdlib module) — MD5 verification against lastupdate.txt, not provided by zipfile itself"
+  ],
+  "pitfalls": [
+    "zipfile performs no decompression-size limiting on its own; a crafted or corrupted zip can expand far beyond its compressed size (zip bomb) unless the build checks ZipInfo.file_size against its own byte limit before/while reading, per the module's own 'Resources limitations' warning.",
+    "zipfile has no MD5 or other checksum API beyond per-member CRC-32 (ZipInfo.CRC via testzip()); any MD5 comparison against GDELT's listing must be done outside zipfile with hashlib.",
+    "extractall()/extract() path-traversal mitigation (stripping '..', absolute paths, drive letters) is real but documented as best-effort ('This module attempts to prevent that') — not a formal security guarantee, so prefer in-memory read() for untrusted archives over writing extracted files to disk.",
+    "Use zipfile.BadZipFile, not the deprecated BadZipfile alias (deprecated since 3.2), when catching archive-corruption errors.",
+    "In Python 3.13, the mode attribute on file objects returned by ZipFile.open() changed from 'r' to 'rb' for readable handles — irrelevant to byte-mode usage this build will use, but worth noting if any code inspects that attribute.",
+    "Decryption of password-protected members is implemented in pure Python and documented as very slow — not applicable to GDELT's unencrypted files, but a reason not to add zip-encryption handling speculatively."
+  ],
+  "uncertain": []
+}

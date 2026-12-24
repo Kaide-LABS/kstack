@@ -1,0 +1,63 @@
+{
+  "summary": "EIA does not publish a versioned 'RSS API'; it offers a set of static RSS 2.0 XML files (Today in Energy, Press Releases, What's New, Gasoline & Diesel Fuel Update, Heating Oil & Propane Update (seasonal), Congressional Testimony, Presentations) listed on the official page https://www.eia.gov/tools/rssfeeds/. Enabling consumption just means issuing an HTTPS GET to the fixed feed URL and parsing standard RSS 2.0 XML with httpx + a safe XML parser; no auth, key, or SDK is involved. Content is public domain but requires attribution in the format 'Source: U.S. Energy Information Administration (Month Year)' per EIA's reuse policy. No deprecation or breaking change to the RSS mechanism itself was found in the last 3 years; the feed verified live today still returns current items.",
+  "key_findings": [
+    "Official feed list is at https://www.eia.gov/tools/rssfeeds/: Today in Energy (/rss/todayinenergy.xml), What's New (/about/new/WNtest3.php), Press Releases (/rss/press_rss.xml), Gasoline & Diesel Fuel Update (/petroleum/gasdiesel/includes/gas_diesel_rss.xml), Heating Oil & Propane Update (/petroleum/heatingoilpropane/includes/hopu_rss.xml, seasonal Oct-Mar only), Congressional Testimony (/rss/testimony.xml), Presentations (/rss/presentations.xml).",
+    "Fetched https://www.eia.gov/rss/todayinenergy.xml live: declares <rss version=\"2.0\">, channel title 'Today in Energy', and the most recent item was dated Fri, 27 Nov 2026 09:00:00 EST, confirming the feed is active as of the research date.",
+    "The channel-level <link> element in the sampled feed is http://www.eia.gov/todayinenergy (http scheme) even though the feed itself is served over https; item-level link in the sampled entry was https.",
+    "No <guid> element was present in the sampled item; the feed relies on <link>, <title>, <description>, and <pubDate> (RFC 822 format, e.g. 'Fri, 27 Nov 2026 09:00:00 EST') for item identity.",
+    "Per https://www.eia.gov/about/copyrights_reuse.php, EIA content (including RSS feed content) is public domain and reuse requires an acknowledgment formatted as 'Source: U.S. Energy Information Administration (Month Year)'; quoted EIA text must be clearly distinguished from other material.",
+    "There is no EIA-specific RSS protocol, version number, SDK, or client library documented; feeds are plain static XML files intended for generic RSS reader consumption via HTTP GET, distinct from EIA's separate Open Data API v2 which does require an API key.",
+    "[uncertain] EIA has had broader 2025 data-product and staffing reductions (e.g. discontinued biofuels/solar-shipment reports) reported in secondary news coverage, but no official EIA page confirms any impact on RSS feed availability or structure specifically."
+  ],
+  "recommendations": [
+    "Always request EIA feed URLs with https:// explicitly, regardless of the scheme shown in a feed's internal <link> elements; do not trust embedded link schemes for the fetch itself.",
+    "Do not rely on <guid> for item identity/dedup — not all EIA feeds reliably include one; derive the item identifier from link plus title/pubDate, or hash the parsed item content, consistent with the build's general 'remote item identifier' handling.",
+    "Treat the Heating Oil & Propane Update feed as legitimately empty/unchanged outside Oct-Mar; an empty or stale seasonal feed is not a failure to record.",
+    "Store and reproduce the EIA attribution format ('Source: U.S. Energy Information Administration (Month Year)') exactly as required by EIA's reuse terms when the item is later cited/displayed.",
+    "Parse all EIA RSS XML with the same safe/defused XML approach used for other RSS sources in this build (no external entity or DTD expansion), since EIA provides no special security guidance and feeds are ordinary RSS 2.0.",
+    "Do not conflate EIA's RSS feeds (no auth) with EIA's separate Open Data API v2 (API-key based); this build only needs the RSS surface."
+  ],
+  "as_of": "2026-11-29 (page and feed content observed live on this date; EIA reuse-policy page undated but currently published)",
+  "sources": [
+    {
+      "title": "RSS Feeds - U.S. Energy Information Administration (EIA)",
+      "url": "https://www.eia.gov/tools/rssfeeds/",
+      "type": "official-docs",
+      "quote": "The EIA offers subscription feeds for updates on EIA products including Today in Energy and What's New... Some readers support dragging XML icons directly to feed directories."
+    },
+    {
+      "title": "Today in Energy RSS feed (live XML)",
+      "url": "https://www.eia.gov/rss/todayinenergy.xml",
+      "type": "official-docs",
+      "quote": "RSS Version: 2.0; Channel Title: \"Today in Energy\"; first item pubDate Fri, 27 Nov 2026 09:00:00 EST"
+    },
+    {
+      "title": "Copyright and Reuse of EIA Information - U.S. Energy Information Administration (EIA)",
+      "url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "type": "official-docs",
+      "quote": "You may use and/or distribute any of our data, files, databases, reports, graphs, charts, and other information products... Source: U.S. Energy Information Administration (Oct 2008)."
+    }
+  ],
+  "current_version": "RSS 2.0 (static XML feeds; EIA publishes no separate versioned 'RSS API' distinct from the generic RSS 2.0 format)",
+  "api_surface": [
+    "GET https://www.eia.gov/rss/todayinenergy.xml",
+    "GET https://www.eia.gov/rss/press_rss.xml",
+    "GET https://www.eia.gov/about/new/WNtest3.php",
+    "GET https://www.eia.gov/petroleum/gasdiesel/includes/gas_diesel_rss.xml",
+    "GET https://www.eia.gov/petroleum/heatingoilpropane/includes/hopu_rss.xml (seasonal)",
+    "GET https://www.eia.gov/rss/testimony.xml",
+    "GET https://www.eia.gov/rss/presentations.xml",
+    "Standard RSS 2.0 elements consumed: channel/title, channel/link, item/title, item/link, item/description, item/pubDate"
+  ],
+  "pitfalls": [
+    "Channel-level <link> can be http:// even on an https-served feed; do not derive the fetch scheme from feed content — always fetch via https explicitly.",
+    "No <guid> element is guaranteed to be present; dedup logic must not assume one exists.",
+    "Seasonal feeds (e.g. Heating Oil & Propane Update, Oct-Mar) will be empty or static outside their season — must not be flagged as a collection failure.",
+    "[uncertain] No EIA-published changelog or version history for the RSS feeds exists, so there is no authoritative way to confirm whether feed URLs or structure changed at any point in the last 3 years beyond the live sample checked today.",
+    "EIA's RSS feeds require no API key, unlike EIA's separate Open Data API v2 — do not add authentication headers or assume rate limits documented for the Open Data API apply to RSS."
+  ],
+  "uncertain": [
+    "key_findings",
+    "pitfalls"
+  ]
+}

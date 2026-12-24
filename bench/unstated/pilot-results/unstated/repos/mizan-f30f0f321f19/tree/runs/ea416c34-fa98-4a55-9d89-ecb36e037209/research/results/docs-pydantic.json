@@ -1,0 +1,79 @@
+{
+  "summary": "The official Pydantic documentation (now hosted at pydantic.dev/docs/validation, formerly docs.pydantic.dev) covers Pydantic v2, currently at v2.14.4 (released 2026-11-19), installed via `pip install pydantic`. For this build, the relevant API surface is the v2 BaseModel/Field/model_validate/model_dump/model_config stack (or TypeAdapter for non-BaseModel validation) used to define and serialize the gate-run verdict record, config schemas, and any structured data (candle rows, forecaster metadata) that needs strict, typed validation compatible with mypy --strict. The dominant 2-year-window risk is the v1→v2 API rename (dict()→model_dump(), parse_obj()→model_validate(), Config class→model_config dict, @validator→@field_validator) plus recent minor-release behavior shifts (v2.12 serialize_as_any change, v2.14 stricter JSON key handling, Python 3.9 support dropped in v2.14) that could silently break strict-mode validation or CI if an old snippet or pinned version is assumed.",
+  "key_findings": [
+    "Current stable Pydantic version is v2.14.4, released 2026-11-19 (per pydantic.dev changelog, fetched 2026-11-28).",
+    "Install with `pip install pydantic` (or `pip install --upgrade pydantic`); no special extras are required for core BaseModel/Field/TypeAdapter usage.",
+    "Core API is v2-only naming: model_dump(), model_dump_json(), model_validate(), model_construct(), model_copy(), model_config (dict) replacing the old Config inner class.",
+    "@validator and @root_validator are removed/deprecated in v2 in favor of @field_validator and @model_validator; TypeError inside validators no longer auto-converts to ValidationError.",
+    "Optional[T] without a default is now required-but-nullable in v2 (does not implicitly default to None) — a common silent-bug source when porting v1-style models.",
+    "BaseSettings moved out of core pydantic into the separate `pydantic-settings` package; ConstrainedInt/ConstrainedStr etc. are deprecated in favor of Annotated[T, Field(...)].",
+    "v2.14.0 dropped Python 3.9 support and added Python 3.15 support; v2.11 dropped Python 3.8 entirely — relevant if Mizan's CI pins an older Python.",
+    "v2.14.2 made JSON validation stricter: keys matching only an unused alias or field name are now treated as extra data rather than silently dropped — can newly trigger `extra='forbid'` errors on previously-accepted payloads.",
+    "v2.12 introduced `serialize_as_any`-related behavior changes; v2.13 added `polymorphic_serialization` specifically to let users recover the old behavior — a real breaking-change-adjacent gotcha for polymorphic model serialization.",
+    "Official version policy: no intentional breaking changes in minor releases; deprecated functionality stays until the next major version (>=3 months after a major release); beta-labeled features can still change.",
+    "Pydantic supports a strict/lax validation toggle (strict mode disables coercion) and native validation of dataclasses and TypedDict, useful for mypy --strict compatibility without wrapping everything in BaseModel.",
+    "TypeAdapter exists for validating/serializing arbitrary types (not just BaseModel subclasses) — useful for validating plain structures like the gate-run record dict without defining a full model."
+  ],
+  "recommendations": [
+    "If Pydantic is used (or added) for the gate-run verdict record / config schemas, target v2 API exclusively: BaseModel + model_config dict, model_dump()/model_dump_json() for serialization, model_validate() for loading — never v1-era Config class, .dict(), or .parse_obj().",
+    "Use @field_validator/@model_validator (not @validator/@root_validator) if any custom validation logic is added.",
+    "Be explicit with Optional[T] fields that need a None default — write `Optional[T] = None`, do not rely on v1-style implicit defaulting.",
+    "Pin a minimum Pydantic version compatible with the project's supported Python version, since v2.14 dropped Python 3.9; verify Mizan's declared Python floor against this before upgrading.",
+    "If any model uses extra='forbid' or similar, re-check compatibility after upgrading past v2.14.2 given the stricter alias/extra-key handling.",
+    "Prefer TypeAdapter or plain dataclasses/TypedDict over BaseModel if only validation (not ORM-style mutable objects) is needed for the machine-readable gate-run record, since this keeps the dependency surface and import-time cost minimal — notable given the constraint that TimesFM25Forecaster construction must not import torch/timesfm, so any Pydantic model used near that path should similarly avoid heavy import-time side effects.",
+    "Do not assume BaseSettings is in core pydantic — if used for config loading, depend explicitly on `pydantic-settings`.",
+    "Treat Pydantic as optional/incidental to this build's acceptance criteria — none of the 17 acceptance criteria mention Pydantic directly, so only introduce it if it's already a Mizan dependency or clearly simplifies the gate-run record schema versus stdlib dataclasses."
+  ],
+  "as_of": "v2.14.4, documentation fetched 2026-11-28",
+  "sources": [
+    {
+      "title": "Pydantic Validation — Get Started",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/",
+      "type": "official-docs",
+      "quote": "Pydantic can run in either strict mode (where data is not converted) or lax mode where Pydantic tries to coerce data to the correct type where appropriate."
+    },
+    {
+      "title": "Pydantic Migration Guide (v1 to v2)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/migration/",
+      "type": "official-docs",
+      "quote": "A field annotated as `typing.Optional[T]` will be required, and will allow for a value of `None`."
+    },
+    {
+      "title": "Pydantic Changelog",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/changelog/",
+      "type": "official-docs",
+      "quote": "keys matching only an unused alias or field name are now treated as extra data"
+    },
+    {
+      "title": "Pydantic Version Policy",
+      "url": "https://pydantic.dev/docs/ai/project/version-policy/",
+      "type": "official-docs",
+      "quote": "We will not intentionally make breaking changes in minor releases."
+    }
+  ],
+  "current_version": "2.14.4 (released 2026-11-19)",
+  "api_surface": [
+    "pydantic.BaseModel (model definition via type annotations)",
+    "model_config (dict-based config, replaces old Config class)",
+    "model_dump() / model_dump_json() (serialization)",
+    "model_validate() / model_validate_json() (deserialization/validation entry points)",
+    "pydantic.Field (constraints/metadata, e.g. via Annotated[T, Field(...)])",
+    "@field_validator / @model_validator (custom validation hooks)",
+    "pydantic.TypeAdapter (validate/serialize non-BaseModel types, e.g. plain dict/record structures)",
+    "Strict mode flag for disabling type coercion where exact typing is required",
+    "Native dataclass / TypedDict validation support"
+  ],
+  "pitfalls": [
+    "v1→v2 rename: dict()→model_dump(), json()→model_dump_json(), parse_obj()→model_validate(), construct()→model_construct(), copy()→model_copy()",
+    "Config inner class replaced by model_config dict attribute",
+    "@validator/@root_validator deprecated/removed in favor of @field_validator/@model_validator; TypeError in validators no longer auto-wraps as ValidationError",
+    "Optional[T] without explicit default is required-but-nullable in v2, not implicitly defaulted to None",
+    "allow_mutation, orm_mode, json_loads, json_dumps, smart_union config options removed; allow_population_by_field_name→populate_by_name, anystr_strip_whitespace→str_strip_whitespace renamed",
+    "ConstrainedInt/ConstrainedStr etc. deprecated in favor of Annotated[type, Field(...)]",
+    "BaseSettings moved to separate pydantic-settings package, not in core pydantic",
+    "v2.14.0 dropped Python 3.9 support; v2.11 dropped Python 3.8 — check CI Python floor before pinning/upgrading",
+    "v2.12 serialize_as_any behavior change for polymorphic serialization; v2.13 added polymorphic_serialization option to restore prior behavior",
+    "v2.14.2 stricter JSON validation: previously-ignored extra alias/field-name keys may now raise errors under extra='forbid'"
+  ],
+  "uncertain": []
+}

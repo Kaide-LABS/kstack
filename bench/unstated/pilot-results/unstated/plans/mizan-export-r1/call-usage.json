@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "plan",
+  "ms": 23283,
+  "exit": 0,
+  "cost": 0.048758300000000004,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 3980,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 3242
+  }
+ }
+]

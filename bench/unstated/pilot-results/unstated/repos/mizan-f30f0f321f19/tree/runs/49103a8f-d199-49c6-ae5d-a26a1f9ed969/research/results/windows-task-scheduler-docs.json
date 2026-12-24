@@ -1,0 +1,63 @@
+{
+  "summary": "A Python console script (e.g. `mizan events-collect`) can be scheduled every 15 minutes on Windows either with `schtasks /create /sc minute /mo 15 ...` or via the Task Scheduler GUI by giving a trigger a 'Repeat task every 15 minutes, for a duration of Indefinitely' setting under the trigger's Advanced options. Missed-run handling (laptop off) is controlled by the Settings-tab checkbox 'Run task as soon as possible after a scheduled start is missed' (StartWhenAvailable), which schtasks.exe's /create switches cannot set directly — it must be set in the GUI or by importing a task XML file containing `<StartWhenAvailable>true</StartWhenAvailable>`; when a run is missed, Task Scheduler queues it and starts it after a default 10-minute delay once the machine is available, it does not fire instantly on wake. The working directory ('Start in') is likewise not exposed by any schtasks /create flag; it must be set via the GUI Action's 'Start in (optional)' field or an XML `<WorkingDirectory>` element, or avoided altogether by having the scheduled command itself pass an absolute project path / use a wrapper that cd's into the project folder before invoking the console script.",
+  "key_findings": [
+    "Official syntax (learn.microsoft.com, schtasks-create, dated 2023-10-10 / updated 2025-10-22): `schtasks /create /sc minute /mo 20 /tn \"Security Script\" /tr \\\\central\\data\\scripts\\sec.vbs` runs every 20 minutes; for 15 minutes the equivalent is `/sc minute /mo 15`. `/mo` for a MINUTE schedule accepts 1-1439 and defaults to 1.",
+    "Per the same page's parameter table, `/ri` (repeat interval) explicitly 'isn't applicable for schedule types: MINUTE, HOURLY, ONSTART, ONLOGON, ONIDLE, and ONEVENT' — so with `/sc minute /mo 15` you do not also add `/ri`.",
+    "`/st` sets the start time (HH:mm, default = current time); `/et` (end time) and `/du` (duration) optionally bound a MINUTE schedule to a daily window, with `/k` to kill a still-running instance at that boundary. Without `/et`/`/du` the task runs every 15 minutes indefinitely, every day, once started.",
+    "schtasks /create has no flag for 'Start in' (working directory) or for StartWhenAvailable (missed-run catch-up). Community sources (darkthread.net, developtask.com) confirm the only way to set WorkingDirectory from the command line is to export the task with `schtasks /tn <name> /xml > task.xml`, edit the `<Exec><WorkingDirectory>...</WorkingDirectory></Exec>` element, then re-import with `schtasks /create /xml task.xml`; PowerShell's `New-ScheduledTaskAction -WorkingDirectory` is a simpler alternative not using schtasks.exe. [uncertain]",
+    "Official Win32 API doc (learn.microsoft.com/windows/win32/taskschd/tasksettings-startwhenavailable, dated 2018-05-31): StartWhenAvailable 'indicates that the Task Scheduler can start the task at any time after its scheduled time has passed'; default is False; applies only to time-based tasks with an end boundary or that repeat infinitely; missed runs are queued and 'started after a delay, with the default delay being 10 minutes' once the system becomes available again.",
+    "Archived but still-linked Microsoft Task Settings reference (learn.microsoft.com, cc722178, dated 2013-02-22, applies to Windows 7/Server 2008 R2/Server 2012/Vista) gives the exact GUI checkbox text: 'Run task as soon as possible after a scheduled start is missed', on the Settings tab, with the same 10-minute default queue delay — confirming this is the same property as StartWhenAvailable.",
+    "Same archived reference documents the adjacent 'If the task is already running, then the following rule applies' setting with four options (Do not start a new instance / Run a new instance in parallel / Queue a new instance / Stop the existing instance) — relevant for a 15-minute collector in case one run overruns into the next scheduled start; the modern (Vista+) default selection for this setting is not stated on the page and was not independently confirmed. [uncertain]",
+    "Practical GUI guidance (theautomatic.net, 'Running Python from the Task Scheduler') confirms the GUI Action fields: Program/script = path to the interpreter or console-script exe, Add arguments (optional) = the script name/CLI args, and separately documents that a 'Start in (optional)' field exists on the Action for setting the working directory so relative paths in the script resolve correctly.",
+    "Microsoft's official repetition-pattern doc (learn.microsoft.com/windows/win32/taskschd/repeating-a-task, updated 2025-03-11) explains the GUI equivalent of `/sc minute /mo 15`: a trigger's Advanced settings expose 'Repeat task every <interval>' with a 'for a duration of' value that can be set to Indefinitely, producing the same infinite 15-minute cadence as the schtasks MINUTE schedule type."
+  ],
+  "recommendations": [
+    "Document two equivalent, non-executed options: (a) a one-line `schtasks /create /tn \"Mizan Events Collect\" /sc minute /mo 15 /tr \"\\\"C:\\path\\to\\python.exe\\\" -m mizan events-collect\" /st 00:00 /f` for CLI users, and (b) step-by-step GUI instructions (Create Task > Triggers > New > On a schedule/One time > Advanced settings > Repeat task every: 15 minutes, for a duration of: Indefinitely) for users who prefer the wizard.",
+    "Because schtasks /create cannot set the working directory, instruct users to either put the project's absolute path into the command/arguments (so `mizan events-collect` does not depend on cwd for locating data/), or explicitly set the Action's 'Start in (optional)' field (GUI) / `<WorkingDirectory>` element (XML import) to the mizan project root.",
+    "Explicitly tell users to tick 'Run task as soon as possible after a scheduled start is missed' on the Settings tab (or set `<StartWhenAvailable>true</StartWhenAvailable>` in an exported/imported XML) if they want a run to happen after the laptop was off — and to note it is not instant: Task Scheduler queues it and starts it roughly 10 minutes after the machine becomes available, which the collector's own first_seen_at/previous_success_at bookkeeping already tolerates by design.",
+    "Recommend setting the 'If the task is already running' rule to something other than 'Run a new instance in parallel' (e.g. 'Do not start a new instance' or 'Queue a new instance') so a slow events-collect pass (network backoff, GDELT's 5-second spacing) cannot overlap with the next 15-minute trigger; call out that the modern default for this setting should be verified locally rather than assumed, since the only confirmed source for defaults is an archived Windows 7/Server 2008 R2-era page.",
+    "Since this must only be documented and never executed by the agent, phrase the docs as copy-paste instructions for the user to run themselves (both the schtasks command and the GUI click-path), and do not invoke schtasks, PowerShell ScheduledTask cmdlets, or any Task Scheduler COM API from the build itself."
+  ],
+  "as_of": "2026-11-29; schtasks-create page last updated 2025-10-22 (content dated 2023-10-10); TaskSettings.StartWhenAvailable page dated 2018-05-31; Repeating-a-task page updated 2025-03-11; archived Task Settings reference dated 2013-02-22 (Windows 7/Server 2008 R2/2012/Vista) — used only for the exact checkbox wording and instance-collision options, which are not covered by the current-generation pages.",
+  "sources": [
+    {
+      "title": "schtasks create | Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create",
+      "type": "official-docs",
+      "quote": "The /mo (modifier) parameter is optional and specifies the number of minutes between each run of the task. The default value for /mo is 1 (every minute)."
+    },
+    {
+      "title": "TaskSettings.StartWhenAvailable property - Win32 apps | Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-US/windows/win32/taskschd/tasksettings-startwhenavailable",
+      "type": "official-docs",
+      "quote": "Tasks that are started after the scheduled time has passed ... are queued ... and they are started after a delay. The default delay is 10 minutes."
+    },
+    {
+      "title": "Task Settings | Microsoft Learn (archived, Windows Server 2008 R2/2012)",
+      "url": "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/cc722178(v=ws.11)",
+      "type": "official-docs",
+      "quote": "Run task as soon as possible after a scheduled start is missed ... By default the service waits ten minutes before starting the missed task."
+    },
+    {
+      "title": "Repeating A Task - Win32 apps | Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/taskschd/repeating-a-task",
+      "type": "official-docs",
+      "quote": "the trigger defines a repetition pattern that tells Task Scheduler how long it should continue to repeat the task and the time interval between each task repetition."
+    },
+    {
+      "title": "Specifying the running directory for Scheduled Tasks using schtasks.exe",
+      "url": "https://developtask.com/en/articolo/141965/specifying-the-running-directory-for-scheduled-tasks-using-schtasks-exe",
+      "type": "forum",
+      "quote": "The schtasks command-line tool cannot directly set the starting directory ... modify the WorkingDirectory field, delete the original task, and recreate it with the modified XML."
+    },
+    {
+      "title": "Running Python from the Task Scheduler",
+      "url": "https://theautomatic.net/2017/10/03/running-python-task-scheduler/",
+      "type": "article",
+      "quote": "type in the name of your script into the 'Add Arguments (optional)' box."
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

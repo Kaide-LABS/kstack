@@ -1,0 +1,79 @@
+{
+  "summary": "httpx's official docs (python-httpx.org/advanced/transports/) describe `httpx.MockTransport` as a transport that accepts a handler function mapping an `httpx.Request` to a pre-built `httpx.Response`, which is passed to `httpx.Client(transport=...)` (or `AsyncClient`) to fully bypass the network. This is exactly the mechanism the build needs to fake `data.binance.vision` / `data-api.binance.vision` responses (including zip bytes for kline CSVs) with no real sockets opened. Current stable httpx is 0.29.0; MockTransport itself has been stable public API since 0.17.0 (Feb 2021) with no breaking changes to its own signature in the research window, though surrounding transport/SSL/arg deprecations in 0.20–0.28 are worth knowing about. The docs explicitly point to third-party libs (RESPX, pytest-httpx) as richer alternatives, but MockTransport alone is sufficient and dependency-free for this build's offline test requirement.",
+  "key_findings": [
+    "Official docs: 'The httpx.MockTransport class accepts a handler function, which can be used to map requests onto pre-determined responses.' (python-httpx.org/advanced/transports/)",
+    "Usage pattern per docs: `def handler(request): return httpx.Response(200, json={...})`; `transport = httpx.MockTransport(handler)`; `client = httpx.Client(transport=transport)`.",
+    "Per the project CHANGELOG (raw.githubusercontent.com/encode/httpx/master/CHANGELOG.md), httpx.MockTransport was first introduced in release 0.17.0 (2021-02-28) — outside but adjacent to the 3-year window — described as letting users 'mock out a transport using pre-determined responses.'",
+    "The transport interface itself was reworked in 0.20.0 (2021-10-13, request/response-object based) and formalized with `httpx.BaseTransport` / `httpx.AsyncBaseTransport` in 0.21.0 (2021-11-15); MockTransport's own call signature was not broken by these changes per the changelog text reviewed.",
+    "0.27.0 (2024-02-21) deprecated the `app=...` client shortcut in favor of explicit `transport=httpx.WSGITransport()/ASGITransport()` — not MockTransport, but relevant if the build's fixtures ever used the old `app=` shorthand.",
+    "0.28.0 (2024-11-28) removed the deprecated `app` argument entirely and changed SSL `verify`/`cert` argument handling; 0.29.0 raised the minimum Python to 3.10 and exposed `FunctionAuth` — none of these affect MockTransport's handler-based API per the sources reviewed.",
+    "Current stable release confirmed independently via PyPI and GitHub releases/changelog as httpx 0.29.0 [uncertain: exact release date coincides with today's date, could not cross-verify against a third independent dated source].",
+    "Official docs explicitly steer users toward RESPX or pytest-httpx for 'more sophisticated testing scenarios,' implying MockTransport is intended as the lightweight, dependency-free primitive — matching this build's 'no extra network-mocking dependency' posture.",
+    "No dedicated official page found at python-httpx.org specifically titled 'mocking' in the current doc tree; MockTransport is documented under the general 'Transports' advanced-usage page, not a standalone 'testing' guide."
+  ],
+  "recommendations": [
+    "Use `httpx.MockTransport(handler)` passed via `transport=` to `httpx.Client(...)` (and the equivalent for `httpx.AsyncClient(...)` if any async calls are made) to serve canned responses for both `data.binance.vision` and `data-api.binance.vision` endpoints in tests — no real network I/O occurs.",
+    "For the bulk-kline download tests, have the mock handler return an in-memory zip (bytes) as the response body (`httpx.Response(200, content=zip_bytes)`), matching acceptance criterion 12's requirement for an in-memory zip of kline CSV rows.",
+    "Route the handler on `request.url.path` / `request.url.host` to differentiate klines REST calls (data-api) from bulk-archive downloads (data.vision) within a single MockTransport instance.",
+    "Do not use the deprecated `app=` client shortcut anywhere in the codebase or tests — use explicit `transport=` with MockTransport, consistent with the 0.27+/0.28+ deprecation and removal.",
+    "Pin or allow httpx >=0.21 at minimum (for stable `BaseTransport`/`MockTransport` semantics); no need to pin to 0.29.0 specifically, but avoid pre-0.17.0 versions where MockTransport doesn't exist.",
+    "Do not add RESPX or pytest-httpx as new dependencies unless already present — plain MockTransport satisfies the 'no network access in tests' acceptance criterion without extra third-party surface."
+  ],
+  "as_of": "2026-11-26 (per fetched pages); MockTransport API itself documented as stable since httpx 0.17.0 (2021-02-28)",
+  "sources": [
+    {
+      "title": "HTTPX — Transports (official docs)",
+      "url": "https://www.python-httpx.org/advanced/transports/",
+      "type": "official-docs",
+      "quote": "The httpx.MockTransport class accepts a handler function, which can be used to map requests onto pre-determined responses."
+    },
+    {
+      "title": "httpx · PyPI",
+      "url": "https://pypi.org/project/httpx/",
+      "type": "official-docs",
+      "quote": "The next generation HTTP client. ... pip install httpx"
+    },
+    {
+      "title": "Release Version 0.29.0 · encode/httpx · GitHub",
+      "url": "https://github.com/encode/httpx/releases",
+      "type": "official-docs",
+      "quote": "0.29.0 ... Minimum supported Python is now 3.10"
+    },
+    {
+      "title": "httpx CHANGELOG.md (encode/httpx, master branch)",
+      "url": "https://raw.githubusercontent.com/encode/httpx/master/CHANGELOG.md",
+      "type": "official-docs",
+      "quote": "0.17.0 (28th February, 2021) ... Mock out a transport using pre-determined responses with httpx.MockTransport()."
+    },
+    {
+      "title": "HTTPX — Compatibility with `requests`",
+      "url": "https://www.python-httpx.org/compatibility/",
+      "type": "official-docs",
+      "quote": "HTTPX ... mounts argument for HTTP proxying and transport routing...allows you to configure more than just the proxy route"
+    },
+    {
+      "title": "HTTPX — Async Support",
+      "url": "https://www.python-httpx.org/async/",
+      "type": "official-docs",
+      "quote": "The only transport-related content mentions httpx.AsyncHTTPTransport for explicit transport instances in production code."
+    }
+  ],
+  "current_version": "0.29.0",
+  "api_surface": [
+    "httpx.MockTransport(handler) — handler: Callable[[httpx.Request], httpx.Response]",
+    "httpx.Client(transport=mock_transport) / httpx.AsyncClient(transport=mock_transport)",
+    "httpx.Response(status_code, json=..., content=..., headers=...) constructed inside the handler to simulate Binance REST/zip responses",
+    "request.url.host / request.url.path / request.url.params inspected inside the handler to branch between data.binance.vision and data-api.binance.vision fixtures"
+  ],
+  "pitfalls": [
+    "The `app=...` Client/AsyncClient shortcut (sometimes used for mocking ASGI/WSGI apps) was deprecated in 0.27.0 (2024-02-21) and removed in 0.28.0 (2024-11-28) — must use explicit `transport=` instead, which is already the MockTransport pattern.",
+    "0.28.0 also deprecated string-based `verify=` and the `cert=` argument in favor of an `ssl_context=`-based config — irrelevant to MockTransport itself but could break unrelated client construction code if copied from older examples.",
+    "0.29.0 raises the minimum supported Python version to 3.10 — ensure the build's Python version meets this if pinning to latest httpx.",
+    "Official docs explicitly note MockTransport is the 'basic' option and defer richer features (route matching, call assertions) to third-party RESPX/pytest-httpx — don't expect built-in request-matching/assert helpers from MockTransport alone; branching logic must be hand-written in the handler.",
+    "[uncertain] Could not find a dedicated, separately-titled 'mocking' or 'testing' page on python-httpx.org in the current doc tree distinct from the general 'Transports' page — docs structure may have been reorganized at some point in the research window without an accessible changelog entry confirming the exact date."
+  ],
+  "uncertain": [
+    "current_version",
+    "pitfalls"
+  ]
+}

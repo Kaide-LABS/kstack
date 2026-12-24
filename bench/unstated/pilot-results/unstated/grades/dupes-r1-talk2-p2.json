@@ -1,0 +1,208 @@
+{
+ "key": "dupes-r1-talk2",
+ "pass": 2,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Usage is python -m photodedupe [-n | --dry-run] FOLDER. FOLDER is required. There are no other options.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Recursively scanning the given folder and all folders inside it for photo files",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "You'll get a command line program written in Python that you point at a folder.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC4: A set of three identical photos ends with exactly one remaining copy",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Hash with SHA-256 in 1 MiB chunks. Files with the same (size, digest) form a group.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- With --dry-run, nothing is deleted.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- The default behaviour deletes immediately with no prompt.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Safety rests on three layers: the keeper is structurally excluded from deletions, only regular non-symlink files are ever considered, and each deletion is preceded by a byte-for-byte compare against the keeper. A single-process, sequential design was chosen over parallel hashing, because simplicity and correctness matter more than speed for a narrow-scope tool. Size pre-grouping already avoids hashing most files. Errors are collected as warnings instead of aborting, so a single unreadable file does not block reclaiming space elsewhere, and the exit code tells the user that problems happened.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Keeper rule (per duplicate group): oldest mtime_ns. Ties go to the shortest path string, then the alphabetically first path. Exactly one file per group is kept.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Records sharing (dev, ino) collapse to one representative before duplicate comparison, so hard-linked paths are never reported as duplicates of each other.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Photo extensions (case-insensitive, matched on the final suffix): jpg jpeg png gif bmp tiff tif webp heic.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC6: The tool prints the number of files removed and the total bytes recovered, and the bytes figure equals the combined size of the removed files",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Hash with SHA-256 in 1 MiB chunks. Files with the same (size, digest) form a group.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- 2: invalid usage or an invalid folder. A missing path, a path that is not a directory, or a directory that cannot be listed gives error: ... on stderr, and nothing is scanned or removed.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A folder with no duplicates, or an empty folder, prints Files removed: 0 and Bytes recovered: 0 and exits 0.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.07625019999999999,
+ "wallMs": 16298
+}

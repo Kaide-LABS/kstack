@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "brainstorm",
+  "ms": 54700,
+  "exit": 0,
+  "cost": 0.21863269999999999,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 31072,
+   "cache_read_input_tokens": 158067,
+   "output_tokens": 7851
+  }
+ }
+]

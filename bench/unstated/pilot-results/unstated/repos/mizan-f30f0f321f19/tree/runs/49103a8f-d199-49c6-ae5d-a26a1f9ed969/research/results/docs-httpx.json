@@ -1,0 +1,86 @@
+{
+  "summary": "The official httpx docs (python-httpx.org) and PyPI list the current stable release as 0.29.0 (26 Nov 2026), which raised the minimum supported Python to 3.10, but this build is pinned to httpx==0.28.1 (6 Dec 2024) per the locked constraints, and nothing in 0.29.0 is required for this build. Install is via `pip install httpx`; the build will use `httpx.Client`/`httpx.AsyncClient` with explicit `timeout`, `limits`, and `headers` (for a custom User-Agent), plus `response.headers.get(\"Date\")`, `raise_for_status()`, streaming (`client.stream`/`iter_bytes`/`aiter_bytes`) for bounded zip downloads, and the `httpx.HTTPError`/`RequestError`/`HTTPStatusError`/`TimeoutException` hierarchy for fetch-attempt logging. The main pitfalls landed in 0.28.0 (already included in the pinned 0.28.1): the `proxies` and `app` kwargs were removed, and passing `verify` as a string or using `cert` now emits deprecation warnings — none of these are used by this build's design. httpx has no built-in retry or rate-limiting, so the GDELT 5-second gap and SEC 10 req/s cap must be implemented manually with sleeps/timers, matching the already-planned design.",
+  "key_findings": [
+    "PyPI lists httpx 0.29.0 as the latest release, dated 26 November 2026, requiring Python >=3.10.",
+    "The GitHub CHANGELOG.md confirms 0.29.0 (26 Nov 2026) raised the minimum supported Python version to 3.10 and exposed `FunctionAuth`.",
+    "0.28.1 (6 Dec 2024) — the version this build pins — fixed an SSL config bug when `verify=False` was combined with client certs; no API changes from 0.28.0.",
+    "0.28.0 (28 Nov 2024) removed the previously-deprecated `proxies` and `app` constructor arguments, deprecated passing `verify` as a string and the `cert` argument (both now warn), changed JSON request body encoding to be more compact, and updated URL percent-escaping to match WHATWG rules.",
+    "0.27.1 (27 Aug 2024) added `zstd` response decoding support when the `zstandard` package is installed; 0.27.2 restored the `URLTypes` alias for backward compatibility.",
+    "0.26.0 (20 Dec 2023) introduced the singular `proxy=` argument as the recommended replacement for the now-deprecated `proxies=` argument.",
+    "Default timeout behavior: httpx raises `TimeoutException` after 5 seconds of network inactivity by default, split into four independently-configurable timeouts — connect, read, write, pool — via `httpx.Timeout(...)`, settable at per-request, per-client, or fine-grained level.",
+    "Exception hierarchy: `httpx.HTTPError` is the base for both `RequestError` (network/transport failures: `TimeoutException`, `ConnectError`, `ReadError`, `WriteError`, `ProtocolError`, etc.) and `HTTPStatusError` (raised by `response.raise_for_status()` for 4xx/5xx).",
+    "`Client`/`AsyncClient` accept `limits=httpx.Limits(max_connections=..., max_keepalive_connections=..., keepalive_expiry=...)` for connection-pool control, `headers=` for setting a custom default User-Agent, `follow_redirects=`, `transport=` for custom transports, and `event_hooks=` for request/response lifecycle hooks.",
+    "Streaming API: `client.stream(method, url)` as a context manager plus `response.iter_bytes()`/`iter_text()`/`iter_lines()` (sync) and `aiter_bytes()`/`aiter_text()`/`aiter_lines()` (async) for incremental body consumption — usable to enforce a byte-size cap while downloading GDELT zip files.",
+    "`response.headers` is a case-insensitive mapping, so `response.headers.get(\"Date\")` reliably retrieves the server Date header regardless of casing, independent of httpx version."
+  ],
+  "recommendations": [
+    "Keep the pin at httpx==0.28.1 as the locked constraints require; do not upgrade to 0.29.0 without re-checking the Python-3.10-minimum bump (irrelevant here since the build already targets 3.11+) and re-running the full test/type-check suite.",
+    "Do not use the deprecated `proxies=` or `app=` kwargs, and do not pass `verify` as a string or use `cert=`; these are deprecated/removed as of 0.28.0 and would trigger warnings or TypeErrors under 0.28.1.",
+    "Implement the mandated 5-second minimum gap between GDELT requests and the SEC 10 req/s cap explicitly in application code (e.g., tracking last-request monotonic time); httpx provides no built-in rate limiting or automatic retry.",
+    "Use `httpx.Timeout(...)` with explicit connect/read/write/pool values rather than relying on the 5-second default, since GDELT zip downloads and slow government endpoints may legitimately need longer read timeouts.",
+    "Set the default User-Agent via the `headers={\"User-Agent\": ...}` argument on `Client`/`AsyncClient` construction so it satisfies the no-'@'/no-personal-name requirement and remains overridable via config/CLI.",
+    "Use `client.stream()` with `iter_bytes()`/`aiter_bytes()` to enforce the configured byte-limit (and decompressed-zip-size limit) incrementally while downloading, rather than buffering the whole response first.",
+    "Catch `httpx.HTTPStatusError` after `raise_for_status()` for HTTP-status failures and `httpx.RequestError` (or the broader `httpx.HTTPError`) for network/timeout failures, and persist whichever occurred plus any `response.headers.get(\"Date\")` as the fetch-attempt record.",
+    "Be aware `trust_env` defaults to `True`, meaning httpx will honor `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` environment variables; consider this when reasoning about deterministic, offline-testable network behavior."
+  ],
+  "as_of": "httpx docs and PyPI checked 2026-11-29; latest PyPI release 0.29.0 (26 Nov 2026); build pins httpx==0.28.1 (released 6 Dec 2024)",
+  "sources": [
+    {
+      "title": "HTTPX — Official documentation (home/overview)",
+      "url": "https://www.python-httpx.org/",
+      "type": "official-docs",
+      "quote": "A broadly requests-compatible API... Standard synchronous interface, but with async support if you need it."
+    },
+    {
+      "title": "HTTPX — Developer Interface (API reference)",
+      "url": "https://www.python-httpx.org/api/",
+      "type": "official-docs",
+      "quote": "limits - Connection pool configuration (max_connections, max_keepalive_connections, keepalive_expiry); event_hooks - Request/response lifecycle hooks"
+    },
+    {
+      "title": "HTTPX — Timeouts",
+      "url": "https://www.python-httpx.org/advanced/timeouts/",
+      "type": "official-docs",
+      "quote": "The default behavior is to raise a TimeoutException after 5 seconds of network inactivity."
+    },
+    {
+      "title": "HTTPX — Exceptions",
+      "url": "https://www.python-httpx.org/exceptions/",
+      "type": "official-docs",
+      "quote": "Base class for RequestError and HTTPStatusError... Useful for try...except blocks when issuing a request, and then calling .raise_for_status()."
+    },
+    {
+      "title": "httpx · PyPI",
+      "url": "https://pypi.org/project/httpx/",
+      "type": "official-docs",
+      "quote": "Requires: Python >=3.10"
+    },
+    {
+      "title": "encode/httpx CHANGELOG.md",
+      "url": "https://github.com/encode/httpx/blob/master/CHANGELOG.md",
+      "type": "repo",
+      "quote": "0.28.0 (28th November, 2024) ... Removed the previously deprecated proxies argument. Removed the previously deprecated app argument."
+    }
+  ],
+  "current_version": "0.29.0 (PyPI/official, released 26 Nov 2026); this build is pinned to 0.28.1 (released 6 Dec 2024) per locked constraints",
+  "api_surface": [
+    "httpx.Client(...) / httpx.AsyncClient(...) with headers=, timeout=, limits=, follow_redirects=, transport=",
+    "httpx.Timeout(connect=, read=, write=, pool=)",
+    "httpx.Limits(max_connections=, max_keepalive_connections=, keepalive_expiry=)",
+    "client.get(url) / client.stream(method, url) as context manager",
+    "response.status_code, response.headers, response.content, response.text, response.url",
+    "response.headers.get(\"Date\")",
+    "response.raise_for_status()",
+    "response.iter_bytes() / response.aiter_bytes() (and iter_text/iter_lines, async variants) for bounded/streamed reads",
+    "httpx.HTTPError, httpx.RequestError, httpx.HTTPStatusError, httpx.TimeoutException, httpx.ConnectError"
+  ],
+  "pitfalls": [
+    "0.28.0 removed the deprecated `proxies=` and `app=` kwargs — do not use either; use `proxy=` and ASGI-specific transports if ever needed.",
+    "0.28.0 deprecated passing `verify=` as a string and using `cert=` directly — both now emit deprecation warnings under 0.28.1.",
+    "0.29.0 (the current latest, not pinned here) raises the minimum Python version to 3.10 — irrelevant to this build's 3.11+ target but relevant if the pin is ever bumped.",
+    "httpx has no built-in retry policy or rate limiter — the GDELT 5-second spacing and SEC 10 req/s cap must be implemented manually in application code; relying on httpx defaults alone will not satisfy those constraints.",
+    "`trust_env` defaults to True, so environment proxy variables are honored by default — worth disabling or being explicit about for deterministic, test-isolated behavior.",
+    "0.27.1 added zstd decoding only if the optional `zstandard` package is installed — a response with that Content-Encoding will fail to decode without it, though this is unlikely to matter for the five approved sources."
+  ],
+  "uncertain": []
+}

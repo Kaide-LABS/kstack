@@ -1,0 +1,70 @@
+{
+  "summary": "DuckDB's official docs (duckdb.org/docs) are versioned, with the current stable line being 2.0.x LTS (2.0.0 released 2026-10-21, patched to 2.0.1 on 2026-11-20); the Python client is installed via `pip install duckdb` and now requires Python 3.11+. For Mizan's gate-run, the relevant surface is the Python DB-API: `duckdb.connect(database, read_only=..., config=...)` for opening the on-disk candle DB, `con.execute()`/`con.sql()`/`con.table()` plus `fetchall()`/`fetchone()`/`.df()`/`.arrow()` for pulling candle rows, and per-thread `con.cursor()` for any parallel reads. The single biggest pitfall for this build is that DuckDB 2.0 writes a new on-disk storage format that pre-2.0 DuckDB cannot read, so the version used to create/write the candle DuckDB file and the version used by `mizan gate-run` and CI/tests must match (or be pinned) to avoid file corruption/incompatibility surprises; other 2.0 changes (disabled single-arrow lambda syntax, integer division/modulo by zero now erroring, stricter explicit-transaction error handling, ICU moved to an extension) are lower risk for this codebase but worth a compatibility check if any SQL in Mizan relies on the old behavior.",
+  "key_findings": [
+    "Current DuckDB stable release is 2.0.1 LTS, released 2026-11-20, following 2.0.0 LTS (codename 'Cinnamon Teal') released 2026-10-21; 2.0.0 has LTS support through 2027-10-22.",
+    "DuckDB Python client (duckdb-python) now requires Python 3.11 or newer; free-threaded CPython builds are not supported (from the official Python overview page for the 2.0 docs).",
+    "Install via `pip install duckdb` or `conda install python-duckdb -c conda-forge`.",
+    "Breaking change: DuckDB versions before 2.0.0 cannot read database files written in the DuckDB 2.0.0 storage format (default storage version 69); 2.0.0 can still read older-format files. An older format can be forced with `duckdb my.db -storage-version v1.5.6` for compatibility.",
+    "Breaking change: single-arrow lambda syntax (`x -> x + 1`) is disabled by default in 2.0; must use `lambda x : x + 1`, or re-enable temporarily via `SET lambda_syntax = 'enable_single_arrow';` (removed entirely in 2.1).",
+    "Breaking change: in explicit transactions, any error (including parser/binder errors) now aborts the whole transaction, versus previous versions which allowed continued execution after such errors.",
+    "Breaking change: integer division (`//`) and modulo (`%`) by zero now raise an error instead of returning NULL; mitigate with `TRY()` per-expression or `SET error_on_division_by_zero=false` globally.",
+    "DuckDB 2.0.0 removed the bundled ICU dependency, moving timezone/collation support to a native extension (behavior unchanged for typical queries).",
+    "Python DB-API surface: `duckdb.connect(database, read_only=bool, config=dict)`; passing a filename creates the file if missing (unless `read_only=True`, in which case a missing file is NOT created); `:memory:` gives an ephemeral DB.",
+    "Within one Python process, all connections to the same database file must share the same configuration, including the same `read_only` setting.",
+    "`con.cursor()` gives each thread its own connection/transaction; calling a busy connection from another thread raises `ResourceInUseException` rather than blocking.",
+    "Query execution: `con.execute(sql)` for DDL/parameterized statements plus `fetchone()/fetchmany()/fetchall()`; `con.sql(sql)` and `con.table(name)` return relations convertible to pandas (`.df()`), Polars (`.pl()`), or Arrow (`.to_arrow_table()`)."
+  ],
+  "recommendations": [
+    "Pin the DuckDB Python package version explicitly in Mizan's dependency manifest and ensure the version used to write the candle DuckDB file matches the version used by `mizan gate-run` and by CI/tests, since 2.0 files are not backward-readable by pre-2.0 DuckDB -- this directly affects reproducibility (acceptance criteria for a reproducible gate-run).",
+    "Confirm the project's supported Python version is >=3.11 before adopting DuckDB 2.0.x; if Mizan must support an older Python, pin DuckDB to the last 1.x LTS (1.4.0, released 2025-09-16) instead.",
+    "Open the candle DuckDB file with `read_only=True` in `mizan gate-run` if it only needs to read candles, to avoid accidentally creating/mutating the file and to allow concurrent read access from multiple invocations.",
+    "If any SQL in Mizan uses single-arrow lambda syntax or relies on integer division/modulo by zero returning NULL, audit and fix those queries before upgrading to 2.0, since both behaviors changed and the single-arrow syntax will be fully removed in 2.1.",
+    "For the offline test suite (acceptance criterion 17), use an in-memory or temp-file DuckDB connection created and torn down within the test process so no cross-version file-format issues arise between developer and CI environments.",
+    "Document the exact DuckDB version in use (e.g., in the gate-run record's code-version/provenance field) since storage-format and behavior changes between major versions are a real reproducibility risk for this project's 'reproducible gate-run' requirement."
+  ],
+  "as_of": "DuckDB 2.0.1 LTS (released 2026-11-20); docs read at /docs/2.0/ as of 2026-11-28",
+  "sources": [
+    {
+      "title": "DuckDB Python Client Overview (docs/2.0)",
+      "url": "https://duckdb.org/docs/2.0/clients/python/overview",
+      "type": "official-docs",
+      "quote": "DuckDB requires Python 3.11 or newer. Free-threaded builds of CPython are not supported."
+    },
+    {
+      "title": "DuckDB Python DB API (docs/2.0)",
+      "url": "https://duckdb.org/docs/2.0/clients/python/dbapi",
+      "type": "official-docs",
+      "quote": "If the file does not exist, it is not created when connecting in read-only mode... Within one Python process, all connections to a database file must use the same configuration, read_only included."
+    },
+    {
+      "title": "Migrating to DuckDB 2.0 (Operations Manual)",
+      "url": "https://duckdb.org/docs/2.0/operations_manual/migration",
+      "type": "official-docs",
+      "quote": "DuckDB versions before 2.0.0 cannot read database files that use the DuckDB 2.0.0 storage format... any error inside an explicit transaction aborts the transaction... Integer division (//) and modulo (%) by zero... now throw an error instead of returning NULL."
+    },
+    {
+      "title": "DuckDB release calendar",
+      "url": "https://duckdb.org/release_calendar",
+      "type": "official-docs",
+      "quote": "DuckDB 2.0.1 LTS was released on November 20, 2026... DuckDB 2.0.0 LTS launched on October 21, 2026 with the codename 'Cinnamon Teal.'"
+    }
+  ],
+  "current_version": "2.0.1 LTS (major line 2.0, released 2026-10-21; patch 2.0.1 released 2026-11-20)",
+  "api_surface": [
+    "duckdb.connect(database, read_only=bool, config=dict) — open/create persistent on-disk candle DB or :memory: DB",
+    "con.execute(sql, parameters=...) with con.fetchone()/fetchmany()/fetchall()",
+    "con.sql(sql) / con.table(name) returning a Relation convertible via .df() / .pl() / .to_arrow_table()",
+    "con.cursor() for per-thread connections (avoids ResourceInUseException)",
+    "con.close() / context-manager `with duckdb.connect(...) as con:` for connection lifecycle",
+    "read_csv() / read_parquet() / read_json() for ingesting external files into DuckDB tables"
+  ],
+  "pitfalls": [
+    "DuckDB 2.0 storage format is not backward-readable by pre-2.0 DuckDB — version-pin writers and readers of the candle DB to keep gate-run reproducible.",
+    "DuckDB Python 2.0 requires Python >=3.11 and does not support free-threaded CPython builds.",
+    "Single-arrow lambda syntax (x -> x+1) is disabled by default in 2.0 and will be fully removed in 2.1; use lambda x : x+1.",
+    "Integer division (//) and modulo (%) by zero now raise an error instead of returning NULL in 2.0.",
+    "Any error inside an explicit transaction now aborts the whole transaction in 2.0, a stricter behavior than earlier versions.",
+    "ICU is no longer bundled by default in 2.0 (moved to an extension) — relevant only if Mizan's SQL depends on ICU-specific collation/timezone behavior."
+  ],
+  "uncertain": []
+}

@@ -1,0 +1,75 @@
+{
+  "summary": "Mizan's CLI is built on Python's stdlib argparse, not a third-party framework like Click or Typer -- pyproject.toml declares no such dependency, and mizan/cli/main.py builds an argparse.ArgumentParser directly. The entry point `mizan` (registered as `mizan.cli.main:main` in [project.scripts]) runs `boot_check.check_all()` first (exit 1 on failure), then builds the parser by calling `add_subparser(subparsers)` from each of six existing CLI modules (backtest.py, crypto.py, ingest.py, normalize.py, report.py, screen.py), dispatches to `args.handler(args)`, and returns that int as the process exit code. Each subcommand module independently defines `add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None` that calls `subparsers.add_parser(...)`, adds its own `--flag` arguments, and ends with `parser.set_defaults(handler=run)`; the paired `def run(args: argparse.Namespace) -> int` does the work, printing progress per-item to stdout and `HALT [item]: ExceptionType: message` to stderr on domain errors, returning 0 on success and 1 on any failure. `gate-run` should be added as a new `mizan/cli/gate.py` (or similarly named) module following this exact same shape, then wired into `mizan/cli/main.py` by importing it and adding one `gate.add_subparser(subparsers)` call alongside the other six.",
+  "key_findings": [
+    "Repo: https://github.com/Kaide-LABS/mizan -- 'Halal, spot-only research and backtest sandbox ... validation gate for AI signals.'",
+    "pyproject.toml [project.scripts]: `mizan-boot-check = \"mizan.config.boot_check:main\"` and `mizan = \"mizan.cli.main:main\"`; no click/typer dependency anywhere in base or optional deps.",
+    "mizan/cli/main.py: `build_parser()` creates `argparse.ArgumentParser(prog=\"mizan\", description=\"Mizan halal-constrained research sandbox\")`; `main()` calls `check_all()` before any dispatch and exits 1 if it raises, then runs `args.handler(args)` and returns that int.",
+    "mizan/cli/ directory currently contains: __init__.py, backtest.py, crypto.py, ingest.py, main.py, normalize.py, report.py, screen.py -- one file per subcommand, each self-registering via `add_subparser`.",
+    "Common subcommand contract across crypto.py, ingest.py, screen.py, report.py: `def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None` + `parser.set_defaults(handler=run)`; `def run(args: argparse.Namespace) -> int`.",
+    "Exit-code convention is uniform: 0 = full success, 1 = any halt/failure. Error convention is uniform: `HALT [<item>]: <ExceptionType>: <message>` to stderr for per-item failures (e.g. per-ticker in screen.py/ingest.py), `HALT: <ExceptionType>: <message>` for whole-run failures (report.py).",
+    "Progress-to-console precedent exists in screen.py, which prints a line per ticker (`{ticker}: {verdict.value}` plus indented reason-trace fields) as it processes -- this is the closest existing analogue to gate-run's required per-token progress output.",
+    "File-writing precedent exists only in report.py/crypto.py, which write a single self-contained HTML file via `args.output_path.write_text(...)`; there is no existing paired machine-readable + human-readable output convention in the repo, so gate-run introduces that pattern as new (but structurally consistent) behavior.",
+    "ingest.py's `--force-refetch` and repeatable required `--ticker` args show argparse's `action=\"append\"`/required-repeatable pattern already used in this codebase, relevant for gate-run's 'subset of the 14-token universe' argument."
+  ],
+  "recommendations": [
+    "Implement gate-run as a new module in mizan/cli/ (e.g. gate.py) exposing `add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None` that calls `subparsers.add_parser(\"gate-run\", ...)` and `parser.set_defaults(handler=run)`, matching every other subcommand exactly -- do not introduce Click/Typer or a different parser style.",
+    "Register it in mizan/cli/main.py the same way the other six are registered: import the module and add one `<module>.add_subparser(subparsers)` call in build_parser(), preserving boot_check.check_all() running first for every subcommand including gate-run.",
+    "Give `run(args: argparse.Namespace) -> int` the same return-code contract: 0 for a clean run (even a FAIL verdict is a successful run of the gate, so distinguish 'gate executed and verdict=fail' from 'gate crashed' -- only crashes/loud errors like missing extras or missing candles should return 1, consistent with 'raises a loud, explicit error' in the acceptance criteria).",
+    "Reuse the existing `HALT [<item>]: <ExceptionType>: <message>` stderr convention for per-token/per-regime errors, and mirror screen.py's per-item stdout progress line pattern for gate-run's required console progress output.",
+    "For the missing-extra and missing-candle loud-error requirements, raise a clear, named exception caught at the top of run() and printed as `HALT: <ExceptionType>: <message>` (whole-run halt style from report.py), not a silent default or warning.",
+    "Since no existing command writes a paired machine-readable + human-readable output pair, design that output-writing logic fresh but keep it inside run() using plain `Path.write_text`/DuckDB-read patterns already used in report.py/crypto.py rather than adding a new I/O abstraction.",
+    "Use argparse's repeatable-argument pattern already established in ingest.py (`--ticker`, repeatable/required) as the template for accepting a chosen subset of the 14-token universe in gate-run."
+  ],
+  "as_of": "2026-11-28, based on the Kaide-LABS/mizan GitHub repository's main branch at time of research",
+  "sources": [
+    {
+      "title": "Kaide-LABS/mizan (GitHub repo root)",
+      "url": "https://github.com/Kaide-LABS/mizan",
+      "type": "repo",
+      "quote": "Halal, spot-only research and backtest sandbox for ethical investing: Islamic finance rules enforced in code, cited screening verdicts, a fee-aware backtester and a validation gate for AI signals."
+    },
+    {
+      "title": "mizan/cli directory listing",
+      "url": "https://github.com/Kaide-LABS/mizan/tree/main/mizan/cli",
+      "type": "repo",
+      "quote": "__init__.py, backtest.py, crypto.py, ingest.py, main.py, normalize.py, report.py, screen.py"
+    },
+    {
+      "title": "pyproject.toml (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/pyproject.toml",
+      "type": "repo",
+      "quote": "mizan-boot-check = \"mizan.config.boot_check:main\" ... mizan = \"mizan.cli.main:main\""
+    },
+    {
+      "title": "mizan/cli/main.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/cli/main.py",
+      "type": "repo",
+      "quote": "calls mizan.config.boot_check.check_all() FIRST, before dispatching to any subcommand, and exits 1 immediately ... if it raises"
+    },
+    {
+      "title": "mizan/cli/crypto.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/cli/crypto.py",
+      "type": "repo",
+      "quote": "def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None ... parser.set_defaults(handler=run)"
+    },
+    {
+      "title": "mizan/cli/ingest.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/cli/ingest.py",
+      "type": "repo",
+      "quote": "HALT [ticker]: ErrorType: message ... Returns 1 if any ticker halted during ingestion; returns 0 only if all tickers ingested successfully."
+    },
+    {
+      "title": "mizan/cli/screen.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/cli/screen.py",
+      "type": "repo",
+      "quote": "prints progress information directly to stdout as it processes each ticker ... screen never writes to DuckDB"
+    },
+    {
+      "title": "mizan/cli/report.py (raw)",
+      "url": "https://raw.githubusercontent.com/Kaide-LABS/mizan/main/mizan/cli/report.py",
+      "type": "repo",
+      "quote": "args.output_path.write_text(html_document, encoding=\"utf-8\") ... HALT: {ExceptionType}: {message}"
+    }
+  ],
+  "uncertain": []
+}

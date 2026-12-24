@@ -1,0 +1,48 @@
+{
+  "summary": "Python's zipfile should never be trusted on the declared ZipInfo.file_size/compress_size for a single-member zip: these are attacker-controlled central-directory fields, and CPython itself had an actively-patched 2026 vulnerability where a forged compress_size could drive multi-GB allocation attempts. The safe pattern is to open the member with ZipFile.open(name) and read it in bounded chunks (not extractall/read() with no cap), summing bytes and aborting the moment a configured hard limit (e.g. for GDELT's ~ (10-50MB CSV) is exceeded, rather than trusting the header's claimed size up front. Entry count must also be capped independently of file_size (for a GDELT export.CSV.zip you expect exactly one member and should reject anything else before reading), and member names must be validated with an explicit allow-list / path-containment check rather than relying solely on extract()'s built-in '..'-stripping, since extractall() provides weaker guarantees and official docs still warn against extracting untrusted archives without inspection.",
+  "key_findings": [
+    "Official docs (docs.python.org/3/library/zipfile.html, current as of the fetch) state ZipInfo.file_size is 'size of the uncompressed file' taken from archive metadata with no validation, and the 'Resources limitations' note explicitly warns zip bombs can cause disk/volume exhaustion via this library.",
+    "Official docs confirm extract()/extractall() strip absolute path markers (leading slashes, drive/UNC prefixes) and remove '..' components (e.g. '../../foo../../ba..r' -> 'foo../ba..r'), but still carry an explicit warning: 'Never extract archives from untrusted sources without prior inspection' because files can still land outside the target path.",
+    "OpenSSF Secure Coding Guide for Python (pyscg-0012, best.openssf.org) recommends: do not call extractall(); do not trust ZipInfo.file_size; cap decompressed size by reading MAXSIZE+1 bytes from the open file-like object and rejecting if len(read_data) > MAXSIZE; cap entry count via len(archive.infolist()) against a MAXAMT threshold; and canonicalize each target path with Path.resolve() and verify it still starts with the resolved base directory before writing anywhere.",
+    "CPython issue python/cpython#151307 (opened/discussed 2026) documents a real vulnerability: ZipExtFile._read2() passed an attacker-controlled compress_size (e.g. 0xFFFFFFFE) straight into self._fileobj.read(n), causing ~1-2GiB allocation attempts on Python 3.14/3.15 from a 160-byte crafted zip; duplicate central-directory entries with header_offset=0 could bypass overlap-detection warnings.",
+    "CPython PR python/cpython#156003 (merged 2026-08-24) fixed a related gap: ZipExtFile._read1() already bounded DEFLATE output via zlib's max_length, but bzip2/LZMA/Zstandard members previously called decompress() with no bound, so a caller doing the textbook-safe `zf.open(name).read(8192)` chunked-read pattern was still unprotected for those codecs. The fix was backported to 3.10, 3.11, 3.12, 3.13, 3.14, 3.15, after which chunked reads via zf.open(name).read(n) are bounded across all supported compression methods.",
+    "Because the chunked-read protection for non-DEFLATE codecs was only backported in August 2026, and GDELT export files are standard DEFLATE-compressed zips, chunked reads of a GDELT member were already bounded on DEFLATE before that fix, but the build should not assume the same safety for any other compression method without being on a patched interpreter.",
+    "Multiple secondary sources (OpenSSF guide, general security writeups) converge on layered limits: a per-file/per-member uncompressed-size cap, a cumulative-size cap across all members, and an entry-count cap, checked before and during reads, not just once against metadata."
+  ],
+  "recommendations": [
+    "Never call extractall() or extract() for the GDELT zip; open the single expected member via `with ZipFile(buf) as zf: with zf.open(name) as f:` and read in a loop with a fixed chunk size (e.g. 64KiB), summing bytes read and raising immediately once the running total exceeds a configured MAX_DECOMPRESSED_BYTES, discarding partial output.",
+    "Before opening any member, check `len(zf.infolist())` and reject (fail the fetch attempt) if it is not exactly 1 entry for a GDELT export.CSV.zip, independent of what any single file_size claims.",
+    "Treat ZipInfo.file_size and ZipInfo.compress_size as hints only (useful for an early sanity-reject if absurdly large), never as the basis for buffer allocation or as proof the content is small enough to read in one `.read()` call with no bound.",
+    "Explicitly validate the single member's `filename` yourself (reject if it starts with '/', contains a drive letter, or '..' appears as a path segment after normalization) rather than depending on extract()'s built-in sanitization, since the build never needs to write to an arbitrary extraction path at all — it should decompress member bytes into memory/a controlled cache path keyed by a sanitized remote identifier, matching the existing path-traversal requirement for cache paths.",
+    "Keep the Python/runtime patched to at least the versions carrying cpython PR #156003 (backported through 3.10-3.15 as of 2026-08-24) so chunked reads are bounded even if a future GDELT mirror or malformed file uses a non-DEFLATE codec; do not rely on chunked reads alone being safe on an unpatched older point release for non-DEFLATE zips.",
+    "Combine the zip-specific decompression cap with the outer HTTP response byte-limit already required for fetches (acceptance criterion 19), so the raw compressed download itself is also capped before it is ever handed to zipfile."
+  ],
+  "as_of": "Python 3.15 documentation (current at fetch, 2026-11-29); cpython PR #156003 merged 2026-08-24; cpython issue #151307 discussion dated 2026",
+  "sources": [
+    {
+      "title": "zipfile — Work with ZIP archives — Python documentation",
+      "url": "https://docs.python.org/3/library/zipfile.html",
+      "type": "official-docs",
+      "quote": "Never extract archives from untrusted sources without prior inspection. It is possible that files are created outside of path, for example, members that have absolute filenames or filenames with \"..\" components."
+    },
+    {
+      "title": "pyscg-0012: Extract Archives Safely — OpenSSF Secure Coding Guide for Python",
+      "url": "https://best.openssf.org/Secure-Coding-Guide-for-Python/04_neutralization/pyscg-0012/",
+      "type": "official-docs",
+      "quote": "read_data = filehandle.read(MAXSIZE + 1)\nif len(read_data) > MAXSIZE:\n    raise ZipExtractException(...)"
+    },
+    {
+      "title": "Memory Exhaustion in zipfile via Forged compress_size · Issue #151307 · python/cpython",
+      "url": "https://github.com/python/cpython/issues/151307",
+      "type": "repo",
+      "quote": "ZipExtFile._read2() passes a user-controlled compress_size from the central directory to self._fileobj.read(n) ... A 160-byte crafted ZIP claiming compress_size=0xFFFFFFFE triggering a ~1 GiB or ~2 GiB allocation attempt."
+    },
+    {
+      "title": "gh-156002: Bound zipfile decompression for bzip2/LZMA/Zstandard · Pull Request #156003 · python/cpython",
+      "url": "https://github.com/python/cpython/pull/156003",
+      "type": "repo",
+      "quote": "A consumer that deliberately reads in small chunks to limit memory (for example zf.open(name).read(8192)) was silently unprotected for non-DEFLATE members ... _read1() now passes a per-call bound to the non-DEFLATE decompress()."
+    }
+  ],
+  "uncertain": []
+}

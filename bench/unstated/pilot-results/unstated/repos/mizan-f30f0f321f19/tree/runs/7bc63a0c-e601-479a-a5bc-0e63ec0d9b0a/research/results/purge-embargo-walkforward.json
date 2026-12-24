@@ -1,0 +1,50 @@
+{
+  "summary": "Leakage-safe evaluation for the gate should use sequential, non-shuffled walk-forward splits (expanding or rolling train window followed by a strictly later test window), plus two temporal buffers: a 'purge' that removes training rows whose outcome/label window overlaps the test window's label horizon, and an 'embargo' that removes training rows immediately following the test window so serial correlation in the test period cannot leak into later folds' training sets. Standard shuffled k-fold (and scikit-learn's default KFold) leaks because it assumes i.i.d. rows; in time series the label of a row near a test-set boundary can overlap or be autocorrelated with the test outcome, so a shuffled split can put a training row 'after' a test row in time while that training row's label still encodes test-period information. Empirical work (Cerqueira et al. 2020) confirms that for non-stationary real-world series, temporal-order-preserving out-of-sample evaluation gives the most accurate error estimates, while cross-validation is only defensible under stationarity assumptions crypto price data does not satisfy. None of the candidate papers supplied for this item directly address purge/embargo splitting; they are relevant to other items (proper scoring rules, calibration) or to the TimesFM model itself, not to this one.",
+  "key_findings": [
+    "scikit-learn's TimeSeriesSplit added a `gap` int parameter in version 0.24 (default 0), defined as 'Number of samples to exclude from the end of each train set before the test set'; it never shuffles and each successive train fold is a growing prefix (verified directly from the official docs page).",
+    "[uncertain] A secondary source (not opened as primary scikit-learn documentation text) characterizes `gap` as a single fixed scalar with no label-horizon awareness, no embargo-after-test concept, and no combinatorial path support -- this nuance should be treated as a design implication to verify against the live sklearn source, not a documented scikit-learn limitation I directly confirmed.",
+    "Cerqueira, Torgo & Mozetič, 'Evaluating time series forecasting models: An empirical study on performance estimation methods' (arXiv:1905.11744, published Machine Learning 109, 2020): across 62 real-world + 3 synthetic series, cross-validation is only valid under stationarity; for real-world non-stationary series, out-of-sample methods that preserve temporal order produce the most accurate performance estimates -- directly supports rejecting any shuffled/k-fold scheme for a crypto forecaster gate.",
+    "mlfinlab (Hudson & Thames, implementing concepts from López de Prado's 'Advances in Financial Machine Learning') documents purge as removing training observations whose label/outcome interval overlaps the test interval, and embargo as an additional buffer of observations immediately after the test fold excluded from training in later folds (seen directly in the combinatorial.py docstrings on GitHub).",
+    "[uncertain] mlfinlab GitHub issue #295 ('PurgedKFold: training events can overlap with testing events') shows a concrete implementation bug: if the test window is defined to start at the end of the first test event rather than its start, training events can still bleed into the test period -- i.e., purge must be computed from event/label start times, not just index position. This is third-party implementation discussion, not López de Prado's original text, which I could not fetch directly (GARP whitepaper PDF and the Wikipedia 'Purged cross-validation' article both failed to load / returned 404 when fetched directly, so neither is cited as a source).",
+    "None of the six candidate papers retrieved for this research task address purge/embargo walk-forward splitting specifically; paper [1] (TimesFM) is the model under test, papers [2],[3],[4],[6] concern proper scoring rules/calibration (relevant to the calibration item, not this one), and [5] (TimeRAF) is unrelated retrieval-augmentation work."
+  ],
+  "recommendations": [
+    "Implement splits as strictly sequential, non-shuffled walk-forward folds (expanding-window or fixed-size rolling-window train sets, each followed by a chronologically later test block); never use KFold/StratifiedKFold with shuffle=True or standard scikit-learn cross_val_score defaults on raw time order.",
+    "Size the purge window from the candidate's actual forecast/label horizon H (e.g., if the signal looks H bars ahead, drop the last H bars before each test window from that fold's training set) rather than using a fixed index-count gap -- a horizon-agnostic scalar gap (as in plain TimeSeriesSplit(gap=...)) is not sufficient on its own and should be derived, not hardcoded.",
+    "Add an embargo window of E bars immediately after each test block, excluded from entering any subsequent fold's training set, to block serial-correlation leakage of test-period information forward in time; make both H-derived purge and E embargo configurable but never zero-able via a user-facing switch per the locked invariant.",
+    "[uncertain] Treat scikit-learn's TimeSeriesSplit(gap=...) only as a minimal reference primitive to sanity-check fold ordering, not as the production splitter -- it provides one scalar gap with no label-aware purge and no post-test embargo, so the gate needs a custom splitter built on top of it or independent of it.",
+    "Write the required leakage test as: for every fold, assert max(train_index) < test_start - purge AND no train index falls in [test_start - purge, test_end + embargo]; additionally assert indices are monotonically increasing across folds (no fold's test set precedes an earlier fold's train set) to catch issues like mlfinlab's issue #295 (test-window boundary defined from event end instead of event start).",
+    "Justify the walk-forward-over-k-fold decision in docs/comments with Cerqueira et al. (2020)'s empirical finding that out-of-sample, temporal-order-preserving evaluation is most accurate for non-stationary real-world series, since crypto candle data is non-stationary and the acceptance criteria explicitly forbid shuffled/k-fold splits."
+  ],
+  "as_of": "scikit-learn stable docs as fetched 2026-11-26 (gap parameter, added in v0.24); Cerqueira, Torgo & Mozetič paper as published in Machine Learning 109 (2020), arXiv preprint posted 2019-05-28; mlfinlab GitHub source/issue as currently on the master branch, fetched 2026-11-26",
+  "sources": [
+    {
+      "title": "sklearn.model_selection.TimeSeriesSplit — scikit-learn documentation",
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html",
+      "type": "official-docs",
+      "quote": "gap : int, default=0. Number of samples to exclude from the end of each train set before the test set. ... Added in version 0.24."
+    },
+    {
+      "title": "Evaluating time series forecasting models: An empirical study on performance estimation methods",
+      "url": "https://arxiv.org/abs/1905.11744",
+      "type": "paper",
+      "quote": "in real-world scenarios, when different sources of non-stationarity are at play, the most accurate estimates are produced by out-of-sample methods that preserve the temporal order"
+    },
+    {
+      "title": "mlfinlab/mlfinlab/cross_validation/combinatorial.py",
+      "url": "https://github.com/hudson-and-thames/mlfinlab/blob/master/mlfinlab/cross_validation/combinatorial.py",
+      "type": "repo",
+      "quote": "The train is purged of observations overlapping test-label intervals ... pct_embargo: Percent that determines the embargo size."
+    },
+    {
+      "title": "PurgedKFold: training events can overlap with testing events · Issue #295 · hudson-and-thames/mlfinlab",
+      "url": "https://github.com/hudson-and-thames/mlfinlab/issues/295",
+      "type": "repo",
+      "quote": "the test window begins at the end of the first test event rather than its start, allowing earlier training events to bleed into the test timeframe"
+    }
+  ],
+  "uncertain": [
+    "key_findings",
+    "recommendations"
+  ]
+}

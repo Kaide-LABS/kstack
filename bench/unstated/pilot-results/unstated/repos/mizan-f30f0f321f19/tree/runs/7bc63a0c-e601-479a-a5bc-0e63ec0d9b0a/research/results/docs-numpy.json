@@ -1,0 +1,82 @@
+{
+  "summary": "NumPy's official docs (numpy.org) show current stable release 2.5.5 (15 Nov 2026), installed via `pip install numpy` with no extra dependency needed — it ships as a base, light dependency so it can live in the package's core install (not gated behind the torch/TimesFM extra). This build will use ndarray construction/ops, numpy.random.Generator (default_rng) for seeded deterministic synthetic candles and the stub forecaster, numpy.percentile/numpy.histogram for reliability-diagram and PIT-histogram bins, and datetime64/timedelta64 arithmetic for walk-forward purge/embargo boundary math. The main risk window is NumPy 2.0's NEP 50 scalar dtype-promotion change and the large (~100-item) API removal, plus a 2.5.x binomial-sampler reproducibility fix, both of which can silently affect float32/float64 mixing and seeded-output determinism if the pinned numpy version isn't fixed.",
+  "key_findings": [
+    "Current stable NumPy release is 2.5.5, released 2026-11-15 (bugfix release); latest feature release is 2.5.0 (2026-06-21), confirmed on numpy.org/news/.",
+    "NumPy 2.5.0 supports Python 3.12-3.14 and drops Python 3.11 support; it also fully removes distutils ('Distutils has been removed').",
+    "Install is simply `pip install numpy` (or `uv pip install numpy` / `conda install numpy`); numpy.org/install/ documents no optional extras — it is a normal, always-light base dependency, consistent with keeping torch/TimesFM behind an opt-in extra.",
+    "NumPy 2.0 (NEP 50) changed scalar/array dtype promotion: `np.float32(3) + 3.` now stays float32 instead of upcasting to float64 — can silently change numeric precision in signal/score math written against pre-2.0 habits.",
+    "NumPy 2.0 removed ~100 deprecated aliases/functions (e.g. `np.float_`, `np.NaN`, `np.Inf`, `np.in1d`, `np.row_stack`, `np.cumproduct`); `ruff check --select NPY201` auto-detects/fixes these, which dovetails with this build's required ruff-clean gate.",
+    "`np.array(..., copy=False)` / `ndarray.__array__(copy=False)` semantics changed in 2.0; the migration guide recommends `np.asarray(...)` instead of `copy=False` going forward.",
+    "NumPy 2.5.0 further deprecates `numpy.char.chararray`, `numpy.fix` (use `numpy.trunc`), and in-place array resizing (thread-safety); several legacy deprecations fully expired in 2.5.0, e.g. `numpy.cross` no longer accepts 2D vectors, and `recfromtxt`/`recfromcsv` are removed.",
+    "NumPy 2.5.0 notes a correction to the binomial sampler that can change reproducibility of binomial-draw-based seeded outputs across versions — directly relevant to the deterministic-stub-forecaster-reproducibility acceptance criterion if any binomial draws are involved.",
+    "`linalg.eig` now consistently returns complex arrays in recent releases per the 2.5.0 compatibility notes — a gotcha if any eigen-decomposition utility is used downstream.",
+    "numpy.random.Generator via `numpy.random.default_rng(seed)` is the documented, recommended reproducible RNG API (PCG64 bit generator); the legacy `RandomState`/Mersenne-Twister API is documented as legacy, not recommended for new code, though the docs note the Generator's bit stream itself carries no cross-version compatibility guarantee as algorithms evolve.",
+    "On 64-bit Windows, NumPy 2.0+ changed the default integer dtype to be 64-bit everywhere (equivalent to `np.intp`), replacing the old platform `long`-based default — relevant since the dev environment here is win32."
+  ],
+  "recommendations": [
+    "Pin an exact NumPy version (e.g. via lockfile) rather than a loose `>=2.0` range, since both dtype-promotion (2.0) and sampler-reproducibility (2.5.0) changes between minor versions can alter deterministic-seed outputs that acceptance criterion 10 depends on.",
+    "Use `numpy.random.default_rng(seed)` (Generator/PCG64) exclusively for the deterministic stub forecaster and any synthetic candle fixtures; never mix it with legacy `np.random.seed`/`RandomState` calls in the same test to avoid non-reproducible interleaving.",
+    "Run `ruff check --select NPY201` as part of the existing ruff-clean requirement to catch any pre-2.0 NumPy API usage (aliases like `np.float_`, `np.NaN`, `np.in1d`, `np.row_stack`) before they become runtime errors.",
+    "Use `np.asarray(..., dtype=...)` rather than `np.array(..., copy=False)` anywhere arrays are coerced from pandas/DuckDB results, per the 2.0 copy-keyword semantics change.",
+    "Be explicit about dtype when mixing python floats/scalars with float32 arrays (e.g. reliability-diagram bin edges, PIT values) given NEP 50's weak-scalar-promotion change, to avoid silent precision drift between NumPy versions.",
+    "Treat NumPy itself as a normal base dependency (it is not heavy and has no optional-extra mechanism) — only torch/TimesFM need to be gated behind the project's optional extra, per constraint 8/acceptance criterion 8.",
+    "Verify the project's minimum supported Python version is compatible with the pinned NumPy release; NumPy 2.5.x requires Python ≥3.12, so if CI targets an older Python, pin NumPy to a 2.0.x/2.1.x/2.2.x line that still supports it (not verified from an opened source for this project's specific CI Python version — flagged uncertain)."
+  ],
+  "as_of": "NumPy 2.5.5 (2026-11-15); NumPy 2.5.0 feature release (2026-06-21); NumPy 2.0 migration guide as published on numpy.org/doc/stable",
+  "sources": [
+    {
+      "title": "NumPy 2.0 Migration Guide — NumPy v2.0 Manual",
+      "url": "https://numpy.org/doc/stable/numpy_2_0_migration_guide.html",
+      "type": "official-docs",
+      "quote": "np.float32(3) + 3. now returns float32 (previously float64)... Use Ruff with NPY201 rule to automatically fix many issues"
+    },
+    {
+      "title": "Release v2.5.0 · numpy/numpy",
+      "url": "https://github.com/numpy/numpy/releases/tag/v2.5.0",
+      "type": "repo",
+      "quote": "This release supports Python versions 3.12-3.14... Distutils has been removed"
+    },
+    {
+      "title": "NumPy - News",
+      "url": "https://numpy.org/news/",
+      "type": "official-docs",
+      "quote": "NumPy 2.5.5 — Release Date: November 15, 2026 — Type: Bugfix release"
+    },
+    {
+      "title": "NumPy - Installing NumPy",
+      "url": "https://numpy.org/install/",
+      "type": "official-docs",
+      "quote": "pip install numpy ... Using Pip ... Verify it works: import numpy as np; print(np.__version__)"
+    },
+    {
+      "title": "numpy.random.Generator / default_rng — NumPy documentation",
+      "url": "https://numpy.org/doc/stable/reference/random/generator.html",
+      "type": "official-docs",
+      "quote": "rng = np.random.default_rng(12345) ... Generator is the recommended constructor and replacement for RandomState"
+    }
+  ],
+  "current_version": "2.5.5 (latest bugfix release, 2026-11-15); latest feature release line is 2.5.x (2.5.0 released 2026-06-21, supports Python 3.12-3.14)",
+  "api_surface": [
+    "numpy.ndarray / numpy.array / numpy.asarray — candle data and signal arrays",
+    "numpy.random.default_rng(seed) and the returned Generator's .random()/.normal()/.integers() — deterministic stub forecaster and synthetic fixture candle generation",
+    "numpy.percentile / numpy.histogram — reliability-diagram bucket construction and PIT-histogram binning from realised price",
+    "numpy.datetime64 / numpy.timedelta64 arithmetic — walk-forward split boundaries, purge and embargo window checks",
+    "numpy.mean / numpy.std / numpy.diff — return series computation feeding the Diebold-Mariano statistic inputs",
+    "numpy.testing (assert_allclose, etc.) — test assertions for deterministic-seed reproducibility (criterion 10)",
+    "numpy.isin — overlap/adjacency checks between training and test window indices (criterion 2)"
+  ],
+  "pitfalls": [
+    "NEP 50 (NumPy 2.0) scalar dtype-promotion change: float32 arrays no longer silently upcast when combined with Python/float64 scalars — can shift numeric precision in score/calibration math.",
+    "~100 legacy API removals in NumPy 2.0 (np.float_, np.NaN, np.Inf, np.in1d, np.row_stack, np.cumproduct, etc.); catch with `ruff check --select NPY201`.",
+    "`np.array(..., copy=False)` semantics changed in 2.0 — use `np.asarray(...)` instead.",
+    "NumPy 2.0 changed the default integer dtype on 64-bit Windows to always be 64-bit (np.intp-equivalent), diverging from the previous platform `long`-based default — relevant to this win32 dev environment if interfacing with any C extension.",
+    "NumPy 2.5.0 drops Python 3.11 support and requires Python 3.12-3.14 — check compatibility with this project's pinned/minimum Python before upgrading numpy past 2.4.x.",
+    "NumPy 2.5.0 removed distutils entirely and expired many 2.0.x-era deprecations (e.g. np.cross no longer accepts 2D vectors; recfromtxt/recfromcsv removed) — can break older build scripts or CSV-ingestion helpers.",
+    "NumPy 2.5.0 includes a binomial-sampler correction that changes reproducibility of binomial-draw sequences across versions — a risk for criterion 10 (seeded determinism) if any code path uses binomial draws; pin the exact NumPy version in the lockfile.",
+    "linalg.eig now consistently returns complex-dtype arrays — check any eigen-decomposition usage for downstream dtype assumptions.",
+    "Legacy np.random.RandomState/seed is documented as legacy without forward compatibility guarantees for the Generator's bit stream either — standardize on one RNG API throughout tests to avoid mixed-state nondeterminism."
+  ],
+  "uncertain": [
+    "recommendations"
+  ]
+}

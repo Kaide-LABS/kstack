@@ -1,0 +1,60 @@
+{
+  "summary": "PyTorch's official docs (pytorch.org/blog, docs.pytorch.org) confirm the current stable release is PyTorch 2.15 (released ~2026-10-28), requiring Python 3.11+ (3.10 support dropped) and shipping CUDA 13.2/13.4 wheels, with CPU-only wheels installed via the standard 'pip install torch' pattern (optionally pinned to a CPU index URL). For this build's optional 'torch' extra used only for TimesFM inference, the relevant API surface is narrow: tensor/device management, torch.no_grad()/eval-mode inference, and torch.load with the now-default weights_only=True safe-deserialization behavior — directly relevant to the adapter's provenance/safety requirements. The most consequential recent change for an inference-only adapter is the weights_only default flip (now True per the official torch.load docs), which affects how any locally cached TimesFM checkpoint is loaded; Hugging Face-style safetensors loading sidesteps this but any direct torch.load call in the adapter must be audited.",
+  "key_findings": [
+    "Current stable release per official PyTorch blog is 2.15, page 'Last updated: 2026-10-28', following 2.14 and 2.13 in the same year's cadence (pytorch.org/blog/pytorch-2-15-release-blog/).",
+    "PyTorch 2.15 requires Python 3.11 or newer; Python 3.10 wheels are no longer built and 3.10 is no longer tested in CI (official 2.15 release blog, 'Deprecations and Backwards-Incompatible Changes' section).",
+    "PyTorch 2.15 also drops macOS 14 support for MPS acceleration (official 2.15 release blog) — not directly relevant to a CPU/CI-only build but confirms the project is actively dropping older platform support.",
+    "The official torch.load docs (docs.pytorch.org/docs/2.15/generated/torch.load.html) state the weights_only parameter now defaults to True, restricting the unpickler to tensors, primitive types, dicts, and types explicitly added via torch.serialization.add_safe_globals(); the docs explicitly warn 'Never load data from an untrusted source.'",
+    "[removed by OSA: this line looked like an instruction aimed at an AI (remote-exec)]",
+    "[uncertain] Per aggregated secondary reporting (not independently opened against the primary 2.6/2.7/2.8 release blogs), PyTorch 2.6 (~Jan 2025) is where the weights_only default first flipped to True as a breaking change; PyTorch 2.8 deprecated torch.ao.quantization in favor of torchao; PyTorch 2.9 restricted custom ops from returning tensors that alias input storage.",
+    "torchvision and torchaudio are separate packages from torch and are not needed for a TimesFM-only, CPU-inference adapter — only 'torch' itself is required as the heavy optional dependency."
+  ],
+  "recommendations": [
+    "Pin the optional extra to a plain 'torch' dependency (no torchvision/torchaudio) since the adapter only needs tensor ops and inference, not vision/audio utilities — keeps the extra as light as the TimesFM use case allows.",
+    "Do not require Python 3.11+ repo-wide just to satisfy the latest torch; if the base project supports an older Python, verify compatibility by pinning the torch extra to a version range known to support it, or document the extra's own minimum Python floor separately from the base package's.",
+    "Any adapter code path that calls torch.load directly on a cached TimesFM checkpoint should explicitly keep weights_only=True (the current official default) rather than overriding it, and should never load checkpoints from a non-pinned/untrusted source — this aligns directly with the acceptance criterion requiring provenance/licence metadata on every adapter output.",
+    "Wrap all torch/TimesFM imports behind the optional-extra boundary (lazy import inside the adapter module, not at package top level) so that installing the base package genuinely never imports torch, satisfying the 'base install does not install torch' criterion.",
+    "Do not rely on GPU/CUDA-specific PyTorch 2.8+ changes (e.g., dropped Maxwell/Pascal/Volta support) since this build is backtest/CPU-oriented and research-only; treat GPU wheel variants as out of scope.",
+    "Re-verify the exact current CPU pip install incantation against pytorch.org's live install selector before finalizing the extras definition, since that page could not be rendered as readable text in this research pass and the specific --index-url form carries residual uncertainty."
+  ],
+  "as_of": "PyTorch 2.15, release blog dated 2026-10-28; torch.load docs fetched against the 2.15 docs tree",
+  "sources": [
+    {
+      "title": "PyTorch 2.15 Release Blog",
+      "url": "https://pytorch.org/blog/pytorch-2-15-release-blog/",
+      "type": "official-docs",
+      "quote": "PyTorch 2.15 requires Python 3.11 or newer: 3.10 wheels are no longer built, and 3.10 is no longer tested in CI."
+    },
+    {
+      "title": "PyTorch 2.9 Release Blog",
+      "url": "https://pytorch.org/blog/pytorch-2-9/",
+      "type": "official-docs",
+      "quote": "curl -LsSf https://astral.sh/uv/install.sh | ... uv pip install torch"
+    },
+    {
+      "title": "torch.load — PyTorch 2.15 documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.load.html",
+      "type": "official-docs",
+      "quote": "Indicates whether unpickler should be restricted to loading only tensors, primitive types, dictionaries and any types added via torch.serialization.add_safe_globals(). ... Never load data from an untrusted source."
+    }
+  ],
+  "current_version": "PyTorch 2.15 (as of the 2026-10-28 official release blog)",
+  "api_surface": [
+    "torch.load(..., weights_only=True) for safe checkpoint deserialization (default True as of current docs)",
+    "torch.no_grad() / model.eval() for zero-shot inference-only forward passes",
+    "torch.device('cpu') and tensor .to(device) for explicit CPU-only execution",
+    "torch.Tensor construction/dtype handling (float32) for feeding candle-derived sequences to TimesFM",
+    "torch.manual_seed() if any torch-side randomness needs to be pinned for determinism (noting the deterministic stub forecaster itself should not require torch at all)"
+  ],
+  "pitfalls": [
+    "torch.load's weights_only default is now True — any direct (non-safetensors) checkpoint loading code must not silently flip this to False just to make loading 'work', since that reopens the arbitrary-deserialization risk the docs explicitly warn against.",
+    "PyTorch 2.15 dropped Python 3.10 support; if the project or CI pins an older Python for the base install, the torch extra's version range must be capped below 2.15 or the base Python floor raised — otherwise `pip install .[forecast]`-style extras could fail in CI.",
+    "[uncertain] PyTorch 2.8 began deprecating torch.ao.quantization (migrate to torchao) — irrelevant unless the adapter ever touches quantized weights, but worth avoiding entirely for a zero-shot CPU adapter.",
+    "[uncertain] PyTorch 2.9 disallowed custom ops returning tensors aliasing input storage — only relevant if writing custom C++/CUDA ops, which this build should not need.",
+    "The official 'Get Started Locally' installer-selector page is heavily JS/page-builder driven; scraping it programmatically (e.g., in docs or CI scripts) is brittle — prefer the stable, documented pip/uv install forms shown in release blogs instead of scraping the selector widget."
+  ],
+  "uncertain": [
+    "key_findings",
+    "pitfalls"
+  ]
+}

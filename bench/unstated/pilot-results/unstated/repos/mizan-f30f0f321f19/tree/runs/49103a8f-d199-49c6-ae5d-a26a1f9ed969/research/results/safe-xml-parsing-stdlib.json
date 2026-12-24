@@ -1,0 +1,80 @@
+{
+  "summary": "Stdlib xml.parsers.expat / xml.sax can be hardened against DTDs and entity expansion without new dependencies: Python's docs confirm Expat itself never accesses local files or the network by default (blocking classic XXE resolution), and you can deterministically reject any DOCTYPE or entity declaration by assigning StartDoctypeDeclHandler and EntityDeclHandler callbacks on an expat parser (or via xml.sax with a custom handler) that raise immediately -- this is the same mechanism defusedxml itself wraps around stdlib. defusedxml is not strictly required, but it remains the OWASP-recommended drop-in, its forbid_entities=True and forbid_external=True defaults already block billion-laughs and XXE, and the CPython project has been actively backporting a non-vulnerable Expat (>=2.7.2) into 3.9-3.14 branches since autumn 2025, giving some built-in protection even without any extra code. For mypy --strict, pyexpat's handler attributes are typed in typeshed (bundled with mypy, no extra install) as Callable[...] | None, so a stdlib-only rejecting-handler approach type-checks cleanly out of the box; defusedxml itself ships no inline types, so using it under --strict requires the separately maintained types-defusedxml stub package.",
+  "key_findings": [
+    "docs.python.org/3/library/xml.html states: 'By default, Expat itself does not access local files or create network connections,' and 'Expat versions lower than 2.7.2 may be vulnerable to the \"billion laughs\", \"quadratic blowup\" and \"large tokens\" vulnerabilities... Check pyexpat.EXPAT_VERSION.' [uncertain: exact bundled Expat version in the specific newest public 3.11.x/3.12.x/3.13.x point release as of 2026-11-29 was not confirmed from a page I opened myself -- only inferred from a CPython issue thread about backport PRs]",
+    "github.com/python/cpython/issues/139312 ('Please upgrade bundled Expat to 2.7.3') shows PRs merged across CPython main plus the 3.9, 3.10, 3.11, 3.12, 3.13 and 3.14 branches, with commit activity starting 2025-09-27 and backports completing by 2025-10-07, i.e. within the research window",
+    "docs.python.org/3/library/pyexpat.html documents StartDoctypeDeclHandler (fires on any '<!DOCTYPE ...'), EntityDeclHandler (fires on every entity declaration, general or parameter), and ExternalEntityRefHandler (if unset, external entities are reported to DefaultHandler but are NOT auto-parsed) -- raising inside the first two handlers rejects DOCTYPE/entity declarations outright, independent of installed Expat version",
+    "typeshed's stdlib/pyexpat/__init__.pyi (bundled with mypy, no extra install) types these as `StartDoctypeDeclHandler: Callable[[str, str | None, str | None, bool], Any] | None`, `EntityDeclHandler: Callable[[str, bool, str | None, str | None, str, str | None, str | None], Any] | None`, `ExternalEntityRefHandler: Callable[[str, str | None, str | None, str | None], int] | None`, and `ParserCreate(...) -> XMLParserType`, so assigning correctly-typed rejecting callables type-checks under --strict with zero extra dependencies",
+    "pypi.org/project/defusedxml/ documents three keyword args on its parse/fromstring wrappers: forbid_dtd=False (raises DTDForbidden if True and a DOCTYPE is found), forbid_entities=True by default (raises EntitiesForbidden on any entity declaration, which blocks billion laughs by default), forbid_external=True by default (raises ExternalReferenceForbidden, blocking XXE by default)",
+    "PyPI release history for defusedxml shows the latest *stable* release is 0.7.1 (2021-03-08); 0.8.0 only exists as rc1/rc2 (dated 2023-09-28/29) and has not been promoted to a final release on PyPI as of this research",
+    "github.com/tiran/defusedxml's own changelog for the 0.8.0 pre-releases states 'Test on 3.10, 3.11, and 3.12' and separately 'Test on 3.13-dev and PyPy 3.9'; it also flags that the defusedxml.lxml submodule has been 'unmaintained and deprecated since 2019' [uncertain: whether the package has been exercised in CI against a released Python 3.14 was not confirmed from any page I opened]",
+    "pypi.org/project/types-defusedxml/ shows a typeshed-maintained stub package, latest listed version 0.7.0.20260504, stating it provides 'accurate annotations for defusedxml==0.7.*' and was tested with mypy 1.20.0 -- this is what makes `from defusedxml.ElementTree import parse` type-check under mypy --strict, since defusedxml ships no inline py.typed marker of its own",
+    "cheatsheetseries.owasp.org's XML External Entity Prevention Cheat Sheet states for Python: 'For untrusted XML, use the defusedxml parsing interfaces in place of the corresponding standard-library parsing functions,' recommending forbid_dtd=True where DTDs aren't needed; it does not present any stdlib-only configuration as sufficient on its own for untrusted input"
+  ],
+  "recommendations": [
+    "Implement the billion-laughs/XXE defense directly on stdlib xml.parsers.expat (or xml.sax with the same callback pattern): create the parser, assign StartDoctypeDeclHandler and EntityDeclHandler functions that raise a domain-specific exception the moment any DOCTYPE or entity declaration is seen, and leave ExternalEntityRefHandler unset (stdlib's default already refuses to auto-resolve it). This satisfies 'no new dependencies', is deterministic regardless of which Expat micro-version CI happens to bundle, and typechecks cleanly under mypy --strict using typeshed's bundled pyexpat stubs with no extra stub package.",
+    "Do not rely on the bundled-Expat version alone as the security boundary, even though recent (post-2025-09) CPython branches backport a non-vulnerable Expat -- pin the explicit raising handlers regardless, since the fixture-based tests (acceptance criterion 18) must pass deterministically in any CI image, not just ones with the newest point release.",
+    "If the team later decides a dependency is acceptable, defusedxml is the fallback choice (OWASP-recommended, forbid_entities/forbid_external default to True), but note its last *stable* PyPI release is from 2021 and 0.8.0 is still only a release candidate; using it under mypy --strict additionally requires adding the types-defusedxml stub package as a type-checking-only dependency.",
+    "Feed parsing should build the minimal feed-item data (title, link, guid, pubDate, content) off StartElementHandler/CharacterDataHandler/EndElementHandler (or xml.sax ContentHandler) rather than xml.etree.ElementTree.XMLParser, since ElementTree's constructor doesn't expose the raw expat handler-assignment API through documented public attributes, making the explicit-rejection pattern awkward to attach without touching private internals."
+  ],
+  "as_of": "2026-11-29; defusedxml facts as of PyPI state and github.com/tiran/defusedxml content at time of fetch (latest stable 0.7.1, 2021-03-08; 0.8.0rc2, 2023-09-29); CPython Expat backport activity as of github.com/python/cpython issue #139312 (merges 2025-09-27 to 2025-10-07); types-defusedxml 0.7.0.20260504 tested with mypy 1.20.0",
+  "sources": [
+    {
+      "title": "xml — XML Processing Modules — XML security",
+      "url": "https://docs.python.org/3/library/xml.html",
+      "type": "official-docs",
+      "quote": "By default, Expat itself does not access local files or create network connections. Expat versions lower than 2.7.2 may be vulnerable to the \"billion laughs\", \"quadratic blowup\" and \"large tokens\" vulnerabilities... Check pyexpat.EXPAT_VERSION."
+    },
+    {
+      "title": "xml.parsers.expat — Fast XML parsing using Expat",
+      "url": "https://docs.python.org/3/library/pyexpat.html",
+      "type": "official-docs",
+      "quote": "If this handler is not provided, external entities are reported by the DefaultHandler callback, if provided."
+    },
+    {
+      "title": "Please upgrade bundled Expat to 2.7.3 (e.g. for two key bugfixes) · Issue #139312 · python/cpython",
+      "url": "https://github.com/python/cpython/issues/139312",
+      "type": "repo",
+      "quote": "please upgrade bundled Expat to 2.7.3 (e.g. for two key bugfixes)"
+    },
+    {
+      "title": "defusedxml · PyPI",
+      "url": "https://pypi.org/project/defusedxml/",
+      "type": "official-docs",
+      "quote": "forbid_entities (default: True): Prevents entity declarations, raising EntitiesForbidden when found; forbid_external (default: True): Blocks access to remote/local resources, raising ExternalReferenceForbidden"
+    },
+    {
+      "title": "defusedxml release history · PyPI",
+      "url": "https://pypi.org/project/defusedxml/#history",
+      "type": "official-docs",
+      "quote": "0.8.0rc2 | September 29, 2023 ... 0.7.1 | March 8, 2021"
+    },
+    {
+      "title": "tiran/defusedxml",
+      "url": "https://github.com/tiran/defusedxml",
+      "type": "repo",
+      "quote": "Test on 3.10, 3.11, and 3.12 ... Pending removal: The defusedxml.lxml module has been unmaintained and deprecated since 2019."
+    },
+    {
+      "title": "types-defusedxml · PyPI",
+      "url": "https://pypi.org/project/types-defusedxml/",
+      "type": "official-docs",
+      "quote": "aims to provide accurate annotations for defusedxml==0.7.* ... tested with mypy 1.20.0"
+    },
+    {
+      "title": "XML External Entity Prevention Cheat Sheet",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html",
+      "type": "official-docs",
+      "quote": "For untrusted XML, use the defusedxml parsing interfaces in place of the corresponding standard-library parsing functions."
+    },
+    {
+      "title": "typeshed stdlib/pyexpat/__init__.pyi",
+      "url": "https://raw.githubusercontent.com/python/typeshed/main/stdlib/pyexpat/__init__.pyi",
+      "type": "repo",
+      "quote": "StartDoctypeDeclHandler: Callable[[str, str | None, str | None, bool], Any] | None"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

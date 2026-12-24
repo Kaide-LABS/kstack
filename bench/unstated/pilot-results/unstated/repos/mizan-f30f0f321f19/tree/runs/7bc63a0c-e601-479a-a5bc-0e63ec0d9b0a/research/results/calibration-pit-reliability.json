@@ -1,0 +1,76 @@
+{
+  "summary": "Reliability diagrams and PIT histograms are produced by binning predicted probabilities/quantiles against the empirical frequency of realised outcomes: a reliability diagram bins forecast probability-of-event into buckets and plots observed event frequency per bucket against the forecast probability, while a PIT histogram applies the forecast's predictive CDF to each realised value (p_t = F_t(x_t)) and histograms the resulting values, which should be uniform if the forecast distribution is correctly calibrated. Brier score alone is insufficient because it is a single scalar that bundles reliability (calibration) and resolution/sharpness together (Bröcker 2009; Murphy-type decomposition), so two forecasters can get the same Brier score for very different reasons -- one well-calibrated with low resolution, another sharp but miscalibrated -- and a flat/uniform PIT histogram by itself can likewise be satisfied by a forecaster offering no real information (Gneiting & Raftery 2007's Hamill example), which is why the sharpness-subject-to-calibration paradigm requires both a reliability diagram/PIT histogram AND a scoring-rule decomposition, not either alone. For TimesFM specifically, the quantile head is a separate optional ~30M-parameter output and the official repo/model card make no calibration guarantee for it, so the gate must compute PIT/reliability data from TimesFM's point forecasts versus realised prices (treating the quantile head as just another forecast to be validated) rather than importing TimesFM's own quantile probabilities as ground truth.",
+  "key_findings": [
+    "PIT is defined as p_t = F_t(x_t), where F_t is the forecaster's predictive CDF and x_t the realised value; if forecasts are ideal and F_t continuous, p_t is uniform (Gneiting & Raftery, JRSSB 2007, 'Probabilistic Forecasts, Calibration and Sharpness', pp.243-268).",
+    "Gneiting & Raftery quote: 'Calibration refers to the statistical consistency between the distributional forecasts and the observations and is a joint property of the predictions and the events that materialize. Sharpness refers to the concentration of the predictive distributions and is a property of the forecasts only.' Their stated paradigm is to 'maximize the sharpness of the predictive distributions subject to calibration.'",
+    "Gneiting & Raftery show, via Hamill's example, that a uniform PIT histogram alone 'cannot distinguish between the ideal forecaster and her competitors' -- i.e. PIT/calibration checks alone do not certify forecast quality; sharpness/resolution must also be assessed, and this is the direct literature basis for acceptance criterion 3 pairing PIT with a reliability diagram rather than relying on either alone.",
+    "Shape diagnostics confirmed on the published paper: 'Hump-shaped histograms indicate overdispersed predictive distributions' while 'U-shaped histograms often correspond to predictive distributions that are too narrow [underdispersed]'; 'Triangle-shaped histograms are seen when the predictive distributions are biased.'",
+    "Bröcker (QJRMS 2009, arXiv:0806.0813, candidate paper [2]) extends the binary Brier-score decomposition into reliability and resolution terms to finite-valued targets, and argues reliability and resolution correspond to forecast attributes 'desirable on grounds independent of the notion of scores' -- i.e. a single proper score conflates these two attributes, so checking the score alone cannot tell a reliable-but-blunt forecaster from a sharp-but-miscalibrated one. [uncertain: exact decomposition formula was retrieved via an automated PDF summary of the full text rather than a literal quote I verified myself, since direct full-text access to the Wiley version returned 403.]",
+    "Gneiting et al. (EJS 2023, arXiv:2108.03210, candidate paper [4]) generalise binary-case reliability to real-valued outcomes via 'conditional T-calibration' and introduce population T-reliability diagrams plus a three-way score decomposition into miscalibration (MCB), discrimination (DSC), and uncertainty (UNC), with R* = (DSC-MCB)/UNC as a generalised R^2. [uncertain: this is based on the abstract and an automated summary of it, not a verified full-text read of the reliability-diagram construction details.]",
+    "TimesFM 2.5 (google/timesfm-2.5-200m-pytorch) has an optional continuous quantile head (~30M extra params, use_continuous_quantile_head=True) producing mean plus 10th-90th percentile outputs over horizons up to ~1k steps; neither the official GitHub README nor the HuggingFace model card makes an explicit calibration guarantee for this head -- the README text supplied no calibration claim for the quantile head, only a capability description.",
+    "The official TimesFM GitHub README states the source/weights up to version 2.5 are licensed Apache-2.0, while TimesFM 3.0 weights use a separate 'timesfm-non-commercial-license-v1.0' restricting production/commercial use -- directly confirming the pinned 2.5-200m-pytorch checkpoint is the Apache-2.0 option and 3.0 is not.",
+    "A 2025 paper, 'Beyond Accuracy: Are Time Series Foundation Models Well-Calibrated?' (Adler, Chang, Draxler, Abdi, Smyth; arXiv:2510.16060, submitted 2025-10-17, revised 2026-05-27, found via my own search, not in the original candidate list), evaluates calibration of foundation models including TimesFM using PIT histograms, reliability diagrams and coverage analysis, and its abstract states that 'time series foundation models are consistently better calibrated than baseline models and tend not to be either systematically over- or under-confident.' [uncertain: I confirmed TimesFM is referenced in the paper's citation structure and the abstract's calibration finding, but could not verify from the fetched excerpt whether this specific finding is broken out per-model for the 2.5-200m-pytorch checkpoint versus the other listed TSFMs (Chronos, Moirai, TiRex, Lag-Llama, Toto), since the full methodology/results sections (3.1/3.2) were truncated in what I could retrieve.]"
+  ],
+  "recommendations": [
+    "Build both a reliability diagram (binned forecast probability vs observed frequency of the corresponding event, e.g. 'price up over horizon h') and a PIT histogram (p_t = F_t(x_t) using the candidate's own predictive CDF against realised price) as two distinct, derived-from-data outputs per acceptance criterion 3 -- do not substitute one for the other.",
+    "Never accept TimesFM's own quantile-head outputs as the probability source for the gate's calibration check; derive F_t from the point forecast plus an empirical or assumed residual distribution fit on realised candle data (or from the candidate's own stated quantiles only as the object being tested, not as ground truth), and add a test that explicitly asserts the quantile head is not read when computing PIT/reliability data, satisfying criterion 3's second half.",
+    "Pair the PIT/reliability output with a proper-score decomposition or at minimum a DM statistic against the naive baseline (already required by criterion 5) so that reliability is reported alongside resolution/sharpness -- this directly reflects the Gneiting & Raftery 'sharpness subject to calibration' and Bröcker reliability+resolution decomposition literature, and avoids the known failure mode where a flat PIT histogram alone falsely signals a good forecaster.",
+    "When summarising PIT histogram shape in any report or log, use the verified mapping: U-shape = underdispersed/too-narrow intervals, hump-shape = overdispersed/too-wide intervals, triangle/L/J-shape = directional bias -- do not invert this.",
+    "Keep the model id pin at google/timesfm-2.5-200m-pytorch (Apache-2.0) and reject 3.0 (non-commercial license) at the adapter level, consistent with both the acceptance criterion and the confirmed GitHub README licensing split.",
+    "Treat the Adler et al. 2025 TSFM-calibration paper as informative context only (it suggests TSFM quantile heads may in general be reasonably calibrated versus naive baselines) -- it does not substitute for this build's own independently-computed, leakage-safe PIT/reliability check on the pinned checkpoint against this project's own candle data."
+  ],
+  "as_of": "2026-11-26; TimesFM GitHub README and HuggingFace model card for google/timesfm-2.5-200m-pytorch as currently published; Gneiting & Raftery 2007 JRSSB 69(2):243-268 (foundational, pre-dates the 4-year window, used as the canonical PIT/reliability-diagram/sharpness reference); Bröcker 2009 QJRMS 135(643):1512-1519 / arXiv:0806.0813; Gneiting et al. 2023 EJS, arXiv:2108.03210; Adler et al. arXiv:2510.16060 submitted 2025-10-17, revised 2026-05-27",
+  "sources": [
+    {
+      "title": "Probabilistic Forecasts, Calibration and Sharpness (Gneiting & Raftery, JRSSB 69(2):243-268, 2007)",
+      "url": "https://academic.oup.com/jrsssb/article/69/2/243/7109375",
+      "type": "paper",
+      "quote": "Calibration refers to the statistical consistency between the distributional forecasts and the observations and is a joint property of the predictions and the events that materialize. Sharpness refers to the concentration of the predictive distributions and is a property of the forecasts only."
+    },
+    {
+      "title": "Reliability, sufficiency, and the decomposition of proper scores (Bröcker, 2009)",
+      "url": "https://arxiv.org/abs/0806.0813",
+      "type": "paper",
+      "quote": "extend[s] this result to forecasts for finite-valued targets ... resolution and reliability are directly related to forecast attributes which are desirable on grounds independent of the notion of scores"
+    },
+    {
+      "title": "Reliability, sufficiency, and the decomposition of proper scores (full text PDF)",
+      "url": "https://arxiv.org/pdf/0806.0813",
+      "type": "paper",
+      "quote": "The score decomposes into reliability (calibration) and resolution terms"
+    },
+    {
+      "title": "Regression diagnostics meets forecast evaluation: conditional calibration, reliability diagrams, and coefficient of determination (Gneiting et al., EJS 2023)",
+      "url": "https://arxiv.org/abs/2108.03210",
+      "type": "paper",
+      "quote": "Whenever T is defined via an identification function...auto-calibration implies T-calibration ... score decomposition into...miscalibration (MCB), discrimination (DSC), and uncertainty (UNC)"
+    },
+    {
+      "title": "A decoder-only foundation model for time-series forecasting (TimesFM, Das et al., arXiv:2310.10688)",
+      "url": "https://doi.org/10.48550/arxiv.2310.10688",
+      "type": "paper",
+      "quote": "a time-series foundation model for forecasting whose out-of-the-box zero-shot performance ... comes close to the accuracy of state-of-the-art supervised forecasting models"
+    },
+    {
+      "title": "Beyond Accuracy: Are Time Series Foundation Models Well-Calibrated?",
+      "url": "https://arxiv.org/abs/2510.16060",
+      "type": "paper",
+      "quote": "time series foundation models are consistently better calibrated than baseline models and tend not to be either systematically over- or under-confident"
+    },
+    {
+      "title": "google/timesfm-2.5-200m-pytorch model card (Hugging Face)",
+      "url": "https://huggingface.co/google/timesfm-2.5-200m-pytorch",
+      "type": "official-docs",
+      "quote": "use_continuous_quantile_head=True ... (2, 12, 10): mean, then 10th to 90th quantiles ... license: apache-2.0"
+    },
+    {
+      "title": "google-research/timesfm GitHub README",
+      "url": "https://github.com/google-research/timesfm",
+      "type": "repo",
+      "quote": "The TimesFM source code in this repository is licensed under Apache-2.0 ... timesfm-non-commercial-license-v1.0"
+    }
+  ],
+  "uncertain": [
+    "key_findings"
+  ]
+}

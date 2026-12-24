@@ -1,0 +1,90 @@
+{
+  "summary": "Ruff's official docs (docs.astral.sh/ruff) confirm the current stable release is 0.17.6 (released 2026-11-19), installable via pip/pipx/uv/Homebrew/standalone installer, and configured through `[tool.ruff]` in pyproject.toml (or ruff.toml/.ruff.toml). For this build, the relevant API surface is purely the `ruff check` CLI (not the Python API), driven by `lint.select`/`lint.extend-select`/`lint.ignore` rule-code configuration, with exit code 0 for a clean run. Notably, Ruff ships bandit-derived security rules (S313–S319, S409) that specifically flag insecure XML parsing (e.g. `xml.etree.ElementTree`, `xml.dom.minidom`, `xml.sax`) and recommend `defusedxml` — directly relevant to this build's safe-XML-parsing requirement (acceptance criterion 18). The main version-range pitfall is the 0.17.0 release (2026-10-09), which changed the default `target-version` from Python 3.10 to 3.11 and altered which rules are enabled by default (several DTZ rules disabled, F406 enabled), plus unsafe-fix suggestions now display by default.",
+  "key_findings": [
+    "Current stable version: ruff 0.17.6, released 2026-11-19 (per PyPI project page and GitHub Releases).",
+    "Install via `pip install ruff`, `pipx install ruff`, `uv tool install ruff@latest`/`uv add --dev ruff`, Homebrew, conda-forge, or standalone installer scripts (astral.sh/ruff/install.sh / install.ps1), available since v0.5.0.",
+    "Config file precedence when multiple exist in a directory: `.ruff.toml` > `ruff.toml` > `pyproject.toml`; pyproject.toml uses a `[tool.ruff]` table while the dedicated files omit that prefix.",
+    "Linting config lives under `[tool.ruff.lint]` with `select`, `extend-select`, `ignore`, `fixable`/`unfixable`, and `per-file-ignores`; `ALL` is a valid selector that enables every rule (with automatic conflict resolution).",
+    "`target-version` defaults to assuming Python 3.11 as of v0.17.0 (changed from 3.10); supports py37 through py315.",
+    "`ruff check` exit codes: 0 = no violations (or all auto-fixed), 1 = violations found, 2 = abnormal termination/config error; `--exit-zero` and `--exit-non-zero-on-fix` can change this behavior.",
+    "`--fix` only applies 'safe' fixes by default; `--unsafe-fixes` is required for fixes that can change runtime behavior. As of 0.17.0, unsafe-fix suggestions are shown by default in output regardless of the unsafe-fixes setting.",
+    "Suppression comments: `# noqa` / `# noqa: CODE` for line-level, `# ruff: noqa` for file-level, and `# ruff: disable[code]` / `# ruff: enable[code]` for block ranges.",
+    "Security rule set (bandit-derived, prefix S) includes S313 (xml.etree.cElementTree), S314 (ElementTree), S315 (expat reader), S316 (expat builder), S317 (sax), S318 (minidom), S319 (pulldom), S409 (pulldom import) — all flag insecure XML parsers vulnerable to entity-expansion/XXE attacks and recommend `defusedxml`; these rules have been stable since v0.0.258.",
+    "0.17.0 (2026-10-09) breaking/behavior changes: several DTZ (datetime) rules no longer enabled by default; F406 enabled by default; conda-forge build no longer depends on Python (only `python -m ruff` invocation affected); macOS/Windows executables now code-signed and notarized."
+  ],
+  "recommendations": [
+    "Pin ruff in the project's dependency/dev-tooling config to a specific version (e.g. 0.17.x) rather than `@latest`, since 0.17.0 changed default target-version and default-enabled rules — unpinned installs could silently change lint behavior between runs.",
+    "Configure `[tool.ruff]` in pyproject.toml with an explicit `target-version = \"py311\"` (matching the project's Python 3.11+ requirement) to avoid relying on ruff's shifting default.",
+    "For the safe-XML-parsing requirement, enable the bandit-derived `S` rules (at least S313–S319, S409) via `select`/`extend-select` so ruff itself flags any accidental use of `xml.etree.ElementTree`, `minidom`, `sax`, or `pulldom` on untrusted RSS/XML content; use `defusedxml` as the parser to satisfy both the rule and the actual XXE/billion-laughs defense (acceptance criterion 18).",
+    "Use `ruff check` (not `ruff check --fix` in CI) for the `ruff check` acceptance gate so no code is silently mutated; run `--fix` only as a local developer convenience.",
+    "Treat exit code 2 (abnormal termination/config error) distinctly from exit code 1 (lint violations) in any CI script wrapping ruff, per the documented exit-code semantics."
+  ],
+  "as_of": "2026-11-29 (ruff 0.17.6, released 2026-11-19)",
+  "sources": [
+    {
+      "title": "Ruff — official overview",
+      "url": "https://docs.astral.sh/ruff/",
+      "type": "official-docs",
+      "quote": "Ruff is ... written in Rust ... 10-100x faster than existing linters ... pyproject.toml support"
+    },
+    {
+      "title": "Ruff — Installation",
+      "url": "https://docs.astral.sh/ruff/installation/",
+      "type": "official-docs",
+      "quote": "pip install ruff ... uv tool install ruff@latest ... standalone installers (v0.5.0+)"
+    },
+    {
+      "title": "Ruff — Configuration",
+      "url": "https://docs.astral.sh/ruff/configuration/",
+      "type": "official-docs",
+      "quote": "Ruff supports three configuration file formats ... .ruff.toml > ruff.toml > pyproject.toml ... target-version: assumes Python 3.11 by default"
+    },
+    {
+      "title": "Ruff — The Ruff Linter",
+      "url": "https://docs.astral.sh/ruff/linter/",
+      "type": "official-docs",
+      "quote": "ruff check --fix ... Exit codes: 0 no violations ... 1 violations detected ... 2 abnormal termination"
+    },
+    {
+      "title": "ruff · PyPI",
+      "url": "https://pypi.org/project/ruff/",
+      "type": "official-docs",
+      "quote": "the current latest version of the ruff package is 0.17.6, which was released on November 19, 2026"
+    },
+    {
+      "title": "Releases · astral-sh/ruff",
+      "url": "https://github.com/astral-sh/ruff/releases",
+      "type": "repo",
+      "quote": "0.17.0 ... targets Python 3.11 instead of 3.10 when no Python version is configured"
+    },
+    {
+      "title": "Ruff Rules — suspicious-xml-element-tree-usage (S314)",
+      "url": "https://docs.astral.sh/ruff/rules/suspicious-xml-element-tree-usage/",
+      "type": "official-docs",
+      "quote": "checks for uses of insecure XML parsers ... use the defusedxml package when parsing untrusted XML data"
+    },
+    {
+      "title": "Ruff Rules — suspicious-xml-mini-dom-usage (S318)",
+      "url": "https://docs.astral.sh/ruff/rules/suspicious-xml-mini-dom-usage/",
+      "type": "official-docs",
+      "quote": "derived from the flake8-bandit linter and flags insecure usage of xml.dom.minidom ... use defusedxml.minidom instead"
+    }
+  ],
+  "current_version": "0.17.6 (released 2026-11-19)",
+  "api_surface": [
+    "CLI: `ruff check [PATH]...` for linting (exit 0/1/2)",
+    "CLI flags: `--fix`, `--unsafe-fixes`, `--exit-zero`, `--exit-non-zero-on-fix`, `--watch`",
+    "Config: `[tool.ruff]` in pyproject.toml — `target-version`, `line-length`, `exclude`",
+    "Config: `[tool.ruff.lint]` — `select`, `extend-select`, `ignore`, `fixable`, `unfixable`, `per-file-ignores`",
+    "Rule codes used for this build's security concern: S313–S319, S409 (insecure XML parsing)",
+    "Suppression comments: `# noqa[: CODE]`, `# ruff: noqa[: CODE]`"
+  ],
+  "pitfalls": [
+    "v0.17.0 (2026-10-09) changed the default `target-version` from Python 3.10 to 3.11 when unconfigured — pin target-version explicitly to avoid drift.",
+    "v0.17.0 disabled several DTZ (naive-datetime) rules by default and enabled F406 by default — rule defaults are not guaranteed stable across releases.",
+    "Since v0.17.0, unsafe-fix suggestions are shown in output by default regardless of the `unsafe-fixes` setting, which can be surprising in CI log output.",
+    "conda-forge ruff build (post-0.17.0) no longer depends on Python; `python -m ruff` is affected under that install path (direct `ruff` binary usage is unaffected).",
+    "Config precedence (`.ruff.toml` > `ruff.toml` > `pyproject.toml`) means an unnoticed stray `ruff.toml` can silently override the intended pyproject.toml settings."
+  ],
+  "uncertain": []
+}

@@ -1,0 +1,208 @@
+{
+ "key": "dupes-r1-talk2",
+ "pass": 1,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Usage is python -m photodedupe [-n | --dry-run] FOLDER. FOLDER is required. There are no other options.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Recursively scanning the given folder and all folders inside it for photo files",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "You'll get a command line program written in Python that you point at a folder.",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [safe] The keeper in each group is chosen by oldest st_mtime_ns. Ties go to the shortest full path string, then the alphabetically (code-point) first path. Exactly one file per group is kept, and the keeper is never a deletion candidate.",
+   "where": "spec",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Duplicates means exact byte-for-byte identical files, found by comparing file size and then a content hash (SHA-256), not visually similar images.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A standard-library-only Python command line tool. It takes a folder path and recursively finds byte-identical photo files. In each duplicate group it keeps one copy and permanently deletes the rest. It reports the files removed and the bytes recovered. A --dry-run flag lists what would be removed without deleting anything.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- The default behaviour deletes immediately with no prompt.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Safety rests on three layers: the keeper is structurally excluded from deletions, only regular non-symlink files are ever considered, and each deletion is preceded by a byte-for-byte compare against the keeper. A single-process, sequential design was chosen over parallel hashing, because simplicity and correctness matter more than speed for a narrow-scope tool. Size pre-grouping already avoids hashing most files. Errors are collected as warnings instead of aborting, so a single unreadable file does not block reclaiming space elsewhere, and the exit code tells the user that problems happened.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Keeper rule (per duplicate group): oldest mtime_ns. Ties go to the shortest path string, then the alphabetically first path. Exactly one file per group is kept.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Never follow symlinks. Never delete outside the scanned tree.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Photo extensions (case-insensitive, matched on the final suffix): jpg jpeg png gif bmp tiff tif webp heic.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Real run: Files removed: <N> then Bytes recovered: <B>.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Bucket by size. Only buckets with 2 or more files are hashed.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A path that exists but is a file prints error: not a directory: <path> and exits 2.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A folder with no duplicates, or an empty folder, prints Files removed: 0 and Bytes recovered: 0 and exits 0.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.0741162,
+ "wallMs": 14542
+}

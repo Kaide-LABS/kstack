@@ -1,0 +1,67 @@
+{
+  "summary": "For gate-verdict/adapter-output types under mypy --strict, the supported pattern is Pydantic v2's `model_config = ConfigDict(frozen=True)` (not the V1 `allow_mutation=False`, which is deprecated) combined with `Annotated[Union[...], Field(discriminator=\"kind\")]` over sibling frozen models that each carry a `Literal[\"...\"]` tag field (e.g. `PassVerdict`, `FailVerdict`, `AbstainVerdict` discriminated on a `verdict` literal). The official `pydantic.mypy` plugin must be enabled (`plugins = pydantic.mypy` in mypy config) to get correct `__init__` signatures and to have mypy treat frozen fields as read-only properties so mutation attempts are flagge statically, not just at runtime. Known friction points exist (a `frozen=True` class-kwarg false-positive tied to `follow_imports=skip`, and `model_validator` decorator signature inference under strict mode) with documented workarounds, so the build should use `ConfigDict`-based config and the documented `(cls, data)`/`(self)` validator signatures rather than class-keyword `frozen=True` or ambiguous validator signatures.",
+  "key_findings": [
+    "Pydantic v2: set `model_config = ConfigDict(frozen=True)` (or `model_config = {'frozen': True}`) to make a model immutable; attempting attribute assignment raises a ValidationError with message 'Instance is frozen'. V1's `allow_mutation = False` is deprecated and replaced by `frozen`. [pydantic.dev docs, 'latest' as of 2026-11]",
+    "Pydantic itself documents that Python immutability is not truly enforced — nested mutable containers (e.g. a `dict` field) can still be mutated via their own methods even when the model is frozen. [pydantic.dev docs]",
+    "Discriminated unions are defined via `Field(discriminator='field_name')` on an `Annotated[Union[...], ...]` or `A | B` type, where each union member has a common field typed as `Literal[...]`; callable `Discriminator`/`Tag` objects are also supported for more complex tagging logic. [pydantic.dev docs/concepts/unions]",
+    "The pydantic mypy plugin (`plugins = pydantic.mypy` in mypy.ini/pyproject.toml) synthesizes typed `__init__`/`model_construct` signatures, validates `default`/`default_factory` types, warns on untyped fields, and — specifically for frozen models — marks fields as properties so mypy (not just runtime) flags illegal mutation, mirroring how the attrs/dataclasses mypy plugins handle frozen semantics. [pydantic.dev docs/integrations/mypy]",
+    "GitHub issue pydantic/pydantic#11112: on pydantic 2.10.3 / mypy 1.13.0 / Python 3.11.9, using `frozen=True` as a class keyword argument on `BaseModel` produced a false-positive mypy error `Unexpected keyword argument 'frozen' for '__init_subclass__' of 'object' [call-arg]`; resolved by removing `follow_imports = skip` from mypy config — not a genuine incompatibility, but a config-interaction gotcha. Closed Dec 2024. [GitHub, repo]",
+    "GitHub issue pydantic/pydantic#6693: mypy plugin has known inference gaps for `@model_validator()` — before-validators mis-infer the `data` param type, after-validators can be mis-typed as classmethods making `self` resolve to `type[Foo]` instead of `Foo`. Maintainer-recommended pattern: before-validators use `(cls, data: Any)` with `isinstance` narrowing; after-validators use plain `(self)`; explicit `@classmethod` decoration when `cls` is used. Closed 'as completed' (no code fix planned) July 2023 — still a live gotcha to code around, not a bug that will be fixed. [GitHub, repo]",
+    "Pydantic 'strict mode' (`ConfigDict(strict=True)`, `Field(strict=True)`, or `model_validate(..., strict=True)`) is a runtime data-coercion control (e.g. refuses to coerce `'123'` to `123`) and is entirely distinct from mypy's `--strict` static-analysis flag — the two are unrelated despite the shared word 'strict'. [pydantic.dev docs/concepts/strict_mode]",
+    "Current pydantic release as of this research is 2.14.4 (released 2026-11-19 per PyPI); all cited doc pages are served at pydantic.dev's 'latest' docs path, consistent with v2.x syntax (`ConfigDict`, `Field(discriminator=...)`, `pydantic.mypy` plugin) used throughout."
+  ],
+  "recommendations": [
+    "Define the gate verdict and adapter-output types as frozen Pydantic v2 models using `model_config = ConfigDict(frozen=True)` (not a class-keyword `frozen=True`), to sidestep the documented mypy false-positive tied to class-kwarg config under certain mypy settings and to keep the pattern consistent across all new models.",
+    "Model the pass/fail/abstain verdict as a discriminated union: three frozen sibling models (e.g. `PassVerdict`, `FailVerdict`, `AbstainVerdict`) each with a `Literal[...]` tag field, combined via `Annotated[Union[PassVerdict, FailVerdict, AbstainVerdict], Field(discriminator='verdict')]`. This gives mypy --strict exhaustiveness on `match`/`if` branches and makes it structurally impossible for a caller-supplied boolean to produce a verdict, directly serving acceptance criterion 1.",
+    "Enable `plugins = pydantic.mypy` in the mypy config so frozen-field mutation attempts are caught statically, and keep provenance/licence metadata fields (criterion 11) as required (non-Optional, no default) frozen fields so missing-field construction fails both pydantic validation and mypy's synthesized `__init__` typing.",
+    "For any `@model_validator`, follow the documented safe signatures — `(cls, data: Any)` for `mode='before'` with `isinstance` narrowing, plain `(self)` for `mode='after'` — to avoid the known mypy plugin inference bug (pydantic#6693); do not rely on `cls`-typed after-validators without explicit `@classmethod`.",
+    "Avoid nested mutable containers (plain `dict`/`list`) inside frozen verdict/output models where correctness depends on true immutability (e.g. the list of listed failing-criterion reasons for criterion 6); prefer `tuple[...]` or frozen inner models, since pydantic's own docs warn that frozen only blocks top-level attribute reassignment, not mutation of nested mutable fields.",
+    "If a mypy strict run reports `Unexpected keyword argument 'frozen' ... [call-arg]`, check for `follow_imports = skip` or similar import-skipping mypy settings before assuming a pydantic/mypy incompatibility — this was the actual root cause in the one documented report of this exact error."
+  ],
+  "as_of": "2026-11-26; pydantic docs fetched at 'latest' path (current release 2.14.4, released 2026-11-19 per PyPI); GitHub issues reflect pydantic 2.10.3/mypy 1.13.0 (closed Dec 2024) and pydantic v2 early (closed Jul 2023) states respectively",
+  "sources": [
+    {
+      "title": "Models — Pydantic (frozen/immutability)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/models/",
+      "type": "official-docs",
+      "quote": "Models can be configured to be immutable via `model_config['frozen'] = True`. When this is set, attempting to change the values of instance attributes will raise errors... In Python, immutability is not enforced."
+    },
+    {
+      "title": "Unions — Pydantic (discriminated unions)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/unions/",
+      "type": "official-docs",
+      "quote": "the `discriminator` parameter of the `Field()` function must be specified... some_field: Annotated[... | ..., Field(discriminator='my_discriminator')]"
+    },
+    {
+      "title": "Mypy — Pydantic integration",
+      "url": "https://pydantic.dev/docs/validation/latest/integrations/dev-tools/mypy/",
+      "type": "official-docs",
+      "quote": "plugins = pydantic.mypy ... If the `frozen` configuration is set to `True`, you will get an error if you try mutating a model field"
+    },
+    {
+      "title": "Strict Mode — Pydantic",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/strict_mode/",
+      "type": "official-docs",
+      "quote": "When strict mode is enabled, Pydantic will be much less lenient when coercing data, and will instead error if the data is not of the correct type."
+    },
+    {
+      "title": "Mypy validation fails for `frozen` model config kwarg · Issue #11112",
+      "url": "https://github.com/pydantic/pydantic/issues/11112",
+      "type": "repo",
+      "quote": "Unexpected keyword argument 'frozen' for '__init_subclass__' of 'object' [call-arg]... commenting out follow_imports = skip resolved the validation error."
+    },
+    {
+      "title": "Mypy type issues with model_validator() · Issue #6693",
+      "url": "https://github.com/pydantic/pydantic/issues/6693",
+      "type": "repo",
+      "quote": "Cannot infer function type argument... For `before` validators: Use `(cls, data: Any)` signature and rely on isinstance() checks to narrow types."
+    },
+    {
+      "title": "pydantic PyPI project page",
+      "url": "https://pypi.org/project/pydantic/",
+      "type": "official-docs",
+      "quote": "The most recent version of pydantic is 2.14.4, released on November 19, 2026."
+    }
+  ],
+  "uncertain": []
+}

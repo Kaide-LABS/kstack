@@ -1,0 +1,110 @@
+{
+  "inputHash": "38ebd48f71ba33f6ccae3ea3d4eafdca139ba515d373e11cce7556702ed82b70",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A3-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "Part A provides the engine in photodedupe/core.py and Part B imports it with `from photodedupe.core import ...`. Paths are pathlib.Path. find_duplicates never deletes. remove_extras is the only deleting function. With dry_run=True it writes nothing and still fills `removed` with the would-remove files. Before each unlink it re-checks that the keeper exists, is a regular file, is not the same inode, and has the same size. If a check fails it skips the file and adds a warning. A warning is a plain string such as `cannot read <path>: <reason>`.\n\nBad root: find_duplicates raises FileNotFoundError (missing), NotADirectoryError (a file), or PermissionError (root not readable, checked with os.access(R_OK|X_OK) and os.scandir). Part B first checks the folder itself. It also wraps the find_duplicates call in `except (FileNotFoundError, NotADirectoryError, PermissionError)`. Any of these prints `error: <message>` to stderr, returns 2, and removes nothing. No traceback is ever shown (AC7).\n\nProblem rule: B merges scan.warnings and result.warnings, prints each to stderr, and returns 1 if the merged list is non-empty. Otherwise it returns 0. `RemoveResult.removed` holds only files actually unlinked, or, in a dry run, those that would be. A file whose unlink failed or was skipped is never in `removed`. `bytes_recovered` is computed once by A as the sum of the sizes in `removed`, using sizes taken before the unlink. B only prints it and never calls stat on deleted files (AC6).\n\nExit codes are defined in cli.py: 0 clean, 1 any warning, 2 bad folder or usage.",
+          "why": "AC7 needs a missing root to give a non-zero exit and a readable error. AC6 needs the bytes figure to equal the combined size of the removed files, so failed unlinks must not be counted.",
+          "invariant": "A bad root never produces a traceback and never deletes anything. removed excludes failed unlinks, and bytes_recovered equals the sum of the sizes in removed.",
+          "proof": "test_cli calls main() on a missing path, a file path, and a root where mock.patch makes find_duplicates raise PermissionError. Each returns 2 with `error:` on stderr and the tree unchanged. A second test patches os.unlink to raise PermissionError for one extra. It expects main to return 1 and bytes_recovered to exclude that file.",
+          "risk": "B catches only some exception types, or counts warnings from only one list, so the exit code is wrong. An error in stat ordering could also produce a sum that disagrees with the files removed.",
+          "contract": [
+            {
+              "name": "PHOTO_EXTENSIONS",
+              "shape": "frozenset[str] of lowercase suffixes with a leading dot: .jpg .jpeg .png .gif .bmp .tiff .tif .webp .heic. Matched with Path.suffix.lower().",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "find_duplicates",
+              "shape": "find_duplicates(root: Path) -> ScanResult. Uses os.walk(followlinks=False). Skips 0-byte files. Raises FileNotFoundError, NotADirectoryError or PermissionError for a bad root. Unreadable inner files or dirs are added to ScanResult.warnings.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ScanResult",
+              "shape": "@dataclass: groups: list[DupGroup] (sorted by keep path); warnings: list[str]; files_scanned: int",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "DupGroup",
+              "shape": "@dataclass: keep: Path; extras: list[Path] (sorted); size: int (bytes of each file). Keeper is the oldest st_mtime, then the shortest str(path), then alphabetical. keep is never in extras. Hard links of keep are never in extras.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "remove_extras",
+              "shape": "remove_extras(groups: list[DupGroup], dry_run: bool = False) -> RemoveResult. dry_run=True performs no filesystem writes.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "RemoveResult",
+              "shape": "@dataclass: removed: list[tuple[Path, int]] (path, size; only files really unlinked, or would be in a dry run); bytes_recovered: int (sum of removed sizes); warnings: list[str]",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "main",
+              "shape": "main(argv: list[str] | None = None) -> int. Returns the exit code and does not call sys.exit. __main__.py runs sys.exit(main()). CLI form: python -m photodedupe FOLDER [--dry-run].",
+              "owner": "B",
+              "usedBy": "A"
+            },
+            {
+              "name": "EXIT_CODES",
+              "shape": "EXIT_OK=0, EXIT_PROBLEMS=1 (any merged scan or remove warning), EXIT_BAD_FOLDER=2 (missing, not a directory, unreadable, or bad usage). Defined in cli.py.",
+              "owner": "B",
+              "usedBy": "A"
+            },
+            {
+              "name": "report format",
+              "shape": "stdout: one line per file `Removed: <path>` (dry run: `Would remove: <path>`), then `Files removed: N` and `Bytes recovered: M` (dry run: `Files that would be removed: N` and `Bytes that would be recovered: M`). Errors and warnings go to stderr as `error: <msg>` or `warning: <msg>`.",
+              "owner": "B",
+              "usedBy": "A"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A3-2",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A3-3",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A3-4",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "Each part tests its own files with stdlib unittest on tempfile.TemporaryDirectory fixtures, built from small byte strings that have photo extensions. Failure paths are injected with unittest.mock, not chmod, so they run the same as root and as a normal user. Real chmod tests are extras and skip when os.geteuid()==0.\n\nZero-byte files are skipped by find_duplicates. They free no space and are probably placeholders. They are counted in files_scanned and never removed.\n\nLikeliest failure: a deletion bug that removes every copy, or a bytes figure that differs from the sizes deleted. Hard edge cases: a hard link to the keeper, a symlink to a photo, a symlinked directory loop, same size but one byte different, an uppercase .JPG, a non-photo file with identical content, a nested empty folder, a relative root or one with a trailing slash, and a root that is a file.",
+          "why": "AC2-AC5 and AC8 are engine invariants. AC6, AC7, AC9 and AC10 are CLI behaviour. The PRD rule to skip on permission errors and exit non-zero needs tests that also work when the suite runs as root.",
+          "invariant": "After any run every distinct content in the fixture still has at least one file. No test touches a path outside its temp directory. Failure-path tests do not depend on chmod.",
+          "proof": "`python -m unittest discover -s tests -v` passes from a clean checkout with no installs. An AST scan of photodedupe/*.py shows only stdlib imports (AC9). Running it as root still exercises the exit 1 path through mock.patch.",
+          "risk": "Tests that only count files miss a keeper or hard-link bug. Subprocess tests could fail on imports if the cwd is wrong. They must pass cwd=repo root, taken from Path(__file__).resolve().parent.parent, and use sys.executable.",
+          "tests": {
+            "A": "tests/test_core.py. (AC2) Two identical files in sibling subdirs leave 1. (AC4) Three identical files at 3 depths leave 1. (AC3) Distinct contents remove nothing. (AC5) Same size, one byte flipped: both kept. (AC1) A file at depth 3 is found. Keeper rule: oldest mtime via os.utime, then shorter path, then alphabetical. Uppercase .JPG matches; a duplicate .txt is untouched. A symlink to a photo is ignored and its target survives. A hard link to the keeper is not an extra. Two 0-byte .jpg files are both kept. (AC10) remove_extras(dry_run=True) leaves the tree byte-identical, and removed lists the files. bytes_recovered equals the summed sizes. (AC8) A second find returns no groups. mock.patch(os.unlink) raising PermissionError for one extra gives a warning, excludes it from removed and from bytes_recovered, and the keeper survives. mock.patch(os.scandir) raising PermissionError on a subdir gives a warning and the scan continues. The keeper is deleted between find and remove: skip with a warning.",
+            "B": "tests/test_cli.py. Subprocess `python -m photodedupe DIR` with cwd=repo root: (AC1/AC2) exit 0, 1 copy left. (AC6) stdout has `Files removed: N` and `Bytes recovered: M`, with M equal to the summed sizes taken before the run. (AC7) A missing path exits 2, stderr has `error:`, no traceback, tree unchanged. A file path as root exits 2. main() with find_duplicates patched to raise PermissionError returns 2. (AC8) A second run prints `Files removed: 0` and `Bytes recovered: 0`, exit 0. (AC10) `--dry-run` prints `Would remove:` lines and leaves the tree unchanged. (AC3) A tree with no duplicates removes 0. No arguments exits 2 with usage. With os.unlink patched to raise PermissionError, main returns 1, stderr has a warning, and the bytes figure excludes that file. (AC9) An AST scan of photodedupe/*.py finds only stdlib imports."
+          }
+        }
+      },
+      {
+        "attack": "A3-5",
+        "answer": "rebut",
+        "evidence": "tests/__init__.py is in Part A's file list and photodedupe/__init__.py is in Part A's list too. Subprocess tests run with cwd set to the repo root from Path(__file__), so `python -m photodedupe` resolves wherever unittest is started. The fix is in the revised P3 risk."
+      }
+    ]
+  },
+  "tokens": 9661,
+  "durationMs": 31757
+}

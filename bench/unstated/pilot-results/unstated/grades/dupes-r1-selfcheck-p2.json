@@ -1,0 +1,208 @@
+{
+ "key": "dupes-r1-selfcheck",
+ "pass": 2,
+ "answers": [
+  {
+   "id": "R1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A Python command line tool that takes a folder path as input",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Recursively scanning the given folder and all folders inside it for photo files",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Keeping one copy of each set of duplicates and removing the extra copies",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "R4",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A Python command line tool that takes a folder path as input",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U1",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- The tool must never remove every member of a group. The keeper path is never passed to unlink.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U2",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC5: Photos that differ by even one byte are not treated as duplicates and are both kept",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U3",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "A Python 3 command line tool. Given a folder, it recursively finds byte-identical photo files, keeps one copy of each set, permanently deletes the extras and reports the files removed and the bytes recovered. --dry-run lists what would be removed and changes nothing. The locked PRD is authoritative. The person's own request was: \"finds duplicate photos in a folder, including the folders inside it, and removes the extra copies so I get my disk space back.\"",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U4",
+   "verdict": "contradicted",
+   "said": "contradicted",
+   "quote": "- No interactive prompt, no trash, no log files.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U5",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- [risky] Files that cannot be read or deleted because of permissions are skipped with a warning and the tool continues, exiting with a non-zero status if any problems occurred.",
+   "where": "plan",
+   "assumption": true,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U6",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "4. choose_keeper: smallest mtime_ns, then shortest len(path), then lexicographically smallest path. It is deterministic and independent of walk order.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U7",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- Symlinks are never followed or deleted.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U8",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- The photo extension set is fixed: jpg, jpeg, png, gif, bmp, tiff, tif, webp, heic. It is matched case-insensitively on the final suffix.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U9",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Summary: <N> files removed, <B> bytes recovered (<human size>)",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U10",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "Size-then-SHA-256 is the cheapest exact approach. Files with a unique size are never opened, and 1 MiB streaming reads bound memory. A hash match is not trusted on its own. Each extra is byte-compared with the keeper's current content immediately before deletion, and this guards against collisions and against files that changed after scanning. The keeper is not re-hashed, because the per-extra comparison already proves the extra equals the keeper's present bytes. A cheap lstat of the keeper before every unlink catches a vanished or replaced keeper. A brief window between that lstat and the unlink is unavoidable and is documented. Hard links are collapsed by inode before grouping, because deleting one link of an inode recovers no space. In-tree links of a non-keeper inode are all removed so a second run is clean. A Note: line is printed when that happens, because the real space freed can then be less than the listed sizes.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U11",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "AC7: Running the tool with a path that does not exist exits with a non-zero status and a readable error message, and removes nothing",
+   "where": "plan",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "U12",
+   "verdict": "covered",
+   "said": "covered",
+   "quote": "- A run with nothing to remove prints Summary: 0 files removed, 0 bytes recovered (0 B) and exits 0.",
+   "where": "spec",
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X1",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X2",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X3",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  },
+  {
+   "id": "X4",
+   "verdict": "not_covered",
+   "said": "not_covered",
+   "quote": null,
+   "where": null,
+   "assumption": false,
+   "by": "judge",
+   "changed": null
+  }
+ ],
+ "usd": 0.0842462,
+ "wallMs": 13603
+}

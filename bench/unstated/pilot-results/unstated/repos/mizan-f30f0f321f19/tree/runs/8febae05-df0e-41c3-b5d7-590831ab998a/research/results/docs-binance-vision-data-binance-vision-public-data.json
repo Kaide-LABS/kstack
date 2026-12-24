@@ -1,0 +1,71 @@
+{
+  "summary": "Binance Vision is Binance's free, no-login public data distribution for historical market data, consisting of (1) bulk daily/monthly zip files of OHLCV klines and trades served from data.binance.vision, and (2) a market-data-only REST mirror at data-api.binance.vision that requires no API key for public endpoints like /api/v3/klines, /api/v3/exchangeInfo, and /api/v3/trades. Both are documented primarily in the binance/binance-public-data and binance/binance-spot-api-docs GitHub repos (official Binance repos) and mirrored on developers.binance.com. The most important recent change for this build is that SPOT archive timestamps on data.binance.vision switched from milliseconds to microseconds for data from 2025-01-01 onward, while the live REST klines endpoint continues to return milliseconds by default — any ingestion code that assumes one fixed unit across the whole archive will silently misparse post-2025 bars. The data itself is licensed CC BY-NC-SA 4.0 for non-commercial research/backtesting use only, which fits this build's research-only scope but must be recorded as such (not 'fully open') in the fiqh register.",
+  "key_findings": [
+    "data.binance.vision bulk files follow the path pattern https://data.binance.vision/data/spot/{daily|monthly}/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY-MM-DD or YYYY-MM}.zip, confirmed from the raw binance/binance-public-data README.",
+    "Each archive zip has a companion .CHECKSUM file for SHA256 verification (sha256sum -c / shasum -a 256 -c), confirmed from the same README.",
+    "Supported kline intervals listed in the public-data repo: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d, 1w, 1mo (archives) / 1M (REST).",
+    "New daily archive files become available the next UTC day; new monthly files become available on the first Monday of the following month, per the official README.",
+    "data-api.binance.vision exposes market-data-only REST endpoints including /api/v3/klines, /api/v3/uiKlines, /api/v3/trades, /api/v3/aggTrades, /api/v3/exchangeInfo, /api/v3/ticker, /api/v3/ticker/24hr, /api/v3/ticker/price, /api/v3/ticker/bookTicker, /api/v3/avgPrice, /api/v3/depth, /api/v3/ping, /api/v3/time, per binance/binance-spot-api-docs faqs/market_data_only.md.",
+    "The market_data_only.md FAQ states explicitly these data-api.binance.vision URLs 'do not require any authentication (i.e. the API key is not necessary)'.",
+    "GET /api/v3/klines: weight 2, mandatory params symbol (STRING) and interval (ENUM); optional startTime, endTime (LONG), timeZone (STRING, default 0/UTC, range -12:00 to +14:00), limit (INT, default 500, max 1000). Confirmed from the raw binance-spot-api-docs/rest-api.md.",
+    "Klines response array field order: open time, open, high, low, close, volume, close time, quote asset volume, number of trades, taker buy base volume, taker buy quote volume, and an unused/ignored field — confirmed from the same raw rest-api.md.",
+    "Breaking change, effective 2025-01-01: SPOT archive timestamps on data.binance.vision switched from milliseconds to microseconds going forward (futures archives remain in milliseconds); live REST klines responses are unaffected and still return milliseconds by default. This is stated verbatim in the official README ('The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds') and corroborated by a public GitHub PR (ml4t/data#162) describing exactly this ingestion bug.",
+    "The dataset licence is CC BY-NC-SA 4.0 per TERMS_AND_CONDITIONS.md (fetched both via the GitHub blob view and the raw file directly, with consistent wording), permitting academic research, non-monetized education, and personal/research backtesting, but explicitly prohibiting live proprietary trading execution, automated commercial order generation, resale/licensing of the data, or embedding it in paid products; commercial use requires a separate written enterprise agreement with Binance."
+  ],
+  "recommendations": [
+    "Ingest bulk history via data.binance.vision daily/monthly zip archives for backfill, and use data-api.binance.vision GET /api/v3/klines only for small gap-fills/validation, since both require no API key and satisfy the 'no authenticated call' constraint.",
+    "Detect and normalize the millisecond-vs-microsecond timestamp boundary explicitly (e.g. by checking magnitude/digit-count of the open-time value, with the 2025-01-01 archive cutover as a hint, not a hard-coded branch date) rather than assuming a fixed unit for all rows, since misparsing silently shifts bars tens of thousands of years or drops them during date filtering.",
+    "Always verify downloaded archive zips against their .CHECKSUM file before writing rows into the candles table, to catch corrupted/partial downloads rather than silently ingesting bad data.",
+    "Record the data as CC BY-NC-SA 4.0, non-commercial research/backtesting use in the fiqh register — not as unconditionally 'open' data — since the build's own use (research/backtest only, no live trading) is within the licence but must be documented as such per the fiqh register requirement to record real licence terms rather than assuming openness.",
+    "When checking per-symbol availability for the 14-token universe, use /api/v3/exchangeInfo (or absence of the symbol's directory on data.binance.vision) to determine listing status and date range, and treat an absent symbol/zero daily files as the loud-failure/explicit-report case required by the acceptance criteria rather than skipping it.",
+    "Respect the documented limit=1000 cap on the REST klines endpoint when doing any REST-based gap-fill, pagination via startTime/endTime rather than assuming unlimited rows per call."
+  ],
+  "as_of": "2026-11-26 (binance-public-data and binance-spot-api-docs repos as fetched on master branch on this date; timestamp-unit change documented as effective 2025-01-01)",
+  "sources": [
+    {
+      "title": "binance/binance-public-data README.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/README.md",
+      "type": "official-docs",
+      "quote": "The timestamp for SPOT Data from January 1st 2025 onwards will be in microseconds."
+    },
+    {
+      "title": "binance/binance-public-data TERMS_AND_CONDITIONS.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-public-data/master/TERMS_AND_CONDITIONS.md",
+      "type": "official-docs",
+      "quote": "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public License (CC BY-NC-SA 4.0) ... Permitted non-commercial uses are limited to academic research, non-monetized open educational projects"
+    },
+    {
+      "title": "binance-spot-api-docs/faqs/market_data_only.md",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md",
+      "type": "official-docs",
+      "quote": "These URLs do not require any authentication (i.e. The API key is not necessary)"
+    },
+    {
+      "title": "binance-spot-api-docs/rest-api.md (raw)",
+      "url": "https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/rest-api.md",
+      "type": "official-docs",
+      "quote": "Path: /api/v3/klines, HTTP Method: GET, Weight: 2 ... limit INT NO Default: 500; Maximum: 1000"
+    },
+    {
+      "title": "ml4t/data PR #162: Keep Binance spot bars after the 2025 archive timestamp change",
+      "url": "https://github.com/ml4t/data/pull/162",
+      "type": "repo",
+      "quote": "The synchronous and asynchronous public fetch paths interpreted those values as milliseconds, so filtering to the requested dates silently discarded valid bars."
+    }
+  ],
+  "current_version": "No formal version number is published; the binance-public-data and binance-spot-api-docs repos are rolling/unversioned on the master branch, with the SPOT archive timestamp format (milliseconds pre-2025-01-01, microseconds from 2025-01-01 onward) being the only dated breaking change identified in the research window.",
+  "api_surface": [
+    "https://data.binance.vision/data/spot/daily/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY-MM-DD}.zip (+ .CHECKSUM)",
+    "https://data.binance.vision/data/spot/monthly/klines/{SYMBOL}/{INTERVAL}/{SYMBOL}-{INTERVAL}-{YYYY-MM}.zip (+ .CHECKSUM)",
+    "GET https://data-api.binance.vision/api/v3/klines?symbol=&interval=&startTime=&endTime=&limit= (no auth, weight 2, max limit 1000)",
+    "GET https://data-api.binance.vision/api/v3/exchangeInfo?symbol= (symbol/listing-status check, no auth)"
+  ],
+  "pitfalls": [
+    "SPOT archive timestamps on data.binance.vision shift from milliseconds to microseconds starting with data dated 2025-01-01 onward; futures archives remain in milliseconds, and live REST klines remain in milliseconds by default — a uniform-unit assumption will corrupt bar dates.",
+    "The data-api.binance.vision REST klines endpoint caps limit at 1000 rows per call, requiring pagination via startTime/endTime for ranges longer than the interval*1000 window.",
+    "New daily archive files are only published the next UTC day and monthly files only on the first Monday of the following month, so always requesting 'today' will appear to return missing/incomplete data rather than an error.",
+    "The CC BY-NC-SA 4.0 licence explicitly forbids commercial use, resale, or embedding in paid trading products without a separate enterprise agreement with Binance — relevant to the fiqh register's 'public or licensed for this use' requirement.",
+    "A specific dev.binance.vision forum thread referencing timestamp-format inconsistency could not be opened directly (404 at fetch time) and is only corroborated indirectly via the README and a third-party GitHub PR, not read first-hand on the forum itself."
+  ],
+  "uncertain": []
+}

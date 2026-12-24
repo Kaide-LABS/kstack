@@ -1,0 +1,77 @@
+{
+  "summary": "Pydantic's official documentation (now served at pydantic.dev/docs/validation/latest/, with docs.pydantic.dev/latest/ redirecting there) covers Pydantic V2, currently at patch release v2.14.4 (Nov 19, 2026). Install via `pip install pydantic`. For this build's requirement of 'frozen Pydantic models', the supported API is `model_config = ConfigDict(frozen=True)` on a `BaseModel` subclass, which blocks attribute mutation after construction and auto-generates `__hash__` (making instances hashable if all fields are hashable) -- but Python does not truly enforce immutability and nested mutable containers (lists/dicts) can still be mutated in place. The core serialization/validation surface the build will use is `BaseModel`, `ConfigDict`, `model_validate()`, `model_dump()`/`model_dump_json()`, `Field`, `field_validator`, and `model_validator`. The dominant breaking-change event in the last 3 years is the V1-to-V2 migration (Config class to model_config, dict()/json()/parse_obj() renamed, validator/root_validator deprecated in favor of field_validator/model_validator, allow_mutation inverted to frozen), with smaller behavioral tightenings continuing through 2026 (Python version support drops, Decimal/multiple_of strictness, alias+extra='forbid' interaction).",
+  "key_findings": [
+    "Current stable Pydantic release is v2.14.4, released November 19, 2026 (jiter upgrade to v0.19.0 to fix a memory issue), per GitHub releases.",
+    "A final Pydantic v1 security-patch release, v1.10.27, was also published October 29, 2026, confirming v1 is legacy-maintenance-only and v2 is the current line.",
+    "Official docs state installation is simply `pip install pydantic`.",
+    "Immutability: 'Models can be configured to be immutable via model_config[\"frozen\"] = True. When this is set, attempting to change the values of instance attributes will raise errors' -- but 'In Python, immutability is not enforced.'",
+    "ConfigDict.frozen reference: default is False; setting frozen=True makes the model 'faux-immutable' and causes Pydantic to auto-generate a `__hash__()` method, making instances 'potentially hashable if all the attributes are hashable.'",
+    "Validation/serialization API: model_validate() validates from dicts or model instances; model_dump() returns a dict of the model's fields and values; model_dump_json() is the JSON equivalent (per migration guide, replacing V1's parse_obj()/dict()/json()).",
+    "V1->V2 migration guide breaking changes include: Config class -> model_config dict/ConfigDict; dict()->model_dump(); json()->model_dump_json(); parse_obj()->model_validate(); construct()->model_construct(); @validator deprecated for @field_validator; @root_validator replaced by @model_validator; allow_mutation -> frozen (inverted logic); orm_mode -> from_attributes; allow_population_by_field_name -> populate_by_name; Constrained* classes removed in favor of Annotated[type, Field(...)]; BaseSettings moved to the separate pydantic-settings package; TypeError in validators no longer auto-converts to ValidationError.",
+    "Recent-version (2023-2026) changelog items relevant going forward: v2.14.0 dropped Python 3.9 support and added Python 3.15 support, and added 'do not mutate model_config attribute' guidance; v2.14.1 made Decimal validation strictly enforce max_digits whole-digit limits; v2.14.2 changed JSON validation so keys matching only an unused alias are now treated as extra data (not silently dropped) when alias_generator + extra='forbid' are combined; v2.11.0b1 removed Python 3.8 support and deprecated instance-level access to model_fields/model_computed_fields."
+  ],
+  "recommendations": [
+    "Pin a recent Pydantic v2.x release (e.g. compatible with 2.14.x) and use the V2-only API throughout; do not use any deprecated V1 names (Config class, @validator, @root_validator, .dict(), .json(), .parse_obj()).",
+    "For the build's frozen bar model, use `model_config = ConfigDict(frozen=True)` on each BaseModel that must be immutable (candle/bar records), and rely on the auto-generated __hash__ only where every field is itself hashable (avoid list/dict-typed fields on frozen models, or they will still be mutable in place despite frozen=True).",
+    "Use model_validate()/model_dump() (and model_dump_json() where JSON output is needed) rather than any V1-era method names, consistent with the current official API.",
+    "If the fee/slippage override mechanism or date-range fields use Decimal or constrained numeric types, verify against the 2.14.1 Decimal max_digits strictness change and the 'multiple_of must be positive' constraint change, since these could newly reject previously-accepted values.",
+    "Check the project's actual Python runtime version against Pydantic's dropped-support list (3.8 removed as of 2.11.0b1; 3.9 removed as of 2.14.0) before upgrading Pydantic, to avoid an incompatible combination."
+  ],
+  "as_of": "Pydantic v2.14.4 (released 2026-11-19); documentation and changelog as read live at pydantic.dev/docs on 2026-11-26. The V1-to-V2 migration guide describes a change originally shipped mid-2023, just outside the strict 3-year window, but it remains the authoritative and still-current description of the breaking changes carried forward into every 2.x release since.",
+  "sources": [
+    {
+      "title": "Pydantic Validation - Get started (official docs, redirect target of docs.pydantic.dev/latest/)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/",
+      "type": "official-docs",
+      "quote": "Installation is straightforward: pip install pydantic"
+    },
+    {
+      "title": "Pydantic Models concepts (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/models/",
+      "type": "official-docs",
+      "quote": "Models can be configured to be immutable via model_config['frozen'] = True. When this is set, attempting to change the values of instance attributes will raise errors. ... In Python, immutability is not enforced."
+    },
+    {
+      "title": "Pydantic ConfigDict API reference (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/api/config/",
+      "type": "official-docs",
+      "quote": "this makes instances of the model potentially hashable if all the attributes are hashable."
+    },
+    {
+      "title": "Pydantic Migration Guide (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/migration/",
+      "type": "official-docs",
+      "quote": "you should set a class attribute called model_config to be a dict with the key/value pairs."
+    },
+    {
+      "title": "Pydantic Changelog (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/changelog/",
+      "type": "official-docs",
+      "quote": "This release drops support for Python 3.9 and adds support for Python 3.15."
+    },
+    {
+      "title": "pydantic/pydantic Releases (GitHub)",
+      "url": "https://github.com/pydantic/pydantic/releases",
+      "type": "repo",
+      "quote": "v2.14.4 ... Addressed memory issues and performance improvements ... upgrading jiter to v0.19.0 to address memory issues introduced by the previous jiter release."
+    }
+  ],
+  "current_version": "2.14.4 (Pydantic V2 line; released 2026-11-19)",
+  "api_surface": [
+    "class X(BaseModel) with model_config = ConfigDict(frozen=True) for immutable records",
+    "Field(...) for field constraints/defaults",
+    "model_validate() for constructing/validating from dict or model instance",
+    "model_dump() / model_dump_json() for serialization",
+    "field_validator decorator for field-level validation (replaces V1 @validator)",
+    "model_validator decorator for whole-model validation (replaces V1 @root_validator)"
+  ],
+  "pitfalls": [
+    "V1->V2 migration breaking changes carried into every current release: Config class removed in favor of model_config/ConfigDict; .dict()/.json()/.parse_obj()/.construct() renamed to model_dump()/model_dump_json()/model_validate()/model_construct(); @validator and @root_validator deprecated for @field_validator and @model_validator; allow_mutation replaced (and inverted) by frozen; orm_mode renamed from_attributes; Constrained* types removed for Annotated[type, Field(...)]; BaseSettings moved out to pydantic-settings.",
+    "frozen=True blocks attribute reassignment and gives a derived __hash__, but it does not deep-freeze nested mutable containers (lists/dicts inside a frozen model can still be mutated).",
+    "v2.14.0 dropped Python 3.9 support (and 2.11.0b1 dropped 3.8) -- check runtime compatibility before pinning a Pydantic version.",
+    "v2.14.1 tightened Decimal validation to strictly enforce max_digits whole-digit limits; v2.14.0 requires multiple_of constraints to be positive -- either could newly reject previously-valid numeric inputs.",
+    "v2.14.2 changed JSON validation so a key matching only an unused alias is now treated as 'extra' data (and can trigger extra='forbid' errors) rather than being silently dropped, when alias_generator is combined with extra='forbid'.",
+    "2.11.0b1 deprecated accessing model_fields/model_computed_fields on instances (access via the class instead)."
+  ],
+  "uncertain": []
+}

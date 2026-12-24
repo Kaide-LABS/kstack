@@ -1,0 +1,92 @@
+{
+  "summary": "Pydantic's official docs (pydantic.dev/docs/validation) confirm the current stable release is v2.14.4 (released 2026-11-19), installed via `pip install pydantic`. For this build's frozen Pydantic models the relevant API is `ConfigDict(frozen=True, strict=True, extra='forbid')` set as `model_config` on `BaseModel` subclasses, with `@field_validator`/`@model_validator` for any validation logic. The v1→v2 migration (landed 2023, last v1 patch v1.10.27 released 2026-10-29 marks v1 as finished/EOL) renamed most methods (`dict()`→`model_dump()`, `parse_obj()`→`model_validate()`) and changed `Config` class to `model_config` dict — relevant because any adapter/gate code must use v2-only API, not v1 patterns. mypy --strict integration requires the `pydantic.mypy` plugin plus a `[tool.pydantic-mypy]` block (`init_forbid_extra`, `init_typed`, `warn_required_dynamic_aliases`) to get full strict-mode benefit on frozen models.",
+  "key_findings": [
+    "Current stable version: Pydantic v2.14.4, released 2026-11-19 (per official docs page content fetched live); most recent prior releases v2.14.3 (2026-11-04), v2.14.2 (2026-10-29), v2.14.1 (2026-10-11), v2.14.0 (2026-10-08).",
+    "v1.10.27 (2026-10-29) is described on the official docs as the final v1 release — v1 is effectively EOL; new code should target v2 only.",
+    "Installation: `pip install pydantic` (no extras needed for core frozen-model usage); official quote: 'Installing Pydantic is as simple as: pip install pydantic'.",
+    "Frozen models: set `model_config = ConfigDict(frozen=True)` on a `BaseModel` subclass; attempting attribute assignment raises `ValidationError` with `type=frozen_instance`. Nested mutable containers (dict/list fields) remain mutable even when the model itself is frozen.",
+    "Strict mode: `ConfigDict(strict=True)` globally, or `Field(strict=True)` / `Annotated[int, Strict()]` (e.g. `StrictInt`) per-field; field-level strict settings override model-level config.",
+    "`extra='forbid'` (vs default `'ignore'` and `'allow'`) raises validation errors on unexpected keyword fields — relevant to the contract requiring provenance/licence fields be mandatory, not silently dropped.",
+    "mypy plugin: add `plugins = [\"pydantic.mypy\"]` under `[tool.mypy]`; a `[tool.pydantic-mypy]` section with `init_forbid_extra = true`, `init_typed = true`, `warn_required_dynamic_aliases = true` gives stricter type-checking of model `__init__` signatures, complementing (not replacing) mypy's own `--strict` flags.",
+    "v2 validator decorators: `@field_validator('field', mode='after'|'before'|'plain'|'wrap')` (must be combined with `@classmethod`) and `@model_validator(mode='after'|'before'|'wrap')` (mode='after' is an instance method returning `Self`) replace v1's `@validator`/`@root_validator`.",
+    "v1→v2 breaking changes documented on the official migration page: `dict()`→`model_dump()`, `json()`→`model_dump_json()`, `parse_obj()`→`model_validate()`, `construct()`→`model_construct()`; nested `class Config` replaced by `model_config` dict; `allow_mutation` removed in favor of `frozen`; `orm_mode`→`from_attributes`; `BaseSettings` moved to separate `pydantic-settings` package; `Constrained*` classes removed in favor of `Annotated[type, Field(...)]`; float→int coercion now rejects non-zero decimals; bare `Optional[str]` without a default is now required-but-nullable, matching dataclass semantics.",
+    "Deprecated v1-style methods still function in v2 but emit `DeprecationWarning`, so `ruff`/mypy-clean, warning-free code for this build should use only the `model_*` v2 API."
+  ],
+  "recommendations": [
+    "Use `model_config = ConfigDict(frozen=True, strict=True, extra='forbid')` on every adapter/gate output model to satisfy 'all new models are frozen Pydantic' plus reject malformed/missing provenance and licence fields (acceptance criterion 11) at construction time via Pydantic validation rather than a manual check.",
+    "Require provenance/licence fields as plain required fields (no default) so that `extra='forbid'` plus missing-field validation naturally produces the 'test rejects construction when they are missing' behavior.",
+    "Add `plugins = [\"pydantic.mypy\"]` to `[tool.mypy]` and a `[tool.pydantic-mypy]` block with `init_forbid_extra = true, init_typed = true, warn_required_dynamic_aliases = true` so mypy --strict correctly type-checks frozen-model constructors used by the gate and adapter.",
+    "Use only v2 API (`model_dump`, `model_validate`, `model_construct`, `field_validator`/`model_validator` with explicit `mode=`) — do not use deprecated v1-era names, since they will raise `DeprecationWarning` under ruff/mypy-clean requirements and the project should not rely on a library edition (v1) that is now EOL.",
+    "For verdict/criterion fields in the gate output, consider `StrictBool`/`StrictInt` or `Field(strict=True)` on literal verdict fields so a caller cannot pass a loosely-coerced value where a computed one is expected — reinforcing 'no code path lets a caller-supplied boolean set the verdict'.",
+    "Pin pydantic in the base dependency set only (it has no heavy transitive deps), keeping it fully separate from the torch/TimesFM optional extra."
+  ],
+  "as_of": "v2.14.4, documentation fetched 2026-11-26",
+  "sources": [
+    {
+      "title": "Pydantic — Get Started (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/",
+      "type": "official-docs",
+      "quote": "Installing Pydantic is as simple as: pip install pydantic"
+    },
+    {
+      "title": "Pydantic — Models concepts (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/models/",
+      "type": "official-docs",
+      "quote": "To make a Pydantic model immutable, use model_config with ConfigDict and set frozen=True ... Raises ValidationError with type=frozen_instance"
+    },
+    {
+      "title": "Pydantic — Migration guide v1→v2 (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/migration/",
+      "type": "official-docs",
+      "quote": "dict() → model_dump() ... Models now use a model_config class attribute (a dictionary) instead of a nested Config class."
+    },
+    {
+      "title": "Pydantic — Strict Mode concepts (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/strict_mode/",
+      "type": "official-docs",
+      "quote": "When strict mode is enabled, Pydantic will be much less lenient when coercing data, and will instead error if the data is not of the correct type."
+    },
+    {
+      "title": "Pydantic — Mypy integration (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/integrations/dev-tools/mypy/",
+      "type": "official-docs",
+      "quote": "plugins = [\"pydantic.mypy\"] ... [tool.pydantic-mypy] init_forbid_extra = true"
+    },
+    {
+      "title": "Pydantic — Validators concepts (official docs)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/validators/",
+      "type": "official-docs",
+      "quote": "@field_validator('number', mode='after') @classmethod def validate_number(cls, value: int) -> int: ... return value"
+    },
+    {
+      "title": "Pydantic release history (fetched via official source)",
+      "url": "https://github.com/pydantic/pydantic/releases",
+      "type": "repo",
+      "quote": "v2.14.4 - November 19, 2026 ... v1.10.27 - October 29, 2026 (final v1 release)"
+    }
+  ],
+  "current_version": "2.14.4",
+  "api_surface": [
+    "pydantic.BaseModel",
+    "pydantic.ConfigDict(frozen=True, strict=True, extra='forbid')",
+    "model_config class attribute",
+    "pydantic.Field(strict=True, ...)",
+    "pydantic.StrictInt / pydantic.StrictBool / Annotated[T, Strict()]",
+    "@field_validator(<field>, mode='after'|'before'|'plain'|'wrap') + @classmethod",
+    "@model_validator(mode='after'|'before'|'wrap')",
+    "model_dump() / model_dump_json()",
+    "model_validate() / model_validate_json()",
+    "model_construct()",
+    "pydantic.mypy plugin via [tool.mypy] plugins and [tool.pydantic-mypy] settings"
+  ],
+  "pitfalls": [
+    "v1 is finished: last release v1.10.27 (2026-10-29) is marked the final v1 release on the official docs — do not target v1-only APIs.",
+    "Deprecated v1 methods (dict(), json(), parse_obj(), construct(), @validator, @root_validator, nested class Config, allow_mutation, orm_mode) still run under v2 but emit DeprecationWarning, which can fail a warnings-as-errors/ruff-clean gate.",
+    "frozen=True blocks attribute reassignment but does NOT deep-freeze nested mutable containers (dict/list fields can still be mutated in place) — relevant if any gate output model nests a dict/list that should also be immutable.",
+    "Strict mode and float→int coercion changed semantics versus v1: Model(x=10.2) where x: int now raises a validation error instead of silently truncating.",
+    "Optional[str] without an explicit default is now a required-but-nullable field (must be passed, can be None) — easy source of accidental 'missing required field' errors if code assumes v1's implicit-default-None behavior.",
+    "BaseSettings, color/payment-card types, and Constrained* classes were removed/relocated from core pydantic in v2 (now in pydantic-settings / pydantic-extra-types, or replaced by Annotated[Field(...)]) — do not import from pydantic directly.",
+    "mypy --strict alone does not get full Pydantic-aware checking; the pydantic.mypy plugin plus [tool.pydantic-mypy] settings (init_forbid_extra, init_typed, warn_required_dynamic_aliases) must be explicitly configured for frozen-model constructors to type-check correctly."
+  ],
+  "uncertain": []
+}
