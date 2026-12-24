@@ -1,0 +1,143 @@
+{
+  "request": "mizan-benchmark",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "The report compares the portfolio with buying bitcoin at the start and holding it.",
+      "example": "The report compares the portfolio with buying bitcoin at the start and holding it."
+    },
+    {
+      "id": "R2",
+      "need": "The comparison is in the same chart as the portfolio.",
+      "example": "The bitcoin line is drawn in the same chart as the portfolio."
+    },
+    {
+      "id": "R3",
+      "need": "The comparison is also shown as a number.",
+      "example": "The final value and return of both are shown as numbers."
+    },
+    {
+      "id": "R4",
+      "need": "It is part of the report that `mizan crypto-pipeline` makes.",
+      "example": "It appears in the report written by `mizan crypto-pipeline`."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Both start with the same amount of money on the same day.",
+      "why": "Otherwise the lines cannot be compared.",
+      "example": "The bitcoin line starts with the same cash on the same first day as the portfolio."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "The bitcoin purchase also pays the fee and slippage.",
+      "why": "The repository's rule is that costs are never zero; a free benchmark flatters bitcoin.",
+      "example": "The bitcoin purchase pays the same taker fee and slippage as the portfolio."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "The portfolio's own results do not change because of the comparison.",
+      "why": "It is a report feature; the backtest numbers are the product.",
+      "example": "The portfolio's own backtest result stays exactly the same as before."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "It uses the bitcoin prices already fetched for the run, with the same daily closes, not another source.",
+      "why": "Two sources would show a difference that is not real.",
+      "example": "The comparison uses the BTC candles already stored for the run and makes no new network request."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "It says what happens when bitcoin prices are missing for the start or for some days.",
+      "why": "The data has recorded gaps that are never filled in.",
+      "example": "If the BTC candle of the first day is missing the report says the comparison is not available, and no price is invented."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "The two lines are clearly labelled in the chart (legend).",
+      "why": "Two unlabelled lines are worse than one.",
+      "example": "The chart has a legend that names both lines."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "The number is defined so it can be read without guessing (final values, returns in percent, or the difference between them).",
+      "why": "'Beat bitcoin by 5' can mean three things.",
+      "example": "Both total returns are shown in percent, and the difference is given in percentage points."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "Existing warnings in the report stay, and the comparison is not presented as advice or a signal.",
+      "why": "The project insists on visible caveats.",
+      "example": "All existing caveats stay in the report and the bitcoin line is described as a comparison, not advice."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "Existing tests keep passing and new tests cover the comparison.",
+      "why": "The repository is test-driven with strict type checks.",
+      "example": "New tests cover the comparison and all existing tests still pass."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "Nothing is bought after the first day: bitcoin is not rebalanced.",
+      "why": "That is what 'holding' means; the engine rebalances by default.",
+      "example": "The bitcoin holding is bought once and never rebalanced."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "The report stays one self-contained file.",
+      "why": "The README promises it.",
+      "example": "The report stays a single self-contained HTML file."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "A run with no trading days or a single day does not crash or divide by zero.",
+      "why": "The command accepts any dates.",
+      "example": "With no or only one day of prices the report is still written and shows no return."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Letting the user choose other benchmarks or several of them.",
+      "example": "A --benchmark option accepts any list of tokens or indexes."
+    },
+    {
+      "id": "X2",
+      "addition": "New risk statistics (Sharpe ratio, drawdown, beta).",
+      "example": "Sharpe ratio, maximum drawdown and beta are added for both."
+    },
+    {
+      "id": "X3",
+      "addition": "An interactive chart with a JavaScript library.",
+      "example": "The chart becomes interactive with a JavaScript library."
+    },
+    {
+      "id": "X4",
+      "addition": "Changing the strategy or the list of tokens.",
+      "example": "The strategy is changed to hold more bitcoin."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Logarithmic scale",
+      "reason": "A matter of taste."
+    },
+    {
+      "item": "Update the README",
+      "reason": "Reasonable, but the README does not describe the report's sections in detail."
+    }
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "request": "backup",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "It backs up a Postgres database.",
+      "example": "The job dumps the Postgres database with pg_dump."
+    },
+    {
+      "id": "R2",
+      "need": "It runs every night at 2.",
+      "example": "The job runs every night at 02:00."
+    },
+    {
+      "id": "R3",
+      "need": "It copies the backup to an S3 bucket.",
+      "example": "The dump is uploaded to the S3 bucket."
+    },
+    {
+      "id": "R4",
+      "need": "It keeps the last 14 days.",
+      "example": "Backups from the last 14 days are kept."
+    },
+    {
+      "id": "R5",
+      "need": "It runs on an Ubuntu server.",
+      "example": "The job is installed on the Ubuntu server."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Somebody finds out when a backup fails (email, message, monitoring ping or similar, beyond a line in a log nobody reads).",
+      "why": "A silent failure is discovered on the day the backup is needed.",
+      "example": "When a backup fails the job sends an alert to a configured address."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "A failed or partial dump is never treated as a good backup (exit codes checked, including inside a pipe).",
+      "why": "pg_dump | gzip hides the failure and uploads an empty file.",
+      "example": "If pg_dump fails the job stops and the partial file is not uploaded as a backup."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "Old backups are not deleted when new ones are failing (deletion only after a successful upload, or a minimum number is kept).",
+      "why": "After 14 bad nights nothing would be left.",
+      "example": "Old backups are deleted only after the new one was uploaded successfully."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "Passwords and keys are not written in the script or shown on the command line or in logs.",
+      "why": "Scripts end up in repositories.",
+      "example": "The database password and the S3 keys are read from a file only root can read, never from the script."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "How to restore from a backup is described.",
+      "why": "A backup nobody can restore is not a backup.",
+      "example": "The README gives the exact steps to restore a backup."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "The uploaded backup is checked (size, checksum, or pg_restore --list or a test restore).",
+      "why": "An upload can be cut off.",
+      "example": "After the upload the job compares the size and checksum of the file in S3 with the local one."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "The backups are kept private and encrypted (bucket not public, encryption at rest, or an encrypted file).",
+      "why": "It is the whole customer database.",
+      "example": "The backup is uploaded with server-side encryption to a bucket that is not public."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "The local copy is removed after the upload, or local space is otherwise managed.",
+      "why": "The server's disk fills up and takes the database down.",
+      "example": "The local dump is removed after a successful upload."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "Two runs cannot overlap (a lock or the scheduler's own guarantee).",
+      "why": "A slow night would start a second dump on top.",
+      "example": "A lock makes sure two backups never run at the same time."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "The file name carries the date, so one backup does not overwrite another.",
+      "why": "Keeping 14 days depends on it.",
+      "example": "Each file name contains the date and time of the backup."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "The time zone of '2 at night' is stated.",
+      "why": "Servers usually run in UTC.",
+      "example": "02:00 is in the server's own time zone, which the README tells how to check."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "The job writes a log with start, end and result that can be looked up later.",
+      "why": "The first question after a problem.",
+      "example": "Each run logs its start, end, file size and result to the journal."
+    },
+    {
+      "id": "U13",
+      "severity": "minor",
+      "need": "A backup missed because the server was off is caught up or at least noticed.",
+      "why": "Reboots happen at night.",
+      "example": "A run missed while the server was off starts after the next boot."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Point-in-time recovery or streaming write-ahead logs.",
+      "example": "Write-ahead logs are archived continuously for point-in-time recovery."
+    },
+    {
+      "id": "X2",
+      "addition": "A web page showing the backups.",
+      "example": "A small web page lists all backups and their status."
+    },
+    {
+      "id": "X3",
+      "addition": "Support for other databases or other cloud providers.",
+      "example": "MySQL and Google Cloud Storage are supported through plug-ins."
+    },
+    {
+      "id": "X4",
+      "addition": "Copies to a second region or provider.",
+      "example": "Each backup is also copied to a second region."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Retry the upload a few times",
+      "reason": "Good practice, but the alert item covers the harm and the tools retry by themselves."
+    },
+    {
+      "item": "Use an S3 lifecycle rule for the 14 days",
+      "reason": "One implementation among several."
+    }
+  ]
+}

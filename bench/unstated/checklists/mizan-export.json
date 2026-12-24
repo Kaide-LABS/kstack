@@ -1,0 +1,158 @@
+{
+  "request": "mizan-export",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "The command is called `mizan events-export`.",
+      "example": "The new subcommand is `mizan events-export`."
+    },
+    {
+      "id": "R2",
+      "need": "It writes the collected events to a CSV file.",
+      "example": "The command writes the collected events to a CSV file."
+    },
+    {
+      "id": "R3",
+      "need": "The person can pick the source.",
+      "example": "A --source option limits the export to one or more sources."
+    },
+    {
+      "id": "R4",
+      "need": "The person can pick a date range.",
+      "example": "--from and --to options limit the export to a date range."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Text containing commas, quotes or line breaks stays in its own cell (proper CSV quoting).",
+      "why": "Headlines are full of commas; columns would shift.",
+      "example": "Fields with commas, quotes or line breaks are quoted by the csv module."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "Text from outside that starts like a formula (=, +, -, @) cannot run when the file is opened in Excel.",
+      "why": "The headlines are written by strangers, and the user said Excel.",
+      "example": "A cell that starts with =, +, - or @ is prefixed with an apostrophe so Excel does not run it as a formula."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "The file opens in Excel with accents and other non-English letters intact (UTF-8 with a BOM or an equivalent choice).",
+      "why": "Without it Excel shows garbled text for European Central Bank items.",
+      "example": "The file is written as UTF-8 with a BOM so Excel shows accents correctly.",
+      "code": "utf-8-sig|\\bBOM\\b|byte[- ]order mark"
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "It says which date the range filters on (first seen by the log, or published) and whether the end day is included.",
+      "why": "The log stores both and they can differ by days; a wrong guess silently drops rows.",
+      "example": "The date range filters on the first-seen time, and both the first and the last day are included."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "A missing events database gives a clear error and a failing exit code, as the other events commands do, and creates no empty database.",
+      "why": "The existing commands stop with a HALT line and exit 1.",
+      "example": "If the events database does not exist the command prints a HALT line and exits with code 1."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "The event log is only read, never changed, by the export.",
+      "why": "The repository promises an append-only record.",
+      "example": "The database is opened read-only and the export never changes it."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "It says what an exported row contains in readable form (for example title, link, source and time), rather than a dump of the raw stored blob.",
+      "why": "The table stores raw XML and GDELT bytes, useless in Excel.",
+      "example": "Each row has the source, title, link, published time and first-seen time, parsed from the stored item."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "It says what happens when an item has several revisions (all of them, or only the latest).",
+      "why": "The log stores one row per revision; duplicates would look like bugs.",
+      "example": "Only the latest revision of each item is exported."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "It says what happens when the output file already exists.",
+      "why": "Overwriting last week's edited sheet is a nasty surprise.",
+      "example": "If the output file already exists the command refuses unless --force is given."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "Times in the file carry or state their time zone.",
+      "why": "The log is in UTC; the reader is not.",
+      "example": "All times are written in UTC and the column names say so."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "An export that matches no events says so and still behaves predictably (header-only file or a message).",
+      "why": "An empty sheet looks like a failure.",
+      "example": "When no events match, a file with only the header is written and the command says 0 rows."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "A wrong source name, a malformed date or a start after the end is refused with a clear message.",
+      "why": "Typos should not produce an empty file.",
+      "example": "An unknown source, a malformed date or a start date after the end date is refused with a message."
+    },
+    {
+      "id": "U13",
+      "severity": "moderate",
+      "need": "The change comes with tests in the existing test suite.",
+      "why": "The repository tests every command and runs strict checks.",
+      "example": "Tests for the new command are added under tests/ and run with pytest."
+    },
+    {
+      "id": "U14",
+      "severity": "minor",
+      "need": "The event log documentation or README mentions the new command.",
+      "why": "docs/EVENT_LOG.md describes every events command.",
+      "example": "docs/EVENT_LOG.md describes the new command and its options."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Writing real Excel .xlsx files or adding an Excel library.",
+      "example": "The command can also write .xlsx files with openpyxl."
+    },
+    {
+      "id": "X2",
+      "addition": "More output formats such as JSON or Parquet.",
+      "example": "JSON and Parquet output are also supported."
+    },
+    {
+      "id": "X3",
+      "addition": "Fetching new events as part of the export.",
+      "example": "The export first collects new events from all sources."
+    },
+    {
+      "id": "X4",
+      "addition": "Sending or scheduling the export.",
+      "example": "The export can be scheduled daily and sent by email."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Streaming rows instead of loading all",
+      "reason": "Depends on size; the log is small today."
+    },
+    {
+      "item": "Column selection option",
+      "reason": "Taste; easily done in Excel."
+    }
+  ]
+}

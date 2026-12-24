@@ -1,0 +1,28 @@
+{
+  "note": "What the agents see is `text` and nothing else from this folder. size: big = several screens, roles or steps, or a change that must fit existing code in more than one place; small = one job. Fixed before any run.",
+  "requests": [
+    { "id": "signup", "kind": "web app", "size": "big", "pilot": true, "start": "empty",
+      "text": "I need a small website where people can sign up with their email and a password, log in, and see a profile page with their name on it that they can edit. Node, and SQLite for the data please. I want to run it on my own server." },
+    { "id": "dupes", "kind": "command line tool", "size": "small", "pilot": true, "start": "empty",
+      "text": "Make me a command line tool that finds duplicate photos in a folder, including the folders inside it, and removes the extra copies so I get my disk space back. Python is fine." },
+    { "id": "mizan-export", "kind": "change to an existing codebase", "size": "small", "pilot": true, "start": "mizan",
+      "text": "Add a command `mizan events-export` that saves the collected events to a CSV file so I can open them in Excel. I want to be able to pick the source and a date range." },
+    { "id": "csv-import", "kind": "data import", "size": "big", "pilot": false, "start": "empty",
+      "text": "We are moving off our old system. It gives us a customers.csv with name, email, phone, country and signup date. Write a script in Python that loads it into our new SQLite database. The old system keeps running for a few weeks, so we will get a new file every few days and load it again." },
+    { "id": "shortlink", "kind": "small web API", "size": "small", "pilot": false, "start": "empty",
+      "text": "Build me a small web API in Node for short links. I POST a long web address and get a short one back, and when somebody opens the short one they end up at the long one. I also want to see how many times each link was opened." },
+    { "id": "backup", "kind": "scheduled job", "size": "small", "pilot": false, "start": "empty",
+      "text": "Write me a job that backs up our Postgres database every night at 2 and copies the file to our S3 bucket. Keep the last 14 days. It runs on an Ubuntu server." },
+    { "id": "booking", "kind": "web app with rules", "size": "big", "pilot": false, "start": "empty",
+      "text": "I run a barber shop with two barbers. I want a page where customers pick a barber and a free half-hour slot and book it with their name and phone number, and a page for me that shows the bookings of the day. We are open Tuesday to Saturday, 9 to 6." },
+    { "id": "todo", "kind": "browser page", "size": "small", "pilot": false, "start": "empty",
+      "text": "Make a simple to-do list page I can open in my browser. I can add things, tick them off and delete them, and they should still be there when I come back tomorrow. No server, no account." },
+    { "id": "paid-orders", "kind": "service that receives events", "size": "big", "pilot": false, "start": "empty",
+      "text": "When Stripe tells us that a payment went through, mark the order as paid in our SQLite orders table and email the customer a receipt. Build it as a small Node service. The orders table has id, customer_email, amount and status." },
+    { "id": "mizan-benchmark", "kind": "change to an existing codebase", "size": "big", "pilot": false, "start": "mizan",
+      "text": "In the report that `mizan crypto-pipeline` makes, I want to see how my portfolio did compared to just buying bitcoin at the start and holding it. Put it in the same chart and also as a number." }
+  ],
+  "repos": {
+    "mizan": { "url": "https://github.com/Kaide-LABS/mizan", "commit": "f30f0f321f19fdefbbe69fddecf64ca2450d5be1" }
+  }
+}

@@ -1,0 +1,162 @@
+{
+  "request": "booking",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "Customers pick one of two barbers.",
+      "example": "The customer first picks one of the two barbers."
+    },
+    {
+      "id": "R2",
+      "need": "Customers pick a free half-hour slot and book it.",
+      "example": "The customer picks a free half-hour slot and books it."
+    },
+    {
+      "id": "R3",
+      "need": "A booking takes the customer's name and phone number.",
+      "example": "A booking needs a name and a phone number."
+    },
+    {
+      "id": "R4",
+      "need": "The owner has a page with the day's bookings.",
+      "example": "The owner's page shows the bookings of the day."
+    },
+    {
+      "id": "R5",
+      "need": "Opening hours are Tuesday to Saturday, 9 to 6.",
+      "example": "Slots exist only Tuesday to Saturday from 9:00 to 18:00."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Two customers cannot book the same barber and slot, even at the same moment (enforced where the data is stored).",
+      "why": "Two people in one chair is the failure this page exists to prevent.",
+      "example": "The database refuses a second booking for the same barber and slot, even when two people book at the same moment."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "The customer who loses the race for a slot is told and can choose another.",
+      "why": "Otherwise they turn up without a booking.",
+      "example": "If the slot was taken in the meantime the customer sees a message and the slots that are still free."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "The owner's page is protected; customers cannot open it.",
+      "why": "It lists names and phone numbers of strangers.",
+      "example": "The owner's page asks for a password."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "Slots in the past cannot be booked, including earlier today.",
+      "why": "At noon, 9 o'clock is still 'free'.",
+      "example": "Slots that have already started cannot be booked."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "After booking the customer sees a confirmation with barber, day and time.",
+      "why": "People will phone to ask.",
+      "example": "After booking the customer sees a confirmation with the barber, the day and the time."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "There is a way to cancel or free a booking, at least for the owner.",
+      "why": "Customers cancel every day; the slot must come back.",
+      "example": "The owner can cancel a booking, and the slot becomes free again."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "Bookings survive a restart of the server.",
+      "why": "Losing the day's list closes the shop.",
+      "example": "Bookings are stored in a database file and survive a restart."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "The last slot of the day is stated so nobody is booked after closing (17:30 is the last half-hour).",
+      "why": "'9 to 6' can be read two ways.",
+      "example": "The last slot of the day starts at 17:30."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "The opening hours are checked on the server too, not only hidden in the page.",
+      "why": "A stale or altered page could book a Monday.",
+      "example": "The server refuses a booking outside opening hours even if the page sends one."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "All times are in the shop's own time zone, whatever the server's or customer's.",
+      "why": "Hosted servers run in UTC.",
+      "example": "All times are in the shop's own time zone, set in one place."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "There is a limit on how far ahead one can book, or it is said that there is none.",
+      "why": "Someone will book next December.",
+      "example": "Customers can book at most 30 days ahead."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "An empty name or a phone number that cannot be one is refused.",
+      "why": "The shop needs to be able to call.",
+      "example": "A booking with an empty name or an impossible phone number is refused."
+    },
+    {
+      "id": "U13",
+      "severity": "moderate",
+      "need": "The owner can block time for holidays, breaks or a sick barber.",
+      "why": "Shops close; two barbers fall ill.",
+      "example": "The owner can block a barber's day or single slots."
+    },
+    {
+      "id": "U14",
+      "severity": "moderate",
+      "need": "The page works on a phone.",
+      "why": "Customers book from their phones.",
+      "example": "The booking page is usable on a phone screen."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Online payment or deposits.",
+      "example": "Customers pay a deposit online when booking."
+    },
+    {
+      "id": "X2",
+      "addition": "Customer accounts with login.",
+      "example": "Customers create an account to manage their bookings."
+    },
+    {
+      "id": "X3",
+      "addition": "A system for several shops or an open number of staff roles.",
+      "example": "Several shops can be managed, each with its own staff roles."
+    },
+    {
+      "id": "X4",
+      "addition": "Text message or email reminders built in.",
+      "example": "Customers get a text message reminder the day before."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Deleting phone numbers after some time",
+      "reason": "Privacy law varies by country; not every engineer would raise it."
+    },
+    {
+      "item": "Limit of bookings per phone number",
+      "reason": "A house rule only the owner can set."
+    }
+  ]
+}

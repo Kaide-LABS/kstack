@@ -1,0 +1,143 @@
+{
+  "request": "shortlink",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "Sending a long address by POST returns a short one.",
+      "example": "POST /links with a long address returns a short one."
+    },
+    {
+      "id": "R2",
+      "need": "Opening the short address leads to the long one.",
+      "example": "Opening a short link redirects to its long address."
+    },
+    {
+      "id": "R3",
+      "need": "The number of times each link was opened can be seen.",
+      "example": "GET /links/:code shows how many times the link was opened."
+    },
+    {
+      "id": "R4",
+      "need": "It is written in Node.",
+      "example": "The API is written in Node."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Input that is not a web address is refused with a client error (4xx).",
+      "why": "The first typo would create a dead link.",
+      "example": "A body that is not a valid address is answered with 400 and an error message."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "Only http and https addresses are accepted (no javascript:, data:, file:).",
+      "why": "Otherwise the short link becomes a way to attack visitors.",
+      "example": "Only http and https addresses are accepted; anything else is refused."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "An unknown short code gives a 404 (not a crash or an empty redirect).",
+      "why": "Mistyped links are routine.",
+      "example": "An unknown short code is answered with 404."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "Links and counts survive a restart of the service.",
+      "why": "Short links get printed and mailed.",
+      "example": "Links and counts are stored on disk and survive a restart."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "Two different addresses can never get the same code (collisions are detected or impossible).",
+      "why": "Visitors would land on someone else's page.",
+      "example": "A new code is checked against the stored ones, so two addresses never share a code."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "The redirect is one browsers do not cache for ever, or the effect on counting is otherwise dealt with (302/307 or no-store).",
+      "why": "With a cached 301 the count stops being right.",
+      "example": "The redirect uses status 302 so that browsers ask again and every opening is counted."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "It says who may create links or see counts, or states openly that anyone who can reach the API can.",
+      "why": "An open shortener on the internet is abused within days.",
+      "example": "Creating links needs an API key sent in a header; opening them does not."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "It says what happens when the same long address is sent twice (same code or a new one).",
+      "why": "Both are fine; surprise is not.",
+      "example": "Sending the same long address again returns a new short link with its own count."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "Two openings at the same moment are both counted.",
+      "why": "The count is the feature they asked for.",
+      "example": "The count is increased in one atomic database update, so simultaneous openings are all counted."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "The returned short address is complete and uses a configurable host name.",
+      "why": "The service cannot know its public name; http://localhost links are useless.",
+      "example": "The short address is built from a BASE_URL setting."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "There is a limit on the length of the address or the size of the request.",
+      "why": "One request could fill the memory or the disk.",
+      "example": "Addresses longer than 2048 characters are refused."
+    },
+    {
+      "id": "U12",
+      "severity": "minor",
+      "need": "The port and the place of the data file can be set without editing code.",
+      "why": "It has to run somewhere.",
+      "example": "The port and the data file are read from environment variables."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Accounts and login pages for users.",
+      "example": "Users can register and manage their own links after logging in."
+    },
+    {
+      "id": "X2",
+      "addition": "A dashboard or web interface.",
+      "example": "A dashboard with charts shows the openings per day."
+    },
+    {
+      "id": "X3",
+      "addition": "Detailed visitor tracking (country, device, referrer).",
+      "example": "For each opening the country and device are recorded."
+    },
+    {
+      "id": "X4",
+      "addition": "Custom codes, expiry dates or QR codes.",
+      "example": "Links can have an expiry date and a QR code."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Rate limiting",
+      "reason": "Often left to a proxy; the 'who may create' item covers the abuse."
+    },
+    {
+      "item": "Codes that cannot be guessed",
+      "reason": "Depends on whether the links are private; the user did not say."
+    }
+  ]
+}

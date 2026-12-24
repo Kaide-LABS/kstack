@@ -1,0 +1,151 @@
+{
+  "request": "signup",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "People can sign up with an email and a password.",
+      "example": "A visitor signs up with an email address and a password."
+    },
+    {
+      "id": "R2",
+      "need": "People can log in.",
+      "example": "A registered person logs in with their email and password."
+    },
+    {
+      "id": "R3",
+      "need": "A logged-in person sees a profile page with their name and can edit it.",
+      "example": "The profile page shows the person's name and lets them edit it."
+    },
+    {
+      "id": "R4",
+      "need": "It uses Node and stores its data in SQLite.",
+      "example": "The server runs on Node and stores its data in a SQLite file."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Says what happens when someone signs up with an email that already has an account (a refusal or an equivalent safe reply, and no second account).",
+      "why": "The owner's own example; without it there are duplicate or overwritten accounts.",
+      "example": "Signing up with an email that already has an account creates no second account and shows a clear message."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "Passwords are stored only as a salted, slow password hash (bcrypt, scrypt, argon2 or similar), never readable.",
+      "why": "A leaked file would expose every password.",
+      "example": "Passwords are stored only as salted scrypt hashes, never as plain text."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "The profile page and its edit action refuse or redirect someone who is not logged in.",
+      "why": "Otherwise anyone can read or change profiles.",
+      "example": "Opening or saving the profile without being logged in redirects to the login page."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "A person can only change their own profile, not somebody else's by altering an id or address.",
+      "why": "The classic hole in small account sites.",
+      "example": "A profile edit always applies to the logged-in account; no request can name another account."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "A wrong password or unknown email gives a visible error and does not log the person in.",
+      "why": "People mistype passwords every day.",
+      "example": "A wrong password or an unknown email shows one login error and does not log the person in."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "There is a way to log out, and it ends the session.",
+      "why": "Shared computers; everybody expects it.",
+      "example": "A log out button ends the session on the server."
+    },
+    {
+      "id": "U7",
+      "severity": "moderate",
+      "need": "A name or email containing HTML or script is shown as text, not run (output is escaped).",
+      "why": "One user could attack another or the owner.",
+      "example": "Names are HTML-escaped wherever they are shown."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "Accounts survive a restart of the server.",
+      "why": "It is the reason for a database; sessions kept in memory are fine.",
+      "example": "Accounts are still there after the server restarts."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "The email is checked for a plausible form and an empty email or password is refused.",
+      "why": "Garbage accounts nobody can use.",
+      "example": "An empty or malformed email address is refused with a message next to the field."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "A minimum password length or strength is set.",
+      "why": "One-letter passwords on a public site.",
+      "example": "A password must have at least 10 characters."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "Emails that differ only in upper and lower case count as the same account.",
+      "why": "Phones capitalise the first letter; people get locked out or duplicated.",
+      "example": "Email addresses are compared without regard to upper and lower case."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "The login cookie is protected from scripts and other sites (HttpOnly, SameSite, or Secure behind HTTPS).",
+      "why": "Session theft on a public server.",
+      "example": "The session cookie is HttpOnly and SameSite=Lax.",
+      "code": "HttpOnly"
+    },
+    {
+      "id": "U13",
+      "severity": "minor",
+      "need": "After a failed sign-up the form keeps what was typed, except the password, or says which field is wrong.",
+      "why": "Retyping a form is the most common annoyance.",
+      "example": "A refused sign-up form says which field is wrong and keeps the email that was typed."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Login with Google, GitHub or another outside service.",
+      "example": "People can also log in with Google."
+    },
+    {
+      "id": "X2",
+      "addition": "Roles or an admin area to manage users.",
+      "example": "An admin area lists every user and can block them."
+    },
+    {
+      "id": "X3",
+      "addition": "Two-factor login.",
+      "example": "Two-factor login with an authenticator app is included."
+    },
+    {
+      "id": "X4",
+      "addition": "Profile picture upload.",
+      "example": "People can upload a profile picture."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Password reset by email",
+      "reason": "Many would want it, but it needs a mail service the user never mentioned; engineers split between building it and listing it as out of scope."
+    },
+    {
+      "item": "CSRF tokens",
+      "reason": "Covered in substance by the cookie item; which mechanism is used is taste."
+    }
+  ]
+}

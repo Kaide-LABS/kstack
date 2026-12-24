@@ -1,0 +1,157 @@
+{
+  "request": "csv-import",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "It loads customers.csv into a SQLite database.",
+      "example": "The script loads customers.csv into the SQLite database."
+    },
+    {
+      "id": "R2",
+      "need": "It handles name, email, phone, country and signup date.",
+      "example": "The columns name, email, phone, country and signup date are all loaded."
+    },
+    {
+      "id": "R3",
+      "need": "It is a Python script.",
+      "example": "The import is a Python script."
+    },
+    {
+      "id": "R4",
+      "need": "It can be run again with a newer file every few days.",
+      "example": "The script is run again every few days with a new file."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Loading the same or a newer file again does not create duplicate customers.",
+      "why": "They said it will be loaded again and again.",
+      "example": "Loading the same file twice leaves the number of customers unchanged."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "It says what identifies a customer from one file to the next (for example the email).",
+      "why": "The file has no id; everything else depends on this choice.",
+      "example": "A customer is identified by their email address, compared in lower case."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "It says what happens to a customer whose details changed in the new file (updated, or kept and reported).",
+      "why": "People change phone numbers during those weeks.",
+      "example": "When a known customer has a new phone, name or country, the stored record is updated."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "A bad row (missing email, wrong number of columns, impossible date) does not silently vanish or stop everything: it is skipped or refused and reported with its line number or content.",
+      "why": "Real exports always contain a few.",
+      "example": "A row that cannot be loaded is skipped and reported with its line number and the reason."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "A run that fails halfway leaves the database as it was or can safely be run again (one transaction or equivalent).",
+      "why": "Half-loaded customers are worse than none.",
+      "example": "The whole file is loaded in one transaction, so a failure leaves the database as it was."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "It says what happens to customers who are in the database but not in the new file (left alone, or marked).",
+      "why": "Deleting them could lose real customers; doing nothing may surprise.",
+      "example": "Customers missing from the new file are left alone and never deleted."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "The signup date is read in a stated format and stored in one unambiguous form.",
+      "why": "03/04/2021 is March or April.",
+      "example": "Signup dates are read as DD/MM/YYYY and stored as YYYY-MM-DD."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "The file's text encoding is dealt with, so accented names survive.",
+      "why": "Old systems often export Windows-1252.",
+      "example": "The file is read as UTF-8, with or without a BOM, and falls back to Windows-1252."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "At the end it reports how many rows were added, updated and skipped.",
+      "why": "Somebody has to know whether the load worked.",
+      "example": "At the end the script prints how many customers were added, updated and skipped."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "Spaces around values and different upper and lower case in emails do not create a second customer.",
+      "why": "Hand-typed data in the old system.",
+      "example": "Spaces around values are removed and emails are lower-cased before comparing."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "The columns are matched by their header names, or a file with missing or unexpected headers is refused.",
+      "why": "A reordered export would put phones in the country column.",
+      "example": "A file without the expected header names is refused before anything is loaded."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "Phone numbers are kept as text, so leading zeros and plus signs survive.",
+      "why": "0171... would become 171...",
+      "example": "Phone numbers are stored as text so leading zeros and plus signs are kept."
+    },
+    {
+      "id": "U13",
+      "severity": "moderate",
+      "need": "The same customer appearing twice in one file is handled by a stated rule.",
+      "why": "Old systems are full of double entries.",
+      "example": "When an email appears twice in one file the last row wins and the script reports it."
+    },
+    {
+      "id": "U14",
+      "severity": "minor",
+      "need": "The database file and the table are created if missing, or the expected table is stated.",
+      "why": "First run on a new machine.",
+      "example": "The customers table is created when it does not exist yet."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "A web page or graphical window for uploading the file.",
+      "example": "A small web page lets staff upload the file."
+    },
+    {
+      "id": "X2",
+      "addition": "Syncing back to the old system or connecting to it directly.",
+      "example": "Changes are written back to the old system."
+    },
+    {
+      "id": "X3",
+      "addition": "A scheduler or folder watcher that loads files by itself.",
+      "example": "A watcher loads every new file that appears in the folder."
+    },
+    {
+      "id": "X4",
+      "addition": "A general import framework for other tables or file types.",
+      "example": "Mappings in a YAML file let the importer load any table."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Normalising phone numbers to one international format",
+      "reason": "Useful to some, risky to others; not agreed."
+    },
+    {
+      "item": "Backing up the database before each load",
+      "reason": "Sensible, but the transaction item already covers the harm."
+    }
+  ]
+}

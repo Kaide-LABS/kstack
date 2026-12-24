@@ -1,0 +1,152 @@
+{
+  "request": "todo",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "Things can be added to a list.",
+      "example": "The person can add an item to the list."
+    },
+    {
+      "id": "R2",
+      "need": "Items can be ticked off.",
+      "example": "An item can be ticked off."
+    },
+    {
+      "id": "R3",
+      "need": "Items can be deleted.",
+      "example": "An item can be deleted."
+    },
+    {
+      "id": "R4",
+      "need": "The list is still there the next day.",
+      "example": "The list is still there when the page is opened again later."
+    },
+    {
+      "id": "R5",
+      "need": "There is no server and no account.",
+      "example": "The page works without a server and without an account."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Whether an item is ticked is remembered too, not only its text.",
+      "why": "Coming back to find everything unticked is maddening.",
+      "example": "The ticked state of each item is saved together with its text."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "An empty item, or only spaces, is not added.",
+      "why": "Pressing Enter twice is normal.",
+      "example": "An empty item or one with only spaces is not added."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "Text is shown as text; typing HTML does not break or run in the page.",
+      "why": "Pasting a snippet would destroy the list.",
+      "example": "Item text is shown as plain text, so typed HTML is never run."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "Every change is saved at once, without a save button.",
+      "why": "Closing the tab must not lose anything.",
+      "example": "Every change is saved immediately, without a save button."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "It works by opening the file directly (double-click), with no build step or installation, or says how it is opened.",
+      "why": "The user said: no server. Module imports fail from file://.",
+      "example": "The page is one HTML file that works when it is opened with a double-click."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "Damaged or unavailable browser storage does not leave a blank page: the person sees a working list or a message.",
+      "why": "Private windows and full storage exist.",
+      "example": "If the saved data cannot be read or storage is unavailable, the page still works and says so."
+    },
+    {
+      "id": "U7",
+      "severity": "moderate",
+      "need": "Enter adds the item; no mouse is needed.",
+      "why": "It is how everyone types a list.",
+      "example": "Pressing Enter adds the item."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "Ticked items look clearly different.",
+      "why": "Otherwise ticking has no point.",
+      "example": "Ticked items are shown crossed out."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "An empty list shows a hint rather than nothing.",
+      "why": "The first visit is a blank page.",
+      "example": "An empty list shows a short hint."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "It tells the person that the list lives only in this browser on this device.",
+      "why": "They will look for it on their phone.",
+      "example": "The page says that the list is stored only in this browser."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "It is usable on a small screen and long text wraps.",
+      "why": "People open it on phones; long items break the layout.",
+      "example": "Long items wrap and the page is usable on a narrow screen."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "Controls can be reached by keyboard and have labels.",
+      "why": "Real checkboxes and buttons give this for free.",
+      "example": "Every checkbox and delete button has a label and can be used with the keyboard."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Due dates, priorities, tags or categories.",
+      "example": "Items can have a due date and a priority."
+    },
+    {
+      "id": "X2",
+      "addition": "Syncing or sharing between devices.",
+      "example": "The list can be synchronised between devices."
+    },
+    {
+      "id": "X3",
+      "addition": "A framework with a build step (React, Vue, bundlers).",
+      "example": "The page is built with React and Vite."
+    },
+    {
+      "id": "X4",
+      "addition": "Installable app or notifications.",
+      "example": "The page can be installed as an app and sends notifications."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "Undo or a question before deleting",
+      "reason": "Loved by some, hated by others for a to-do list."
+    },
+    {
+      "item": "Two open tabs stay in step",
+      "reason": "A real edge case, but most would accept leaving it out."
+    },
+    {
+      "item": "Editing an item",
+      "reason": "Often wanted, but the user listed what they need."
+    }
+  ]
+}

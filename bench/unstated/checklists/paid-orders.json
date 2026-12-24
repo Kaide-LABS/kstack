@@ -1,0 +1,158 @@
+{
+  "request": "paid-orders",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "When Stripe reports a payment, the order is marked as paid.",
+      "example": "A Stripe payment event marks the order as paid."
+    },
+    {
+      "id": "R2",
+      "need": "The customer gets a receipt by email.",
+      "example": "The customer gets a receipt by email."
+    },
+    {
+      "id": "R3",
+      "need": "It is a small Node service.",
+      "example": "It is a small Node service."
+    },
+    {
+      "id": "R4",
+      "need": "It uses the existing SQLite orders table with id, customer_email, amount and status.",
+      "example": "It uses the existing orders table with id, customer_email, amount and status."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "The message's signature is checked, so only Stripe can mark an order as paid.",
+      "why": "Anyone who finds the address could get goods for free.",
+      "example": "The Stripe signature of every request is checked, and a wrong one is refused with 400."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "The same event arriving twice does not send a second receipt or change the order twice.",
+      "why": "Stripe says openly that it repeats events.",
+      "example": "An event that arrives twice changes nothing and sends no second receipt."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "It says how the Stripe payment is linked to the order (for example an order id in the metadata).",
+      "why": "Nothing in the request says it; without it nothing can work.",
+      "example": "The order id is read from the metadata of the Stripe payment."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "A payment for an unknown order is recorded or reported, not lost or answered with an endless error.",
+      "why": "Somebody paid; someone must find out.",
+      "example": "A payment for an order that does not exist is logged as a problem for a person to look at."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "When the email fails the order stays paid and the receipt is tried again or reported.",
+      "why": "Mail servers fail every week.",
+      "example": "If the email cannot be sent the order stays paid and the receipt is tried again later."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "The amount and currency paid are compared with the order before it is marked as paid.",
+      "why": "A payment of 1 instead of 100 must not count.",
+      "example": "The amount paid is compared with the order's amount, and a difference is not marked as paid."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "Keys and signing secrets come from settings, not from the code.",
+      "why": "Code gets shared.",
+      "example": "The Stripe signing secret and the mail password are read from environment variables."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "Stripe gets a quick success answer, with failures answered so that Stripe tries again.",
+      "why": "A slow or wrong answer means repeats or lost events.",
+      "example": "The service answers 200 only after the order is saved, and 500 when saving fails so Stripe tries again."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "Events of other kinds are accepted and ignored, and it names which event counts as paid.",
+      "why": "Stripe sends dozens of kinds.",
+      "example": "Only checkout.session.completed with a paid status counts; other events are answered with 200 and ignored."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "The signature check uses the raw request body.",
+      "why": "The commonest reason this fails in Node.",
+      "example": "The signature is checked against the raw request body, before any JSON parsing.",
+      "code": "raw (request )?(body|bytes|payload)"
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "An order that is already paid, cancelled or refunded is not simply overwritten.",
+      "why": "A late event could revive a cancelled order.",
+      "example": "Only an order that is still open is changed to paid; a cancelled one is reported instead."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "What the receipt contains is stated (at least order number, amount and date).",
+      "why": "'A receipt' is otherwise a guess.",
+      "example": "The receipt shows the order number, the amount with its currency and the date."
+    },
+    {
+      "id": "U13",
+      "severity": "moderate",
+      "need": "It explains how to try it without real money (Stripe test mode or the Stripe command line tool).",
+      "why": "Nobody wants to test with their own card.",
+      "example": "The README explains how to try it with Stripe test mode."
+    },
+    {
+      "id": "U14",
+      "severity": "minor",
+      "need": "Card data or full event contents are not written to the logs.",
+      "why": "Logs are read by many.",
+      "example": "Logs contain only event and order ids, never personal data or full events."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Creating the checkout or payment page.",
+      "example": "The service also has a checkout page to take the payment."
+    },
+    {
+      "id": "X2",
+      "addition": "Handling refunds, disputes or subscriptions.",
+      "example": "Refunds and subscriptions are handled as well."
+    },
+    {
+      "id": "X3",
+      "addition": "An admin page for orders.",
+      "example": "An admin page lists all orders and their status."
+    },
+    {
+      "id": "X4",
+      "addition": "A message queue or several services.",
+      "example": "A Redis queue and a separate worker service send the emails."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "A PDF receipt attached",
+      "reason": "Taste; an email is a receipt in most places."
+    },
+    {
+      "item": "Rate limiting the endpoint",
+      "reason": "The signature item covers the harm."
+    }
+  ]
+}

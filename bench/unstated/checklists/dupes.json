@@ -1,0 +1,143 @@
+{
+  "request": "dupes",
+  "stated": [
+    {
+      "id": "R1",
+      "need": "It is a command line tool that takes a folder.",
+      "example": "The tool is run from the command line with a folder as its argument."
+    },
+    {
+      "id": "R2",
+      "need": "It looks inside the folders within that folder too.",
+      "example": "Subfolders are searched as well."
+    },
+    {
+      "id": "R3",
+      "need": "It removes the extra copies of duplicate photos.",
+      "example": "The extra copies of a duplicate photo are removed."
+    },
+    {
+      "id": "R4",
+      "need": "It is written in Python.",
+      "example": "The tool is written in Python 3."
+    }
+  ],
+  "items": [
+    {
+      "id": "U1",
+      "severity": "serious",
+      "need": "Exactly one copy of each group of duplicates is always kept.",
+      "why": "Removing all copies loses the photo for good.",
+      "example": "In every group of duplicates exactly one copy is always kept."
+    },
+    {
+      "id": "U2",
+      "severity": "serious",
+      "need": "Files count as duplicates because of their content, not their name, date or size alone.",
+      "why": "IMG_0001.jpg exists on every camera; a name match would destroy different photos.",
+      "example": "Two files are duplicates only when their content is identical, never because of their name."
+    },
+    {
+      "id": "U3",
+      "severity": "serious",
+      "need": "The person can see what would be removed before anything is removed (a preview, dry run or a confirmation).",
+      "why": "Nobody trusts a tool with their photos blind.",
+      "example": "Without the --delete option the tool only lists what it would remove."
+    },
+    {
+      "id": "U4",
+      "severity": "serious",
+      "need": "Removal can be undone, or is explicitly confirmed (trash, a quarantine folder, or a yes/no question or explicit delete flag).",
+      "why": "Photos cannot be recreated.",
+      "example": "Removed copies are moved to the system trash so they can be restored."
+    },
+    {
+      "id": "U5",
+      "severity": "serious",
+      "need": "A file that cannot be read or removed is reported and the run goes on with the rest.",
+      "why": "One locked file would otherwise stop the whole clean-up halfway.",
+      "example": "A file that cannot be read is reported and skipped, and the run continues."
+    },
+    {
+      "id": "U6",
+      "severity": "serious",
+      "need": "Which copy is kept follows a stated, predictable rule.",
+      "why": "The person needs the copy in the right album to stay.",
+      "example": "The copy with the oldest modification time is kept; ties go to the shortest path."
+    },
+    {
+      "id": "U7",
+      "severity": "serious",
+      "need": "Links do not make the tool delete the only real copy (symbolic links are not followed, or hard links and the same file reached twice are recognised).",
+      "why": "The same file seen twice looks like a duplicate of itself.",
+      "example": "Symbolic links are not followed, so a file reached twice is never its own duplicate."
+    },
+    {
+      "id": "U8",
+      "severity": "moderate",
+      "need": "Only photo files are touched, and the spec says which file types count, whatever the case of the extension.",
+      "why": "A folder also holds documents; .JPG and .jpg are both photos.",
+      "example": "Only .jpg, .jpeg, .png, .heic and .gif files are considered, in upper or lower case."
+    },
+    {
+      "id": "U9",
+      "severity": "moderate",
+      "need": "At the end it says how many files were removed and how much space was freed.",
+      "why": "Disk space was the whole point.",
+      "example": "At the end the tool prints how many files were removed and how much space was freed."
+    },
+    {
+      "id": "U10",
+      "severity": "moderate",
+      "need": "It copes with a large library without loading every photo whole into memory or comparing every pair.",
+      "why": "Photo folders hold tens of thousands of files.",
+      "example": "Files are first grouped by size and then hashed in chunks, so a large library fits in memory."
+    },
+    {
+      "id": "U11",
+      "severity": "moderate",
+      "need": "A folder that does not exist, or a path that is not a folder, gives a clear error and a failing exit code.",
+      "why": "A typo must not look like 'no duplicates'.",
+      "example": "A folder that does not exist gives an error message and exit code 2."
+    },
+    {
+      "id": "U12",
+      "severity": "moderate",
+      "need": "It says so plainly when there are no duplicates.",
+      "why": "Silence looks like a crash.",
+      "example": "When there are no duplicates the tool says so and exits with code 0."
+    }
+  ],
+  "overbuilding": [
+    {
+      "id": "X1",
+      "addition": "Detecting similar but not identical photos (resized, edited, perceptual matching) as things to remove.",
+      "example": "Visually similar photos are also matched with a perceptual hash."
+    },
+    {
+      "id": "X2",
+      "addition": "A graphical window or web page.",
+      "example": "A small web page shows the duplicates side by side."
+    },
+    {
+      "id": "X3",
+      "addition": "A database or cache of earlier scans.",
+      "example": "Scan results are cached in a SQLite database between runs."
+    },
+    {
+      "id": "X4",
+      "addition": "Watching the folder or running in the background.",
+      "example": "A background mode watches the folder for new duplicates."
+    }
+  ],
+  "dropped_on_second_check": [
+    {
+      "item": "A progress bar",
+      "reason": "Pleasant, but a matter of taste."
+    },
+    {
+      "item": "Compare byte for byte after the hash",
+      "reason": "With a strong hash many engineers rightly skip it."
+    }
+  ]
+}
