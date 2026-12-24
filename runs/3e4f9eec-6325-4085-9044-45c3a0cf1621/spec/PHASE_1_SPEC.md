@@ -82,7 +82,7 @@ Deliver the core data-model and serialization changes plus intake wiring, with t
 - `intake.test.ts`: narrow fake reply → `scope === "narrow"`, `recommendedQuestions` empty, no `defaulted` assumptions.
 
 ### Commit (Part A)
-Stage only the touched `src/...` paths. One local commit, author `Kaide-LABS <Hafeedh.balogun@gmail.com>`, no co-author/generated lines. Run `npm run typecheck` and the touched tests before committing.
+Stage only the touched `src/...` paths. One local commit, author `Kaide-LABS <owner@example.com>`, no co-author/generated lines. Run `npm run typecheck` and the touched tests before committing.
 
 ---
 
@@ -109,7 +109,7 @@ Build on Part A's commit. Deliver the edge cases, their tests, error handling, a
 - `pipeline` / unit for `counts()`: a PRD with 1 risky, 2 safe, 1 defaulted reports `{ risky: 1, safe: 2, defaulted: 1 }` (AC 4). (Export or test `counts` via the smallest seam already available; if `counts` is not exported, add a dedicated test through the nearest public surface rather than exporting new API unnecessarily — prefer a focused assertion that the report's `assumptions` object separates all three.)
 
 ### Commit (Part B)
-Stage only the touched `src/...` paths. One local commit, author `Kaide-LABS <Hafeedh.balogun@gmail.com>`, no co-author/generated lines. Run `npm run typecheck`, the touched tests, and `node src/cli/main.ts doctor --boundary` (expect 0 violations) before committing.
+Stage only the touched `src/...` paths. One local commit, author `Kaide-LABS <owner@example.com>`, no co-author/generated lines. Run `npm run typecheck`, the touched tests, and `node src/cli/main.ts doctor --boundary` (expect 0 violations) before committing.
 
 ---
 
