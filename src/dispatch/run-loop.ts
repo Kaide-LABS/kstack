@@ -904,6 +904,10 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
         : undefined;
   const ledgerRunId = config.ledger_run_id ?? config.run_id;
   const headBefore = await revParse(config.repo_dir, "HEAD");
+  // How many builders really ran at once is read from these two times, so they are Harnessify's own: never `started_at` (taken before the wait for a slot)
+  // and never what the model writes in its record. Only a part's builder turn has them; every other entry is written as before.
+  const builderClock: { slot_granted_at: string | null; process_ended_at: string | null } | null =
+    input.partName !== undefined && slot.archetype === "executor" ? { slot_granted_at: null, process_ended_at: null } : null;
   const entry: TurnLedgerEntry = {
     phase: config.phase,
     phase_run_id: config.run_id,
@@ -923,6 +927,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
     failure_kind: null,
     started_at: new Date().toISOString(),
     ended_at: null,
+    ...builderClock,
   };
   await upsertTurnLedgerEntry(config.repo_dir, ledgerRunId, entry);
   const sessionReq: TurnRequest = session !== undefined ? { ...req, session } : req;
@@ -932,7 +937,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
 
   // With a token cap, each provider process of this turn is recorded by the token estimate (`src/osa/tokens.ts`), read once the turn has ended.
   const turnTokens = new TokenAccountant();
-  const turnDeps: RunTurnDeps =
+  const meteredDeps: RunTurnDeps =
     input.tokenWarnings === undefined
       ? input.deps
       : {
@@ -943,11 +948,25 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
             return raw;
           },
         };
+  const turnDeps: RunTurnDeps =
+    builderClock === null
+      ? meteredDeps
+      : {
+          ...meteredDeps,
+          runProcessFn: async (o) => {
+            try {
+              return await (meteredDeps.runProcessFn ?? runProcess)(o);
+            } finally {
+              builderClock.process_ended_at = new Date().toISOString();
+            }
+          },
+        };
   let result: Awaited<ReturnType<typeof runTurn>>;
   let lease: Lease | undefined;
   try {
     // A turn Harnessify does itself calls no provider, so it takes no provider slot.
     lease = input.scheduler === undefined || handoverCode ? undefined : await input.scheduler.acquire(slot.provider);
+    if (builderClock !== null) builderClock.slot_granted_at = new Date().toISOString();
     if (lease !== undefined && input.refuseAfterAcquire !== undefined) {
       try {
         input.refuseAfterAcquire();
@@ -972,6 +991,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
         ...(await headAfterField(config.repo_dir)),
         commits: await commitsSince(config.repo_dir, headBefore),
         ended_at: new Date().toISOString(),
+        ...builderClock,
       });
     } catch {
       // The turn's own error is the one to report; the entry then stays `started`, which resume treats as unfinished.
@@ -1015,6 +1035,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
     commits: result.record !== null ? [...result.record.repo.commits] : await commitsSince(config.repo_dir, headBefore),
     failure_kind: failureKind,
     ended_at: new Date().toISOString(),
+    ...builderClock,
   });
   return { req: sessionReq, result, sessionRejected: rejectedWithoutWork, sessionMode: session?.mode ?? null, headBefore };
 }

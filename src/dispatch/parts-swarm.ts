@@ -273,7 +273,8 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
   const serialize = inOrder();
   const installShare: InstallShare | null =
     input.sharedInstall === true && input.installCommand !== undefined ? createInstallShare({ installCommand: input.installCommand, root: input.worktreeRoot, baseSha: input.baseSha }) : null;
-  // The epoch ms of each part's first builder dispatch in this process: the end of its setup (worktree, install, any wait for a slot).
+  // The epoch ms of each part's first builder dispatch in this process: the end of its setup (worktree, install). The wait for a slot
+  // comes after this; the moment a slot was granted is `slot_granted_at` in the part's turn ledger.
   const firstDispatch = new Map<string, number>();
   // The note a part's retry turn gets after a no-progress stop (see `no-progress.ts`); removed once that retry has run.
   const retryNote = new Map<string, string>();

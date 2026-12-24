@@ -3,9 +3,11 @@
 //
 // Size is what the part's branch changed from the phase base: files, lines added and lines deleted (`git diff --numstat --no-renames`, a binary file counts as
 // a file and no lines). Time is wall time from the part's start (before its worktree was made) to the end of its builder run, its setup time (start to the
-// first builder turn: worktree, install, any wait for a slot) and, when it had one, its reviewer's time.
+// first builder dispatch: worktree and install, but not the wait for a provider slot, which comes after it) and, when it had one, its reviewer's time.
+// `builder_turns` says when each builder really had a slot and a running process: that, and no other figure here, tells how many ran at once.
 
 import { runProcess } from "../util/exec.ts";
+import type { TurnLedgerEntry } from "./turn-ledger.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -42,6 +44,25 @@ export function parseNumstat(stdout: string): PartSize {
   return { files, added, deleted };
 }
 
+/** One builder turn of a part by Harnessify's own clock (ISO-8601 UTC), copied from the part's turn ledger. A null time is not known. */
+export interface BuilderTurnTimes {
+  readonly turn_index: number;
+  readonly slot_granted_at: string | null;
+  readonly process_ended_at: string | null;
+}
+
+/**
+ * The builder turns of part `name` in its ledger. A turn that was closed without running a process (stopped while it waited for a slot, refused by the
+ * token cap) is left out: no builder was at work. A turn whose times were not recorded (an older ledger, or a turn Harnessify never saw end) is kept with
+ * null, so a reader can tell "not known" from "did not run". Pure.
+ */
+export function builderTurnsOf(entries: readonly TurnLedgerEntry[], name: string): BuilderTurnTimes[] {
+  return entries
+    .filter((e) => e.part === name && e.archetype === "executor")
+    .filter((e) => !(e.ended_at !== null && e.process_ended_at === null))
+    .map((e) => ({ turn_index: e.turn_index, slot_granted_at: e.slot_granted_at ?? null, process_ended_at: e.process_ended_at ?? null }));
+}
+
 export interface PartBalanceInput {
   readonly part: string;
   readonly state: string;
@@ -52,6 +73,8 @@ export interface PartBalanceInput {
   readonly builderStartedAt: number | null;
   /** Wall time of the part's own reviewer (`build.parallel.partReviewers`), or null when it had none. */
   readonly reviewMs: number | null;
+  /** From `builderTurnsOf`, or null when the part's ledger could not be read. */
+  readonly builderTurns: readonly BuilderTurnTimes[] | null;
 }
 
 export interface PartBalanceRow {
@@ -64,6 +87,8 @@ export interface PartBalanceRow {
   readonly wall_ms: number | null;
   readonly setup_ms: number | null;
   readonly review_ms: number | null;
+  /** Null when the part's turn ledger could not be read: nothing is then known about its builders. */
+  readonly builder_turns: readonly BuilderTurnTimes[] | null;
 }
 
 export interface PartBalanceReport {
@@ -97,6 +122,7 @@ export function balanceReport(inputs: readonly PartBalanceInput[]): PartBalanceR
     wall_ms: p.startedAt !== null && p.endedAt !== null ? Math.max(0, p.endedAt - p.startedAt) : null,
     setup_ms: p.startedAt !== null && p.builderStartedAt !== null ? Math.max(0, p.builderStartedAt - p.startedAt) : null,
     review_ms: p.reviewMs,
+    builder_turns: p.builderTurns,
   }));
   const lines = rows.flatMap((r) => (r.lines_changed === null ? [] : [r.lines_changed]));
   const walls = rows.flatMap((r) => (r.wall_ms === null ? [] : [r.wall_ms]));
