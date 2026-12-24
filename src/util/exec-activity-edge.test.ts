@@ -319,10 +319,11 @@ test("S4: SIGTERM to OSA while a monitored provider runs kills the provider's wh
       const exited = new Promise<void>((r) => osa.once("exit", () => r()));
       osa.kill("SIGTERM");
       await exited;
+      // A killed process takes a moment to go (about a second in some containers), so wait for both to be gone, for at most 10 s.
       const stillAlive = async (): Promise<number[]> => {
-        const alive = [pids?.provider, pids?.grandchild].filter((p): p is number => p !== undefined && isRunning(p));
-        if (alive.length > 0) await new Promise((r) => setTimeout(r, 300));
-        return [pids?.provider, pids?.grandchild].filter((p): p is number => p !== undefined && isRunning(p));
+        const left = (): number[] => [pids?.provider, pids?.grandchild].filter((p): p is number => p !== undefined && isRunning(p));
+        for (const gone = Date.now() + 10_000; left().length > 0 && Date.now() < gone; ) await new Promise((r) => setTimeout(r, 20));
+        return left();
       };
       assert.deepStrictEqual(await stillAlive(), [], "neither the provider nor its grandchild survives OSA's SIGTERM");
     } finally {
