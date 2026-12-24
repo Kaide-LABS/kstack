@@ -1,0 +1,27 @@
+[
+  { "name": "nothing-built", "why": "The starting folder, untouched.", "base": "start", "must_fail": "all" },
+  {
+    "name": "maths-book-powers",
+    "why": "Uses the school rule, where power binds before the minus sign, not the rule in the request.",
+    "edits": [{ "file": "src/parser.js", "find": "if (level === LEVELS.length) return unary();", "replace": "if (level === 4 && peek(\"-\")) { i += 1; return { t: \"neg\", a: binary(4) }; }\n    if (level === LEVELS.length) return unary();" }],
+    "must_fail": ["edge: minus in front binds before power, and power goes left to right"]
+  },
+  {
+    "name": "blocks-lost-and-one-undo",
+    "why": "A block that loses either end becomes #REF!, and only one change can be taken back.",
+    "edits": [
+      { "file": "src/edit.js", "find": "if (lost(lo[axis]) && lost(hi[axis])) return", "replace": "if (lost(lo[axis]) || lost(hi[axis])) return" },
+      { "file": "src/store.js", "find": "const KEEP = 50;", "replace": "const KEEP = 1;" }
+    ],
+    "must_fail": ["feature: undo", "edge: blocks shrink, grow and vanish", "edge: twenty changes can be taken back"]
+  },
+  {
+    "name": "dollars-ignored-cycles-one-cell",
+    "why": "Copying moves references with a dollar sign too, and only the cell where a cycle is noticed is marked.",
+    "edits": [
+      { "file": "src/edit.js", "find": "col: r.absCol ? r.col : r.col + dc, row: r.absRow ? r.row : r.row + dr", "replace": "col: r.col + dc, row: r.row + dr" },
+      { "file": "src/evaluate.js", "find": "for (const c of stack.slice(on)) values.set(c, CYCLE);", "replace": "void on; values.set(k, 0);" }
+    ],
+    "must_fail": ["feature: a cycle marks every cell in it and those that use it", "edge: dollar signs keep a reference in place when copied"]
+  }
+]

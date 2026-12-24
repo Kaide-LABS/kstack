@@ -1,0 +1,1 @@
+{ "id": "evjson", "title": "Machine-readable event status", "size": "small", "kind": "change", "base": "mizan", "coupled": false, "checks": "checks.py" }

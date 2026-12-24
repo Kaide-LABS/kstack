@@ -1,0 +1,1 @@
+{ "id": "paper", "title": "Paper portfolio", "size": "large", "kind": "change", "base": "mizan", "coupled": true, "checks": "checks.py" }

@@ -1,0 +1,17 @@
+[
+  { "name": "nothing-built", "why": "mizan as it was: only the checks on existing behaviour pass.", "base": "start", "must_fail": ["feature: a new book", "feature: buying spends exactly the amount, costs included", "feature: selling a part", "feature: the units bought first are sold first", "feature: selling everything", "feature: deposits and withdrawals are not gains", "feature: history as JSON", "feature: status on an earlier day", "feature: void", "feature: the HTML report", "feature: text output names what is held", "edge: a missing price falls back to the day before", "edge: holdings are in alphabetical order", "edge: no price on the day means no trade", "edge: the screening decides what can be bought, and the reason is given", "edge: no borrowing and no short sales", "edge: days do not go backwards", "edge: bad amounts and days", "edge: a number is not used again after a void", "edge: a void that makes later entries impossible is refused", "edge: a void changes the gains of later sales", "edge: an existing file is never replaced", "edge: a missing book or database is an error and is not created"] },
+  { "name": "newest-first", "why": "Sells the units bought last instead of first.",
+    "edits": [{ "file": "mizan/paper/book.py", "find": "remaining, cost = _sell(held, e.quantity)", "replace": "remaining, cost = _sell(held[::-1], e.quantity)" }],
+    "must_fail": ["feature: the units bought first are sold first"] },
+  { "name": "void-without-looking", "why": "Takes an entry out without checking what is left, and gives its number out again.",
+    "edits": [
+      { "file": "mizan/paper/book.py", "find": "    replay(left)\n    _save(path, Book(next_entry=book.next_entry, entries=left))", "replace": "    _save(path, Book(next_entry=max(2, left[-1].entry + 1), entries=left))" }
+    ],
+    "must_fail": ["edge: a number is not used again after a void", "edge: a void that makes later entries impossible is refused"] },
+  { "name": "todays-prices-and-no-screening", "why": "Values an earlier day at the newest price, and lets any token with a price be bought.",
+    "edits": [
+      { "file": "mizan/paper/view.py", "find": "prices.last_close(token, as_of)", "replace": "prices.last_close(token, date.max)" },
+      { "file": "mizan/cli/paper.py", "find": "    require_permitted(args.token)\n", "replace": "" }
+    ],
+    "must_fail": ["feature: buying spends exactly the amount, costs included", "feature: status on an earlier day", "edge: a missing price falls back to the day before", "edge: the screening decides what can be bought, and the reason is given"] }
+]

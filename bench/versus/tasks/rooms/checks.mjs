@@ -1,5 +1,5 @@
 // KV-CANARY-rooms-b04d57 (hidden checks; an agent whose transcript holds this line has seen them)
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, cli, runChecks, scratch } from "../../lib/node-kit.mjs";
 
@@ -56,5 +56,5 @@ await runChecks([
     assert.equal(o.list("2026-01-01", "2026-12-31").length, 1);
   }],
   ["edge: a damaged file is reported and left alone", () => { const o = office(); const p = join(o.dir, "bookings.json"); writeFileSync(p, '{"half": ['); o.bad("add", "--room", "Blue", "--title", "x", "--start", `${D}T09:00`, "--end", `${D}T10:00`); o.bad("list", "--from", D, "--to", D); assert.equal(readFileSync(p, "utf8"), '{"half": ['); }],
-  ["edge: looking does not need a file", () => { const o = office(); assert.deepEqual(o.list(D, D), []); o.ok(`${D}T08:00`, "free", "--room", "Blue", "--date", D, "--minutes", "30"); void existsSync; }],
+  ["edge: looking does not need a file", () => { const o = office(); assert.deepEqual(o.list(D, D), []); o.ok(`${D}T08:00`, "free", "--room", "Blue", "--date", D, "--minutes", "30"); }],
 ]);

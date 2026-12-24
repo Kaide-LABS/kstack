@@ -1,0 +1,115 @@
+diff --git a/docs/EVENT_LOG.md b/docs/EVENT_LOG.md
+index 332797b..75fca01 100644
+--- a/docs/EVENT_LOG.md
++++ b/docs/EVENT_LOG.md
+@@ -239,6 +239,7 @@ never as two revisions of one item (see Phase 1's authoritative identity correct
+ 
+ ```
+ mizan events-status [--events-db-path PATH] [--failure-limit N] [--live-window-threshold SECONDS]
++                    [--source ID ...] [--json]
+ ```
+ 
+ - `--events-db-path PATH` — path to the events DuckDB file. Default: `data/events/events.duckdb`.
+diff --git a/mizan/cli/events.py b/mizan/cli/events.py
+index db26cee..a185b57 100644
+--- a/mizan/cli/events.py
++++ b/mizan/cli/events.py
+@@ -19,7 +19,7 @@ from mizan.events.clock import Clock, Monotonic, Sleeper, system_clock
+ from mizan.events.collect import collect_once
+ from mizan.events.register import SOURCE_IDS
+ from mizan.events.settings import EventsSettings, resolve_user_agent
+-from mizan.events.status import compute_status, format_status
++from mizan.events.status import compute_status, format_status, status_as_json
+ from mizan.events.store import EventStore, EventStoreError
+ 
+ 
+@@ -108,6 +108,13 @@ def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser
+         "--live-window-threshold", type=float, default=None,
+         help="Seconds; if given, reports how many windowed items fall at or under it.",
+     )
++    status_parser.add_argument(
++        "--source", action="append", default=None, choices=SOURCE_IDS,
++        help="Source id to report (repeatable); defaults to all registered sources.",
++    )
++    status_parser.add_argument(
++        "--json", action="store_true", help="Print the report as one JSON object.",
++    )
+     status_parser.set_defaults(handler=run_status)
+ 
+ 
+@@ -205,7 +212,11 @@ def run_status(
+     try:
+         with EventStore(db_path, read_only=True) as store:
+             report = compute_status(
+-                store, settings, clock=effective_clock, failure_limit=args.failure_limit
++                store,
++                settings,
++                clock=effective_clock,
++                failure_limit=args.failure_limit,
++                source_ids=args.source,
+             )
+     except EventStoreError as exc:
+         print(f"HALT: EventStoreError: {exc}", file=sys.stderr)
+@@ -217,5 +228,6 @@ def run_status(
+             "raw_cache_size_bytes": _raw_cache_size_bytes(settings.raw_root),
+         }
+     )
+-    print(format_status(report, live_window_threshold_seconds=args.live_window_threshold))
++    render = status_as_json if args.json else format_status
++    print(render(report, live_window_threshold_seconds=args.live_window_threshold))
+     return 0
+diff --git a/mizan/events/status.py b/mizan/events/status.py
+index 782233a..33ac5dd 100644
+--- a/mizan/events/status.py
++++ b/mizan/events/status.py
+@@ -9,7 +9,9 @@ Implements PHASE_2_SPEC.md "mizan/events/status.py". ``compute_status`` issues o
+ from __future__ import annotations
+ 
+ import itertools
++import json
+ import statistics
++from collections.abc import Collection
+ from datetime import datetime
+ 
+ from mizan.core.base import MizanBaseModel
+@@ -210,12 +212,16 @@ def compute_status(
+     *,
+     clock: Clock = system_clock,
+     failure_limit: int = 20,
++    source_ids: Collection[str] | None = None,
+ ) -> EventsStatusReport:
+-    """Builds a point-in-time status report over every registered source, read-only."""
++    """Builds a point-in-time status report, read-only, over every registered source or only those
++    named in ``source_ids`` (always in register order)."""
+     now = clock()
+     now_naive = now.replace(tzinfo=None) if now.tzinfo is not None else now
+     sources: list[SourceStatus] = []
+     for entry in SOURCE_REGISTER:
++        if source_ids is not None and entry.source_id not in source_ids:
++            continue
+         item_count = _item_count(store, entry.source_id)
+         last_success_at, last_success_byte_count = _last_success(store, entry.source_id)
+         recent_failures = _recent_failures(store, entry.source_id, failure_limit)
+@@ -325,3 +331,22 @@ def format_status(
+             lines.append(line)
+         lines.append("")
+     return "\n".join(lines)
++
++
++def status_as_json(
++    report: EventsStatusReport, *, live_window_threshold_seconds: float | None = None
++) -> str:
++    """Renders ``report`` as one JSON object with the facts ``format_status`` prints."""
++    document = report.model_dump(mode="json")
++    document["staleness_statement"] = _STALENESS_STATEMENT
++    for source, dumped in zip(report.sources, document["sources"], strict=True):
++        window = dumped.pop("window_seconds")
++        if window is not None and source.window_seconds is not None:
++            seconds = window.pop("windows")
++            if live_window_threshold_seconds is not None:
++                window["live_at_or_under_threshold"] = sum(
++                    1 for value in seconds if value <= live_window_threshold_seconds
++                )
++                window["threshold"] = live_window_threshold_seconds
++        dumped["window"] = window
++    return json.dumps(document, indent=2)

@@ -1,0 +1,18 @@
+[
+  { "name": "nothing-built", "why": "mizan as it was: only the checks on existing behaviour pass.", "base": "start",
+    "must_fail": ["feature: --json prints one object with the top fields", "feature: counts and times of a source", "feature: gaps", "feature: failures, newest first", "feature: window statistics", "feature: the live threshold is counted when given", "feature: --source limits both reports", "edge: a threshold of zero is still a threshold", "edge: unknown values are null, not left out", "edge: the order is fixed and a repeated source shows once", "edge: --failure-limit also works with --json", "edge: no database leaves standard output empty"] },
+  { "name": "truthy-threshold-and-asked-order", "why": "Tests the threshold with a plain if, so 0 is ignored, and lists sources in the order they were asked for.",
+    "edits": [
+      { "file": "mizan/events/status.py", "find": "            if live_window_threshold_seconds is not None:\n                window[", "replace": "            if live_window_threshold_seconds:\n                window[" },
+      { "file": "mizan/events/status.py", "find": "    for entry in SOURCE_REGISTER:\n        if source_ids is not None and entry.source_id not in source_ids:\n            continue\n", "replace": "    by_id = {e.source_id: e for e in SOURCE_REGISTER}\n    for entry in SOURCE_REGISTER if source_ids is None else [by_id[i] for i in source_ids]:\n" }
+    ],
+    "must_fail": ["edge: a threshold of zero is still a threshold", "edge: the order is fixed and a repeated source shows once"] },
+  { "name": "json-after-text", "why": "Prints the JSON after the text report, and drops values that are unknown.",
+    "edits": [
+      { "file": "mizan/cli/events.py", "find": "    render = status_as_json if args.json else format_status\n", "replace": "    if args.json:\n        print(status_as_json(report, live_window_threshold_seconds=args.live_window_threshold))\n    render = format_status\n" }
+    ],
+    "must_fail": ["feature: --json prints one object with the top fields", "feature: counts and times of a source", "feature: gaps", "feature: failures, newest first", "feature: window statistics", "feature: the live threshold is counted when given", "feature: --source limits both reports", "edge: a threshold of zero is still a threshold", "edge: unknown values are null, not left out", "edge: the order is fixed and a repeated source shows once", "edge: --failure-limit also works with --json"] },
+  { "name": "text-format-changed", "why": "The new options work, but the ordinary text report changed on the way.",
+    "edits": [{ "file": "mizan/events/status.py", "find": "lines.append(f\"== {source.source_id} ==\")", "replace": "lines.append(f\"== {source.source_id} ==\")\n        lines.append(f\"sources_shown={len(report.sources)}\")" }],
+    "must_fail": ["regression: the text report is unchanged"] }
+]

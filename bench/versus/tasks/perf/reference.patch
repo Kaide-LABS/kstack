@@ -1,0 +1,309 @@
+diff --git a/README.md b/README.md
+index 2e3e893..a0ac82b 100644
+--- a/README.md
++++ b/README.md
+@@ -41,7 +41,7 @@ mizan crypto-pipeline \
+   --output-path report.html
+ ```
+ 
+-Optional flags: `--interval-days` (rebalance interval, default 30), `--granularity` (default `1d`), `--taker-fee-rate` (default 0.001 -- Binance's documented Regular/VIP-0 spot taker rate, no BNB discount; this default is secondary-sourced and provisional pending verification against Binance's own fee page), `--slippage-rate` (default 0.0005). Both cost rates are structurally forbidden from being exactly zero, including via these flags.
++Optional flags: `--max-weight` (largest share one token is given at a rebalance; the rest stays in cash), `--summary-json` (also write the performance figures as JSON), `--interval-days` (rebalance interval, default 30), `--granularity` (default `1d`), `--taker-fee-rate` (default 0.001 -- Binance's documented Regular/VIP-0 spot taker rate, no BNB discount; this default is secondary-sourced and provisional pending verification against Binance's own fee page), `--slippage-rate` (default 0.0005). Both cost rates are structurally forbidden from being exactly zero, including via these flags.
+ 
+ ### Pulling real Binance data
+ 
+diff --git a/mizan/cli/crypto.py b/mizan/cli/crypto.py
+index 3672d97..addb6a2 100644
+--- a/mizan/cli/crypto.py
++++ b/mizan/cli/crypto.py
+@@ -9,6 +9,8 @@ criterion is "a single command that runs the full pipeline", not four composable
+ from __future__ import annotations
+ 
+ import argparse
++import json
++import math
+ from datetime import UTC, date, datetime, time
+ from pathlib import Path
+ 
+@@ -21,6 +23,7 @@ from mizan.crypto.backtest import (
+ )
+ from mizan.crypto.fiqh_register import CRYPTO_FIQH_PARAMS
+ from mizan.crypto.ingest import ingest_universe_candles
++from mizan.crypto.performance import CryptoPerformance, compute_performance
+ from mizan.crypto.report import (
+     CryptoReportInput,
+     render_crypto_report,
+@@ -35,6 +38,14 @@ def _parse_iso_date(value: str) -> date:
+     return date.fromisoformat(value)
+ 
+ 
++def _parse_max_weight(value: str) -> float:
++    """argparse `type=` callback: a fraction above 0 and at most 1."""
++    weight = float(value)
++    if not (math.isfinite(weight) and 0.0 < weight <= 1.0):
++        raise argparse.ArgumentTypeError(f"must be more than 0 and at most 1; got {value}")
++    return weight
++
++
+ def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+     """Registers `crypto-pipeline --start-date YYYY-MM-DD --end-date YYYY-MM-DD --initial-cash
+     FLOAT --db-path PATH --cache-dir PATH --output-path PATH [--interval-days INT]
+@@ -80,15 +91,34 @@ def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser
+     parser.add_argument(
+         "--slippage-rate", required=False, type=float, default=0.0005, help="Slippage rate."
+     )
++    parser.add_argument(
++        "--max-weight", required=False, type=_parse_max_weight, default=None,
++        help="Largest share of the portfolio one token is given at a rebalance (0 to 1).",
++    )
++    parser.add_argument(
++        "--summary-json", required=False, type=Path, default=None,
++        help="Also write the performance figures to this file as JSON.",
++    )
+     parser.set_defaults(handler=run)
+ 
+ 
++def _summary_json(performance: CryptoPerformance, start_date: date, end_date: date) -> str:
++    document = {
++        **performance.model_dump(mode="json"),
++        "start_date": start_date.isoformat(),
++        "end_date": end_date.isoformat(),
++    }
++    return json.dumps(document, indent=2) + "\n"
++
++
+ def run(args: argparse.Namespace) -> int:
+     """Opens one `httpx.Client()` and one **writable** `db.connect(args.db_path,
+     read_only=False)` — the one CLI entry point in this repo that performs its own ingestion
+     rather than reading an already-populated store. Fetches the 14 tokens' candles (printing
+     source per ticker), screens the full 23-token map, runs the baseline backtest, builds and
+     writes the crypto HTML report, then prints the output path and final portfolio value."""
++    max_weight: float | None = getattr(args, "max_weight", None)
++    summary_path: Path | None = getattr(args, "summary_json", None)
+     cost_params = BacktestCostParams(
+         taker_fee_rate=args.taker_fee_rate, slippage_rate=args.slippage_rate
+     )
+@@ -121,13 +151,16 @@ def run(args: argparse.Namespace) -> int:
+             interval_days=args.interval_days,
+             cost_params=cost_params,
+             granularity=args.granularity,
++            max_weight=max_weight,
+         )
+         result = CryptoBacktestResult.model_validate(envelope.payload)
+ 
++        performance = compute_performance(result, initial_cash=args.initial_cash)
+         report_input = CryptoReportInput(
+             backtest_result=result,
+             token_verdicts=token_verdicts,
+             symbol_reports=tuple(report for _, report in sorted(reports.items())),
++            performance=performance,
+         )
+         active_caveats = resolve_crypto_report_caveats(
+             envelope.active_caveats, CRYPTO_FIQH_PARAMS
+@@ -136,9 +169,10 @@ def run(args: argparse.Namespace) -> int:
+ 
+     args.output_path.write_text(html_document, encoding="utf-8")
+ 
+-    final_value = (
+-        result.daily_snapshots[-1].portfolio_value if result.daily_snapshots else args.initial_cash
+-    )
++    if summary_path is not None:
++        summary_path.write_text(
++            _summary_json(performance, args.start_date, args.end_date), encoding="utf-8"
++        )
+     print(f"Report written to: {args.output_path}")
+-    print(f"Final portfolio value: {final_value:.2f}")
++    print(f"Final portfolio value: {performance.final_value:.2f}")
+     return 0
+diff --git a/mizan/crypto/backtest.py b/mizan/crypto/backtest.py
+index 1d2f50b..73fdf5f 100644
+--- a/mizan/crypto/backtest.py
++++ b/mizan/crypto/backtest.py
+@@ -176,6 +176,15 @@ def _resolve_day_closes(
+     return {str(symbol): float(close) for symbol, close in rows}
+ 
+ 
++def _capped(instruction: AllocationInstruction, max_weight: float | None) -> AllocationInstruction:
++    """``instruction`` with no weight above ``max_weight``; what is cut stays in cash."""
++    if max_weight is None:
++        return instruction
++    return AllocationInstruction(
++        target_weights={t: min(w, max_weight) for t, w in instruction.target_weights.items()}
++    )
++
++
+ class CryptoBacktestResult(MizanBaseModel):
+     """The Phase 4 result payload, wrapped in ``ResultEnvelope`` by ``run_crypto_backtest``."""
+ 
+@@ -184,6 +193,11 @@ class CryptoBacktestResult(MizanBaseModel):
+     rebalance_dates: tuple[date, ...]
+     excluded_tickers: tuple[str, ...]
+     cost_params: BacktestCostParams
++    max_weight: float | None = Field(default=None, gt=0.0, le=1.0)
++    total_costs: float = 0.0
++    """Portfolio value lost to fees and slippage, summed over the rebalances that took place."""
++    rebalance_count: int = 0
++    """Rebalances that took place; ``rebalance_dates`` also lists scheduled days without candles."""
+ 
+ 
+ def run_crypto_backtest(
+@@ -197,6 +211,7 @@ def run_crypto_backtest(
+     cost_params: BacktestCostParams = DEFAULT_BACKTEST_COST_PARAMS,
+     fiqh_params: CryptoFiqhParams = CRYPTO_FIQH_PARAMS,
+     granularity: str = "1d",
++    max_weight: float | None = None,
+ ) -> ResultEnvelope:
+     """The canonical Phase 4 entry point: equal-weight long-only buy-and-hold over the
+     screened/compliant subset of the locked 14-token ``CRYPTO_UNIVERSE``, with a configurable
+@@ -215,6 +230,8 @@ def run_crypto_backtest(
+ 
+     portfolio = Portfolio(cash=initial_cash, holdings={})
+     snapshots: list[DailySnapshot] = []
++    total_costs = 0.0
++    rebalance_count = 0
+ 
+     for as_of_date in trading_dates:
+         closes = _resolve_day_closes(con, compliant, granularity, as_of_date)
+@@ -228,9 +245,12 @@ def run_crypto_backtest(
+                     f"strategy {strategy!r} returned target_weights naming ticker(s) "
+                     f"{sorted(offending)} outside compliant_tickers {sorted(compliant)}"
+                 )
++            value_before = mark_to_market(portfolio, closes)
+             portfolio = apply_allocation_with_costs(
+-                portfolio, instruction, closes, cost_params=cost_params
++                portfolio, _capped(instruction, max_weight), closes, cost_params=cost_params
+             )
++            total_costs += value_before - mark_to_market(portfolio, closes)
++            rebalance_count += 1
+         snapshots.append(
+             DailySnapshot(
+                 as_of_date=as_of_date,
+@@ -246,6 +266,9 @@ def run_crypto_backtest(
+         rebalance_dates=rebalance_dates,
+         excluded_tickers=excluded_tickers,
+         cost_params=cost_params,
++        max_weight=max_weight,
++        total_costs=total_costs,
++        rebalance_count=rebalance_count,
+     )
+     return ResultEnvelope(
+         active_caveats=(Caveat.SURVIVORSHIP_BIAS, Caveat.PENDING_SCHOLARLY_VERIFICATION),
+diff --git a/mizan/crypto/performance.py b/mizan/crypto/performance.py
+new file mode 100644
+index 0000000..dad0b8f
+--- /dev/null
++++ b/mizan/crypto/performance.py
+@@ -0,0 +1,55 @@
++"""mizan/crypto/performance.py — figures that describe one crypto backtest run. Pure, no I/O."""
++
++from __future__ import annotations
++
++from datetime import date
++
++from mizan.core.base import MizanBaseModel
++from mizan.crypto.backtest import CryptoBacktestResult, DailySnapshot
++
++
++class CryptoPerformance(MizanBaseModel):
++    """Fractions are fractions (0.1 is 10%); the two dates are ``None`` if the value never fell."""
++
++    initial_cash: float
++    final_value: float
++    total_return: float
++    max_drawdown: float
++    max_drawdown_peak_date: date | None
++    max_drawdown_trough_date: date | None
++    total_costs: float
++    rebalance_count: int
++    max_weight: float | None
++
++
++def _max_drawdown(
++    snapshots: tuple[DailySnapshot, ...],
++) -> tuple[float, date | None, date | None]:
++    """The largest fall from an earlier high; the first one if several are equally large."""
++    worst: tuple[float, date | None, date | None] = (0.0, None, None)
++    peak: DailySnapshot | None = None
++    for snapshot in snapshots:
++        if peak is None or snapshot.portfolio_value > peak.portfolio_value:
++            peak = snapshot
++        elif peak.portfolio_value > 0.0:
++            fall = 1.0 - snapshot.portfolio_value / peak.portfolio_value
++            if fall > worst[0]:
++                worst = (fall, peak.as_of_date, snapshot.as_of_date)
++    return worst
++
++
++def compute_performance(result: CryptoBacktestResult, *, initial_cash: float) -> CryptoPerformance:
++    snapshots = result.daily_snapshots
++    final_value = snapshots[-1].portfolio_value if snapshots else initial_cash
++    drawdown, peak_date, trough_date = _max_drawdown(snapshots)
++    return CryptoPerformance(
++        initial_cash=initial_cash,
++        final_value=final_value,
++        total_return=final_value / initial_cash - 1.0 if initial_cash else 0.0,
++        max_drawdown=drawdown,
++        max_drawdown_peak_date=peak_date,
++        max_drawdown_trough_date=trough_date,
++        total_costs=result.total_costs,
++        rebalance_count=result.rebalance_count,
++        max_weight=result.max_weight,
++    )
+diff --git a/mizan/crypto/report.py b/mizan/crypto/report.py
+index 226deb4..727b798 100644
+--- a/mizan/crypto/report.py
++++ b/mizan/crypto/report.py
+@@ -17,6 +17,7 @@ from mizan.core.caveats import Caveat
+ from mizan.crypto.backtest import CryptoBacktestResult
+ from mizan.crypto.fiqh_register import CRYPTO_FIQH_PARAMS, CryptoFiqhParams, CustodyModel
+ from mizan.crypto.models import BinanceSymbolReport
++from mizan.crypto.performance import CryptoPerformance
+ from mizan.crypto.screening import CryptoTokenVerdict
+ from mizan.reporting.plots import render_crypto_equity_curve_plot
+ from mizan.reporting.report import render_caveats_banner
+@@ -41,6 +42,8 @@ class CryptoReportInput(MizanBaseModel):
+     """Per-ticker Binance ingestion reports (Part B). Defaults to empty for callers that have
+     not wired ingestion reports through yet; `render_crypto_data_provenance` renders an explicit
+     "no report available" sentence in that case rather than silently omitting the section."""
++    performance: CryptoPerformance | None = None
++    """The run's performance figures; the section is left out for callers that have none."""
+ 
+ 
+ def render_crypto_fiqh_register(fiqh_params: CryptoFiqhParams) -> str:
+@@ -181,6 +184,28 @@ def render_crypto_backtest_summary(result: CryptoBacktestResult) -> str:
+     )
+ 
+ 
++def render_crypto_performance(performance: CryptoPerformance) -> str:
++    """Renders one ``<section id="performance">`` with every figure of ``performance``."""
++    limit = "none" if performance.max_weight is None else f"{performance.max_weight:.2%}"
++    peak = performance.max_drawdown_peak_date
++    trough = performance.max_drawdown_trough_date
++    rows = (
++        ("Final value", f"{performance.final_value:.2f}"),
++        ("Total return", f"{performance.total_return:.2%}"),
++        ("Maximum drawdown", f"{performance.max_drawdown:.2%}"),
++        ("Drawdown from", peak.isoformat() if peak is not None else "none"),
++        ("Drawdown to", trough.isoformat() if trough is not None else "none"),
++        ("Total costs", f"{performance.total_costs:.2f}"),
++        ("Rebalances", str(performance.rebalance_count)),
++        ("Limit per token", limit),
++    )
++    cells = "".join(f"<tr><th>{name}</th><td>{value}</td></tr>" for name, value in rows)
++    return (
++        '<section id="performance"><h2>Performance</h2>'
++        f"<table><tbody>{cells}</tbody></table></section>"
++    )
++
++
+ def resolve_crypto_report_caveats(
+     backtest_caveats: tuple[Caveat, ...], fiqh_params: CryptoFiqhParams
+ ) -> tuple[Caveat, ...]:
+@@ -225,6 +250,8 @@ def render_crypto_report(
+     provenance_html = render_crypto_data_provenance(data.symbol_reports)
+     verdicts_html = render_crypto_token_verdicts(data.token_verdicts)
+     summary_html = render_crypto_backtest_summary(data.backtest_result)
++    if data.performance is not None:
++        summary_html += render_crypto_performance(data.performance)
+     plots_html = _render_crypto_plots_section(
+         render_crypto_equity_curve_plot(data.backtest_result.daily_snapshots)
+     )

@@ -1,0 +1,1 @@
+{ "id": "sheet", "title": "Spreadsheet on the command line", "size": "large", "kind": "new", "base": "fixture", "coupled": true, "checks": "checks.mjs" }

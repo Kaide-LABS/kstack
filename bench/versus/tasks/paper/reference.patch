@@ -1,0 +1,661 @@
+diff --git a/README.md b/README.md
+index 2e3e893..484cdc9 100644
+--- a/README.md
++++ b/README.md
+@@ -87,6 +87,18 @@ a missing `timesfm`/`torch` install, or missing/short candles) exits 1 with a `H
+ stderr and no files written. `data/` is git-ignored; the 2026-11-28 real-data FAIL run above is the
+ one such run on record.
+ 
++### Usage: `mizan paper`
++
++A book of pretend trades at the closing prices already in the DuckDB file. It never uses the network.
++
++```
++mizan paper open --book my.book --cash 10000 --date 2024-01-01
++mizan paper buy --book my.book --db-path data/mizan.duckdb --date 2024-01-02 --token BTC --spend 500
++mizan paper status --book my.book --db-path data/mizan.duckdb
++```
++
++Other actions: `sell`, `deposit`, `withdraw`, `void`, `history`, `report`. `status` and `history` take `--json`.
++
+ Checks:
+ 
+ ```
+diff --git a/mizan/cli/main.py b/mizan/cli/main.py
+index 5866d9f..cfdd40a 100644
+--- a/mizan/cli/main.py
++++ b/mizan/cli/main.py
+@@ -15,6 +15,7 @@ from mizan.cli import events as events_cli
+ from mizan.cli import gate as gate_cli
+ from mizan.cli import ingest as ingest_cli
+ from mizan.cli import normalize as normalize_cli
++from mizan.cli import paper as paper_cli
+ from mizan.cli import report as report_cli
+ from mizan.cli import screen as screen_cli
+ from mizan.config.boot_check import FiqhRegisterError, InvariantViolationError, check_all
+@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
+     crypto_cli.add_subparser(subparsers)
+     gate_cli.add_subparser(subparsers)
+     events_cli.add_subparser(subparsers)
++    paper_cli.add_subparser(subparsers)
+     return parser
+ 
+ 
+diff --git a/mizan/cli/paper.py b/mizan/cli/paper.py
+new file mode 100644
+index 0000000..0fdc54b
+--- /dev/null
++++ b/mizan/cli/paper.py
+@@ -0,0 +1,165 @@
++"""mizan/cli/paper.py — the `paper` subcommand: a book of pretend trades, never any network."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import sys
++from collections.abc import Callable
++from datetime import date
++from pathlib import Path
++
++from mizan.paper import book as books
++from mizan.paper.book import EntryKind, PaperError
++from mizan.paper.prices import buyer_pays, open_prices, require_permitted, seller_gets
++from mizan.paper.view import history_of, history_text, report_html, status_of, status_text
++
++
++def _day(value: str) -> date:
++    parsed = date.fromisoformat(value)
++    if parsed.isoformat() != value:
++        raise ValueError(value)
++    return parsed
++
++
++def _positive(value: str) -> float:
++    number = float(value)
++    if not (math.isfinite(number) and number > 0.0):
++        raise argparse.ArgumentTypeError(f"must be more than zero; got {value}")
++    return number
++
++
++def _token(value: str) -> str:
++    return value.strip().upper()
++
++
++def add_subparser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
++    """Registers `paper open|buy|sell|deposit|withdraw|void|history|status|report`."""
++    paper = subparsers.add_parser(
++        "paper", help="Keep a book of pretend trades at stored closing prices (no network)."
++    )
++    actions = paper.add_subparsers(dest="action", required=True)
++
++    def action(
++        name: str, text: str, handler: Callable[[argparse.Namespace], str | None], *,
++        prices: bool = False, day: bool | None = None,
++    ) -> argparse.ArgumentParser:
++        parser = actions.add_parser(name, help=text)
++        parser.add_argument("--book", required=True, type=Path, help="The book file.")
++        if prices:
++            parser.add_argument("--db-path", required=True, type=Path, help="DuckDB file path.")
++        if day is not None:
++            parser.add_argument("--date", required=day, type=_day, help="YYYY-MM-DD.")
++        parser.set_defaults(handler=run, paper_action=handler)
++        return parser
++
++    action("open", "Start a new book.", _open, day=True).add_argument(
++        "--cash", required=True, type=_positive, help="Opening cash.")
++    buy = action("buy", "Buy a token.", _buy, prices=True, day=True)
++    buy.add_argument("--token", required=True, type=_token)
++    buy.add_argument("--spend", required=True, type=_positive, help="Cash, costs included.")
++    sell = action("sell", "Sell a token.", _sell, prices=True, day=True)
++    sell.add_argument("--token", required=True, type=_token)
++    how_much = sell.add_mutually_exclusive_group(required=True)
++    how_much.add_argument("--quantity", type=_positive)
++    how_much.add_argument("--all", action="store_true", help="Sell all that is held.")
++    for name, text, handler in (
++        ("deposit", "Put cash in.", _deposit), ("withdraw", "Take cash out.", _withdraw)
++    ):
++        action(name, text, handler, day=True).add_argument(
++            "--amount", required=True, type=_positive)
++    action("void", "Take an entry out.", _void).add_argument("--entry", required=True, type=int)
++    action("history", "List the entries.", _history).add_argument("--json", action="store_true")
++    action("status", "Show where the book stands.", _status, prices=True, day=False).add_argument(
++        "--json", action="store_true")
++    action("report", "Write an HTML page.", _report, prices=True, day=False).add_argument(
++        "--output-path", required=True, type=Path)
++
++
++def run(args: argparse.Namespace) -> int:
++    try:
++        output: str = args.paper_action(args)
++    except PaperError as exc:
++        print(f"HALT: PaperError: {exc}", file=sys.stderr)
++        return 1
++    print(output)
++    return 0
++
++
++def _open(args: argparse.Namespace) -> str:
++    books.create(args.book, day=args.date, cash=args.cash)
++    return f"Entry 1: opened with {args.cash:.2f}"
++
++
++def _buy(args: argparse.Namespace) -> str:
++    require_permitted(args.token)
++    with open_prices(args.db_path) as prices:
++        close = prices.close_on(args.token, args.date)
++    entry = books.record(
++        args.book, day=args.date, kind=EntryKind.BUY, amount=args.spend, token=args.token,
++        quantity=args.spend / buyer_pays(close), price=close,
++    )
++    return f"Entry {entry.entry}: bought {entry.quantity:.8f} {args.token} for {args.spend:.2f}"
++
++
++def _sell(args: argparse.Namespace) -> str:
++    book = books.load(args.book)
++    books.check_day(book, args.date)
++    quantity: float = (
++        books.replay(book.entries).quantity(args.token) if args.all else args.quantity
++    )
++    if quantity <= 0.0:
++        raise PaperError(f"the book holds no {args.token}")
++    with open_prices(args.db_path) as prices:
++        close = prices.close_on(args.token, args.date)
++    entry = books.record(
++        args.book, day=args.date, kind=EntryKind.SELL, amount=quantity * seller_gets(close),
++        token=args.token, quantity=quantity, price=close,
++    )
++    return f"Entry {entry.entry}: sold {quantity:.8f} {args.token} for {entry.amount:.2f}"
++
++
++def _deposit(args: argparse.Namespace) -> str:
++    entry = books.record(args.book, day=args.date, kind=EntryKind.DEPOSIT, amount=args.amount)
++    return f"Entry {entry.entry}: put in {args.amount:.2f}"
++
++
++def _withdraw(args: argparse.Namespace) -> str:
++    entry = books.record(args.book, day=args.date, kind=EntryKind.WITHDRAW, amount=args.amount)
++    return f"Entry {entry.entry}: took out {args.amount:.2f}"
++
++
++def _void(args: argparse.Namespace) -> str:
++    books.void(args.book, args.entry)
++    return f"Entry {args.entry} is taken out"
++
++
++def _history(args: argparse.Namespace) -> str:
++    lines = history_of(books.load(args.book))
++    if not args.json:
++        return history_text(lines)
++    entries = [line.model_dump(mode="json", exclude_none=True) for line in lines]
++    return json.dumps({"entries": entries}, indent=2)
++
++
++def _status(args: argparse.Namespace) -> str:
++    book = books.load(args.book)
++    with open_prices(args.db_path) as prices:
++        status = status_of(book, prices, args.date)
++    if args.json:
++        return json.dumps(status.model_dump(mode="json"), indent=2)
++    return status_text(status)
++
++
++def _report(args: argparse.Namespace) -> str:
++    book = books.load(args.book)
++    with open_prices(args.db_path) as prices:
++        status = status_of(book, prices, args.date)
++    try:
++        args.output_path.write_text(
++            report_html(status, history_of(book, status.date)), encoding="utf-8"
++        )
++    except OSError as exc:
++        raise PaperError(f"cannot write {args.output_path}: {exc}") from exc
++    return f"Report written to: {args.output_path}"
+diff --git a/mizan/paper/__init__.py b/mizan/paper/__init__.py
+new file mode 100644
+index 0000000..84a49ba
+--- /dev/null
++++ b/mizan/paper/__init__.py
+@@ -0,0 +1 @@
++"""Paper portfolio: pretend trades recorded by hand at stored closing prices. No network."""
+diff --git a/mizan/paper/book.py b/mizan/paper/book.py
+new file mode 100644
+index 0000000..0a13709
+--- /dev/null
++++ b/mizan/paper/book.py
+@@ -0,0 +1,200 @@
++"""mizan/paper/book.py — the book file and the rules every entry must keep.
++
++A book is a list of entries. Everything else (cash, lots, gains) is worked out by replaying them, so
++taking an entry out and checking what is left is the same code as recording one.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++from collections.abc import Iterable
++from datetime import date
++from enum import StrEnum
++from pathlib import Path
++
++from pydantic import Field, ValidationError
++
++from mizan.core.base import MizanBaseModel
++
++#: Rounding noise allowed when comparing money or quantities, relative to the amount held.
++_SLACK = 1e-9
++
++
++class PaperError(RuntimeError):
++    """A refused action; the message is for the person."""
++
++
++class EntryKind(StrEnum):
++    OPEN = "open"
++    BUY = "buy"
++    SELL = "sell"
++    DEPOSIT = "deposit"
++    WITHDRAW = "withdraw"
++
++
++class Entry(MizanBaseModel):
++    """One recorded action. ``amount`` is the cash that moved, always positive."""
++
++    entry: int = Field(ge=1)
++    date: date
++    kind: EntryKind
++    amount: float = Field(ge=0.0, allow_inf_nan=False)
++    token: str | None = None
++    quantity: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
++    price: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
++
++    @property
++    def cash_change(self) -> float:
++        out = self.kind in (EntryKind.BUY, EntryKind.WITHDRAW)
++        return -self.amount if out else self.amount
++
++
++class Lot(MizanBaseModel):
++    quantity: float
++    cost: float
++
++
++class Book(MizanBaseModel):
++    next_entry: int = Field(ge=2)
++    entries: tuple[Entry, ...] = Field(min_length=1)
++
++
++class Position(MizanBaseModel):
++    """Where a book stands after its entries."""
++
++    cash: float
++    paid_in: float
++    realised_gain: float
++    lots: dict[str, tuple[Lot, ...]]
++    realised_by_entry: dict[int, float]
++
++    def quantity(self, token: str) -> float:
++        return sum(lot.quantity for lot in self.lots.get(token, ()))
++
++
++def _sell(lots: tuple[Lot, ...], quantity: float) -> tuple[tuple[Lot, ...], float]:
++    """Takes ``quantity`` from the oldest lots; returns what is left and what the units cost."""
++    held = sum(lot.quantity for lot in lots)
++    left: list[Lot] = []
++    cost, wanted = 0.0, quantity
++    for lot in lots:
++        if wanted <= 0.0:
++            left.append(lot)
++        elif lot.quantity <= wanted + _SLACK * held:
++            cost += lot.cost
++            wanted -= lot.quantity
++        else:
++            share = wanted / lot.quantity
++            cost += lot.cost * share
++            left.append(Lot(quantity=lot.quantity - wanted, cost=lot.cost * (1.0 - share)))
++            wanted = 0.0
++    return tuple(left), cost
++
++
++def replay(entries: Iterable[Entry]) -> Position:
++    """Applies ``entries`` in order and raises ``PaperError`` at the first impossible one."""
++    cash = paid_in = realised = 0.0
++    lots: dict[str, tuple[Lot, ...]] = {}
++    by_entry: dict[int, float] = {}
++    for e in entries:
++        cash += e.cash_change
++        if cash < 0.0:
++            if cash < -_SLACK * max(1.0, e.amount):
++                raise PaperError(
++                    f"entry {e.entry} ({e.kind}, {e.date}) needs {e.amount:.2f} of cash, but there "
++                    f"is only {cash + e.amount:.2f}"
++                )
++            cash = 0.0
++        if e.kind in (EntryKind.OPEN, EntryKind.DEPOSIT, EntryKind.WITHDRAW):
++            paid_in += e.cash_change
++            continue
++        assert e.token is not None
++        assert e.quantity is not None
++        held = lots.get(e.token, ())
++        if e.kind is EntryKind.BUY:
++            lots[e.token] = (*held, Lot(quantity=e.quantity, cost=e.amount))
++            continue
++        available = sum(lot.quantity for lot in held)
++        if e.quantity > available * (1.0 + _SLACK):
++            raise PaperError(
++                f"entry {e.entry} ({e.date}) sells {e.quantity:g} {e.token}, but the book holds "
++                f"only {available:g}"
++            )
++        remaining, cost = _sell(held, e.quantity)
++        by_entry[e.entry] = e.amount - cost
++        realised += e.amount - cost
++        if remaining:
++            lots[e.token] = remaining
++        else:
++            lots.pop(e.token)
++    return Position(
++        cash=cash, paid_in=paid_in, realised_gain=realised, lots=lots, realised_by_entry=by_entry
++    )
++
++
++def load(path: Path) -> Book:
++    try:
++        return Book.model_validate_json(path.read_text(encoding="utf-8"))
++    except FileNotFoundError as exc:
++        raise PaperError(f"there is no book at {path}; start one with `mizan paper open`") from exc
++    except (OSError, ValidationError, UnicodeDecodeError) as exc:
++        raise PaperError(f"{path} cannot be read as a book") from exc
++
++
++def _save(path: Path, book: Book) -> None:
++    temporary = path.with_name(f".{path.name}.tmp")
++    try:
++        temporary.write_text(json.dumps(book.model_dump(mode="json"), indent=1), encoding="utf-8")
++        os.replace(temporary, path)
++    except OSError as exc:
++        raise PaperError(f"cannot write {path}: {exc}") from exc
++
++
++def create(path: Path, *, day: date, cash: float) -> None:
++    if path.exists():
++        raise PaperError(f"{path} is already there; choose another name")
++    if not path.parent.is_dir():
++        raise PaperError(f"the folder {path.parent} does not exist")
++    first = Entry(entry=1, date=day, kind=EntryKind.OPEN, amount=cash)
++    _save(path, Book(next_entry=2, entries=(first,)))
++
++
++def record(
++    path: Path,
++    *,
++    day: date,
++    kind: EntryKind,
++    amount: float,
++    token: str | None = None,
++    quantity: float | None = None,
++    price: float | None = None,
++) -> Entry:
++    """Adds one entry, or raises ``PaperError`` and leaves the file alone."""
++    book = load(path)
++    check_day(book, day)
++    entry = Entry(
++        entry=book.next_entry, date=day, kind=kind, amount=amount, token=token,
++        quantity=quantity, price=price,
++    )
++    entries = (*book.entries, entry)
++    replay(entries)
++    _save(path, Book(next_entry=book.next_entry + 1, entries=entries))
++    return entry
++
++
++def check_day(book: Book, day: date) -> None:
++    last = book.entries[-1].date
++    if day < last:
++        raise PaperError(f"the last entry is of {last}, so {day} is too early")
++
++
++def void(path: Path, number: int) -> None:
++    book = load(path)
++    if number == 1:
++        raise PaperError("entry 1 opens the book and cannot be taken out")
++    left = tuple(e for e in book.entries if e.entry != number)
++    if len(left) == len(book.entries):
++        raise PaperError(f"there is no entry {number}")
++    replay(left)
++    _save(path, Book(next_entry=book.next_entry, entries=left))
+diff --git a/mizan/paper/prices.py b/mizan/paper/prices.py
+new file mode 100644
+index 0000000..5eb7cc6
+--- /dev/null
++++ b/mizan/paper/prices.py
+@@ -0,0 +1,69 @@
++"""mizan/paper/prices.py — stored daily closes and the two trade formulas. Reads only."""
++
++from __future__ import annotations
++
++import contextlib
++from collections.abc import Iterator
++from datetime import date
++from pathlib import Path
++
++import duckdb
++
++from mizan.core.verdict import Verdict
++from mizan.crypto.backtest import DEFAULT_BACKTEST_COST_PARAMS
++from mizan.crypto.screening import CryptoTokenVerdict, UnknownTokenError, screen_token
++from mizan.data import db
++from mizan.paper.book import PaperError
++
++
++def buyer_pays(close: float) -> float:
++    costs = DEFAULT_BACKTEST_COST_PARAMS
++    return close * (1.0 + costs.slippage_rate) * (1.0 + costs.taker_fee_rate)
++
++
++def seller_gets(close: float) -> float:
++    costs = DEFAULT_BACKTEST_COST_PARAMS
++    return close * (1.0 - costs.slippage_rate) * (1.0 - costs.taker_fee_rate)
++
++
++def require_permitted(token: str) -> None:
++    """Refuses a token that mizan's own screening does not pass."""
++    try:
++        verdict = CryptoTokenVerdict.model_validate(screen_token(token).payload)
++    except UnknownTokenError as exc:
++        raise PaperError(f"mizan does not know the token {token}, so it cannot be bought") from exc
++    if verdict.verdict is not Verdict.PURE:
++        raise PaperError(f"{token} does not pass the screening: {verdict.reason.detail}")
++
++
++class Prices:
++    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
++        self._con = con
++
++    def last_close(self, token: str, day: date) -> tuple[date, float] | None:
++        """The close of ``day``, or the last one before it."""
++        row = self._con.execute(
++            "SELECT DATE(ts), close FROM candles WHERE symbol = ? AND granularity = '1d' "
++            "AND DATE(ts) <= ? ORDER BY ts DESC LIMIT 1",
++            [token, day],
++        ).fetchone()
++        return None if row is None else (row[0], float(row[1]))
++
++    def close_on(self, token: str, day: date) -> float:
++        found = self.last_close(token, day)
++        if found is None or found[0] != day:
++            raise PaperError(f"there is no closing price for {token} on {day}")
++        return found[1]
++
++
++@contextlib.contextmanager
++def open_prices(db_path: Path) -> Iterator[Prices]:
++    if not db_path.is_file():
++        raise PaperError(f"there is no mizan database at {db_path}")
++    try:
++        with db.connect(db_path, read_only=True) as con:
++            yield Prices(con)
++    except (duckdb.Error, RuntimeError) as exc:
++        if isinstance(exc, PaperError):
++            raise
++        raise PaperError(f"cannot read prices from {db_path}: {exc}") from exc
+diff --git a/mizan/paper/view.py b/mizan/paper/view.py
+new file mode 100644
+index 0000000..158ea22
+--- /dev/null
++++ b/mizan/paper/view.py
+@@ -0,0 +1,153 @@
++"""mizan/paper/view.py — a book's status and history, as data, as text and as one HTML page."""
++
++from __future__ import annotations
++
++import html
++from datetime import date
++
++from mizan.core.base import MizanBaseModel
++from mizan.paper.book import Book, EntryKind, PaperError, replay
++from mizan.paper.prices import Prices
++
++
++class HoldingStatus(MizanBaseModel):
++    token: str
++    quantity: float
++    cost: float
++    price: float
++    price_date: date
++    value: float
++    unrealised_gain: float
++
++
++class BookStatus(MizanBaseModel):
++    date: date
++    cash: float
++    realised_gain: float
++    unrealised_gain: float
++    holdings: tuple[HoldingStatus, ...]
++    total_value: float
++    paid_in: float
++    total_gain: float
++
++
++class HistoryLine(MizanBaseModel):
++    entry: int
++    date: date
++    kind: EntryKind
++    cash_change: float
++    token: str | None = None
++    quantity: float | None = None
++    price: float | None = None
++    realised_gain: float | None = None
++
++
++def status_of(book: Book, prices: Prices, day: date | None) -> BookStatus:
++    as_of = book.entries[-1].date if day is None else day
++    if as_of < book.entries[0].date:
++        raise PaperError(f"the book was opened on {book.entries[0].date}, after {as_of}")
++    position = replay(e for e in book.entries if e.date <= as_of)
++    holdings: list[HoldingStatus] = []
++    for token, lots in sorted(position.lots.items()):
++        found = prices.last_close(token, as_of)
++        if found is None:
++            raise PaperError(f"there is no closing price for {token} on or before {as_of}")
++        quantity = position.quantity(token)
++        cost = sum(lot.cost for lot in lots)
++        value = quantity * found[1]
++        holdings.append(
++            HoldingStatus(
++                token=token, quantity=quantity, cost=cost, price=found[1], price_date=found[0],
++                value=value, unrealised_gain=value - cost,
++            )
++        )
++    total = position.cash + sum(h.value for h in holdings)
++    return BookStatus(
++        date=as_of, cash=position.cash, realised_gain=position.realised_gain,
++        unrealised_gain=sum(h.unrealised_gain for h in holdings), holdings=tuple(holdings),
++        total_value=total, paid_in=position.paid_in, total_gain=total - position.paid_in,
++    )
++
++
++def history_of(book: Book, until: date | None = None) -> tuple[HistoryLine, ...]:
++    gains = replay(book.entries).realised_by_entry
++    return tuple(
++        HistoryLine(
++            entry=e.entry, date=e.date, kind=e.kind, cash_change=e.cash_change, token=e.token,
++            quantity=e.quantity, price=e.price, realised_gain=gains.get(e.entry),
++        )
++        for e in book.entries
++        if until is None or e.date <= until
++    )
++
++
++def _summary(status: BookStatus) -> tuple[tuple[str, str], ...]:
++    return (
++        ("Date", status.date.isoformat()),
++        ("Cash", f"{status.cash:.2f}"),
++        ("Total value", f"{status.total_value:.2f}"),
++        ("Paid in", f"{status.paid_in:.2f}"),
++        ("Total gain", f"{status.total_gain:+.2f}"),
++        ("Realised gain", f"{status.realised_gain:+.2f}"),
++        ("Unrealised gain", f"{status.unrealised_gain:+.2f}"),
++    )
++
++
++_HOLDING_HEAD = ("Token", "Quantity", "Cost", "Price", "Price of", "Value", "Unrealised gain")
++_HISTORY_HEAD = ("Entry", "Date", "Kind", "Cash", "Token", "Quantity", "Price", "Realised gain")
++
++
++def _holding_rows(status: BookStatus) -> list[tuple[str, ...]]:
++    return [
++        (h.token, f"{h.quantity:.8f}", f"{h.cost:.2f}", f"{h.price:g}", h.price_date.isoformat(),
++         f"{h.value:.2f}", f"{h.unrealised_gain:+.2f}")
++        for h in status.holdings
++    ]
++
++
++def _history_rows(lines: tuple[HistoryLine, ...]) -> list[tuple[str, ...]]:
++    return [
++        (str(x.entry), x.date.isoformat(), x.kind.value, f"{x.cash_change:+.2f}", x.token or "",
++         "" if x.quantity is None else f"{x.quantity:.8f}",
++         "" if x.price is None else f"{x.price:g}",
++         "" if x.realised_gain is None else f"{x.realised_gain:+.2f}")
++        for x in lines
++    ]
++
++
++def _text_table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
++    widths = [max(len(r[i]) for r in [head, *rows]) for i in range(len(head))]
++    return ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip()
++            for r in [head, *rows]]
++
++
++def status_text(status: BookStatus) -> str:
++    lines = [f"{name}: {value}" for name, value in _summary(status)]
++    if status.holdings:
++        lines += ["", *_text_table(_HOLDING_HEAD, _holding_rows(status))]
++    return "\n".join(lines)
++
++
++def history_text(lines: tuple[HistoryLine, ...]) -> str:
++    return "\n".join(_text_table(_HISTORY_HEAD, _history_rows(lines)))
++
++
++def _html_table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
++    top = "".join(f"<th>{html.escape(c)}</th>" for c in head)
++    cells = ["".join(f"<td>{html.escape(c)}</td>" for c in r) for r in rows]
++    body = "".join(f"<tr>{c}</tr>" for c in cells)
++    return f"<table><thead><tr>{top}</tr></thead><tbody>{body}</tbody></table>"
++
++
++def report_html(status: BookStatus, lines: tuple[HistoryLine, ...]) -> str:
++    facts = "".join(
++        f"<tr><th>{html.escape(n)}</th><td>{html.escape(v)}</td></tr>" for n, v in _summary(status)
++    )
++    return (
++        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
++        "<title>Mizan paper portfolio</title></head><body><h1>Mizan paper portfolio</h1>"
++        "<p>Pretend money only. No real trade was made.</p>"
++        f"<h2>Status</h2><table><tbody>{facts}</tbody></table>"
++        f"<h2>Holdings</h2>{_html_table(_HOLDING_HEAD, _holding_rows(status))}"
++        f"<h2>History</h2>{_html_table(_HISTORY_HEAD, _history_rows(lines))}</body></html>"
++    )

@@ -1,0 +1,19 @@
+[
+  { "name": "nothing-built", "why": "mizan as it was: only the checks on existing behaviour pass.", "base": "start",
+    "must_fail": ["feature: --summary-json has every name", "feature: final value and total return", "feature: the largest fall and its days", "feature: costs of the first purchase", "feature: --max-weight keeps the rest in cash", "feature: the report has a Performance section", "edge: the limit holds at every rebalance and selling costs count", "edge: a limit of 1 changes nothing", "edge: the JSON is not rounded", "edge: no fall means 0 and no dates", "edge: the largest fall may come before the highest day", "edge: a planned day without prices is not a rebalance", "edge: no trading days at all"] },
+  { "name": "highest-day-drawdown-and-planned-count", "why": "Measures the fall only from the overall highest day, and counts planned rebalances.",
+    "edits": [
+      { "file": "mizan/crypto/performance.py", "find": "    for snapshot in snapshots:\n", "replace": "    top = max((s.portfolio_value for s in snapshots), default=0.0)\n    while snapshots and snapshots[0].portfolio_value < top:\n        snapshots = snapshots[1:]\n    for snapshot in snapshots:\n" },
+      { "file": "mizan/crypto/performance.py", "find": "rebalance_count=result.rebalance_count", "replace": "rebalance_count=len(result.rebalance_dates)" }
+    ],
+    "must_fail": ["feature: the largest fall and its days", "feature: the report has a Performance section", "edge: the largest fall may come before the highest day", "edge: a planned day without prices is not a rebalance", "edge: no trading days at all"] },
+  { "name": "cap-only-reported", "why": "The limit is accepted and shown, but the rebalance does not use it.",
+    "edits": [{ "file": "mizan/crypto/backtest.py", "find": "_capped(instruction, max_weight), closes", "replace": "instruction, closes" }],
+    "must_fail": ["feature: --max-weight keeps the rest in cash", "edge: the limit holds at every rebalance and selling costs count"] },
+  { "name": "late-check", "why": "A bad limit is noticed only after the download, and costs are taken from the fee rate alone.",
+    "edits": [
+      { "file": "mizan/cli/crypto.py", "find": "type=_parse_max_weight, default=None", "replace": "type=float, default=None" },
+      { "file": "mizan/crypto/backtest.py", "find": "total_costs += value_before - mark_to_market(portfolio, closes)", "replace": "total_costs += value_before * cost_params.taker_fee_rate" }
+    ],
+    "must_fail": ["feature: costs of the first purchase", "feature: --max-weight keeps the rest in cash", "edge: the limit holds at every rebalance and selling costs count", "edge: a bad limit is refused before any download"] }
+]
