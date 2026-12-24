@@ -3,6 +3,8 @@
 // model call goes through the injected {@link TextCall}, so tests run with a fake and production uses the
 // providers' own CLIs (BYOA, no API key handled here).
 
+import { isDeepStrictEqual } from "node:util";
+import { holdsAnswer, JsonScanner } from "./json-scan.ts";
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
@@ -157,84 +159,138 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
   return lines.join("\n");
 }
 
-/** End index (inclusive) of the balanced `{...}` or `[...]` starting at `start`, string- and escape-aware; -1 when it never closes. Pure. */
-function balancedEnd(text: string, start: number): number {
-  const open = text[start];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0;
-  let inString = false;
-  for (let i = start; i < text.length; i++) {
+/** One JSON value found in a reply: where it is, and which fenced block holds it (`null` for the prose outside every fence). */
+interface FoundValue {
+  readonly value: unknown;
+  readonly start: number;
+  readonly length: number;
+  readonly block: number | null;
+}
+
+/** What is left of a string escape or a scalar when a reply stops in the middle of one, then nothing (or, in a fenced block, the closing fence). */
+const CUT_OFF_TAIL = /^(?:\\u?[0-9a-fA-F]{0,3}|[-+.\w]*)\s*(?:$|(```))/;
+
+/**
+ * Every JSON value of a reply, from left to right. A `{` in prose that is not JSON is skipped, but when the FIRST one of the prose or of a fenced
+ * block is broken, that region gives no answer (`broken`): a complete object inside a broken one is a fragment, not the reply. `cutOff` is an
+ * object that was started and not finished when the reply ended.
+ */
+function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: { readonly start: number } | null; readonly cutOff: { readonly start: number; readonly length: number } | null } {
+  const scan = new JsonScanner(text);
+  const found: FoundValue[] = [];
+  let broken: { start: number } | null = null;
+  let cutOff: { start: number; length: number } | null = null;
+  let block: number | null = null;
+  let blocks = 0;
+  let proseStarted = false;
+  let blockStarted = false;
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith("```", i)) {
+      block = block === null ? blocks++ : null;
+      blockStarted = false;
+      i += 3;
+      continue;
+    }
     const c = text[i];
-    if (inString) {
-      if (c === "\\") i++;
-      else if (c === '"') inString = false;
-    } else if (c === '"') inString = true;
-    else if (c === open) depth++;
-    else if (c === close && --depth === 0) return i;
+    const started = block === null ? proseStarted : blockStarted;
+    // Brackets before the first `{` are not an answer of their own: `[1] {...}` and `[{...}]` are read from the `{`.
+    if (c !== "{" && !(c === "[" && started)) {
+      i++;
+      continue;
+    }
+    const end = scan.endOf(i);
+    if (end !== -1) {
+      found.push({ value: JSON.parse(text.slice(i, end + 1)) as unknown, start: i, length: end + 1 - i, block });
+      if (block === null) proseStarted = true;
+      else blockStarted = true;
+      i = end + 1;
+      continue;
+    }
+    if (c === "{") {
+      const stop = scan.stopOf(i);
+      const tail = CUT_OFF_TAIL.exec(text.slice(stop, stop + 200));
+      const ended = tail !== null && (tail[1] !== undefined ? block !== null : text.slice(stop + tail[0].length).trim() === "");
+      if (ended && (cutOff === null || cutOff.start + cutOff.length < i) && /^\{\s*"/.test(text.slice(i, i + 200))) cutOff = { start: i, length: stop - i };
+      if (!started) {
+        if (block === null) {
+          broken = { start: i };
+          proseStarted = true;
+        } else {
+          const close = text.indexOf("```", i);
+          i = close === -1 ? text.length : close;
+          continue;
+        }
+      }
+    }
+    i++;
   }
-  return -1;
+  return { found, broken, cutOff };
 }
 
-/** Parses the balanced value starting at `start`: `{ value, end }`, or null when it does not close or is not valid JSON. */
-function parseBalancedAt(text: string, start: number): { value: unknown; end: number } | null {
-  const end = balancedEnd(text, start);
-  if (end === -1) return null;
+/** The one answer among `values`: null when there is none, "several" when two of them differ. The same object given twice is one answer. */
+function oneAnswer(values: readonly FoundValue[]): FoundValue | null | "several" {
+  const answers = values.filter((v) => holdsAnswer(v.value));
+  const first = answers[0];
+  if (first === undefined) return values.find((v) => !Array.isArray(v.value)) ?? null;
+  if (Array.isArray(first.value)) return "several";
+  return answers.every((v) => v === first || sameJson(v.value, first.value)) ? first : "several";
+}
+
+/** Equal JSON values, whatever the order of the keys. Values nested too deeply to compare count as different. */
+function sameJson(a: unknown, b: unknown): boolean {
   try {
-    return { value: JSON.parse(text.slice(start, end + 1)) as unknown, end };
+    return isDeepStrictEqual(a, b);
   } catch {
-    return null;
+    return false;
   }
-}
-
-/** True when `rest` holds a complete, parseable JSON object or array (a second JSON value). Plain prose, stray braces and code fences are not. */
-function hasSecondJsonValue(rest: string): boolean {
-  for (let i = 0; i < rest.length; i++) {
-    if (rest[i] !== "{" && rest[i] !== "[") continue;
-    const second = parseBalancedAt(rest, i);
-    if (second !== null) return true;
-  }
-  return false;
 }
 
 /**
- * Extracts the first complete top-level JSON object from model output (tolerates code fences and surrounding prose). The first `{` of the
- * whole reply is tried first -- a valid object whose string values contain fenced code samples must not be cut at the first fence (found by
- * the Suite 2 red team) -- and only then each fenced block in turn.
+ * Extracts the one JSON object a model reply gives as its answer (tolerates code fences and surrounding prose). Each object is read up to where it
+ * closes, so a string value may hold fences or braces, and brackets in the prose around the answer do not matter: citations (`[1]`), an empty `[]`
+ * or `{}`, a checkbox, words in braces.
  *
- * The object is read up to where it closes, so prose AFTER it (even prose with a `}` in it) is ignored. When a SECOND complete JSON value
- * follows the first, the reply is ambiguous (which one is the answer?) and is refused, never guessed at.
+ * - An object in a fenced block is the answer; objects in the prose around it are examples.
+ * - Without one, the first object of the prose is the answer.
+ * - Two DIFFERENT answers of the same kind (two fenced blocks, or two objects, or an array of objects, in the prose) are ambiguous and refused, never
+ *   guessed at. The same object twice is one answer.
+ * - A longer object that the end of the reply cut off after the answer means the answer is probably only a small first piece: refused.
  */
 export function extractJsonObject(text: string): unknown {
-  const attempt = (candidate: string): { ok: true; value: unknown } | { ok: false; error: string; second?: true } => {
-    const start = candidate.indexOf("{");
-    if (start === -1) return { ok: false, error: "no object" };
-    const first = parseBalancedAt(candidate, start);
-    if (first === null) {
-      const lastClose = candidate.lastIndexOf("}");
-      try {
-        JSON.parse(candidate.slice(start, lastClose > start ? lastClose + 1 : undefined));
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-      return { ok: false, error: "the object never closes" };
-    }
-    if (hasSecondJsonValue(candidate.slice(first.end + 1))) return { ok: false, error: "a second JSON value follows the first", second: true };
-    return { ok: true, value: first.value };
-  };
-  const whole = attempt(text);
-  if (whole.ok) return whole.value;
-  if (whole.second === true) {
-    throw new IntakeError("The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.");
+  const { found, broken, cutOff } = findJsonValues(text);
+  const several = (where: string): IntakeError => new IntakeError(`The model reply held more than one JSON value${where}: reply with exactly ONE JSON object and nothing after it.`);
+  const blocks = new Map<number, FoundValue[]>();
+  for (const v of found) {
+    if (v.block === null) continue;
+    const list = blocks.get(v.block);
+    if (list === undefined) blocks.set(v.block, [v]);
+    else list.push(v);
   }
-  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
-    const inner = attempt(m[1] ?? "");
-    if (inner.ok) return inner.value;
-    if (inner.second === true) throw new IntakeError("The model reply held more than one JSON value in one block: reply with exactly ONE JSON object and nothing after it.");
+  const perBlock = [...blocks.values()].map(oneAnswer);
+  const fenced = oneAnswer(perBlock.filter((a): a is FoundValue => a !== null && a !== "several"));
+  if (fenced === "several") throw several("");
+  let answer = fenced;
+  if (answer === null || !holdsAnswer(answer.value)) {
+    if (perBlock.includes("several")) throw several(" in one block");
+    const prose = broken === null ? oneAnswer(found.filter((v) => v.block === null)) : null;
+    if (prose === "several") throw several("");
+    if (prose !== null && (answer === null || holdsAnswer(prose.value))) answer = prose;
   }
-  if (text.indexOf("{") === -1 || text.lastIndexOf("}") <= text.indexOf("{")) {
-    throw new IntakeError("The model reply contained no JSON object.");
+  if (answer !== null) {
+    if (cutOff !== null && cutOff.start > answer.start && cutOff.length > answer.length) throw new IntakeError("The model reply held more than one JSON value, and the last one was cut off: reply with exactly ONE complete JSON object and nothing after it.");
+    return answer.value;
   }
-  throw new IntakeError(`The model reply was not valid JSON: ${whole.error}`);
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first === -1 || last <= first) throw new IntakeError("The model reply contained no JSON object.");
+  let why = "the object never closes";
+  try {
+    JSON.parse(text.slice(first, last + 1));
+  } catch (err) {
+    why = err instanceof Error ? err.message : String(err);
+  }
+  throw new IntakeError(`The model reply was not valid JSON: ${why}`);
 }
 
 /**

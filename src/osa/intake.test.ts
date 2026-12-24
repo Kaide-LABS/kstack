@@ -59,10 +59,10 @@ test("extractJsonObject reads the first complete object when only prose follows,
   assert.deepEqual(extractJsonObject('{"a": 1}\n\nLet me know if you want changes.'), { a: 1 });
 });
 
-test("extractJsonObject refuses a reply with a second JSON value, in any shape", () => {
+test("extractJsonObject refuses a reply with a second, different answer: an object or an array of objects (a list like [1, 2] is a citation)", () => {
   assert.throws(() => extractJsonObject('{"a": 1}\n{"b": 2}'), /more than one JSON value/);
   assert.throws(() => extractJsonObject('{"a": 1} and also {"b": 2}'), /more than one JSON value/);
-  assert.throws(() => extractJsonObject('{"a": 1}\n[1, 2]'), /more than one JSON value/);
+  assert.throws(() => extractJsonObject('{"a": 1}\n[{"b": 2}]'), /more than one JSON value/);
   const F = "`".repeat(3);
   assert.throws(() => extractJsonObject(`${F}json\n{"a": 1}\n${F}\n${F}json\n{"b": 2}\n${F}`), /more than one JSON value/);
 });
@@ -73,6 +73,14 @@ test("a reply with a valid PRD followed by prose is accepted by intake on the fi
   const r = await runIntake(input, deps(call));
   assert.equal(requests.length, 1);
   assert.equal(r.prd.acceptanceCriteria.length, samplePrd().acceptanceCriteria.length);
+});
+
+test("a valid PRD followed by citations, a checkbox or an empty list is accepted by intake in one call, as on main", async () => {
+  for (const tail of ["\nSources: [1], [2].", "\n- [ ] please review", "\nAssumptions left out: []", "\nI left {} empty."]) {
+    const { call, requests } = scriptedTextCall([JSON.stringify(samplePrd()) + tail]);
+    await runIntake(input, deps(call));
+    assert.equal(requests.length, 1, tail);
+  }
 });
 
 test("a PRD followed by a second JSON object is not accepted: the retry note says so, and a clean second reply then passes", async () => {
