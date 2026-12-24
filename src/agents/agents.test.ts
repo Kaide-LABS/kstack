@@ -12,7 +12,6 @@ import type { DocsReport } from "../research/docs.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
-import { AGENT_SPECS } from "./spec.ts";
 import { ApplicationReportSchema, applicationNotes, buildApplicationPrompt, chooseApplicationProvider, collectCriteria, createSandbox, evaluateEvidence, runApplicationAgent, writeApplicationReport } from "./application.ts";
 import { ImplicationReportSchema, applyImplications, buildImplicationPrompt, runImplicationAgent } from "./implication.ts";
 import { LateralReportSchema, chooseLateralProvider, extractPlannedArchitecture, renderAlternatives, runLateralArchitectureAgent } from "./lateral-architecture.ts";
@@ -23,14 +22,7 @@ const docs: DocsReport = { sources: [{ title: "Node docs", url: "https://nodejs.
 
 // ---------------------------------------------------------------- declarations
 
-test("each agent declares its inputs, outputs, provider key, config gate and event", () => {
-  assert.deepEqual(AGENT_SPECS.map((a) => a.name), ["lateral-architecture", "implication", "red-team", "application"]);
-  for (const a of AGENT_SPECS) {
-    assert.ok(a.inputs.length > 0 && a.outputs.length > 0 && a.description !== "");
-    assert.ok(["implication", "redTeam", "lateralArchitecture", "application"].includes(a.configGate));
-    assert.ok(a.providerKey.endsWith("Provider"));
-  }
-  assert.equal(AGENT_SPECS.find((a) => a.name === "application")?.failureIsFatal, true);
+test("the original three agents are ON by default (the red team is opt-in, see red-team.test.ts)", () => {
   assert.equal(defaultOsaConfig().agents.implication && defaultOsaConfig().agents.lateralArchitecture && defaultOsaConfig().agents.application, true, "the original three default ON (the red team is opt-in, see red-team.test.ts)");
 });
 

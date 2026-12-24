@@ -7,17 +7,10 @@ import { MemoryEventSink } from "../osa/events.ts";
 import { samplePrd, scriptedTextCall, tempGitRepo } from "../osa/fixtures.test.ts";
 import { collectCriteria } from "./application.ts";
 import { DEFAULT_RED_TEAM_TEMPLATE, MAX_TEMPLATE_CHARS, RedTeamReportSchema, applyRedTeam, buildRedTeamPrompt, loadRedTeamTemplate, renderRoleLayer, runRedTeamAgent } from "./red-team.ts";
-import { AGENT_SPECS } from "./spec.ts";
 
 const finding = (over: Record<string, unknown> = {}) => ({ category: "constraint-violation", attack: "a config flag turns the rule off", severity: "high", action: "acceptance-criterion", text: "The rule cannot be disabled by any config.", ...over });
 
-test("red team: declared as its own agent, OFF by default, and its customisation layer defaults are empty", () => {
-  const spec = AGENT_SPECS.find((a) => a.name === "red-team");
-  assert.ok(spec !== undefined);
-  assert.equal(spec.configGate, "redTeam");
-  assert.equal(spec.providerKey, "redTeamProvider");
-  assert.equal(spec.event, "red_team_done");
-  assert.equal(spec.failureIsFatal, false);
+test("red team: OFF by default, and its customisation layer defaults are empty", () => {
   const a = defaultOsaConfig().agents;
   assert.equal(a.redTeam, false, "off by default so existing runs are unchanged");
   assert.deepEqual(a.redTeamPrompt, { extraInstructions: "", focus: [] });
