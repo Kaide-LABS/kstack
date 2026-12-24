@@ -37,6 +37,19 @@ test("loadOsaConfig: osa.config.json is read", async () => {
   });
 });
 
+test("loadOsaConfig: a removed setting still loads, is dropped, and is warned about", async () => {
+  await withDir(async (dir) => {
+    await writeFile(`${dir}/osa.config.json`, JSON.stringify({ intake: { autoLockWhenNoRisky: false }, index: { embedder: "local" } }));
+    const r = await loadOsaConfig(dir);
+    assert.equal("autoLockWhenNoRisky" in r.config.intake, false);
+    assert.equal("embedder" in r.config.index, false);
+    assert.deepEqual(r.warnings, [
+      'osa.config.json: "intake.autoLockWhenNoRisky" is no longer a setting and is ignored.',
+      'osa.config.json: "index.embedder" is no longer a setting and is ignored.',
+    ]);
+  });
+});
+
 test("loadOsaConfig: invalid JSON and invalid shape are UsageErrors", async () => {
   await withDir(async (dir) => {
     await writeFile(`${dir}/osa.config.json`, "{ not json");

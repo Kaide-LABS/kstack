@@ -135,7 +135,7 @@ Every key is optional; these are the defaults. A typo'd key is an error, not sil
 
 ```jsonc
 {
-  "intake":   { "autoLockWhenNoRisky": true, "quoteStatedRules": false },
+  "intake":   { "quoteStatedRules": false },
   "research": { "enabled": true, "docsRequired": true, "academic": true, "openalexMailto": "",
                 "semanticScholar": false, "githubLookup": true, "crossProviderCheck": true,
                 "maxItems": 8, "batchSize": 4 },
@@ -143,7 +143,7 @@ Every key is optional; these are the defaults. A typo'd key is an error, not sil
   "agents":   { "implication": true, "lateralArchitecture": true, "application": true,
                 "reviewer": { "style": "adversarial" } },   // "adversarial" | "standard"; see "Adversarial review"
   // optional: "lateralArchitectureProvider" + "lateralArchitectureModel" (default: Harnessify picks the most independent model)
-  "index":    { "enabled": true, "embedder": "local", "topK": 8, "engine": "lexical",   // "lexical" | "hybrid" (semantic) | "cbm"
+  "index":    { "enabled": true, "topK": 8, "engine": "lexical",   // "lexical" | "hybrid" (semantic) | "cbm"
                 "semantic": { "baseUrl": "", "model": "", "apiKeyEnv": "OSA_EMBEDDINGS_API_KEY", "candidateLimit": 300 },
                 "cbm": { "binaryPath": "", "workDir": "", "indexMode": "full" } },
   "memory":   { "enabled": true, "maxFactsPerFile": 200, "readBudgetChars": 3000 },

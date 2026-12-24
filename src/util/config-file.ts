@@ -186,6 +186,11 @@ function parseMerged(json: unknown, repo: { readonly path: string; readonly json
     warnings.push(`${fileName}: "notify" must be true or false; it is treated as false.`);
     config = { ...config, notify: false };
   }
+  const { autoLockWhenNoRisky, ...intake } = config.intake;
+  const { embedder, ...index } = config.index;
+  if (autoLockWhenNoRisky !== undefined) warnings.push(`${fileName}: "intake.autoLockWhenNoRisky" is no longer a setting and is ignored.`);
+  if (embedder !== undefined) warnings.push(`${fileName}: "index.embedder" is no longer a setting and is ignored.`);
+  config = { ...config, intake, index };
   return { config, explicit: explicitFeatureKeys(json), pairSet, warnings };
 }
 

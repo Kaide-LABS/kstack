@@ -4,7 +4,6 @@ import { OsaConfig, defaultOsaConfig } from "./osa-config.ts";
 
 test("OsaConfig: {} is valid and every directive default is applied", () => {
   const c = defaultOsaConfig();
-  assert.equal(c.intake.autoLockWhenNoRisky, true);
   assert.equal(c.research.enabled, true);
   assert.equal(c.research.docsRequired, true);
   assert.equal(c.research.academic, true);

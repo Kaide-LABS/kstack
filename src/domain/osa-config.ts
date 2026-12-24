@@ -103,8 +103,8 @@ const LevelConfig = z.strictObject({
 export type LevelConfig = z.infer<typeof LevelConfig>;
 
 const IntakeConfig = z.strictObject({
-  /** Auto-lock (unattended / `--yes`) only when there are zero `risky` assumptions. */
-  autoLockWhenNoRisky: z.boolean().default(true),
+  /** Removed setting, still accepted so that an existing config file keeps loading. The loader drops it with a warning. */
+  autoLockWhenNoRisky: z.unknown().optional(),
   /**
    * Quote the rules the person stated into the acceptance criteria, word for word (intake asks for them, only quotes that really occur in the
    * prompt are kept, each becomes a criterion). OFF by default: in the test-hardening runs most of those criteria were trivial ("Build a small
@@ -205,8 +205,8 @@ const AgentsConfig = z.strictObject({
 
 const IndexConfig = z.strictObject({
   enabled: z.boolean().default(true),
-  /** "local" = built-in hashed-TF-IDF embedder (no network, no dependency). */
-  embedder: z.enum(["local"]).default("local"),
+  /** Removed setting, still accepted so that an existing config file keeps loading. The loader drops it with a warning. */
+  embedder: z.unknown().optional(),
   /** Hits injected into each phase's handoff context ("where to look first"). */
   topK: z.number().int().min(1).max(30).default(8),
   /**

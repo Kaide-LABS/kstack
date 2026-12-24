@@ -5,7 +5,7 @@
 // that expands QUERY words ("sign in" also looks for login/authenticate/session...). It is semantic only in the
 // sense that identifiers are split into words (`parseArgs` -> parse, args), light-stemmed, and related concepts are
 // linked; it finds "where do we count words" without the literal string `count_words`. The `Embedder` interface
-// is the seam for a real embedding model later (`index.embedder` in the config).
+// is the seam for a real embedding model later.
 
 /** Hash-space size. Sparse vectors, so a large space keeps collisions negligible. */
 export const HASH_DIM = 1 << 16;
