@@ -136,9 +136,20 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
   };
 }
 
+/**
+ * On Windows Node makes writes to a stdout or stderr pipe wait for the reader. With an app that no longer reads, the whole process would stand still and could
+ * not even see a Stop. Elsewhere such writes already wait in the background; this gives Windows the same. (Node has no public call for it.)
+ */
+function neverBlockOn(stream: NodeJS.WriteStream): void {
+  if (process.platform !== "win32") return;
+  (stream as unknown as { readonly _handle?: { setBlocking?: (blocking: boolean) => unknown } })._handle?.setBlocking?.(false);
+}
+
 /** Sends everything but the protocol to stderr, and returns the one way to write to the real stdout. */
 function claimStdout(): { readonly write: (bytes: Uint8Array) => Promise<void>; readonly failed: Promise<void> } {
   const out = process.stdout;
+  neverBlockOn(out);
+  neverBlockOn(process.stderr);
   const realWrite = out.write.bind(out) as (chunk: Uint8Array, cb: (err?: Error | null) => void) => boolean;
   out.write = process.stderr.write.bind(process.stderr) as typeof out.write;
   return {
