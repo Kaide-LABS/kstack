@@ -1,0 +1,20 @@
+// Check 7: a run with no cap. Prints a normalised trace; run it with ROOT=<main> and ROOT=<branch> and diff the two.
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { Meter, RUN, config, deps, git, model, opts, session, world, ROOT } from "./kit.ts";
+const { repo, w } = await world();
+const m = new Meter();
+const seen: string[] = [];
+const norm = (s: string): string => s.replaceAll(repo, "<repo>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>").replace(/\b[0-9a-f]{40,64}\b/g, "<sha>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<t>");
+const look = (at: string): void => { seen.push(`${at}: ${git(repo, "status", "--porcelain", "-uall").split("\n").map((l) => l.trim()).filter((l) => !l.includes(".tmp")).sort().join("\n    ")}`); };
+const s = await session(opts(repo, {}), deps(w, config(null, { application: true }), model(m, { hook: (p) => look(p) }), m, {}, () => 400, (i) => look(`turn ${String(i)}`)));
+const dir = join(repo, ".osa", "runs", RUN);
+console.log(norm(JSON.stringify({ ok: s.ok, exit: s.exit, keys: Object.keys(s.report).sort(), warnings: s.warnings }, null, 1)));
+console.log(norm(`calls ${[...m.purposes].sort().join(",")}`));
+console.log(norm(git(repo, "log", "--format=%s", "--name-only")));
+console.log(norm(readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).event).sort().join("\n")));
+console.log(norm(readdirSync(dir).sort().join("\n")));
+console.log(norm(seen.sort().join("\n")));
+void execFileSync; void ROOT;
+process.exit(0);
