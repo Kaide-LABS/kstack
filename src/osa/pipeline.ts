@@ -92,6 +92,8 @@ import type { ProviderId, RolePin, RunConfig } from "../domain/run.ts";
 import { z } from "zod";
 import type { ResearchStageInput, ResearchStageResult } from "../research/stage.ts";
 import { runArchitectureDecision, runSpecStage, specDirRel } from "./spec.ts";
+import type { SpecStageInput } from "./spec.ts";
+import { appendDiscussionFindings, runSpecDiscussion } from "./spec-discussion.ts";
 import { runSpecSwarmStage } from "./spec-swarm-stage.ts";
 import { phaseShape } from "../dispatch/phase-shape.ts";
 import { buildPhaseSpecCheck } from "./spec-mapping-check.ts";
@@ -1381,7 +1383,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const prdMarkdown = await readFile(prdAbs, "utf8");
     const reportForSpec = await trimText("research-report", research.reportMd, briefOf(outcome.prd), trimDeps);
     const shape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false });
-    const spec: SpecStageResult = await runSpecStage({
+    const specInput: SpecStageInput = {
       shape,
       repoDir: opts.repoDir,
       runId,
@@ -1395,7 +1397,15 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       config,
       textCall,
       events,
-    });
+    };
+    // The spec discussion (spec.discussion.enabled, off by default; never on a light run): debaters settle how Phase 1 is built and one writer writes the spec
+    // through the same spec stage. When it cannot give a spec, the one-agent spec is written below, exactly as with the setting off.
+    const discussion =
+      config.spec?.discussion.enabled === true && processLevel !== "light"
+        ? await runSpecDiscussion({ ...specInput, scheduler, usageTotal: () => acct.breakdown(null).total, limits })
+        : null;
+    if (discussion !== null) warnings.push(...discussion.warnings);
+    const spec: SpecStageResult = discussion?.kind === "written" ? discussion.spec : await runSpecStage(specInput);
     let architecture: { chosen: string; why: string; provider: string } | null = null;
     let implications: { acceptanceAdded: number; outOfScopeAdded: number } | null = null;
     let swarmNotesDir: string | null = null;
@@ -1510,8 +1520,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       }
     }
 
+    if (discussion?.kind === "written") await appendDiscussionFindings(opts.repoDir, spec.specPath, discussion.criteriaLines);
     { const capStop = stoppedAtCap(); if (capStop !== null) return capStop; }
-    await commitPaths(opts.repoDir, `chore: spec for OSA run ${runId}`, [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : [])]);
+    await commitPaths(opts.repoDir, `chore: spec for OSA run ${runId}`, [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : []), ...(discussion?.notesDir != null ? [discussion.notesDir] : [])]);
     await assertPrdUnchanged(opts.repoDir, runId, "after spec", events, pinned);
     try { await markProgress(opts.repoDir, runId, "spec", new Date().toISOString()); await events.emit("progress_marked", { stage: "spec" }); } catch (err) { warnings.push(`Could not persist spec progress: ${err instanceof Error ? err.message : String(err)}`); }
 

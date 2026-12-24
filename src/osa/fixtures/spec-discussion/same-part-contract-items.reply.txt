@@ -1,0 +1,91 @@
+```json
+{
+  "proposals": [
+    {
+      "point": "P1",
+      "approach": "Two parts split along the only seam the PRD allows: pure logic first, UI second. Part A builds a dependency-free CSV module with no UI and no I/O: RFC 4180 escaping, BOM, CRLF, formula-injection guard, the invoice column definition and the file-name helper. It carries its own unit tests, which prove AC3-AC7 and AC9 without a browser. Part B starts from Part A's commits and builds everything user-visible: the `ExportCsvButton`, the Blob download helper, loading all matching invoices (every page, active filters, existing authorisation), the error message, the empty-list path and the component tests. Part B never edits the CSV module; if it needs a change it works around it in its own files. The repository is empty (a grep for 'invoice' and a directory listing found nothing), so the paths are a best guess and assume a TypeScript web app. The spec writer must tell the builders to adapt the paths and extensions to the real stack and to reuse an existing CSV helper if one exists.",
+      "why": "AC10 asks for CSV-generation tests, which can be written with no UI. AC1, AC2 and AC8 need the screen, which is Part B only. The pure module gives Part B nothing to guess.",
+      "invariant": "All CSV text is produced only by `buildInvoiceCsv` in Part A's module. Part B never concatenates, escapes or quotes CSV text itself.",
+      "proof": "Grep Part B's files for hand-built CSV (`join(','` or `\\r\\n`). There must be none. Part A's unit tests pass on their own before Part B starts.",
+      "risk": "The real repository uses a different language or already has a CSV helper. The guessed paths and names then do not exist, and Part B imports from a file that was never created.",
+      "parts": {
+        "A": "Create the pure CSV module with `buildInvoiceCsv`, `escapeCsvCell`, `INVOICE_CSV_COLUMNS`, `invoiceCsvFilename`, `CSV_BOM` and `CSV_EOL`, plus its unit tests. Do not touch any screen.",
+        "B": "Add `ExportCsvButton` to the invoice list screen. Add `downloadCsvFile`, which calls `buildInvoiceCsv` and downloads the result. Load all matching invoices across pages. Show the error message. Add the component tests."
+      },
+      "files": {
+        "A": ["src/lib/csv/invoiceCsv.ts", "src/lib/csv/invoiceCsv.test.ts"],
+        "B": ["src/components/invoices/ExportCsvButton.tsx", "src/components/invoices/ExportCsvButton.test.tsx", "src/lib/csv/downloadCsvFile.ts", "src/pages/InvoiceList.tsx"]
+      }
+    },
+    {
+      "point": "P2",
+      "approach": "Every name Part B calls is fixed here. `buildInvoiceCsv(invoices, columns?)` returns the complete file text as one string. The string starts with `CSV_BOM` (U+FEFF). Fields are joined with a comma. Every record, including the last, ends with `CSV_EOL` (CRLF). The header row comes first, taken from `INVOICE_CSV_COLUMNS[].header`. The function throws an `Error` on any problem and never returns partial text, which is what lets Part B satisfy AC8. A cell is quoted only when it contains a comma, a double quote, CR or LF. Inner quotes are doubled. A string cell that begins with =, +, -, @, tab or CR gets a leading single quote before escaping. A cell of JS type number is never prefixed, so negative amounts survive. null and undefined become an empty cell. Dates are ISO 8601 strings and amounts are plain numbers, and `INVOICE_CSV_COLUMNS` already holds them in that form. The file name is `invoices-YYYY-MM-DD.csv`, using the local date. For the UI, the button text is exactly `Export CSV`. Its test id is `export-csv-button`. The failure message sits in an element with role `alert`, and its text is the constant `EXPORT_ERROR_MESSAGE`. Part B passes already-loaded invoices to Part A and does no formatting.",
+      "why": "The builders cannot talk to each other. AC2, AC3, AC6, AC7 and AC9 all depend on one exact byte format (BOM, CRLF, quoting), and AC1 and AC8 depend on exact UI hooks that both the component and its tests use.",
+      "invariant": "Part B calls only the names in this contract. The CSV string always begins with `CSV_BOM` and always ends with `CSV_EOL`, even when there are zero invoices.",
+      "proof": "Part A's test asserts `buildInvoiceCsv([])` equals `CSV_BOM + header + CSV_EOL`. Part B's test mocks `buildInvoiceCsv` to throw and asserts that role `alert` shows `EXPORT_ERROR_MESSAGE` and that the download function was never called.",
+      "risk": "Part B reads 'a row per invoice' and splits the string on newlines. A quoted cell with an embedded line break then breaks the count, and the trailing CRLF produces a phantom empty row.",
+      "parts": {
+        "A": "Provides every contract item except the UI ones. It exports `CsvColumn` and documents the byte format in a header comment.",
+        "B": "Imports from `src/lib/csv/invoiceCsv.ts` only. Owns `ExportCsvButton`, its test id and `EXPORT_ERROR_MESSAGE`. Never re-implements escaping."
+      },
+      "contract": [
+        { "name": "`buildInvoiceCsv`", "shape": "(invoices: Invoice[], columns?: CsvColumn[]) => string. Returns BOM + header + rows, each record ending in CRLF. Throws Error on failure and never returns partial text.", "owner": "A", "usedBy": "B" },
+        { "name": "`CsvColumn`", "shape": "{ header: string; value: (inv: Invoice) => string | number | boolean | Date | null | undefined }", "owner": "A", "usedBy": "B" },
+        { "name": "`INVOICE_CSV_COLUMNS`", "shape": "CsvColumn[]. One entry per field shown in the invoice list, in the same order and with the same header names as the screen. Dates as ISO 8601, amounts as plain numbers.", "owner": "A", "usedBy": "B" },
+        { "name": "`escapeCsvCell`", "shape": "(v: unknown) => string. Applies RFC 4180 quoting and the formula-injection prefix for strings only.", "owner": "A", "usedBy": "B" },
+        { "name": "`invoiceCsvFilename`", "shape": "(now?: Date) => string. Returns invoices-YYYY-MM-DD.csv using the local date.", "owner": "A", "usedBy": "B" },
+        { "name": "`CSV_BOM`", "shape": "const string '\\uFEFF'", "owner": "A", "usedBy": "B" },
+        { "name": "`CSV_EOL`", "shape": "const string '\\r\\n'", "owner": "A", "usedBy": "B" },
+        { "name": "`downloadCsvFile`", "shape": "(text: string, filename: string) => void. Builds a Blob of type 'text/csv;charset=utf-8', clicks a temporary anchor, then revokes the object URL. Throws on failure.", "owner": "B", "usedBy": "B" },
+        { "name": "`EXPORT_ERROR_MESSAGE`", "shape": "const string 'Export failed. Please try again.' shown in an element with role='alert'", "owner": "B", "usedBy": "B" },
+        { "name": "`export-csv-button`", "shape": "data-testid on the button whose visible label is exactly 'Export CSV'", "owner": "B", "usedBy": "B" }
+      ]
+    },
+    {
+      "point": "P3",
+      "approach": "Part A owns the unit tests for the pure module. It uses a real, standard CSV parser only if the repository already has one. Otherwise it uses a small RFC 4180 reference parser written inside the test file, and adds no dependency. The round-trip test builds invoices whose fields contain a comma, a double quote, an LF, a CRLF and non-ASCII text. It parses the output back and checks field equality, which proves AC5, AC6 and AC9. Part B owns the component tests. It renders the list, clicks the button and spies on `downloadCsvFile`. These tests prove AC1, AC2, AC7 and AC8. Part B also tests that the export uses all matching invoices from every page with the filters applied, not only the visible page. AC10 is proven by the full existing suite plus both new files. Likeliest failure: row-count (AC4) logic that counts newlines instead of parsed records. Hard edge cases: a leading BOM, a trailing CRLF, an embedded newline, a '-' on a negative number versus on text, a cell of '=' or '@', null fields, and a double-click while an export is in progress.",
+      "why": "AC4 and AC6 only hold if the check uses a real parser, because a naive line count gives the wrong answer on cells with embedded line breaks. AC8 needs a forced failure, so it can only be tested at the component level.",
+      "invariant": "Every one of AC1 to AC9 is covered by at least one named test. Existing tests are unchanged and still pass.",
+      "proof": "Run the repository's existing test command, with no new dependency. Part A's `invoiceCsv.test.ts` and Part B's `ExportCsvButton.test.tsx` must pass together with the old suite. Mutation check: removing the quote doubling or the BOM must fail at least one test.",
+      "risk": "A test reads the CSV with split('\\n'). It passes on simple data and misses embedded line breaks, so AC6 and AC4 look proven when they are not.",
+      "tests": {
+        "A": "Unit tests for `buildInvoiceCsv`, `escapeCsvCell` and `invoiceCsvFilename`. (1) BOM is the first char and the header is the first record (AC3, AC9). (2) Parsed data row count equals input count (AC4). (3) Round trip of comma, quote, LF, CRLF and Unicode values (AC5, AC6, AC9). (4) `buildInvoiceCsv([])` is exactly `CSV_BOM`, header and `CSV_EOL` (AC7). (5) Strings starting with =, +, -, @ get a leading single quote, and a number -5 does not. (6) The file name matches /^invoices-\\d{4}-\\d{2}-\\d{2}\\.csv$/ (AC2). (7) A column whose `value` throws makes `buildInvoiceCsv` throw with no partial output (AC8).",
+        "B": "Component tests for `ExportCsvButton` with `downloadCsvFile` mocked. (1) The button labelled 'Export CSV' is on the list (AC1). (2) A click calls `downloadCsvFile` once with a .csv name and text starting with `CSV_BOM` (AC2). (3) An empty list downloads header only and shows no role=alert (AC7). (4) `buildInvoiceCsv` or `downloadCsvFile` throws: `EXPORT_ERROR_MESSAGE` is shown in role=alert and nothing is downloaded (AC8). (5) A multi-page list with an active filter exports every matching invoice (AC4). (6) The invoices are not mutated (read-only constraint). (7) The button is disabled while an export runs."
+      }
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "[risky] The repository is empty, so the stack, framework and paths are unknown. The spec uses a TypeScript web app layout as a placeholder, and builders must adapt it to the real stack and reuse any existing CSV helper.",
+      "tag": "risky",
+      "riskClass": "against-the-ask"
+    },
+    {
+      "text": "[risky] The export covers all invoices matching the active filters across every page, loaded through the existing list data source and its authorisation. No new endpoint bypasses the existing visibility rules.",
+      "tag": "risky",
+      "riskClass": "security"
+    },
+    {
+      "text": "[risky] Formula-injection protection prefixes a single quote on text cells that begin with =, +, -, @, tab or CR. A text value that legitimately starts with '-' will therefore differ from the stored value by that quote. Numeric cells are exempt.",
+      "tag": "risky",
+      "riskClass": "against-the-ask"
+    },
+    {
+      "text": "[safe] Every record, including the last, ends with CRLF. Row counts are always taken by parsing, not by counting lines.",
+      "tag": "safe"
+    },
+    {
+      "text": "[defaulted] The file name uses the user's local date, not UTC.",
+      "tag": "defaulted"
+    },
+    {
+      "text": "[defaulted] The failure message is the fixed text 'Export failed. Please try again.' and is shown inline with role=alert, not in a toast.",
+      "tag": "defaulted"
+    },
+    {
+      "text": "[defaulted] null and undefined field values export as an empty cell. Booleans export as true or false.",
+      "tag": "defaulted"
+    }
+  ]
+}
+```

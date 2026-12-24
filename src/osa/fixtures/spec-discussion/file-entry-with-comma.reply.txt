@@ -1,0 +1,142 @@
+```json
+{
+  "proposals": [
+    {
+      "point": "P1",
+      "approach": "Two parts split by layer. Part A builds everything that has no HTTP surface: the migration for `password_reset_tokens` and `password_reset_requests`, the config keys, the `Mailer` with SMTP and in-memory test backends, the `PasswordResetService` (token creation, hashing, validation, rate limiting, password update using the app's existing hasher), and the unit tests for the service. Part B builds the web surface on top of Part A's commits: the two routes, the two templates plus the email-sent confirmation, the 'Forgot password?' link on the login template, the HTTP tests, and the config docs. Both parts begin by finding the app's real language, framework, test runner and layout. The repository was empty when this was checked, so every path below is a placeholder to be mapped onto the real layout. Part A writes the detected stack and the final file mapping into `docs/password-reset.md`, so Part B reuses the same layout. Part B edits only the login template and the route registration among existing files, so the existing login, registration and session code stays untouched.",
+      "why": "AC13 requires the existing login tests to keep passing. Keeping the service free of HTTP concerns lets the AC2, AC6-AC12 logic be tested without a web client, and gives Part B a small surface to wire.",
+      "invariant": "Part A files never import route or template code. Part B never touches the token, hash or rate-limit tables directly and only calls `PasswordResetService`.",
+      "proof": "Run the full existing suite plus the new tests after each part. Run a grep that shows no route or template import in the Part A files and no table access in the Part B files.",
+      "risk": "The repository is empty, so the stack is unknown. Part A may guess the wrong layout or hasher, and Part B then wires against a mismatched service.",
+      "parts": {
+        "A": "Migration for `password_reset_tokens` and `password_reset_requests`, config keys, `Mailer` plus test outbox, `PasswordResetService`, service unit tests, and the stack and layout notes in `docs/password-reset.md`.",
+        "B": "Routes `/forgot-password` and `/reset-password/<token>`, their templates, the login-page link, HTTP and integration tests, and the config section of `docs/password-reset.md`."
+      },
+      "files": {
+        "A": [
+          "migrations/<next>_password_reset.<ext>",
+          "src/password_reset/service.<ext>",
+          "src/password_reset/mailer.<ext>",
+          "src/password_reset/config.<ext>",
+          "tests/test_password_reset_service.<ext>",
+          "docs/password-reset.md"
+        ],
+        "B": [
+          "src/password_reset/routes.<ext>",
+          "templates/forgot_password.<ext>",
+          "templates/reset_password.<ext>",
+          "templates/login.<ext> (existing, one link added)",
+          "tests/test_password_reset_http.<ext>",
+          "docs/password-reset.md (config section appended)"
+        ]
+      }
+    },
+    {
+      "point": "P2",
+      "approach": "Part A provides one service object and one mailer. Part B only calls them. All results are enums or plain values, so Part B does not need to know about storage. The service normalizes the email (trim, lowercase) itself, so the form and the lookup always agree. `request_reset` returns the same value for a registered email, an unregistered email, and a failed mail send, so the route cannot leak account existence. Only the rate-limit result differs. Every request counts toward the limit, registered or not, per normalized email and per client IP. The raw token appears only inside the mail body and the URL, built as `{APP_BASE_URL}/reset-password/{raw_token}`. The route layer must never log the URL or token. The reset page responds with `Referrer-Policy: no-referrer`. Time comes from an injectable `clock`, so expiry tests need no sleeping.",
+      "why": "AC3 needs identical status and body for known and unknown emails. AC10 needs the token to leave Part A only as the emailed link. AC7 needs a controllable clock.",
+      "invariant": "`request_reset` returns `ResetRequestResult.ACCEPTED` for registered, unregistered and mail-failure cases. `reset_password` never changes the stored hash unless it returns `OK`.",
+      "proof": "Service unit test: `request_reset` returns the same enum for a known and an unknown email. Service unit test: every non-`OK` result of `reset_password` leaves the stored password hash byte-identical.",
+      "risk": "Part B builds its own link, reads the Host header, or compares the raw token itself, which breaks the Host-header constraint and AC10.",
+      "contract": [
+        {
+          "name": "`PasswordResetService.request_reset`",
+          "shape": "request_reset(email: str, client_ip: str) -> ResetRequestResult  # ACCEPTED | RATE_LIMITED. Sends mail only if the user exists.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`PasswordResetService.is_token_usable`",
+          "shape": "is_token_usable(raw_token: str) -> bool  # False if malformed, unknown, expired or used. No side effects.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`PasswordResetService.reset_password`",
+          "shape": "reset_password(raw_token: str, new_password: str, confirmation: str) -> ResetOutcome  # OK | INVALID_TOKEN | MISMATCH | WEAK_PASSWORD",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`ResetRequestResult` and `ResetOutcome`",
+          "shape": "Enums with exactly the members listed above. Routes map ACCEPTED to 200, RATE_LIMITED to 429, OK to a redirect to login, INVALID_TOKEN to an error page.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`Mailer.outbox`",
+          "shape": "Test backend: list of {to, subject, body}, reset by `Mailer.clear_outbox()`. Selected by config `MAIL_BACKEND=memory|console|smtp`.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`password_reset_tokens`",
+          "shape": "Table: id, user_id, token_hash (SHA-256 hex, unique), created_at, expires_at, used_at NULL. Part B only reads it in tests to assert no plaintext.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`APP_BASE_URL`, `RESET_TOKEN_TTL_MINUTES`, `RESET_RATE_LIMIT_PER_HOUR`",
+          "shape": "Env or config keys. Defaults: no default for the base URL, 60, 5. Sender `MAIL_FROM`, SMTP via `SMTP_HOST|PORT|USER|PASSWORD`.",
+          "owner": "A",
+          "usedBy": "B"
+        },
+        {
+          "name": "`/forgot-password` and `/reset-password/<token>`",
+          "shape": "Route paths. The link in the email must equal APP_BASE_URL + '/reset-password/' + raw_token. The login link in Part B points to `/forgot-password`.",
+          "owner": "B",
+          "usedBy": "A"
+        }
+      ]
+    },
+    {
+      "point": "P3",
+      "approach": "Each part owns the tests for the layer it builds. Part A tests the service with the in-memory mailer and an injected clock. Part B tests through the web test client with the same memory mailer and extracts the link from `Mailer.outbox`, so the flow is exercised from the emailed link and not from a token read out of the database. The final step of each part runs the existing login tests together with the new ones (AC13). Everyday expectations that need tests: the same registered email requested twice yields two mails but only the newest link works (AC11). Email case and surrounding spaces do not matter. A wrong confirmation re-renders the form with an error and the same link still works (AC9). An expired or used link shows an error with a link back to `/forgot-password`. A blank email gives a form error and not a crash. Mail send failure shows the same neutral page as success.",
+      "why": "Each AC maps to a test in the part that owns the code. AC3, AC5 and AC12 need real HTTP status checks and so sit in Part B. AC10 and AC11 need database and log inspection and so sit in Part A.",
+      "invariant": "Every AC1 to AC13 has at least one named test, and no test reads a token from anywhere except the captured email body or the service return.",
+      "proof": "Run the full suite and see zero failures. Check that the test names contain AC1 to AC12. Check that a log-capture assertion finds no raw token and no password in output.",
+      "risk": "Rate-limit counters persist between tests and make unrelated tests fail with 429, or a clock mock is leaked and breaks expiry. Reset both in fixtures.",
+      "tests": {
+        "A": "Service tests: raw token absent from DB rows and captured logs, hash stored (AC10). A second use is rejected (AC6). Expiry at 59 and 61 min with the fake clock (AC7). Malformed and unknown tokens (AC8). Mismatch or weak password rejected and token still usable (AC9). A new request voids the older one (AC11). The 6th request per email or per IP is limited, unknown emails count too (AC12). One outbox mail for a known email and none for an unknown one (AC2, AC3).",
+        "B": "HTTP tests: login page has a link to `/forgot-password` that shows an email form (AC1). Known and unknown emails give identical status and body (AC3). The emailed link shows the password and confirmation form (AC4). Full flow: new password logs in, old one fails (AC5). Used, expired and bad links show an error and keep the hash (AC6-AC8). A mismatch re-renders and the link still works (AC9). The 6th request returns 429 (AC12). The reset page sends Referrer-Policy no-referrer. Existing login tests run unchanged (AC13)."
+      }
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "The repository was empty when checked, so no real app was visible. Part A must first look for the app's stack. If none exists it builds the smallest stand-in users table and login page in one common stack and marks them clearly as stand-ins.",
+      "tag": "risky",
+      "riskClass": "against-the-ask"
+    },
+    {
+      "text": "Emails are normalized (trimmed, lowercased) before lookup and before rate-limit counting, so 'A@x.com ' and 'a@x.com' are the same user and the same counter.",
+      "tag": "safe"
+    },
+    {
+      "text": "Unregistered emails still count toward the per-email and per-IP limit, so response behaviour and the limit cannot be used to find out which accounts exist. The limit response is HTTP 429.",
+      "tag": "risky",
+      "riskClass": "security"
+    },
+    {
+      "text": "Client IP is the direct connection address. X-Forwarded-For is trusted only if the app already has a trusted-proxy setting, because trusting it blindly lets anyone bypass the per-IP limit.",
+      "tag": "defaulted"
+    },
+    {
+      "text": "On success the user sees the login page with a 'password changed, please log in' message. The user is not logged in automatically. Other sessions are ended only if the existing session mechanism makes that easy.",
+      "tag": "defaulted"
+    },
+    {
+      "text": "Error pages for used, expired or bad links all show one generic message plus a link back to `/forgot-password`, so the person can simply ask again.",
+      "tag": "defaulted"
+    },
+    {
+      "text": "If sending the mail fails, the user still sees the neutral page and the failure goes to the log without the token or address in the message. Retrying is the person's job via a new request.",
+      "tag": "safe"
+    },
+    {
+      "text": "The new password check reuses the app's existing validator. If none exists, a minimum of 8 characters applies, and both parts import it from the same function in Part A.",
+      "tag": "defaulted"
+    }
+  ]
+}
+```

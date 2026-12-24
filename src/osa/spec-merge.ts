@@ -15,6 +15,7 @@ import type { Consequence } from "../agents/implication.ts";
 import { applyRedTeam } from "../agents/red-team.ts";
 import type { RedTeamFinding } from "../agents/red-team.ts";
 import type { FidelityFinding } from "../agents/fidelity.ts";
+import { MAPPING_FORMAT_LINES } from "./criteria-map.ts";
 import { NO_QUESTIONS } from "./prompt-rules.ts";
 import { DEFAULT_PHASE_SHAPE, declarationRules, type PhaseShape } from "../dispatch/phase-shape.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -104,6 +105,7 @@ function buildMergePrompt(i: SpecMergeInput, retryNote: string | null): string {
     ...(i.fidelity.length > 0 ? [`- Answer EVERY request-fidelity finding (F1 to F${String(i.fidelity.length)}) in the FIDELITY_DISPOSITIONS section: 'addressed' with where in the spec you fixed it, or 'rejected' with the reason it is wrong. A reply that leaves one out is rejected.`] : []),
     names.length > 0 ? `- An independent reviewer proposed these alternative architecture(s): ${names.join("; ")}. Weigh them honestly. Keep the planned architecture unless an alternative is clearly better for this project.` : "- No architecture alternative was proposed: keep the planned architecture.",
     `- Keep every acceptance-criteria mapping (each AC<n> in the context and in the spec), every documentation URL already in the spec, and ${keptParts}.`,
+    ...MAPPING_FORMAT_LINES.map((l, i) => (i === 0 ? `- ${l}` : l)),
     ...declarationRules(shape),
     `- Keep TOTAL_PHASES at exactly ${String(i.draftTotalPhases)}, the number the draft plans.`,
     "- SPEC_ASSUMPTIONS: carry over every draft assumption listed below WITH its tag, and add any new decision you made. " + SPEC_TAG_RULES,
