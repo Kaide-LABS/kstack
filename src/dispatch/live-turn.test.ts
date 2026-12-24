@@ -22,7 +22,18 @@ async function setup(over: Partial<LiveContext> = {}): Promise<{ dir: string; ev
   } };
 }
 const INFO: LiveTurnInfo = { turnId: "p1/t0", role: "builder", part: "A", provider: "codex-cli", repoDir: "/repo" };
-const flush = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Waits for the live file to show what `ready` asks for: it is written in the background, on a slow machine well after the call that asked for it. */
+async function liveFileWhen(dir: string, ready: (turns: Record<string, unknown>[]) => boolean): Promise<Record<string, unknown>[]> {
+  for (const end = Date.now() + 30_000; ; await new Promise((r) => setTimeout(r, 10))) {
+    try {
+      const { turns } = JSON.parse(await readFile(liveTurnsPath(dir, "run-x"), "utf8")) as { turns: Record<string, unknown>[] };
+      if (ready(turns)) return turns;
+    } catch (err) {
+      if (Date.now() >= end) throw err;
+    }
+    assert.ok(Date.now() < end, "the live file never showed what the test waits for");
+  }
+}
 
 test("a quiet spell fires turn_quiet once, in 'no output for N s' words, and output ends the spell", async () => {
   const s = await setup();
@@ -70,10 +81,9 @@ test("the live file is written throttled, holds the common record, and drops the
   const h = startLiveTurn(real, INFO);
   h.onStdout(J({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/repo/src/lru.js" }] } }));
   h.onStdout(J({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/repo/src/b.js" }] } }));
-  await flush(1500);
-  const file = JSON.parse(await readFile(liveTurnsPath(s.dir, "run-x"), "utf8")) as { turns: Record<string, unknown>[] };
-  assert.equal(file.turns.length, 1);
-  const rec = file.turns[0] ?? {};
+  const turns = await liveFileWhen(s.dir, (t) => t[0]?.["tool_calls"] === 2);
+  assert.equal(turns.length, 1);
+  const rec = turns[0] ?? {};
   for (const k of ["turn_id", "role", "part", "provider", "started_at", "last_activity_at", "tool_calls", "last_action", "files_touched"]) assert.ok(k in rec, k);
   assert.equal(rec["part"], "A");
   assert.equal(rec["tool_calls"], 2);
@@ -147,7 +157,6 @@ test("a provider event name that carries a secret is redacted in the live file (
   const h = startLiveTurn(s.ctx, { ...INFO, provider: "claude-code" });
   const gh = "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789";
   h.onStdout(J({ type: `password=${"hunter2hunter2"} ${gh}` }));
-  await flush();
   await flushLiveTurns();
   const text = await readFile(liveTurnsPath(s.dir, "run-x"), "utf8");
   assert.equal(text.includes("hunter2hunter2"), false);
