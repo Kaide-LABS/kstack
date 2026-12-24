@@ -1,0 +1,136 @@
+{
+  "inputHash": "3096b02104fcb520da09276c74ce53129d391fa52ecaf1b8441175017ea81db8",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A2-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "The seam is one function, its errors, a column list and test helpers. `export_events(db_path, output_path, *, source, since, until)` takes RAW option strings or None. Part A does all validation in this order, before any output or temp file exists: (1) date format: regex `[0-9]{4}-[0-9]{2}-[0-9]{2}` with re.ASCII, then date.fromisoformat; (2) since later than until; (3) db_path exists, because a missing store is an error and is never created; (4) source, when given, is known if it is in SOURCE_IDS (register.py) OR has at least one event_items row in the store. Only an id that is neither raises 'unknown source'. The CLI must NOT use argparse `choices=SOURCE_IDS` for --source (AC7 says missing from the store). (5) Output checks: parent dir exists, path is not a directory, path does not resolve to db_path. Selection rule: per (source_id,item_id) take the row with max(revision), then apply the source and date filters to that latest row only. The date filter compares the UTC calendar date of event_timestamp, which is the parsed publisher_timestamp, or first_seen_at when it is NULL or unparseable. event_timestamp is always `%Y-%m-%dT%H:%M:%S.%fZ` (UTC, fixed width, never empty). Rows are ordered by event_timestamp, source_id, item_id. B prints 'HALT: ExportError: <msg>' to stderr and returns 1, as run_status does. On success B prints `events-export: exported {count} events to {output_path}`. B's CLI flags: --events-db-path (default data/events/events.duckdb), --source, --since, --until, --output (default events-export.csv).",
+          "why": "AC7 says a source id missing from the store is an error naming it, and AC3 needs rows for any id that has rows. AC4 needs a fixed event_timestamp format and a fixed latest-revision rule so B can assert on the file.",
+          "invariant": "The output path is created or replaced only after all validation and the full CSV write succeed. On any exception no temp file remains and an existing output file is untouched.",
+          "proof": "A test seeds source_id='fed' (not in SOURCE_IDS) with rows and gets them back. 'nosuch' is rejected with the id in the message. B's CLI tests assert the exit code, the stderr substrings and an unchanged directory listing.",
+          "risk": "B copies choices=SOURCE_IDS from events-collect, or the two parts format event_timestamp differently. Both are fixed in the contract.",
+          "contract": [
+            {
+              "name": "export_events",
+              "shape": "mizan.events.export.export_events(db_path: Path, output_path: Path, *, source: str|None, since: str|None, until: str|None) -> ExportResult. since/until are raw 'YYYY-MM-DD' strings or None; all validation is inside.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportResult",
+              "shape": "frozen dataclass: count: int (data rows, excluding header), output_path: Path (as passed in)",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportError",
+              "shape": "class ExportError(Exception); str(exc) is a single-line message. Never raised after the output file is created. B catches only this, prints 'HALT: ExportError: '+msg to stderr, returns 1.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportError substrings",
+              "shape": "bad date: '--since' or '--until', the bad value and 'YYYY-MM-DD'. range: 'later than'. unknown source: the id in single quotes and 'unknown source'. missing store: 'no events database'. output: 'cannot write'.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "EXPORT_COLUMNS",
+              "shape": "tuple: ('source_id','item_id','publisher_timestamp','first_seen_at','content_hash','revision','event_timestamp','raw_content'); this is the CSV header row, raw_content last",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "event_timestamp format",
+              "shape": "UTC, '%Y-%m-%dT%H:%M:%S.%fZ' (6-digit microseconds, trailing Z). When it falls back to first_seen_at, the value is first_seen_at in this format. Never empty.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "make_export_store",
+              "shape": "tests.events.export_helpers.make_export_store(db_path: Path, items: Sequence[dict]) -> None. Dict keys: source_id, item_id, revision (int, default 1), raw_content (bytes), publisher_timestamp (str|None), first_seen_at (naive UTC datetime). The schema is created through EventStore(db_path).",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "load_fixture_items",
+              "shape": "tests.events.export_helpers.load_fixture_items(name: str) -> list[dict]; reads tests/fixtures/events/<name>.json. 'export_items' holds Arabic, comma/quote/newline, multi-revision and RFC822/GDELT rows, ready for make_export_store.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "table_row_counts",
+              "shape": "tests.events.export_helpers.table_row_counts(db_path: Path) -> dict[str,int]; every table listed in information_schema, via a read-only connection",
+              "owner": "A",
+              "usedBy": "B"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A2-2",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A2-3",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A2-4",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P1",
+          "approach": "Two parts, split by what each can finish without the other. Part A builds `mizan/events/export.py`, which owns all behaviour: `export_events`, `ExportError`, `ExportResult`, `EXPORT_COLUMNS`, date parsing, event-timestamp resolution, the latest-revision query (max(revision) per source_id,item_id, then filter), read-only DuckDB streaming, the formula prefix, the BOM CSV writer and the atomic temp-file replace. A also adds the test helpers `tests/events/export_helpers.py`, the shared fixture file `tests/fixtures/events/export_items.json` (as the PRD constraint requires), and `tests/events/test_export.py`. Part B continues from A's commits. It adds the `events-export` subparser and `run_export` to `mizan/cli/events.py`, which already registers events-collect and events-status. B also writes the docs section in `docs/EVENT_LOG.md`, adds `events-export.csv` to `.gitignore`, and writes the CLI end-to-end tests. `run_export` stays thin: it calls export_events, prints, and returns an exit code. The CLI never opens the store or the output file. B's last step is a full `pytest` run (AC15).",
+          "why": "The store is DuckDB with free-form VARCHAR publisher_timestamp. Filtering, atomic write and quoting are one library (AC3-AC11). The CLI follows the thin events-status pattern (AC1, AC12). The PRD requires fixtures in tests/fixtures/events/.",
+          "invariant": "All DuckDB access, date logic, CSV writing and file replacement live only in mizan/events/export.py. Test data comes from the shared fixture file and helpers, not from duplicated inline dicts.",
+          "proof": "`pytest tests/events/test_export.py` passes after Part A with no CLI present. `pytest tests/events`, then the full `pytest`, pass after Part B. `git diff --stat` shows tests/fixtures/events/export_items.json and no edits to store.py, collect.py or register.py.",
+          "risk": "B guesses a name or message that A chose differently, or does not know what is in the fixture file. The P2 contract fixes names, substrings and the fixture contents.",
+          "parts": {
+            "A": "mizan/events/export.py with all export logic. The helpers export_helpers.py (make_export_store, load_fixture_items, table_row_counts). The fixture file export_items.json. The library tests in test_export.py.",
+            "B": "The events-export subparser and run_export in mizan/cli/events.py. The events-export section of docs/EVENT_LOG.md (options and CSV columns). The .gitignore entry for events-export.csv. The CLI tests in test_cli_events_export.py. The final full-suite run."
+          },
+          "files": {
+            "A": [
+              "mizan/events/export.py",
+              "tests/events/export_helpers.py",
+              "tests/fixtures/events/export_items.json",
+              "tests/events/test_export.py"
+            ],
+            "B": [
+              "mizan/cli/events.py",
+              "docs/EVENT_LOG.md",
+              "tests/events/test_cli_events_export.py",
+              ".gitignore"
+            ]
+          }
+        }
+      },
+      {
+        "attack": "A2-5",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P3",
+          "approach": "Part A owns the library tests and Part B owns the CLI tests. Likeliest failure: wrong day filtering when the free-form VARCHAR publisher_timestamp is parsed or falls back. The AC14 proof is strengthened. It no longer relies only on row counts or a text grep.",
+          "why": "AC4 and AC11 carry the real risk: VARCHAR timestamp parsing and the no-partial-file guarantee. AC14 must catch a read-write open that leaves counts equal. AC13 and AC15 use the autouse no-network fixture and the full suite.",
+          "invariant": "Every failure-path test asserts the output directory listing is unchanged (no output file, no temp file). Every success-path test asserts the store file sha256 and the all-table row counts are unchanged.",
+          "proof": "`pytest tests/events -q`, then `pytest -q` (AC15). AC14: a test that wraps duckdb.connect and fails unless read_only=True, plus a test that a write on the opened connection raises.",
+          "risk": "Test data with only ISO timestamps would pass while RFC 822 or GDELT values filter wrongly. AC9 and AC10 values must not start with = + - @, because the prefix changes them by design.",
+          "tests": {
+            "A": "tests/events/test_export.py, data from export_items.json. AC2: header plus N rows equals ExportResult.count. AC3: two sources; source 'fed' (not in SOURCE_IDS) with rows exports them. AC4: since 00:00:00, until 23:59:59.999999, next day excluded; RFC 822 +0300 crossing midnight; GDELT 14-digit; 20261128T231500Z; NULL or garbage falls back to first_seen_at and event_timestamp equals it in %Y-%m-%dT%H:%M:%S.%fZ. Latest revision: rev1 pub 01-05 and rev2 pub 02-05 give 0 rows for January and 1 row (rev2) for February. AC5. AC6: 2026-13-01, 2026-02-30, 2026-1-5, 20261128, Arabic-Indic digits, ''. AC7: unknown id named; registered id with no rows gives header only. AC8. AC9: comma, quote, LF, CRLF via csv.reader newline=''. AC10: one BOM; Arabic; invalid UTF-8 gives U+FFFD. AC11: missing parent, output is a directory, output equals the store (bytes unchanged), mid-write error (old output intact, no temp file). AC14: store sha256 and table_row_counts unchanged; duckdb.connect spy requires read_only=True; a write raises. Also: formula prefix only on text cells, byte-identical across two runs, 2 MB cell round trip.",
+            "B": "tests/events/test_cli_events_export.py, via build_parser() and run_export as in test_cli_events_status_e2e.py. AC1: --help exits 0 and lists --source, --since, --until, --output. AC2 and AC12: exit 0, stdout has count and path. AC3 and AC4 via the flags, then read the file. AC5, AC6, AC7, AC11: exit 1, contract substring on stderr, directory unchanged. AC8: 'exported 0 events', header-only file. Missing --events-db-path file: exit 1 and no DuckDB file created. --source accepts a store-only id such as 'fed'. AC13: runs under the autouse no-network fixture and export.py imports no httpx or urllib. AC14: store sha256 and table_row_counts unchanged through the CLI. Docs drift: EVENT_LOG.md names events-export and every EXPORT_COLUMNS name. .gitignore has events-export.csv. AC15: full pytest -q."
+          }
+        }
+      }
+    ]
+  },
+  "tokens": 12506,
+  "durationMs": 38682
+}

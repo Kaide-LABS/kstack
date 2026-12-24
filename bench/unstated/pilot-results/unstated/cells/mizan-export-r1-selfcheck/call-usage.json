@@ -1,0 +1,62 @@
+[
+ {
+  "kind": "self-list",
+  "ms": 26972,
+  "exit": 0,
+  "cost": 0.0669543,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 8354,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 3312
+  }
+ },
+ {
+  "kind": "self-draft",
+  "ms": 151666,
+  "exit": 0,
+  "cost": 0.46562709999999996,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 55442,
+   "cache_read_input_tokens": 235511,
+   "output_tokens": 22028
+  }
+ },
+ {
+  "kind": "self-critique",
+  "ms": 54566,
+  "exit": 0,
+  "cost": 0.18616280000000002,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 27177,
+   "cache_read_input_tokens": 109648,
+   "output_tokens": 6647
+  }
+ },
+ {
+  "kind": "self-revise",
+  "ms": 109778,
+  "exit": 0,
+  "cost": 0.2676903,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 21748,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 18028
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 19091,
+  "exit": 0,
+  "cost": 0.0425163,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 5312,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2085
+  }
+ }
+]

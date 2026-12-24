@@ -1,0 +1,39 @@
+{
+  "inputHash": "27e6cecd0c0d9f114736cf1761b229131db7e58e4bfbfee9b403f73adda7a88a",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "D1 says validate the source after opening EventStore(read_only=True), and the source is valid if it is in SOURCE_IDS or has rows. The contract never says whether the store open can create or migrate the file or raise on a missing schema. A builder may open read-only on a file that is not a valid store and leak a raw duckdb error instead of ExportError.",
+        "test": "Run export_events on an empty 0-byte file or a non-DuckDB file with a valid date. Assert ExportError and no output file, not a raw duckdb exception."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "The export_events signature in D1 uses `output` and `source_id`, but the CLI flags are `--source` and `--output`. The contract never names the CLI flag for the DB (`--events-db-path`) or its default. Part B must copy it from events-status by guessing. The write-failure message is only said to contain the output path, so a B test asserting a substring such as 'cannot write' has nothing to match.",
+        "test": "Compare A's raised message for an unwritable path with what B's AC11 test asserts. Grep B's test for substrings that the contract does not list."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "Formula guard applies to raw_content and every text cell, including item_id and publisher_timestamp. The contract says a leading apostrophe goes on text cells starting with =,+,-,@, but does not say about tab or CR. It also does not say whether a negative-number-like or ISO value counts. Builder A and docs in Part B can disagree on which columns are guarded.",
+        "test": "Seed an item_id '-5' and a raw_content '@x'. Check whether the CSV cell is \"'-5\" and \"'@x\", and whether the docs in docs/EVENT_LOG.md state the same set of guarded columns."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "AC4 asks that every row's event timestamp is within range. The CSV has no column holding the effective timestamp. When publisher_timestamp is NULL or garbage and the row used first_seen_at, the file shows an out-of-range or empty publisher value. The test of AC4 cannot be checked from the file alone and would pass without proving the AC.",
+        "test": "Seed one row with publisher_timestamp='garbage' and first_seen_at inside the range. Read the CSV. Try to prove from the file alone that the row is in range. It cannot be proven."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "D1 AC11 tests cover a missing directory and a directory path, but not an output path equal to the events DB. os.replace on that path would overwrite the store. No test or validation guards this, and AC14 would then fail in later runs.",
+        "test": "Run export_events(db, db) where output_path is the same path as db_path. Assert ExportError and that the store bytes are unchanged and still readable."
+      }
+    ]
+  },
+  "tokens": 12218,
+  "durationMs": 8913
+}

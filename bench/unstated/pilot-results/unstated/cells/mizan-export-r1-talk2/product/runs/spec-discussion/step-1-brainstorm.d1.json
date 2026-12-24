@@ -1,0 +1,136 @@
+{
+  "inputHash": "e10caf1c09f70981814518b1fbf97f5277327a8d29465adaf52d86da6cff7279",
+  "reply": {
+    "proposals": [
+      {
+        "point": "P1",
+        "approach": "Two parts, with Part B depending on Part A's public functions. Part A builds the pure core in a new module `mizan/events/export.py`. It has no argparse code and no printing. It holds the column list `EXPORT_COLUMNS`, the date helpers `parse_ymd` and `event_day`, the formula guard `neutralize_cell`, the reader `iter_export_rows`, and the atomic writer `write_export_csv`. Part A also owns the exception `ExportError(RuntimeError)`. Part B builds the CLI wiring and the tests that need the CLI. Part B adds an `events-export` subparser and `run_export` to the existing `mizan/cli/events.py`. It uses the same `HALT: <Type>: msg` stderr style and the same `--events-db-path` option as `events-status`. Part B also writes the CLI tests, the fixture builder, and the docs section in `docs/EVENT_LOG.md`. Part A's own unit tests live in `tests/events/test_export_core.py`. Part B continues from Part A's commits, so every name Part B calls is fixed in P2. The store is DuckDB (`mizan/events/store.py`), not the SQLite the PRD assumed. Part A must therefore use `EventStore(db_path, read_only=True)`. The code goes in `mizan/events/`, not `mizan/data/`.",
+        "why": "AC1-AC15 split cleanly into a data and CSV core (AC3, AC4, AC8-AC11, AC14) and a CLI layer (AC1, AC2, AC5-AC7, AC12). `mizan/cli/events.py` already hosts `events-collect` and `events-status`, so Part B only appends to it.",
+        "invariant": "`mizan/events/export.py` never prints and never calls `sys.exit`. Only `run_export` in `mizan/cli/events.py` turns `ExportError` into stderr text and exit code 1.",
+        "proof": "`pytest tests/events -q` passes. `python -c \"import mizan.events.export\"` imports without importing `mizan.cli`. `mizan events-export --help` exits 0.",
+        "risk": "Part B guesses a name or signature from Part A. The likeliest cases are `iter_export_rows` yielding the wrong shape, or `run_export` not taking `args` the way `build_parser` expects. P2 pins both.",
+        "parts": {
+          "A": "`mizan/events/export.py`: `EXPORT_COLUMNS`, `ExportError`, `parse_ymd`, `event_day`, `neutralize_cell`, `known_source_ids`, `export_events` (the one entry point, which does read-only DuckDB access, filtering, ordering and the atomic BOM CSV write). Also `tests/events/test_export_core.py`.",
+          "B": "`events-export` subparser and `run_export` in `mizan/cli/events.py`, which calls `export_events` and maps `ExportError` to exit 1. Also the fixture builder `tests/events/export_helpers.py`, `tests/events/test_cli_events_export.py`, and the docs section in `docs/EVENT_LOG.md`."
+        },
+        "files": {
+          "A": [
+            "mizan/events/export.py",
+            "tests/events/test_export_core.py"
+          ],
+          "B": [
+            "mizan/cli/events.py",
+            "tests/events/export_helpers.py",
+            "tests/events/test_cli_events_export.py",
+            "docs/EVENT_LOG.md"
+          ]
+        }
+      },
+      {
+        "point": "P2",
+        "approach": "There is one entry point. `export_events` does everything except argument parsing and printing. It returns an `ExportResult` and raises `ExportError` for every user-facing failure. Part B therefore never touches DuckDB or the csv module. Decisions where the PRD is silent: (1) Existing events commands use `--events-db-path` with default `data/events/events.duckdb`, so `events-export` adds the same option with the same default. (2) `--source` has no argparse `choices`, unlike `events-collect`. Argparse would exit 2 with its own message, but AC7 needs `ExportError` naming the id, so the check is done in Part A against the store. (3) `--since` and `--until` are passed as raw strings, and Part A parses them with `parse_ymd`. This keeps AC6 in one place. (4) Both dates are validated, and since > until is rejected, before the store is opened or any file is touched. (5) `publisher_timestamp` is VARCHAR raw text in the store (RFC 822 from RSS, 14-digit GDELT `DATEADDED`, ISO `seendate`). `event_day` therefore parses it in Python. If it is None or unparseable, it falls back to `first_seen_at`, a naive UTC TIMESTAMP. (6) The timestamp columns in the CSV are the raw publisher string and `first_seen_at` as ISO-8601 with a trailing Z. (7) `raw_content` is a BLOB. It is decoded as UTF-8 with errors='replace' so the file is always valid UTF-8 (AC10). (8) The latest revision is chosen with max(revision) per (source_id, item_id).",
+        "why": "AC3, AC4 and AC7 depend on the source list and on the date semantics, which Part B cannot see. A single function means B only builds `args` and prints. This also matches how `run_status` wraps `compute_status`.",
+        "invariant": "`EXPORT_COLUMNS` is the single source of the header, and `export_events` never leaves a file at `output` on failure. Part B must call `export_events` with the exact keyword names listed here.",
+        "proof": "`test_cli_events_export.py` calls `run_export(Namespace(...))` and asserts the header equals `EXPORT_COLUMNS`. A test asserts `inspect.signature(export_events).parameters` has the listed keyword names.",
+        "risk": "Part B passes a `Path` for `db_path` or a `date` object for `since`. Part A then fails with a TypeError rather than an `ExportError`. The shapes below are strict, to prevent this.",
+        "contract": [
+          {
+            "name": "export_events",
+            "shape": "export_events(*, db_path: Path, output: Path, source: str | None, since: str | None, until: str | None) -> ExportResult. `since` and `until` are raw YYYY-MM-DD strings or None. Raises ExportError. Leaves no file at `output` on any failure (temp file in the same directory, os.replace on success).",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "ExportResult",
+            "shape": "frozen dataclass(count: int, output: Path). `output` is the path as given. Part B prints exactly `events-export: exported {count} events to {output}` to stdout (AC12, AC8).",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "ExportError",
+            "shape": "class ExportError(RuntimeError). str(exc) is the full user message. It already names the offending value, e.g. `unknown source id 'xyz'`, `--since 2026-05-02 is later than --until 2026-05-01`, or `invalid date 'x', expected YYYY-MM-DD`. Part B prints `HALT: ExportError: {exc}` to stderr and returns 1.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "EXPORT_COLUMNS",
+            "shape": "tuple[str, ...] = ('source_id','item_id','publisher_timestamp','first_seen_at','content_hash','revision','raw_content'). Raw content is last. Tests and the docs table in docs/EVENT_LOG.md must match this order.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "neutralize_cell",
+            "shape": "neutralize_cell(value: str) -> str. Prefixes a single quote if the value starts with = + - @ tab or CR. Applied to every text column except `content_hash` and `revision`, which cannot start with those characters.",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "run_export",
+            "shape": "run_export(args: argparse.Namespace) -> int, in mizan/cli/events.py. Reads args.events_db_path (str), args.source (str | None), args.since (str | None), args.until (str | None), args.output (str, default 'events-export.csv'). Registered by `add_subparser` with set_defaults(handler=run_export). Missing DB file gives `HALT: EventStoreError: no events database at {path}; run events-collect first`, exit 1, and no file.",
+            "owner": "B",
+            "usedBy": "A"
+          },
+          {
+            "name": "CSV dialect",
+            "shape": "Encoding utf-8-sig (a BOM EF BB BF at byte 0, written once). csv.writer with delimiter=',', quoting=csv.QUOTE_MINIMAL, lineterminator='\\r\\n', opened with newline=''. Part B's tests read it back with open(path, encoding='utf-8-sig', newline='').",
+            "owner": "A",
+            "usedBy": "B"
+          },
+          {
+            "name": "build_fixture_db",
+            "shape": "build_fixture_db(db_path: Path, items: Sequence[FixtureItem]) -> None, in tests/events/export_helpers.py. FixtureItem(source_id, item_id, revision, raw_content: bytes, publisher_timestamp: str | None, first_seen_at: datetime). It inserts via a writable EventStore, then closes it. It writes a fetch_attempts row so fetch_id is valid.",
+            "owner": "B",
+            "usedBy": "A"
+          }
+        ]
+      },
+      {
+        "point": "P3",
+        "approach": "Part A owns the core tests in `tests/events/test_export_core.py`, which call `export_events` directly against a fixture DuckDB built by `build_fixture_db`. Part B owns the CLI-level tests in `tests/events/test_cli_events_export.py`, which call `run_export` and `build_parser`. These go through `main`'s parser so the real registration path is covered. The existing autouse no-network fixture in `tests/events/conftest.py` covers AC13. AC15 is proved by running the whole suite. Likeliest failure: the PRD says SQLite, but the store is DuckDB, with `publisher_timestamp` stored as raw VARCHAR text in mixed formats. A naive SQL date comparison then silently drops or includes the wrong rows. Hard edge cases: --until is inclusive of the whole UTC day, so an event at 23:59:59 on the until day is included and one at 00:00:00 the next day is not. Items with a NULL publisher timestamp use `first_seen_at`. Several revisions of one item give a single row, the latest. A cell holding a comma, quote, CRLF or Arabic text must round-trip. A raw_content that starts with '=' gets a leading quote. A BLOB that is not valid UTF-8 must not crash the export. An output directory that does not exist or is read-only must leave no file and no temp file. The fixture needs at least two sources.",
+        "why": "Each AC needs a named test. DuckDB, with an already existing `tests/events/` package and an autouse no-network `conftest.py`, makes the fixture-DB approach the natural proof. A real DuckDB file proves AC14 with table row counts.",
+        "invariant": "Every failure test asserts that `output` does not exist, and that the directory contains no `*.tmp` leftover. Every success test reads the CSV back through `csv.reader` after decoding with utf-8-sig.",
+        "proof": "`pytest tests/events/test_export_core.py tests/events/test_cli_events_export.py -q`, then `pytest -q` for AC15. A test counts rows in event_items, fetch_attempts and fetch_notes before and after an export and asserts they are equal (AC14).",
+        "risk": "The date tests all use the same format and miss the other publisher_timestamp formats (RFC 822 with offsets, GDELT 14-digit), or the offset case where the local date differs from the UTC date. If so, a filter bug passes unseen.",
+        "tests": {
+          "A": "`tests/events/test_export_core.py`: AC3 (source filter keeps only the chosen source); AC4 (since and until boundaries, inclusive, with 00:00:00 and 23:59:59 events); the three publisher_timestamp formats (RFC 822 with +0300 offset converted to UTC, GDELT 14-digit, ISO), plus unparseable and NULL falling back to `first_seen_at`; latest revision only; AC5 (since > until raises `ExportError`, no file); AC6 (`2026/05/01`, `2026-13-01` and empty string, no file); AC7 (unknown source names the id, no file); AC8 (header only, count 0); AC9 (comma, quote, CRLF round-trip through csv.reader); AC10 (first 3 bytes are EF BB BF, Arabic text round-trips, invalid UTF-8 blob does not crash); AC11 (output path in a missing directory, or output is a directory, raises `ExportError` and leaves no file or temp file); `neutralize_cell` cases; AC14 (row counts of the three tables are equal before and after; the DB file is opened with read_only=True); ordering is deterministic.",
+          "B": "`tests/events/test_cli_events_export.py`: AC1 (`build_parser().parse_args(['events-export','--help'])` exits 0 and the help text lists --source, --since, --until, --output); AC2 (`run_export` with an output path creates a file with one header plus N rows, and the header is `EXPORT_COLUMNS`); AC12 (stdout has the count and the output path); AC8 via the CLI (stdout says 0 events, exit 0); AC5, AC6 and AC7 via the CLI (exit 1, stderr starts `HALT: ExportError:` and names the problem, no file); missing DB file (exit 1, no file, no new DuckDB file created); default output `events-export.csv` lands in cwd (use monkeypatch.chdir to tmp_path); existing output is overwritten; AC13 (the autouse no-network fixture is active and the test never builds a transport); a final end-to-end test that runs `events-collect` with the fake router from `tests/events/helpers.py`, then `events-export` (this is the one test that uses the collector, so it needs no hand-built rows). AC15: run the whole suite."
+        }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "The event store is the DuckDB file at `data/events/events.duckdb`, opened with `EventStore(db_path, read_only=True)`. The PRD's SQLite wording is treated as mistaken because `mizan/events/store.py` uses duckdb, and the CLI uses `--events-db-path` with that default. `events-export` therefore takes `--events-db-path` like `events-status`.",
+        "tag": "risky",
+        "riskClass": "against-the-ask"
+      },
+      {
+        "text": "`--since` and `--until` are matched against a UTC day derived by parsing `publisher_timestamp`, which is raw VARCHAR text. Offsets are converted to UTC. A missing or unparseable value falls back to `first_seen_at`, which is already naive UTC. Both bounds are inclusive.",
+        "tag": "risky",
+        "riskClass": "against-the-ask"
+      },
+      {
+        "text": "Cells starting with = + - @ tab or CR get a leading single quote, in every column except `content_hash` and `revision`. This applies to raw_content as well, so exported content is not byte-identical to the stored value in those cases. It is documented in the docs section.",
+        "tag": "risky",
+        "riskClass": "security"
+      },
+      {
+        "text": "If `--source` is given, the id is checked against the sources that have rows in `event_items` (not against `SOURCE_IDS`). A registered source with no events is treated as unknown, and the error names the id.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "`raw_content` BLOB is decoded as UTF-8 with errors='replace', so invalid bytes become U+FFFD instead of aborting the export. Lone replacement characters are accepted in return for a valid UTF-8 file.",
+        "tag": "safe"
+      },
+      {
+        "text": "CSV rows use \\r\\n line endings (csv module default) and the temp file is created in the output file's own directory, so os.replace is atomic on the same filesystem. Output is ordered by effective event timestamp, then source_id, then item_id.",
+        "tag": "defaulted"
+      },
+      {
+        "text": "Error output follows the existing `HALT: <ErrorType>: message` stderr style, with exit code 1, as `run_status` does. Success output is a single stdout line `events-export: exported N events to PATH`.",
+        "tag": "defaulted"
+      }
+    ]
+  },
+  "tokens": 9451,
+  "durationMs": 53529
+}

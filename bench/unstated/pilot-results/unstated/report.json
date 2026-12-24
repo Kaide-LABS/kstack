@@ -439,6 +439,102 @@
       "attempts": 1
     },
     {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "one",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 0,
+      "stoppedEarly": null,
+      "calls": 6,
+      "usage": {
+        "input": 24,
+        "output": 22938,
+        "cacheRead": 235453,
+        "cacheWrite": 106980
+      },
+      "usd": 0.6808933000000001,
+      "draftUsd": 0.3500318,
+      "wallMs": 173514,
+      "overlapMs": 173514,
+      "words": 4886,
+      "assumptions": {
+        "risky": 14,
+        "safe": 4,
+        "defaulted": 4,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "talk2",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": true,
+      "droppedDebaters": 2,
+      "stoppedEarly": null,
+      "calls": 10,
+      "usage": {
+        "input": 64,
+        "output": 52044,
+        "cacheRead": 656982,
+        "cacheWrite": 235255
+      },
+      "usd": 1.5272862,
+      "draftUsd": 1.2846933,
+      "wallMs": 383282,
+      "overlapMs": 261789,
+      "words": 5024,
+      "assumptions": {
+        "risky": 16,
+        "safe": 5,
+        "defaulted": 6,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
+      "request": "mizan-export",
+      "repeat": 0,
+      "arm": "talk3",
+      "source": "real",
+      "status": "ok",
+      "error": null,
+      "fellBack": false,
+      "droppedDebaters": 1,
+      "stoppedEarly": null,
+      "calls": 17,
+      "usage": {
+        "input": 80,
+        "output": 96066,
+        "cacheRead": 632264,
+        "cacheWrite": 323426
+      },
+      "usd": 2.3177504000000004,
+      "draftUsd": 2.0506472000000002,
+      "wallMs": 683023,
+      "overlapMs": 369005,
+      "words": 5588,
+      "assumptions": {
+        "risky": 10,
+        "safe": 7,
+        "defaulted": 24,
+        "untagged": 0
+      },
+      "questionsInPlan": 0,
+      "questionsInSpec": 0,
+      "attempts": 1
+    },
+    {
       "request": "signup",
       "repeat": 0,
       "arm": "one",

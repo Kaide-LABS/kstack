@@ -1,0 +1,2218 @@
+{
+ "lines": [
+  {
+   "text": "## Plan: what is wanted",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "A new command, mizan events-export, will write the events Mizan has collected into a CSV file that opens in Excel.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "You choose which source to export and a start and end date. Only events from that source and date range end up in the file.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "If nothing matches, or an option is wrong, the command says so clearly and doesn't leave a broken file behind.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "You will know it works when you run the command, open the resulting file in Excel, and see the right columns and rows, including non-English text, displayed correctly.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Mizan stores collected events in a local event log, but there is no easy way to look at them outside the tool. The user wants to export them to a CSV file, filtered by source and date range, so they can open and analyse them in Excel.",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: in scope",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- New CLI subcommand mizan events-export that writes collected events to a CSV file",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Option to pick the source (by source id) to export",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Option to pick a date range (start and end)",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Option to choose the output file path",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- CSV output that opens correctly in Excel, including non-ASCII text",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Clear error messages and non-zero exit codes for bad input",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests using fixture data and no network access, in the tests/events/ package",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Short documentation of the command, with its options and CSV columns, alongside the existing event-log command docs",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: out of scope",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Scraping article text or fetching any URL found inside an item",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Changes to the gate's scoring rules or thresholds",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Signals, models or features built from events",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Any LLM, summarisation or synthesis step",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Paper or live trading and order placement",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Writing native .xlsx files (CSV only)",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Changing how events are collected, stored or versioned",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Data retention or pruning",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Any network access during export",
+   "from": "plan",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: acceptance criteria",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC1: Running mizan events-export --help succeeds and lists the source option, the date range options and the output path option",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC2: Running mizan events-export --output out.csv against a store with events creates out.csv with one header row and one row per exported event",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC3: When a source is given, every row in the CSV has that source id and no events from other sources are present",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC4: When a date range is given, every row's event timestamp is on or after the start date and on or before the end date, and no events outside it are present",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC5: A start date that is later than the end date makes the command exit non-zero, print an error message naming the problem, and create no output file",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC6: A date that is not in YYYY-MM-DD format makes the command exit non-zero with an error message and creates no output file",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC7: A source id that does not exist in the store makes the command exit non-zero with an error message that names the source id and creates no output file",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC8: When no events match the filters, the command exits zero, writes a CSV containing only the header row, and prints that 0 events were exported",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC9: A field containing a comma, double quote or newline is written as a quoted field that reads back as the identical original value when parsed with Python's csv module",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC10: The CSV file starts with a UTF-8 byte order mark, and a non-ASCII value in an event (such as Arabic text) reads back identically when the file is decoded as UTF-8",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC11: If the output file cannot be written, the command exits non-zero with an error message and leaves no partial file",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC12: The command prints the number of events exported and the output path on success",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC13: Running the command makes no network requests, and the new tests pass with the network blocked",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC14: The command only reads from the event store; the row counts of the store's tables are the same before and after an export",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "AC15: The existing test suite still passes after the change",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: constraints",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- No new runtime or dev dependency: use the Python standard library csv module and argparse/the existing CLI framework",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Code goes in the existing mizan/events/ package, not under mizan/data/, because .gitignore ignores every directory named data",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests go in tests/events/ with fixtures in tests/fixtures/events/, and the autouse no-network fixture applies",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Read-only access to the event store",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Must follow the existing CLI conventions of the other events-* commands (for example events-status)",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Plan: assumptions",
+   "from": "plan",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- [risky] Events are stored in the local SQLite event log built by earlier runs, with items identified by (source_id, item_id) and revisions stored separately. The export reads this store and does not collect anything.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The date range uses --since and --until options in YYYY-MM-DD format, both optional. Both dates are inclusive and are read as UTC days, so --until covers the whole of that day.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The date filter applies to the publisher timestamp, falling back to first_seen_at when the publisher timestamp is NULL, so every event has a date to filter on.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The export includes only the latest revision of each item, one row per item, not the full revision history.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] CSV columns are source id, item id, publisher timestamp, first seen timestamp, content hash and revision number, plus the raw content as its last column. If the schema has other useful fields, they are added in a consistent, documented order.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The output path is set with --output, defaulting to events-export.csv in the current directory. An existing file is overwritten without asking, which is consistent with typical export tools.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Cell values beginning with =, +, - or @ are prefixed with a single quote so Excel does not run them as formulas. The original text is otherwise unchanged.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Raw content can be large and is exported in full, with no truncation.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The source is picked with a --source option that takes a source id, and is optional: if omitted, events from all sources are exported.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The file is written as UTF-8 with a byte order mark, comma separators and standard quoting, which is what Excel needs to read non-English text correctly.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The file is written to a temporary file and moved into place only on success, so a failed export leaves no partial file.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Rows are ordered by timestamp ascending, then by source id and item id, so repeated exports of the same data are identical.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Excel limits a cell to 32,767 characters, so longer raw content will be cut off when opened in Excel, though the CSV file itself has the full value.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] No links or attachments were provided in the prompt, so nothing needs to be opened.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] File paths for the code, tests and docs are inferred from project memory and not verified against the repository, so declared paths may need adjusting.",
+   "from": "plan",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## Summary",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Add a read-only CLI command mizan events-export to the existing Mizan CLI. It writes the latest revision of each collected event to an Excel-friendly CSV. It can filter by source id (--source), by an inclusive UTC date range (--since, --until, both YYYY-MM-DD), and by output path (--output). It prints a count and the path, and exits non-zero with a clear message on bad input. The PRD is locked. Its \"Original request\" says: \"Add a command mizan events-export that saves the collected events to a CSV file so I can open them in Excel. I want to be able to pick the source and a date range.\"",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Stack and why",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Python, stdlib only (csv, argparse, datetime, email.utils, re, os, tempfile, hashlib), because the PRD forbids new dependencies.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- DuckDB through the existing mizan.events.store.EventStore, because the event store is DuckDB, not SQLite. The store is opened read-only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- pytest, with the existing autouse no-network fixture in tests/events/conftest.py.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Repo layout (verify against the repo; paths are inferred)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mizan/events/store.py: existing EventStore. Tables are event_items, fetch_attempts and fetch_notes. Do not modify.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mizan/events/register.py: existing, exposes SOURCE_IDS. Do not modify.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mizan/events/export.py: NEW, the whole export engine.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mizan/cli/events.py: existing, hosts add_subparser, events-collect, events-status and run_status. Gains the events-export subparser and run_export.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- mizan/cli/main.py: already calls events_cli.add_subparser. It should need no edit.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- tests/events/export_helpers.py: NEW shared helpers.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- tests/events/test_export.py: NEW engine tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- tests/events/test_cli_events_export.py: NEW CLI tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- tests/fixtures/events/export_items.json: NEW fixture.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- docs/EVENT_LOG.md: add an events-export section.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- .gitignore: add events-export.csv.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Never put code under any directory named data, because .gitignore ignores them.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Conventions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The CLI follows events-status: a thin run_* function returns an exit code. Errors print HALT: ExportError: <message> to stderr and return 1. Success output goes to stdout.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Only mizan/events/export.py touches DuckDB, dates and the output file. run_export does none of these.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- export.py never imports mizan.cli.* and never imports network libraries (httpx, urllib, requests, socket).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- export.py uses module-level import csv and import os and calls csv.writer and os.replace through those modules, so tests can patch them.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Tests use fixtures only and write only under tmp_path.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Existing tests are not edited.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Constraints",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Read-only store access. No network. No new dependency. Do not change how events are collected, stored or versioned.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- No .xlsx output. No scraping, no scoring changes, no LLM step, no pruning.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Glossary",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Item: identified by (source_id, item_id).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Revision: an integer per item. The latest is the max.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- event_timestamp: the UTC instant used for date filtering. It is the parsed publisher_timestamp, or first_seen_at if that is NULL or unparseable.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Neutralised cell: a text cell with a ' prefix because it starts with =, +, -, @, tab or CR.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Research digest",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Research was disabled, so the report is empty. No external claim is relied on. Technical choices come from the PRD, project memory (DuckDB EventStore, mizan/events/ package, tests/events/ with an autouse no-network fixture, .gitignore ignoring data/) and the review. Publisher timestamps are free-form strings (GDELT 14-digit, RFC 822 and ISO), so parsing is done defensively in Python.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Phase plan",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Phase 1 (the only phase): the export engine and its tests (Part A). Then the CLI command, docs, .gitignore and CLI tests (Part B).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "One library module, mizan/events/export.py, owns all behaviour behind a single function, export_events(db_path, output_path, *, source, since, until). The function takes raw option strings and raises only ExportError. The CLI is a thin adapter that registers flags, calls the function, prints and returns an exit code. Each concern lives in one place. Validation, filtering, CSV quoting and BOM, formula neutralisation and the atomic write are tested without argparse. CLI tests only prove wiring, messages and exit codes. This matches the existing events-status pattern. It also stops two agents who cannot talk to each other from duplicating or disagreeing about date logic.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "publisher_timestamp is a free-form VARCHAR, so the date filter cannot be pushed into SQL. SQL selects the latest revision per item and applies the source filter. Python parses timestamps to UTC and filters by calendar day, inclusive at both ends. Large raw_content is not held in memory all at once. The output is written to a temp file in the output's directory, using utf-8-sig, newline='' and csv.writer. It is moved into place with os.replace only after a complete write. The temp file is removed on any exception, so a failure leaves no partial file and any pre-existing output is untouched. The store is opened read-only, so AC14 holds by construction. It is also proven by a duckdb.connect spy, the file sha256 and all-table row counts.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "The alternative of putting the logic into run_export was rejected. It would be untestable without argparse and would risk the CLI touching the store. An alternative of SQL-side date filtering was rejected because the stored timestamps come in several formats.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| Criterion | Phase |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC1 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC2 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC3 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC4 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC5 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC6 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC7 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC8 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC9 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC10 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC11 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC12 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC13 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC14 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| AC15 | 1 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Architecture decision",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "An independent reviewer proposed: Single-pass SQL view with Python timestamp UDF; Two-stage export: stage filtered rows, then write CSV.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Chosen: the planned architecture",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Why: The planned design keeps all behaviour in one library function, export_events, with a thin CLI adapter. That fits the existing events-status pattern, the narrow scope and the no-new-dependency constraint. The store is DuckDB, and publisher_timestamp is a free-form string in several formats. Python-side date parsing is therefore the right choice. It is unit-testable without a database, and a UDF would make validation errors and tests harder. The two-stage spool adds a second write of large raw_content, extra cleanup paths and more failure modes, for a single-format command with no need to release the store early. The read-only open already covers the collector-lock case. The UDF alternative's only real gain is reading less raw_content for narrow ranges. The plan avoids that cost by selecting keys and timestamps first and then reading content in batches. The reviewer also flagged the SQLite/DuckDB mismatch. The plan already handles it: it opens the store through EventStore read-only, and the spec tells agents to verify names against the real code before coding.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Goal",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "mizan events-export writes the latest revision of each collected event to a UTF-8-with-BOM CSV that opens correctly in Excel. It filters by source id and by an inclusive UTC date range. It reports the count and path on success. Bad input or a write failure exits 1 with a clear message and leaves no file. The store is only read.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Scope",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "The export engine, test helpers and fixture, the CLI subcommand, docs and .gitignore, and tests for all of these. See \"Out of scope\" below.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "Before coding, read mizan/events/store.py, mizan/events/register.py, mizan/cli/events.py (especially run_status and add_subparser) and tests/events/conftest.py plus the existing events-status e2e test. Adjust names to the real code, but keep the contracts below.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Test running: run the tests of the files you change and of code that depends on them. Do not run the full suite repeatedly. OSA runs it once per code state (AC15).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Files",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "mizan/events/export.py, tests/events/export_helpers.py, tests/fixtures/events/export_items.json, tests/events/test_export.py. Do not modify store.py, collect.py, register.py or the CLI.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Interfaces",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "EXPORT_COLUMNS: tuple[str, ...] = (",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "\"source_id\", \"item_id\", \"publisher_timestamp\", \"first_seen_at\",",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "\"content_hash\", \"revision\", \"event_timestamp\", \"raw_content\",",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": ")",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "@dataclass(frozen=True)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class ExportResult:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "count: int # data rows, excluding header",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "output_path: Path # exactly as passed in, not resolved",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "class ExportError(Exception):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "\"\"\"str(exc) is a single-line, user-ready message with no HALT prefix.\"\"\"",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def export_events(db_path: Path, output_path: Path, *,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "source: str | None = None,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "since: str | None = None,",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "until: str | None = None) -> ExportResult: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Test helpers (tests/events/export_helpers.py):",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def make_export_store(db_path: Path, items: Sequence[dict]) -> None",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# item keys: source_id, item_id, revision (int, default 1), raw_content (bytes),",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# publisher_timestamp (str|None), first_seen_at (naive UTC datetime).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# Creates the schema via EventStore(db_path), closes the store properly, inserts one",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# fetch_attempts row per item row (unique fetch_id) and fills every NOT NULL column of",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# event_items. content_hash = lowercase sha256 hex of raw_content bytes;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# present_at_first_collection=True; previous_success_at=NULL.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def load_fixture_items(name: str) -> list[dict]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# reads tests/fixtures/events/<name>.json; first_seen_at ISO string -> naive datetime;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# raw_content str -> UTF-8 bytes; output is ready for make_export_store.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def table_row_counts(db_path: Path) -> dict[str, int]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "# every table in information_schema, via a read-only connection.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "EXPECTED_ALL: int # 10",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "EXPECTED_BY_SOURCE: dict[str, int] # {\"gdelt\": 4, \"fed\": 3, \"ecb\": 3}",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "EXPECTED_BY_RANGE: dict[tuple[str|None, str|None], int]",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "EXPECTED_ORDER: list[tuple[str, str]] # (source_id, item_id) in file order, full export",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Fixture export_items.json",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "The fixture has 11 stored rows covering 10 items. All dates are in 2026. first_seen_at is deliberately different from the publisher day, so using it by mistake fails the tests.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| source | item | rev | publisher_timestamp | first_seen_at | raw_content | event day (UTC) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| gdelt | g-1 | 1 | 20261127231500 | 2026-12-01T00:00:00 | ASCII text | 11-27 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| gdelt | g-2 | 1 | 20261128000000 | 2026-12-01T00:00:00 | ASCII text | 11-28 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| gdelt | g-3 | 1 | 20261128235959 | 2026-12-01T00:00:00 | ASCII text | 11-28 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| gdelt | g-4 | 1 | 20261129000000 | 2026-12-01T00:00:00 | ASCII text | 11-29 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| fed | f-1 | 1 | Sat, 28 Nov 2026 01:30:00 +0300 | 2026-12-01T00:00:00 | Arabic text (e.g. قرار الفائدة) | 11-27 (22:30Z) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| fed | f-2 | 1 | 2026-11-28T10:00:00Z | 2026-12-01T00:00:00 | a,b \"quoted\" line1 LF line2 | 11-28 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| fed | f-3 | 1 | 2026-01-05T09:00:00Z | 2026-12-01T00:00:00 | ASCII text | superseded |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| fed | f-3 | 2 | 2026-02-05T09:00:00Z | 2026-12-01T00:00:00 | ASCII text | 02-05 (latest) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| ecb | e-1 | 1 | NULL | 2026-11-28T12:00:00 | ASCII text | 11-28 (fallback) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| ecb | e-2 | 1 | not a date | 2026-11-30T08:00:00 | =1+1 | 11-30 (fallback) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| ecb | e-3 | 1 | 20261128T231500Z | 2026-12-01T00:00:00 | ASCII text | 11-28 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Cell values for AC9 and AC10 do not start with =, +, - or @. Only e-2's content does.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Constants:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- EXPECTED_ALL = 10.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- EXPECTED_ORDER = [(fed,f-3),(fed,f-1),(gdelt,g-1),(gdelt,g-2),(fed,f-2),(ecb,e-1),(ecb,e-3),(gdelt,g-3),(gdelt,g-4),(ecb,e-2)].",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- EXPECTED_BY_RANGE has these entries:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| since | until | count |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| None | None | 10 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| 2026-11-28 | 2026-11-28 | 5 (g-2, g-3, f-2, e-1, e-3) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| 2026-11-29 | None | 2 (g-4, e-2) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| None | 2026-11-27 | 3 (g-1, f-1, f-3) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| 2026-02-01 | 2026-02-28 | 1 (f-3 rev 2) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| 2026-01-01 | 2026-01-31 | 0 (superseded revision does not count) |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "| 2027-01-01 | None | 0 |",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Behaviour of export_events",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Validation order. Everything below happens before any output or temp file exists.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "1. since format, then until format. The format is an ASCII regex [0-9]{4}-[0-9]{2}-[0-9]{2} (with re.ASCII, full match), then a real calendar-date check. '', 2026-1-5, 20261128, 2026/01/01, 2026-13-01, 2026-02-30 and Arabic-Indic digits are all rejected. Message: names the option (--since or --until), the offending value and YYYYMMDD-style hint exactly as YYYY-MM-DD.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "2. If since is later than until, the message contains --since, --until and later than.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "3. db_path must exist as a file. If not, the message contains no events database and mentions events-collect. A missing store is never created.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "4. Open the store read-only (through EventStore's read-only mode as events-status does). If EventStore has no read-only mode, use duckdb.connect(..., read_only=True) inside export.py. If source is given, it is known if it is in SOURCE_IDS or has at least one event_items row. Otherwise the message is unknown source '<id>', containing the id in single quotes. A registered source with no rows is valid and gives a header-only file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "5. Output checks: the parent directory exists, the path is not a directory, and the path does not resolve to db_path. Failures contain cannot write and the path.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Selection and rows:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Per (source_id, item_id) take the row with max revision. Apply the source filter and then the date filter to that latest row only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- event_timestamp is the parsed publisher_timestamp converted to UTC, or first_seen_at if that is NULL or unparseable. It is always formatted %Y-%m-%dT%H:%M:%S.%fZ and is never empty.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Parsed formats: ISO 8601 (including Z, offsets and date-only; naive means UTC), 14-digit YYYYMMDDHHMMSS, YYYYMMDDTHHMMSSZ, and RFC 822 (including offsets such as +0300).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The date filter compares the UTC calendar date of event_timestamp. since is inclusive from 00:00:00 and until is inclusive through 23:59:59.999999.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Rows are ordered by event_timestamp, source_id, item_id.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- first_seen_at is stored as naive UTC and written as %Y-%m-%dT%H:%M:%S.%fZ. If the column turns out to be timezone-aware, convert to UTC first. publisher_timestamp is written verbatim, and NULL becomes an empty cell. revision is an integer. raw_content is decoded as UTF-8 with errors='replace', never truncated.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Memory is bounded. Do not load all raw_content into memory at once.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "CSV and write:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- One header row (EXPORT_COLUMNS) plus one row per event. Use csv.writer with QUOTE_MINIMAL and CRLF terminators. The file is opened with encoding utf-8-sig and newline='', so it starts with exactly one BOM.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Every text data cell whose first character is =, +, -, @, tab or CR gets a leading '. Otherwise the text is unchanged. The header and revision are never prefixed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The file is written to a temp file in the output's directory and then moved with os.replace. On any exception, including KeyboardInterrupt, the temp file is removed and any existing output is untouched. After a failure the directory listing equals what it was before.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- OSError, EventStoreError and duckdb.Error are wrapped as ExportError. The message is single-line (control characters are escaped, and cannot write <path>: <reason> is used for write failures). KeyboardInterrupt is not wrapped.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- ExportError is never raised after the output file has been created or replaced.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The function never prints.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Tests (tests/events/test_export.py, using the fixture and helpers)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC2: output has the header plus EXPECTED_ALL rows, ExportResult.count equals that, and row order equals EXPECTED_ORDER.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC3: each source gives only its rows, with counts from EXPECTED_BY_SOURCE. A store-only source id (seed an extra row in tmp_path with an id not in SOURCE_IDS, such as custom-feed) exports its rows. A registered id with no rows (pick one from SOURCE_IDS that has no rows in the store) gives a header-only file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC4: all EXPECTED_BY_RANGE entries. Each row's event_timestamp date lies within the range. until is inclusive at 23:59:59 and since at 00:00:00, and the next and previous days are excluded. Also covered are RFC 822 +0300 crossing midnight, 14-digit GDELT, YYYYMMDDTHHMMSSZ, NULL and garbage fallback (where event_timestamp equals first_seen_at in the fixed format), and latest-revision selection (January gives 0, February gives 1 with revision 2).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC5: since > until raises with --since, --until and later than, and the directory listing is unchanged.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC6: 2026/01/01, 2026-13-01, 2026-02-30, 2026-1-5, 20261128, Arabic-Indic digits and '' each raise with the option name and YYYY-MM-DD, and create no file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC7: nosuch raises with 'nosuch' and unknown source in the message, and creates no file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC8: no matches gives a header-only file, count 0, and no exception.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC9: values with comma, double quote, LF and CRLF round-trip identically through csv.reader on a file opened with newline=''.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC10: the first 3 bytes are EF BB BF and only one BOM is present. Arabic text round-trips when decoded as UTF-8. Invalid UTF-8 bytes in a stored item become U+FFFD.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC11: all of the following raise ExportError containing cannot write and leave the listing unchanged with the old output intact:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- a missing output parent directory;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- an output path that is a directory;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- an output path equal to the store (store bytes unchanged);",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- os.replace patched to raise OSError;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the patched csv.writer raising on the Nth writerow (and separately raising KeyboardInterrupt, which propagates).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC13: a full export with socket.socket and socket.create_connection patched to raise succeeds. An AST scan shows export.py imports none of httpx, urllib, requests or socket. The tests also run under the autouse no-network fixture.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC14:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- before and after an export, the store file's sha256 and table_row_counts (all three tables) are equal;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- a spy on duckdb.connect fails unless read_only=True;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- a write statement on a store opened the way export opens it raises;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- a patched store-open raising duckdb.IOException (simulating a collector lock) becomes ExportError with no output file.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Other:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the formula prefix applies only to text cells (e-2's =1+1 is written as '=1+1, revision is untouched, the header is unprefixed);",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- two exports of the same data are byte-identical;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- a 2 MB raw_content cell round-trips (raise csv.field_size_limit for the read and restore it afterwards);",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- helper integrity: content_hash equals sha256 of raw_content, every event_items.fetch_id exists in fetch_attempts, and the fixture yields 11 stored rows and EXPECTED_ALL items.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Every failure test asserts the output directory listing is unchanged, including no temp file. Every success test asserts the store sha256 and row counts are unchanged.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Tests to run: tests/events/test_export.py, plus any existing tests/events tests that import the helpers or conftest you touch.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Part B (second agent)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Continue from Part A's commits. Do not change export.py's contract.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Files",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "mizan/cli/events.py, docs/EVENT_LOG.md, .gitignore, tests/events/test_cli_events_export.py.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## CLI behaviour",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Register events-export in the same add_subparser that registers events-collect and events-status. Follow the events-status pattern for dispatch. Verify that main.py needs no edit. The flags are:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --source ID, dest source. No argparse choices. Optional.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --since YYYY-MM-DD, dest since.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --until YYYY-MM-DD, dest until. No argparse type= on either date flag.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --output PATH, dest output, default events-export.csv.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --events-db-path PATH, dest events_db_path, default data/events/events.duckdb, the same as events-status.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "def run_export(args: argparse.Namespace) -> int: ...",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- run_export calls export_events(Path(args.events_db_path), Path(args.output), source=args.source, since=args.since, until=args.until).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On success it prints events-export: exported {count} events to {output_path} to stdout and returns 0. This includes exported 0 events when nothing matches.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- On ExportError it prints HALT: ExportError: <message> to stderr and returns 1. It catches only ExportError.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- It never opens the store, parses a date or writes a file itself.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Missing --events-db-path file: exit 1, and no DuckDB file is created.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- --help exits 0 and lists --source, --since, --until and --output, each with a short help text.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Docs (docs/EVENT_LOG.md)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Add an events-export section next to the other event-log command docs. It covers:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- every option and its default;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the exit codes (0 or 1);",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the CSV columns in EXPORT_COLUMNS order, each described;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the latest-revision-only rule;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the date semantics (inclusive UTC days; publisher_timestamp with a fallback to first_seen_at, including the unparseable fallback);",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- UTF-8 BOM and CRLF;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- the ' prefix for cells starting with =, +, -, @, tab or CR;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Excel's 32,767-character cell limit;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- that an existing output file is overwritten only on success;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- that the command is read-only.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## .gitignore",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Add events-export.csv, unless an equivalent rule already exists.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Tests (tests/events/test_cli_events_export.py)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Use build_parser() and run_export as the events-status e2e test does. Import helpers and EXPECTED_* from export_helpers and never hard-code counts. Seed a store in tmp_path from the fixture.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC1: parsing ['events-export','--help'] raises SystemExit(0), and the help text lists --source, --since, --until and --output.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC2 and AC12: --output out.csv returns 0. The file has one header row plus EXPECTED_ALL rows. Stdout is events-export: exported <EXPECTED_ALL> events to <path>.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC3 and AC4: through the flags, then read the file with csv.reader and check every row's source_id and event_timestamp date against EXPECTED_BY_SOURCE and EXPECTED_BY_RANGE. A store-only source id such as fed is accepted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC5, AC6, AC7 and AC11: each returns 1, stderr starts with HALT: ExportError: and contains the contract substrings, and the directory listing is unchanged. These cover:",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- since later than until;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- 2026-1-5 and 20261128;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- an unknown source;",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- an unwritable output (missing parent directory).",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC8: a range with no events returns 0, stdout contains exported 0 events, and the file contains only the header row.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC13: the tests run under the autouse no-network fixture.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC14: through the CLI, the store sha256 and table_row_counts are unchanged.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Docs drift: the events-export section of docs/EVENT_LOG.md (from its heading to the next heading of the same or higher level) names events-export, every EXPORT_COLUMNS name and every flag. .gitignore contains events-export.csv.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Tests to run: tests/events/test_cli_events_export.py, the existing events-status CLI tests, and any test that imports mizan.cli.events or mizan.cli.main (find them with a search). Do not edit existing tests. OSA runs the full suite once for AC15.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Acceptance-criteria mapping",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC1: Part B (help output)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC2: Part A (engine) and Part B (CLI)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC3: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC4: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC5: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC6: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC7: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC8: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC9: Part A",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC10: Part A",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC11: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC12: Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC13: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC14: Part A and Part B",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- AC15: Part B (no existing test edited; OSA's single full-suite run is the proof)",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Documentation sources",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- none. The research report supplied no documentation sources, so no URLs are cited.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Out of scope for this phase",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Scraping article text or fetching any URL found inside an item.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Changes to the gate's scoring rules or thresholds.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Signals, models or features built from events.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Any LLM, summarisation or synthesis step.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Paper or live trading and order placement.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Native .xlsx output.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Changing how events are collected, stored or versioned (store.py, collect.py and register.py stay untouched).",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Data retention or pruning.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Any network access during export.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Exporting full revision history.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Creating missing output directories.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "## Spec assumptions",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "Gaps found while writing this spec were resolved as follows (nobody was asked):",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] P1 (parts split) was tied between D2 and D3. I chose D3: Part A owns all behaviour and the test helpers, and Part B owns the CLI wiring, docs, .gitignore and CLI tests. Reason: Part A is then fully testable with no CLI present.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] P2 (seams) was tied between D2 and D3. I chose D3: the helpers are make_export_store, load_fixture_items and table_row_counts, the CSV has an event_timestamp column, and a source is known if it is registered or has rows. Reason: this makes AC4 checkable from the file alone and AC7 keyed to the store.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] P3 (tests) was tied between D2 and D3. I chose D3: the AC14 proof is stronger (a duckdb.connect spy, the store's sha256 and all-table counts), and every failure test checks that the directory listing is unchanged.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The store is DuckDB (mizan/events/store.py), not SQLite as the PRD's first assumption says. The export reads it only through the existing EventStore read-only path, and any sqlite3 wording is ignored. --events-db-path keeps the default data/events/events.duckdb used by events-status.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] All file paths and store details (table and column names, EventStore signature, SOURCE_IDS, run_status shape) come from project memory and the review. Agents must read store.py, register.py, mizan/cli/events.py and tests/events/conftest.py first and adjust names to match them. Agents must not change those files except mizan/cli/events.py.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] Only the latest revision of each (source_id, item_id) is exported, chosen as max(revision). Source and date filters apply to that latest row only. An item whose older revision matched a date range but whose latest does not is not exported.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The event date is publisher_timestamp parsed to UTC. Accepted formats are ISO 8601 (with Z, an offset, or naive, where naive means UTC), 14-digit GDELT YYYYMMDDHHMMSS, YYYYMMDDTHHMMSSZ, and RFC 822. A NULL value falls back to first_seen_at, as the PRD says. An unparseable value also falls back silently, which goes beyond the PRD's NULL-only fallback. Such an event may land on a different day than the publisher intended.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] A source id counts as existing if it is in SOURCE_IDS (register.py) or has at least one event_items row. A registered source with no rows exits 0 with a header-only CSV (AC8). Any other id exits 1 with unknown source '<id>' (AC7). The CLI uses no argparse choices on --source.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] An existing output file is overwritten without asking, but only after the whole export succeeds. A failed export leaves the old file intact.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] The command refuses (exit 1, \"cannot write\") if the output path resolves to the events database file. Otherwise the atomic replace would destroy the store.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] A missing parent directory of --output is an error. It is not created.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] An extra CSV column event_timestamp is added just before raw_content. It holds the UTC value the date filter used, so AC4 can be checked from the file. The PRD columns keep their order, and raw_content stays last.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] raw_content (BLOB) is decoded as UTF-8 with errors='replace'. Invalid bytes therefore become U+FFFD in the CSV, which is lossy by design. Content is never truncated, so cells over Excel's 32,767-character limit are cut off by Excel only.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The formula-neutralising ' prefix applies to any text cell whose first character is =, +, -, @, tab or CR. The PRD names only the first four, and tab and CR are added as a defensive extra. The header row and the integer revision are never prefixed. The AC9/AC10 test values must not start with those characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] first_seen_at is written in the same format as event_timestamp (%Y-%m-%dT%H:%M:%S.%fZ, UTC). publisher_timestamp is written verbatim, and NULL becomes an empty cell.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] All date and source validation lives in export_events, which takes raw strings. The CLI uses no argparse type= for dates, so every validation error exits 1 in the same format.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] Because publisher_timestamp is VARCHAR, filtering and ordering happen in Python. The implementation must still avoid holding all raw_content in memory, for example by selecting keys and timestamps first and then reading content in batches.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The fixture contents and the EXPECTED_* constants (counts, order) are defined by this spec so Part B can use them without seeing Part A's work. Part A must match them exactly.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] --output defaults to events-export.csv in the current directory.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] CSV: UTF-8 with BOM, comma separator, CRLF line terminator, QUOTE_MINIMAL. Rows are ordered by event_timestamp, then source_id, then item_id, so repeated exports are byte-identical.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] events-export.csv is added to .gitignore, because exported feed content is third-party data.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] No new runtime or dev dependency: only stdlib csv, argparse, datetime, email.utils, re, os, tempfile, hashlib, duckdb (already used) and pytest.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The research report is empty (research was disabled). No documentation URLs are cited, and no claim from research is relied on.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] An existing output file is overwritten, but only on success, through a same-directory temp file and os.replace. A missing parent directory is an error and is not created.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [risky] If the output path resolves to the events database file, the command refuses with an error, because the atomic replace would otherwise overwrite the whole store.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] was risky (against-the-ask): A source id counts as existing if it is in SOURCE_IDS from register.py, not only if it has rows. A registered source with no events exports a header-only CSV (AC8). An id outside the register is an error naming it (AC7).",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] was risky (against-the-ask): publisher_timestamp is a free-form string. It is parsed as ISO 8601, 14-digit GDELT (YYYYMMDDHHMMSS), YYYYMMDDTHHMMSSZ, then RFC 822, with naive values read as UTC. Anything unparseable or NULL falls back silently to first_seen_at, so such an event may land on a different day than its publisher intended.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] was risky (against-the-ask): The event date is publisher_timestamp parsed to a UTC day. It accepts 14-digit GDELT, YYYYMMDDTHHMMSSZ, ISO 8601 and RFC 822 formats. A NULL or unparseable value falls back to first_seen_at, which goes beyond the PRD's 'NULL only' fallback. A naive value is treated as UTC.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] was risky (against-the-ask): The latest revision of an item is the row with max(revision) for that (source_id, item_id). The columns follow EXPORT_COLUMNS, with revision as an int and first_seen_at as UTC ISO with Z.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] --source has no argparse choices. An id is known if it is in SOURCE_IDS or appears in event_items. A registered source with no rows exits 0, and anything else is an error naming the id.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] raw_content BLOB is decoded as UTF-8 with errors='replace', and written with csv.writer(lineterminator='\\r\\n') in a file opened with encoding='utf-8-sig' and newline=''.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] An extra column event_timestamp (UTC ISO 8601, the value the date filter used) is added just before raw_content so AC4 is checkable from the file. The PRD's columns keep their order and raw_content stays last.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] events-export.csv is added to .gitignore, because the default output sits in the cwd of a git repo and holds fetched third-party content that events-collect refuses to leave unignored.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] Formula neutralisation applies to every string cell, with a ' prefix when it starts with =, +, -, @, tab or CR. The AC9 round-trip tests use values that do not start with these characters.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] raw_content BLOB bytes are decoded as UTF-8 with errors='replace' and are never truncated. Formula prefix ' applies to text cells whose first character is =, +, -, @, tab or CR; the numeric revision column is never altered.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [safe] The CSV uses a CRLF line terminator, csv.QUOTE_MINIMAL, and is written through a temp file in the same directory followed by os.replace. The temp file is removed on any exception, including KeyboardInterrupt.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The parent directory of --output is not created. A missing parent is an error (AC11). The CLI keeps the --events-db-path default data/events/events.duckdb shared with events-status.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "- [defaulted] The store is DuckDB (mizan/events/store.py), not SQLite. The export opens it only through EventStore(db_path, read_only=True) and adds --events-db-path with the same default as events-status. This reads the PRD's 'SQLite' as loose wording and does not change the PRD.",
+   "from": "spec",
+   "out": false,
+   "assumption": true
+  },
+  {
+   "text": "## Further criteria",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Exporting a seeded store of at least 100 items with about 1 MB of raw_content each succeeds. Peak Python memory measured with tracemalloc during export_events stays under 25% of the total raw_content size. A narrow date range that matches few rows must not read raw_content for rows it excludes.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- After export_events returns, and after it raises ExportError for any cause, no connection to the store remains open. A writable EventStore(db_path) can then be opened on the same path in the same process and in a second process, and events-collect-style writes succeed.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- The temp file is created in the output directory with a fixed recognisable name pattern, either a prefix of .events-export- or a suffix of .tmp. The docs state that a hard-killed export may leave such a file and that it is safe to delete. The .gitignore pattern for that temp-file name is added alongside events-export.csv.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "- Rows whose publisher_timestamp is NULL or unparseable have an event_timestamp equal to first_seen_at. The operator can find them by comparing those two columns. No warning or count is emitted.",
+   "from": "spec",
+   "out": false,
+   "assumption": false
+  },
+  {
+   "text": "## Further points out of scope",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Out of scope: the command does not split the output, warn about, or cap the row count for Excel's 1,048,576-row sheet limit. The CSV always holds every matching event. The docs state that Excel may load only the first 1,048,576 rows.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  },
+  {
+   "text": "- Out of scope: the command does not force text typing for numeric-looking cells such as item_id, content_hash and publisher_timestamp. Only the formula-neutralising ' prefix is applied. The docs warn that Excel may reformat long or numeric-looking ids, and that the CSV file, not an Excel re-save, is the faithful record.",
+   "from": "spec",
+   "out": true,
+   "assumption": false
+  }
+ ]
+}

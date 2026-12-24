@@ -1,0 +1,75 @@
+{
+  "outcome": "fallback",
+  "reason": "fewer than two debaters are left (D1 dropped at attack: the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[1].scenario; ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario; D2 dropped at attack: the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[1].scenario; ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario)",
+  "wastedTokens": 94631,
+  "dropped": [
+    {
+      "debater": "D1",
+      "step": "attack",
+      "reason": "the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[1].scenario; ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+    },
+    {
+      "debater": "D2",
+      "step": "attack",
+      "reason": "the reply was refused twice: ✖ Too big: expected string to have <=500 characters → at attacks[1].scenario; ✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+    }
+  ],
+  "refusals": [
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[1].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[3].scenario"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[0].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[1].scenario"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "attack",
+      "attempt": 2,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[1].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+      ]
+    },
+    {
+      "debater": "D2",
+      "step": "attack",
+      "attempt": 2,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[1].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario"
+      ]
+    }
+  ],
+  "ignoredFields": [],
+  "steps": [
+    {
+      "step": "brainstorm",
+      "calls": 2,
+      "replayed": 0,
+      "tokens": 41109,
+      "ms": 108339
+    },
+    {
+      "step": "attack",
+      "calls": 4,
+      "replayed": 0,
+      "tokens": 53522,
+      "ms": 106392
+    }
+  ],
+  "calls": 6,
+  "attacks": []
+}

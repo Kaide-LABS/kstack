@@ -31,3 +31,9 @@
 2026-12-24T22:42:01  dupes-r1: judged
 2026-12-24T22:42:02  mizan-export-r1: making the shared plan
 2026-12-24T22:42:26  mizan-export-r1-talk2: writing the spec (9 of 12)
+2026-12-24T22:48:50  mizan-export-r1-talk2: ok (fell back to one writer), 6.4 min, $1.53
+2026-12-24T22:48:50  mizan-export-r1-one: writing the spec (10 of 12)
+2026-12-24T22:51:44  mizan-export-r1-one: ok, 2.9 min, $0.68
+2026-12-24T22:51:44  mizan-export-r1-talk3: writing the spec (11 of 12)
+2026-12-24T23:03:07  mizan-export-r1-talk3: ok, 11.4 min, $2.32
+2026-12-24T23:03:07  mizan-export-r1-selfcheck: writing the spec (12 of 12)

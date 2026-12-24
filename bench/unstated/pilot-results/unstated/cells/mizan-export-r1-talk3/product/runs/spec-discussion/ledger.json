@@ -1,0 +1,642 @@
+{
+  "outcome": "written",
+  "debaters": [
+    {
+      "debater": "D1",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": false
+    },
+    {
+      "debater": "D2",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    },
+    {
+      "debater": "D3",
+      "seat": "claude-code (claude-sonnet-5-5)",
+      "active": true
+    }
+  ],
+  "writer": "claude-code (claude-sonnet-5-5)",
+  "dropped": [
+    {
+      "debater": "D1",
+      "step": "defend",
+      "reason": "the reply was refused twice: ✖ Too big: expected array to have <=5 items → at answers; ✖ answer each attack once → at answers; ✖ an accepted attack needs no evidence; leave it empty → at answers[1]; ✖ an accepted attack needs no evidence; leave it empty → at answers[2]; ✖ an accepted attack needs no evidence; leave it empty → at answers[3]; ✖ an accepted attack needs no evidence; leave it empty → at answers[5]"
+    }
+  ],
+  "refusals": [
+    {
+      "debater": "D2",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[4].scenario"
+      ]
+    },
+    {
+      "debater": "D3",
+      "step": "attack",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected string to have <=500 characters → at attacks[2].scenario",
+        "✖ Too big: expected string to have <=500 characters → at attacks[3].scenario"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "defend",
+      "attempt": 1,
+      "reasons": [
+        "✖ Too big: expected array to have <=5 items → at answers",
+        "✖ answer each attack once → at answers"
+      ]
+    },
+    {
+      "debater": "D1",
+      "step": "defend",
+      "attempt": 2,
+      "reasons": [
+        "✖ Too big: expected array to have <=5 items → at answers",
+        "✖ answer each attack once → at answers",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[1]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[2]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[3]",
+        "✖ an accepted attack needs no evidence; leave it empty → at answers[5]"
+      ]
+    }
+  ],
+  "ignoredFields": [
+    {
+      "debater": "D2",
+      "step": "defend",
+      "count": 1,
+      "fields": [
+        {
+          "path": "answers[0].revised.contract[8]",
+          "name": "run_export",
+          "kind": "same-part-contract-item"
+        }
+      ]
+    }
+  ],
+  "stoppedEarly": null,
+  "points": {
+    "P1": {
+      "winner": null,
+      "tied": [
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P2": {
+      "winner": null,
+      "tied": [
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    },
+    "P3": {
+      "winner": null,
+      "tied": [
+        "D2",
+        "D3"
+      ],
+      "rule": "tie",
+      "eliminated": [],
+      "notIndependent": null,
+      "alsoRaised": [],
+      "notes": []
+    }
+  },
+  "attacks": [
+    {
+      "id": "A1-1",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "The `seed_events` contract says it inserts directly into `event_items` from a `SeedItem` with no content_hash, fetch_id or present_at_first_collection. In `mizan/events/store.py` those columns are NOT NULL, and row_id and previous_success_at are also unspecified. Part A has to invent them. Part B builds on this helper without seeing the code, so it can't tell whether fetch_id links to `fetch_attempts` or whether content_hash is a real SHA-256.",
+      "test": "Build `seed_events` exactly as specified and run it. Part A has to guess the missing NOT NULL columns. Then check that content_hash equals sha256(raw_content) and that fetch_id matches a fetch_attempts row.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-2",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "Part B's tests assert 'exported 3 events to', but the contract never says how many rows `export_items.json` gives with no filters. It says only that Part A documents the counts in a header comment, which Part B can't read. The fixture also holds a multi-revision item, so the latest-revision count is easy to get wrong. Part B's assertions on the count and on source or date subsets are guesses, and a wrong guess fails the suite.",
+      "test": "Check whether the spec states the unfiltered row count and the per-source and per-range counts for `export_items.json`. If it only says Part A will document them, Part B can't hard-code 3.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-3",
+      "from": 0,
+      "to": 1,
+      "point": "P2",
+      "severity": "minor",
+      "scenario": "The `run_export` contract is marked 'owner Part B | used by Part A', but Part A runs first and Part B continues from A's commits. Part A has nothing to import from B. Part A's messages also 'quote flag names' that B defines later, so A hard-codes `--since` and `--until` in its error strings. A reader who takes the owner line literally may expect A to call `run_export`.",
+      "test": "Read the contract owner and used-by lines against the build order (A, then B). Part A's tests must not import `mizan.cli.events.run_export`.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-4",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "The AC6 tests cover '2026/01/01', '2026-13-01' and '', so they pass with `datetime.strptime(s, '%Y-%m-%d')`. strptime accepts '2026-1-5' and ignores the zero-padding rule, so the command exits 0 on a non-YYYY-MM-DD date. `date.fromisoformat` also accepts '20260101' on Python 3.11 and later. The contract does not say the parse must be strict.",
+      "test": "Run `export_events(..., since='2026-1-5')` and `since='20260101'`. Both must raise ExportError (AC6). The fix is a `^\\d{4}-\\d{2}-\\d{2}$` ASCII regex before parsing.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A1-5",
+      "from": 0,
+      "to": 1,
+      "point": "P3",
+      "severity": "minor",
+      "scenario": "AC14 says the row counts of the store's tables are unchanged, but D2's test compares only `event_items` and `fetch_attempts`. The schema in `store.py` has a third table, `fetch_notes`. An implementation that wrote to `fetch_notes` would pass the test and still break AC14. The AC13 proof, that the autouse fixture raises on any socket call, is also weak: it proves nothing unless the test makes the export attempt a connection.",
+      "test": "In the AC14 test, count all three tables (`event_items`, `fetch_attempts`, `fetch_notes`) before and after the export. Also check that opening the store with `read_only=True` makes an INSERT raise.",
+      "answer": {
+        "kind": "split",
+        "evidence": "`store.py` defines three tables: fetch_attempts, event_items and fetch_notes. AC14 says 'row counts of the store's tables', so all three must be counted. Part A's AC13 test calls export_events with socket.socket patched to raise, so it fails if the code tries to connect."
+      }
+    },
+    {
+      "id": "A2-1",
+      "from": 1,
+      "to": 2,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "D3 checks `--source` only against SOURCE_IDS from register.py. `mizan/cli/events.py` already uses `choices=SOURCE_IDS` for events-collect, so a builder may copy that. AC7 says the id must be missing from the STORE. A store with items under an id outside the register is rejected by the SOURCE_IDS-only check. A test seeded with 'fed' or 'ecb' fails AC3, or the builders disagree on this check.",
+      "test": "Seed event_items with source_id='fed', not in SOURCE_IDS. Run `export_events(..., source='fed')`. AC3 needs rows back, but the plan raises 'unknown source'.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-2",
+      "from": 1,
+      "to": 2,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "EXPORT_COLUMNS adds `event_timestamp`, which is not in the PRD column list and has no format. A formats it as a UTC ISO string, but when the fallback to first_seen_at is used, the contract does not say whether it ends in Z, has microseconds, or comes back empty. Part B's docs table and the CLI tests that read the file guess the shape.",
+      "test": "Export an item whose publisher_timestamp is NULL and compare event_timestamp to first_seen_at. The contract gives no format, so B cannot write the assertion.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-3",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "The plan never fixes the latest-revision rule (max(revision) per source_id, item_id) or the tie-break between two rows. It also does not say whether the date filter runs on the latest revision's publisher_timestamp or on any revision. An item whose old revision is in range and whose latest is out of range, or the reverse, is exported or dropped depending on the builder's guess. Every listed test still passes.",
+      "test": "Seed one item with rev1 pub=2026-01-05 and rev2 pub=2026-02-05. Run --since 2026-01-01 --until 2026-01-31. Expected: 0 rows if the filter uses the latest revision. A builder who filters first gets 1 row.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-4",
+      "from": 1,
+      "to": 2,
+      "point": "P1",
+      "severity": "minor",
+      "scenario": "PRD constraint: fixtures go in tests/fixtures/events/. Neither part's file list contains a fixture file. Both parts build stores with inline dicts through make_export_store, so the AC13 and AC15 'fixture data' requirement is only met by a Python helper. The Arabic, comma/quote/newline and multi-revision cases are not in a shared file that A documents for B.",
+      "test": "`git diff --stat` after both parts shows nothing under tests/fixtures/events/. The PRD constraint 'fixtures in tests/fixtures/events/' is unmet.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A2-5",
+      "from": 1,
+      "to": 2,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "AC14 is proved by `table_row_counts`, which reads fetch_attempts, event_items and fetch_notes. It misses any other table, and a write that leaves counts unchanged, such as a changed value or a created file, would pass. The static test that greps export.py for INSERT/UPDATE/DELETE/CREATE is also easy to evade or can give false hits. A builder who calls EventStore(db_path) without read_only=True still creates the schema, and the counts stay equal.",
+      "test": "Mutate export.py to call `EventStore(db_path)` without `read_only=True`. The counts test still passes. Only an assertion that the DuckDB file bytes and mtime are unchanged, or a read-only opener, would catch it.",
+      "answer": {
+        "kind": "accept",
+        "evidence": ""
+      }
+    },
+    {
+      "id": "A3-1",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "D1 says validate the source after opening EventStore(read_only=True), and the source is valid if it is in SOURCE_IDS or has rows. The contract never says whether the store open can create or migrate the file or raise on a missing schema. A builder may open read-only on a file that is not a valid store and leak a raw duckdb error instead of ExportError.",
+      "test": "Run export_events on an empty 0-byte file or a non-DuckDB file with a valid date. Assert ExportError and no output file, not a raw duckdb exception.",
+      "answer": null
+    },
+    {
+      "id": "A3-2",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "The export_events signature in D1 uses `output` and `source_id`, but the CLI flags are `--source` and `--output`. The contract never names the CLI flag for the DB (`--events-db-path`) or its default. Part B must copy it from events-status by guessing. The write-failure message is only said to contain the output path, so a B test asserting a substring such as 'cannot write' has nothing to match.",
+      "test": "Compare A's raised message for an unwritable path with what B's AC11 test asserts. Grep B's test for substrings that the contract does not list.",
+      "answer": null
+    },
+    {
+      "id": "A3-3",
+      "from": 2,
+      "to": 0,
+      "point": "P2",
+      "severity": "major",
+      "scenario": "Formula guard applies to raw_content and every text cell, including item_id and publisher_timestamp. The contract says a leading apostrophe goes on text cells starting with =,+,-,@, but does not say about tab or CR. It also does not say whether a negative-number-like or ISO value counts. Builder A and docs in Part B can disagree on which columns are guarded.",
+      "test": "Seed an item_id '-5' and a raw_content '@x'. Check whether the CSV cell is \"'-5\" and \"'@x\", and whether the docs in docs/EVENT_LOG.md state the same set of guarded columns.",
+      "answer": null
+    },
+    {
+      "id": "A3-4",
+      "from": 2,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "AC4 asks that every row's event timestamp is within range. The CSV has no column holding the effective timestamp. When publisher_timestamp is NULL or garbage and the row used first_seen_at, the file shows an out-of-range or empty publisher value. The test of AC4 cannot be checked from the file alone and would pass without proving the AC.",
+      "test": "Seed one row with publisher_timestamp='garbage' and first_seen_at inside the range. Read the CSV. Try to prove from the file alone that the row is in range. It cannot be proven.",
+      "answer": null
+    },
+    {
+      "id": "A3-5",
+      "from": 2,
+      "to": 0,
+      "point": "P3",
+      "severity": "major",
+      "scenario": "D1 AC11 tests cover a missing directory and a directory path, but not an output path equal to the events DB. os.replace on that path would overwrite the store. No test or validation guards this, and AC14 would then fail in later runs.",
+      "test": "Run export_events(db, db) where output_path is the same path as db_path. Assert ExportError and that the store bytes are unchanged and still readable.",
+      "answer": null
+    }
+  ],
+  "criteria": {
+    "lines": [],
+    "risks": [
+      {
+        "id": "A2-4",
+        "point": "P1",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "PRD constraint: fixtures go in tests/fixtures/events/. Neither part's file list contains a fixture file. Both parts build stores with inline dicts through make_export_store, so the AC13 and AC15 'fixture data' requirement is only met by a Python helper. The Arabic, comma/quote/newline and multi-revision cases are not in a shared file that A documents for B.",
+        "test": "`git diff --stat` after both parts shows nothing under tests/fixtures/events/. The PRD constraint 'fixtures in tests/fixtures/events/' is unmet."
+      },
+      {
+        "id": "A1-1",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The `seed_events` contract says it inserts directly into `event_items` from a `SeedItem` with no content_hash, fetch_id or present_at_first_collection. In `mizan/events/store.py` those columns are NOT NULL, and row_id and previous_success_at are also unspecified. Part A has to invent them. Part B builds on this helper without seeing the code, so it can't tell whether fetch_id links to `fetch_attempts` or whether content_hash is a real SHA-256.",
+        "test": "Build `seed_events` exactly as specified and run it. Part A has to guess the missing NOT NULL columns. Then check that content_hash equals sha256(raw_content) and that fetch_id matches a fetch_attempts row."
+      },
+      {
+        "id": "A1-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Part B's tests assert 'exported 3 events to', but the contract never says how many rows `export_items.json` gives with no filters. It says only that Part A documents the counts in a header comment, which Part B can't read. The fixture also holds a multi-revision item, so the latest-revision count is easy to get wrong. Part B's assertions on the count and on source or date subsets are guesses, and a wrong guess fails the suite.",
+        "test": "Check whether the spec states the unfiltered row count and the per-source and per-range counts for `export_items.json`. If it only says Part A will document them, Part B can't hard-code 3."
+      },
+      {
+        "id": "A1-3",
+        "point": "P2",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "The `run_export` contract is marked 'owner Part B | used by Part A', but Part A runs first and Part B continues from A's commits. Part A has nothing to import from B. Part A's messages also 'quote flag names' that B defines later, so A hard-codes `--since` and `--until` in its error strings. A reader who takes the owner line literally may expect A to call `run_export`.",
+        "test": "Read the contract owner and used-by lines against the build order (A, then B). Part A's tests must not import `mizan.cli.events.run_export`."
+      },
+      {
+        "id": "A2-1",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D3 checks `--source` only against SOURCE_IDS from register.py. `mizan/cli/events.py` already uses `choices=SOURCE_IDS` for events-collect, so a builder may copy that. AC7 says the id must be missing from the STORE. A store with items under an id outside the register is rejected by the SOURCE_IDS-only check. A test seeded with 'fed' or 'ecb' fails AC3, or the builders disagree on this check.",
+        "test": "Seed event_items with source_id='fed', not in SOURCE_IDS. Run `export_events(..., source='fed')`. AC3 needs rows back, but the plan raises 'unknown source'."
+      },
+      {
+        "id": "A2-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "EXPORT_COLUMNS adds `event_timestamp`, which is not in the PRD column list and has no format. A formats it as a UTC ISO string, but when the fallback to first_seen_at is used, the contract does not say whether it ends in Z, has microseconds, or comes back empty. Part B's docs table and the CLI tests that read the file guess the shape.",
+        "test": "Export an item whose publisher_timestamp is NULL and compare event_timestamp to first_seen_at. The contract gives no format, so B cannot write the assertion."
+      },
+      {
+        "id": "A3-1",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D1 says validate the source after opening EventStore(read_only=True), and the source is valid if it is in SOURCE_IDS or has rows. The contract never says whether the store open can create or migrate the file or raise on a missing schema. A builder may open read-only on a file that is not a valid store and leak a raw duckdb error instead of ExportError.",
+        "test": "Run export_events on an empty 0-byte file or a non-DuckDB file with a valid date. Assert ExportError and no output file, not a raw duckdb exception."
+      },
+      {
+        "id": "A3-2",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The export_events signature in D1 uses `output` and `source_id`, but the CLI flags are `--source` and `--output`. The contract never names the CLI flag for the DB (`--events-db-path`) or its default. Part B must copy it from events-status by guessing. The write-failure message is only said to contain the output path, so a B test asserting a substring such as 'cannot write' has nothing to match.",
+        "test": "Compare A's raised message for an unwritable path with what B's AC11 test asserts. Grep B's test for substrings that the contract does not list."
+      },
+      {
+        "id": "A3-3",
+        "point": "P2",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "Formula guard applies to raw_content and every text cell, including item_id and publisher_timestamp. The contract says a leading apostrophe goes on text cells starting with =,+,-,@, but does not say about tab or CR. It also does not say whether a negative-number-like or ISO value counts. Builder A and docs in Part B can disagree on which columns are guarded.",
+        "test": "Seed an item_id '-5' and a raw_content '@x'. Check whether the CSV cell is \"'-5\" and \"'@x\", and whether the docs in docs/EVENT_LOG.md state the same set of guarded columns."
+      },
+      {
+        "id": "A1-4",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The AC6 tests cover '2026/01/01', '2026-13-01' and '', so they pass with `datetime.strptime(s, '%Y-%m-%d')`. strptime accepts '2026-1-5' and ignores the zero-padding rule, so the command exits 0 on a non-YYYY-MM-DD date. `date.fromisoformat` also accepts '20260101' on Python 3.11 and later. The contract does not say the parse must be strict.",
+        "test": "Run `export_events(..., since='2026-1-5')` and `since='20260101'`. Both must raise ExportError (AC6). The fix is a `^\\d{4}-\\d{2}-\\d{2}$` ASCII regex before parsing."
+      },
+      {
+        "id": "A1-5",
+        "point": "P3",
+        "severity": "minor",
+        "why": "minor, not a blocker",
+        "scenario": "AC14 says the row counts of the store's tables are unchanged, but D2's test compares only `event_items` and `fetch_attempts`. The schema in `store.py` has a third table, `fetch_notes`. An implementation that wrote to `fetch_notes` would pass the test and still break AC14. The AC13 proof, that the autouse fixture raises on any socket call, is also weak: it proves nothing unless the test makes the export attempt a connection.",
+        "test": "In the AC14 test, count all three tables (`event_items`, `fetch_attempts`, `fetch_notes`) before and after the export. Also check that opening the store with `read_only=True` makes an INSERT raise."
+      },
+      {
+        "id": "A2-3",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "The plan never fixes the latest-revision rule (max(revision) per source_id, item_id) or the tie-break between two rows. It also does not say whether the date filter runs on the latest revision's publisher_timestamp or on any revision. An item whose old revision is in range and whose latest is out of range, or the reverse, is exported or dropped depending on the builder's guess. Every listed test still passes.",
+        "test": "Seed one item with rev1 pub=2026-01-05 and rev2 pub=2026-02-05. Run --since 2026-01-01 --until 2026-01-31. Expected: 0 rows if the filter uses the latest revision. A builder who filters first gets 1 row."
+      },
+      {
+        "id": "A2-5",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "AC14 is proved by `table_row_counts`, which reads fetch_attempts, event_items and fetch_notes. It misses any other table, and a write that leaves counts unchanged, such as a changed value or a created file, would pass. The static test that greps export.py for INSERT/UPDATE/DELETE/CREATE is also easy to evade or can give false hits. A builder who calls EventStore(db_path) without read_only=True still creates the schema, and the counts stay equal.",
+        "test": "Mutate export.py to call `EventStore(db_path)` without `read_only=True`. The counts test still passes. Only an assertion that the DuckDB file bytes and mtime are unchanged, or a read-only opener, would catch it."
+      },
+      {
+        "id": "A3-4",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "AC4 asks that every row's event timestamp is within range. The CSV has no column holding the effective timestamp. When publisher_timestamp is NULL or garbage and the row used first_seen_at, the file shows an out-of-range or empty publisher value. The test of AC4 cannot be checked from the file alone and would pass without proving the AC.",
+        "test": "Seed one row with publisher_timestamp='garbage' and first_seen_at inside the range. Read the CSV. Try to prove from the file alone that the row is in range. It cannot be proven."
+      },
+      {
+        "id": "A3-5",
+        "point": "P3",
+        "severity": "major",
+        "why": "major, not a blocker",
+        "scenario": "D1 AC11 tests cover a missing directory and a directory path, but not an output path equal to the events DB. os.replace on that path would overwrite the store. No test or validation guards this, and AC14 would then fail in later runs.",
+        "test": "Run export_events(db, db) where output_path is the same path as db_path. Assert ExportError and that the store bytes are unchanged and still readable."
+      }
+    ]
+  },
+  "assumptions": {
+    "fromDebaters": [
+      {
+        "text": "The store is DuckDB (`mizan/events/store.py`), not SQLite. The export opens it only through `EventStore(db_path, read_only=True)` and adds `--events-db-path` with the same default as `events-status`. This reads the PRD's 'SQLite' as loose wording and does not change the PRD.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The latest revision of an item is the row with max(revision) for that (source_id, item_id). The columns follow `EXPORT_COLUMNS`, with `revision` as an int and `first_seen_at` as UTC ISO with Z.",
+        "tag": "risky",
+        "riskClass": "against-the-ask",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "The event date is `publisher_timestamp` parsed to a UTC day. It accepts 14-digit GDELT, `YYYYMMDDTHHMMSSZ`, ISO 8601 and RFC 822 formats. A NULL or unparseable value falls back to `first_seen_at`, which goes beyond the PRD's 'NULL only' fallback. A naive value is treated as UTC.",
+        "tag": "risky",
+        "riskClass": "against-the-ask",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "An existing output file is overwritten, but only on success, through a same-directory temp file and `os.replace`. A missing parent directory is an error and is not created.",
+        "tag": "risky",
+        "riskClass": "data-loss",
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "`raw_content` BLOB is decoded as UTF-8 with errors='replace', and written with `csv.writer(lineterminator='\\r\\n')` in a file opened with encoding='utf-8-sig' and newline=''.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "Formula neutralisation applies to every string cell, with a `'` prefix when it starts with `=`, `+`, `-`, `@`, tab or CR. The AC9 round-trip tests use values that do not start with these characters.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "`--source` has no argparse `choices`. An id is known if it is in `SOURCE_IDS` or appears in `event_items`. A registered source with no rows exits 0, and anything else is an error naming the id.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          1
+        ]
+      },
+      {
+        "text": "A source id counts as existing if it is in SOURCE_IDS from register.py, not only if it has rows. A registered source with no events exports a header-only CSV (AC8). An id outside the register is an error naming it (AC7).",
+        "tag": "risky",
+        "riskClass": "against-the-ask",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "publisher_timestamp is a free-form string. It is parsed as ISO 8601, 14-digit GDELT (YYYYMMDDHHMMSS), `YYYYMMDDTHHMMSSZ`, then RFC 822, with naive values read as UTC. Anything unparseable or NULL falls back silently to first_seen_at, so such an event may land on a different day than its publisher intended.",
+        "tag": "risky",
+        "riskClass": "against-the-ask",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "If the output path resolves to the events database file, the command refuses with an error, because the atomic replace would otherwise overwrite the whole store.",
+        "tag": "risky",
+        "riskClass": "data-loss",
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "An extra column event_timestamp (UTC ISO 8601, the value the date filter used) is added just before raw_content so AC4 is checkable from the file. The PRD's columns keep their order and raw_content stays last.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "raw_content BLOB bytes are decoded as UTF-8 with errors='replace' and are never truncated. Formula prefix ' applies to text cells whose first character is =, +, -, @, tab or CR; the numeric revision column is never altered.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The CSV uses a CRLF line terminator, csv.QUOTE_MINIMAL, and is written through a temp file in the same directory followed by os.replace. The temp file is removed on any exception, including KeyboardInterrupt.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "The parent directory of --output is not created. A missing parent is an error (AC11). The CLI keeps the --events-db-path default `data/events/events.duckdb` shared with events-status.",
+        "tag": "defaulted",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      },
+      {
+        "text": "events-export.csv is added to .gitignore, because the default output sits in the cwd of a git repo and holds fetched third-party content that events-collect refuses to leave unignored.",
+        "tag": "safe",
+        "riskClass": null,
+        "raisedBy": [
+          2
+        ]
+      }
+    ],
+    "refused": [],
+    "added": [
+      "[risky] An existing output file is overwritten, but only on success, through a same-directory temp file and `os.replace`. A missing parent directory is an error and is not created.",
+      "[risky] If the output path resolves to the events database file, the command refuses with an error, because the atomic replace would otherwise overwrite the whole store.",
+      "[defaulted] was risky (against-the-ask): A source id counts as existing if it is in SOURCE_IDS from register.py, not only if it has rows. A registered source with no events exports a header-only CSV (AC8). An id outside the register is an error naming it (AC7).",
+      "[defaulted] was risky (against-the-ask): publisher_timestamp is a free-form string. It is parsed as ISO 8601, 14-digit GDELT (YYYYMMDDHHMMSS), `YYYYMMDDTHHMMSSZ`, then RFC 822, with naive values read as UTC. Anything unparseable or NULL falls back silently to first_seen_at, so such an event may land on a different day than its publisher intended.",
+      "[defaulted] was risky (against-the-ask): The event date is `publisher_timestamp` parsed to a UTC day. It accepts 14-digit GDELT, `YYYYMMDDTHHMMSSZ`, ISO 8601 and RFC 822 formats. A NULL or unparseable value falls back to `first_seen_at`, which goes beyond the PRD's 'NULL only' fallback. A naive value is treated as UTC.",
+      "[defaulted] was risky (against-the-ask): The latest revision of an item is the row with max(revision) for that (source_id, item_id). The columns follow `EXPORT_COLUMNS`, with `revision` as an int and `first_seen_at` as UTC ISO with Z.",
+      "[defaulted] `--source` has no argparse `choices`. An id is known if it is in `SOURCE_IDS` or appears in `event_items`. A registered source with no rows exits 0, and anything else is an error naming the id.",
+      "[defaulted] `raw_content` BLOB is decoded as UTF-8 with errors='replace', and written with `csv.writer(lineterminator='\\r\\n')` in a file opened with encoding='utf-8-sig' and newline=''.",
+      "[defaulted] An extra column event_timestamp (UTC ISO 8601, the value the date filter used) is added just before raw_content so AC4 is checkable from the file. The PRD's columns keep their order and raw_content stays last.",
+      "[safe] events-export.csv is added to .gitignore, because the default output sits in the cwd of a git repo and holds fetched third-party content that events-collect refuses to leave unignored.",
+      "[safe] Formula neutralisation applies to every string cell, with a `'` prefix when it starts with `=`, `+`, `-`, `@`, tab or CR. The AC9 round-trip tests use values that do not start with these characters.",
+      "[defaulted] raw_content BLOB bytes are decoded as UTF-8 with errors='replace' and are never truncated. Formula prefix ' applies to text cells whose first character is =, +, -, @, tab or CR; the numeric revision column is never altered.",
+      "[safe] The CSV uses a CRLF line terminator, csv.QUOTE_MINIMAL, and is written through a temp file in the same directory followed by os.replace. The temp file is removed on any exception, including KeyboardInterrupt.",
+      "[defaulted] The parent directory of --output is not created. A missing parent is an error (AC11). The CLI keeps the --events-db-path default `data/events/events.duckdb` shared with events-status.",
+      "[defaulted] The store is DuckDB (`mizan/events/store.py`), not SQLite. The export opens it only through `EventStore(db_path, read_only=True)` and adds `--events-db-path` with the same default as `events-status`. This reads the PRD's 'SQLite' as loose wording and does not change the PRD.",
+      "[defaulted] The debaters tied on Parts (D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Seams (D2, D3); the spec writer chose between their proposals.",
+      "[defaulted] The debaters tied on Tests and risks (D2, D3); the spec writer chose between their proposals."
+    ],
+    "downgraded": [
+      "A source id counts as existing if it is in SOURCE_IDS from register.py, not only if it has rows. A registered source with no events exports a header-only CSV (AC8). An id outside the register is an error naming it (AC7).",
+      "publisher_timestamp is a free-form string. It is parsed as ISO 8601, 14-digit GDELT (YYYYMMDDHHMMSS), `YYYYMMDDTHHMMSSZ`, then RFC 822, with naive values read as UTC. Anything unparseable or NULL falls back silently to first_seen_at, so such an event may land on a different day than its publisher intended.",
+      "The event date is `publisher_timestamp` parsed to a UTC day. It accepts 14-digit GDELT, `YYYYMMDDTHHMMSSZ`, ISO 8601 and RFC 822 formats. A NULL or unparseable value falls back to `first_seen_at`, which goes beyond the PRD's 'NULL only' fallback. A naive value is treated as UTC.",
+      "The latest revision of an item is the row with max(revision) for that (source_id, item_id). The columns follow `EXPORT_COLUMNS`, with `revision` as an int and `first_seen_at` as UTC ISO with Z."
+    ]
+  },
+  "checks": [
+    {
+      "id": "C1",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C2",
+      "ok": true,
+      "problems": [],
+      "advisory": false
+    },
+    {
+      "id": "C3",
+      "ok": true,
+      "problems": [],
+      "advisory": true
+    }
+  ],
+  "tokens": {
+    "total": 207267,
+    "steps": [
+      {
+        "step": "brainstorm",
+        "calls": 3,
+        "replayed": 0,
+        "tokens": 63199,
+        "ms": 235271
+      },
+      {
+        "step": "attack",
+        "calls": 5,
+        "replayed": 0,
+        "tokens": 69026,
+        "ms": 106738
+      },
+      {
+        "step": "defend",
+        "calls": 4,
+        "replayed": 0,
+        "tokens": 49778,
+        "ms": 125786
+      },
+      {
+        "step": "write",
+        "calls": 0,
+        "replayed": 0,
+        "tokens": 25264,
+        "ms": 0
+      }
+    ],
+    "estimate": {
+      "perDebater": 37429,
+      "writer": 29452,
+      "total": 141739,
+      "perExtraDebater": 42229
+    }
+  },
+  "calls": 13,
+  "replayedCalls": 0
+}

@@ -1,0 +1,111 @@
+{
+  "inputHash": "d633b7973965aaad24540672b6d8bb3e5eab4e7677ba4ab56c9e3dcd32a62bc7",
+  "reply": {
+    "answers": [
+      {
+        "attack": "A1-1",
+        "answer": "accept",
+        "evidence": "",
+        "revised": {
+          "point": "P2",
+          "approach": "Dates are raw strings, and Part A owns all validation. ExportError text is the final user message. Part B prints `HALT: ExportError: <msg>` to stderr and returns 1. On success it prints `events-export: exported <N> events to <path>` to stdout. `export_events` checks in this order: since, until, since<=until, db file exists, open read-only, source id, then stream to a same-directory temp file and `os.replace`. Date parsing is strict: an ASCII regex `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` first, then `date()`. So '2026-1-5' and '20260101' are rejected. Part A decodes raw_content as UTF-8 with errors='replace'. `first_seen_at` is formatted `%Y-%m-%dT%H:%M:%SZ`. `publisher_timestamp` is exported verbatim. `seed_events` fills every NOT NULL column of `event_items` in `store.py`: it inserts one `fetch_attempts` row per distinct fetch and uses its fetch_id; content_hash is lowercase sha256 hex of the UTF-8 raw_content bytes; present_at_first_collection is True; previous_success_at is NULL; row_id comes from the sequence default. Part A's header comment and the spec state the fixture counts, so Part B hard-codes them: see the export_items.json item.",
+          "why": "AC2-AC12 need exact strings and counts that the two agents cannot negotiate. `event_items` in `store.py` has NOT NULL on fetch_id, content_hash and present_at_first_collection, and `fetch_attempts` has a primary key on fetch_id.",
+          "invariant": "EXPORT_COLUMNS is the single source of truth for the header, docs and tests. Part A never imports `mizan.cli.events`. Part B never opens the store or parses a date.",
+          "proof": "Part B's tests import export_events, EXPORT_COLUMNS and seed_events, and fail at import time on drift. A seed test checks that sha256(raw_content) equals content_hash and that every fetch_id exists in fetch_attempts. A date test rejects '2026-1-5' and '20260101'.",
+          "risk": "Part A's messages hard-code `--since` and `--until`, which Part B must register under exactly those names. The contract pins both.",
+          "contract": [
+            {
+              "name": "export_events",
+              "shape": "mizan.events.export.export_events(db_path: Path, output_path: Path, *, source: str|None=None, since: str|None=None, until: str|None=None) -> ExportResult. since/until are raw strings. Raises ExportError only, never prints, opens the store read-only itself.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportResult",
+              "shape": "frozen dataclass: row_count: int, output_path: Path (as passed, not resolved)",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportError",
+              "shape": "class ExportError(Exception). str(exc) is the full user message with no HALT prefix. It wraps EventStoreError, OSError and duckdb.Error.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "EXPORT_COLUMNS",
+              "shape": "tuple: source_id,item_id,publisher_timestamp,first_seen_at,content_hash,revision,raw_content (the header row, in this order)",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "ExportError message substrings",
+              "shape": "since>until: '--since', '--until' and 'later than'. Bad date: option name, 'YYYY-MM-DD' and the offending text. Unknown source: 'unknown source' and the id. Write failure: 'cannot write' and the path. Missing db: 'no events database' and 'events-collect'.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "seed_events",
+              "shape": "tests.events.export_helpers.seed_events(db_path: Path, items: Sequence[SeedItem]) -> None. SeedItem keys: source_id, item_id, revision=1, raw_content: str (UTF-8 encoded), publisher_timestamp: str|None, first_seen_at: naive UTC datetime. It creates the schema via EventStore(db_path) and inserts one fetch_attempts row per distinct fetch, with matching fetch_id. content_hash is sha256 hex of the bytes, present_at_first_collection is True, and previous_success_at is NULL.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "export_items.json fixture",
+              "shape": "tests/fixtures/events/export_items.json, a JSON list of SeedItem dicts with first_seen_at as an ISO string. Sources: gdelt, fed, ecb. Contents: a multi-revision item, a NULL publisher_timestamp, GDELT 14-digit and RFC 822 timestamps, Arabic text, and a comma/quote/newline value. The spec fixes the counts: Part A writes them as constants EXPECTED_ALL, EXPECTED_BY_SOURCE and EXPECTED_BY_RANGE in export_helpers.py. Part B imports these constants and never hard-codes counts.",
+              "owner": "A",
+              "usedBy": "B"
+            },
+            {
+              "name": "CLI flags and dests",
+              "shape": "--source ID (no argparse choices), --since YYYY-MM-DD, --until YYYY-MM-DD, --output PATH (default events-export.csv), --events-db-path PATH (default data/events/events.duckdb). Dests: source, since, until, output, events_db_path.",
+              "owner": "B",
+              "usedBy": "A"
+            }
+          ]
+        }
+      },
+      {
+        "attack": "A1-2",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-3",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-4",
+        "answer": "accept",
+        "evidence": ""
+      },
+      {
+        "attack": "A1-5",
+        "answer": "split",
+        "evidence": "`store.py` defines three tables: fetch_attempts, event_items and fetch_notes. AC14 says 'row counts of the store's tables', so all three must be counted. Part A's AC13 test calls export_events with socket.socket patched to raise, so it fails if the code tries to connect.",
+        "revised": {
+          "point": "P3",
+          "approach": "Part A owns tests/events/test_export.py, which runs export_events on a store seeded from export_items.json. AC2: header plus one row per latest-revision item, using the EXPECTED_ALL constant. AC3: source='fed' gives only fed rows, and a registered source with no rows gives a header-only file. AC4: since/until are inclusive at 00:00:00 and 23:59:59, with items the day before and the day after. Each timestamp format is parsed, and a NULL or unparseable publisher_timestamp falls back to first_seen_at. AC5: since>until raises 'later than' and creates no file. AC6: '2026/01/01', '2026-13-01', '2026-1-5', '20260101' and '' all raise and create no file. AC7: 'nope' raises with the id in the message and creates no file. AC8: header only. AC9: round trip through csv.reader with newline=''. AC10: the first 3 bytes are EF BB BF and Arabic text round-trips. AC11: a missing output directory and an output path that is a directory both raise, leave no temp file, and keep any pre-existing file intact. AC13: a test that patches socket.socket and socket.create_connection to raise, then runs a full export. AC14: count event_items, fetch_attempts and fetch_notes before and after the export, and check that INSERT on a read_only=True store raises. Also covered: '=1+1' gets the `'` prefix, and two exports of the same data are byte-identical. Hard edges: latest-revision selection, invalid UTF-8 bytes, and a DuckDB lock held by a collector.",
+          "why": "Each AC maps to one named test. AC14 names all the store's tables, and `store.py` defines three.",
+          "invariant": "No test touches the network or a path outside tmp_path. A failed export leaves the directory listing unchanged, including no temp files.",
+          "proof": "`pytest tests/events/test_export.py tests/events/test_cli_events_export.py` passes, then `pytest -q` runs the full suite (AC15). Changing `<=` to `<` in the until comparison fails the boundary test.",
+          "risk": "publisher_timestamp is a free-form VARCHAR, so date parsing is the likeliest failure. Part A's tests pass while Part B's CLI wiring is wrong, so Part B's tests exercise the real parser and run_export end to end.",
+          "tests": {
+            "A": "tests/events/test_export.py: engine tests for AC2-AC11, AC13 (socket patched to raise during a real export) and AC14 (all three tables counted, plus a read-only INSERT that raises). Includes strict date cases such as '2026-1-5' and '20260101', and a seed_events integrity test for the sha256 hash and the fetch_id link. Counts come from the EXPECTED_* constants.",
+            "B": "tests/events/test_cli_events_export.py: AC1: `parse_args(['events-export','--help'])` raises SystemExit(0) and the help lists --source, --since, --until, --output. AC2/AC12: run_export returns 0 and stdout is `events-export: exported <EXPECTED_ALL> events to <path>`. AC8: stdout has 'exported 0 events'. AC5/AC6/AC7/AC11: run_export returns 1, stderr starts with 'HALT: ExportError:' and has the contract substrings, and no file exists. A docs drift test checks that every EXPORT_COLUMNS name and every flag appears in the events-export section of docs/EVENT_LOG.md. AC15: the full `pytest -q`."
+          }
+        }
+      }
+    ]
+  },
+  "tokens": 12236,
+  "durationMs": 23710,
+  "ignored": [
+    {
+      "path": "answers[0].revised.contract[8]",
+      "name": "run_export",
+      "kind": "same-part-contract-item"
+    }
+  ]
+}

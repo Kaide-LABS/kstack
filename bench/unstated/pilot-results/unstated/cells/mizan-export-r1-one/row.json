@@ -1,0 +1,32 @@
+{
+  "request": "mizan-export",
+  "repeat": 0,
+  "arm": "one",
+  "source": "real",
+  "status": "ok",
+  "error": null,
+  "fellBack": false,
+  "droppedDebaters": 0,
+  "stoppedEarly": null,
+  "calls": 6,
+  "usage": {
+    "input": 24,
+    "output": 22938,
+    "cacheRead": 235453,
+    "cacheWrite": 106980
+  },
+  "usd": 0.6808933000000001,
+  "draftUsd": 0.3500318,
+  "wallMs": 173514,
+  "overlapMs": 173514,
+  "words": 4886,
+  "assumptions": {
+    "risky": 14,
+    "safe": 4,
+    "defaulted": 4,
+    "untagged": 0
+  },
+  "questionsInPlan": 0,
+  "questionsInSpec": 0,
+  "attempts": 1
+}

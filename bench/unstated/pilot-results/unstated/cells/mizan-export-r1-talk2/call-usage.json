@@ -10,5 +10,113 @@
    "cache_read_input_tokens": 158067,
    "output_tokens": 7851
   }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 53431,
+  "exit": 0,
+  "cost": 0.2183928,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 30986,
+   "cache_read_input_tokens": 154708,
+   "output_tokens": 7895
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 18271,
+  "exit": 0,
+  "cost": 0.0960883,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17810,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2443
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 30249,
+  "exit": 0,
+  "cost": 0.1245996,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 20918,
+   "cache_read_input_tokens": 26096,
+   "output_tokens": 3831
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 19542,
+  "exit": 0,
+  "cost": 0.0962263,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17982,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 2388
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 37944,
+  "exit": 0,
+  "cost": 0.151587,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 24121,
+   "cache_read_input_tokens": 77670,
+   "output_tokens": 4732
+  }
+ },
+ {
+  "kind": "spec",
+  "ms": 97300,
+  "exit": 0,
+  "cost": 0.3791666,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 53149,
+   "cache_read_input_tokens": 219726,
+   "output_tokens": 14457
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 15866,
+  "exit": 0,
+  "cost": 0.0385703,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 5398,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1656
+  }
+ },
+ {
+  "kind": "decision",
+  "ms": 3237,
+  "exit": 0,
+  "cost": 0.0737763,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17597,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 297
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 51322,
+  "exit": 0,
+  "cost": 0.1302463,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 16222,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 6494
+  }
  }
 ]

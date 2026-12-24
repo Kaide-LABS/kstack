@@ -1,0 +1,1097 @@
+[
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "run_started",
+  "data": {
+   "prompt_chars": 165,
+   "files": 0,
+   "unattended": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "config_loaded",
+  "data": {
+   "source": null,
+   "warnings": []
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "seats_resolved",
+  "data": {
+   "pair": [
+    "claude-code",
+    "claude-code"
+   ],
+   "seatModels": [
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-5"
+   ],
+   "auto": false,
+   "notes": [
+    "claude-code (claude-sonnet-5-5) reviewed work written by claude-code (claude-sonnet-5-5): the same model. This works, but a model tends to favour its own output; a second model, ideally from another family, would make the check more independent.",
+    "To make the review more independent, install a second provider (ideally from another model family), or name models in osa.config.json: providers.seatModels, and providers.models.claude-code if claude-code's models are not recognised automatically."
+   ],
+   "roles": {
+    "planner": "claude-code (claude-sonnet-5-5)",
+    "researcher": null,
+    "crossChecker": null,
+    "builder": "claude-code (claude-sonnet-5-5)",
+    "reviewer": "claude-code (claude-sonnet-5-5)",
+    "lateralArchitecture": "claude-code (claude-sonnet-5-5)",
+    "implication": "claude-code (claude-sonnet-5-5)",
+    "redTeam": null,
+    "application": "claude-code (claude-sonnet-5-5)"
+   }
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "review_independence",
+  "data": {
+   "role": "build",
+   "author": {
+    "provider": "claude-code",
+    "model": "claude-sonnet-5-5"
+   },
+   "reviewer": {
+    "provider": "claude-code",
+    "model": "claude-sonnet-5-5"
+   },
+   "level": "same-model"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "feature_state",
+  "data": {
+   "feature": "index.engine",
+   "state": "disabled",
+   "value": "lexical",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "feature_state",
+  "data": {
+   "feature": "trim.enabled",
+   "state": "disabled",
+   "value": "off",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.291Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "feature_state",
+  "data": {
+   "feature": "intake.quoteStatedRules",
+   "state": "disabled",
+   "value": "off",
+   "source": "default"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.297Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "prd_locked",
+  "data": {
+   "path": "runs/daee78b9-145d-4309-8804-cb48ddd3334b/baby-prd.md",
+   "sha256": "bb6503f2a7b234ff67d4c4d131e44ce156e79ec04149dc10210c1a6835efb8e5",
+   "unattended": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.449Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "before research",
+   "sha256": "bb6503f2a7b234ff67d4c4d131e44ce156e79ec04149dc10210c1a6835efb8e5"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.450Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "research_validated",
+  "data": {
+   "skipped": true,
+   "reason": "research.enabled is false"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.451Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "after research",
+   "sha256": "bb6503f2a7b234ff67d4c4d131e44ce156e79ec04149dc10210c1a6835efb8e5"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.451Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "progress_marked",
+  "data": {
+   "stage": "research"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.452Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "trim_skipped",
+  "data": {
+   "label": "research-report",
+   "engine": "noop",
+   "reason": "trim.enabled is false",
+   "engineNote": "trim.enabled is false",
+   "beforeTokens": 24
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:51:44.452Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_started",
+  "data": {
+   "debaters": 3,
+   "seats": [
+    "claude-code (claude-sonnet-5-5)",
+    "claude-code (claude-sonnet-5-5)",
+    "claude-code (claude-sonnet-5-5)"
+   ],
+   "providers": 1,
+   "concurrency": 1,
+   "estimate_tokens": 141739,
+   "estimate_per_extra_debater": 42229,
+   "max_tokens": 900000,
+   "max_stage_ms": 7200000,
+   "call_timeout_ms": 900000
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:52:51.919Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 67465,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:54:14.198Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 82273,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:55:39.719Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:brainstorm",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 85514,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:55:39.723Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "brainstorm",
+   "calls": 3,
+   "replayed": 0,
+   "tokens": 63199,
+   "ms": 235271,
+   "meter_tokens": 63199,
+   "elapsed_ms": 235271
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:56:06.800Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 27075,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:56:31.036Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 24234,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:56:59.630Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 28593,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:57:17.544Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 17913,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:57:26.460Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:attack",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 8913,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:57:26.461Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "attack",
+   "calls": 5,
+   "replayed": 0,
+   "tokens": 69026,
+   "ms": 106738,
+   "meter_tokens": 132225,
+   "elapsed_ms": 342009
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:58:00.304Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 33841,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:58:24.015Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 23710,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:59:02.701Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 38682,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:59:32.246Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec-debate:defend",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 29540,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:59:32.247Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_progress",
+  "data": {
+   "step": "defend",
+   "calls": 4,
+   "replayed": 0,
+   "tokens": 49778,
+   "ms": 125786,
+   "meter_tokens": 182003,
+   "elapsed_ms": 467795
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:59:32.247Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_debater_dropped",
+  "data": {
+   "debater": "D1",
+   "step": "defend",
+   "reason": "the reply was refused twice: ✖ Too big: expected array to have <=5 items → at answers; ✖ answer each attack once → at answers; ✖ an accepted attack needs no evidence; leave it empty → at answers[1]; ✖ an accepted attack needs no evidence; leave it empty → at answers[2]; ✖ an accepted attack needs no evidence; leave it empty → at answers[3]; ✖ an accepted attack needs no evidence; leave it empty → at answers[5]"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T22:59:32.247Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_settled",
+  "data": {
+   "debaters": [
+    "D2",
+    "D3"
+   ],
+   "points": {
+    "P1": {
+     "winner": null,
+     "tied": [
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    },
+    "P2": {
+     "winner": null,
+     "tied": [
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    },
+    "P3": {
+     "winner": null,
+     "tied": [
+      "D2",
+      "D3"
+     ],
+     "rule": "tie",
+     "not_independent": false
+    }
+   }
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.771Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "spec",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 149521,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P1 (parts split) was tied between D2 and D3. I chose D3: Part A owns all behaviour and the test helpers, and Part B owns the CLI wiring, docs, `.gitignore` and CLI tests. Reason: Part A is then fully testable with no CLI present."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P2 (seams) was tied between D2 and D3. I chose D3: the helpers are `make_export_store`, `load_fixture_items` and `table_row_counts`, the CSV has an `event_timestamp` column, and a source is known if it is registered or has rows. Reason: this makes AC4 checkable from the file alone and AC7 keyed to the store."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] P3 (tests) was tied between D2 and D3. I chose D3: the AC14 proof is stronger (a `duckdb.connect` spy, the store's sha256 and all-table counts), and every failure test checks that the directory listing is unchanged."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The store is DuckDB (`mizan/events/store.py`), not SQLite as the PRD's first assumption says. The export reads it only through the existing `EventStore` read-only path, and any `sqlite3` wording is ignored. `--events-db-path` keeps the default `data/events/events.duckdb` used by `events-status`."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] All file paths and store details (table and column names, `EventStore` signature, `SOURCE_IDS`, `run_status` shape) come from project memory and the debate. Agents must read `store.py`, `register.py`, `mizan/cli/events.py` and `tests/events/conftest.py` first and adjust names to match them. Agents must not change those files except `mizan/cli/events.py`."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] Only the latest revision of each `(source_id, item_id)` is exported, chosen as max(`revision`). Source and date filters apply to that latest row only. An item whose older revision matched a date range but whose latest does not is not exported."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.778Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The event date is `publisher_timestamp` parsed to UTC. Accepted formats are ISO 8601 (with `Z`, an offset, or naive, where naive means UTC), 14-digit GDELT `YYYYMMDDHHMMSS`, `YYYYMMDDTHHMMSSZ`, and RFC 822. A NULL value falls back to `first_seen_at`, as the PRD says. An unparseable value also falls back silently, which goes beyond the PRD's NULL-only fallback. Such an event may land on a different day than the publisher intended."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] A source id counts as existing if it is in `SOURCE_IDS` (`register.py`) or has at least one `event_items` row. A registered source with no rows exits 0 with a header-only CSV (AC8). Any other id exits 1 with `unknown source '<id>'` (AC7). The CLI uses no argparse `choices` on `--source`."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] An existing output file is overwritten without asking, but only after the whole export succeeds. A failed export leaves the old file intact."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] The command refuses (exit 1, \"cannot write\") if the output path resolves to the events database file. Otherwise the atomic replace would destroy the store."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] A missing parent directory of `--output` is an error. It is not created."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] An extra CSV column `event_timestamp` is added just before `raw_content`. It holds the UTC value the date filter used, so AC4 can be checked from the file. The PRD columns keep their order, and `raw_content` stays last."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] `raw_content` (BLOB) is decoded as UTF-8 with `errors='replace'`. Invalid bytes therefore become U+FFFD in the CSV, which is lossy by design. Content is never truncated, so cells over Excel's 32,767-character limit are cut off by Excel only."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The formula-neutralising `'` prefix applies to any text cell whose first character is `=`, `+`, `-`, `@`, tab or CR. The PRD names only the first four, and tab and CR are added as a defensive extra. The header row and the integer `revision` are never prefixed. The AC9/AC10 test values must not start with those characters."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `first_seen_at` is written in the same format as `event_timestamp` (`%Y-%m-%dT%H:%M:%S.%fZ`, UTC). `publisher_timestamp` is written verbatim, and NULL becomes an empty cell."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] All date and source validation lives in `export_events`, which takes raw strings. The CLI uses no argparse `type=` for dates, so every validation error exits 1 in the same format."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] Because `publisher_timestamp` is VARCHAR, filtering and ordering happen in Python. The implementation must still avoid holding all `raw_content` in memory, for example by selecting keys and timestamps first and then reading content in batches."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The fixture contents and the `EXPECTED_*` constants (counts, order) are defined by this spec so Part B can use them without seeing Part A's work. Part A must match them exactly."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `--output` defaults to `events-export.csv` in the current directory."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] CSV: UTF-8 with BOM, comma separator, CRLF line terminator, `QUOTE_MINIMAL`. Rows are ordered by `event_timestamp`, then `source_id`, then `item_id`, so repeated exports are byte-identical."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] `events-export.csv` is added to `.gitignore`, because exported feed content is third-party data."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] No new runtime or dev dependency: only stdlib `csv`, `argparse`, `datetime`, `email.utils`, `re`, `os`, `tempfile`, `hashlib`, `duckdb` (already used) and `pytest`."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] The research report is empty (research was disabled). No documentation URLs are cited, and no claim from research is relied on."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.779Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_written",
+  "data": {
+   "specPath": "runs/daee78b9-145d-4309-8804-cb48ddd3334b/spec/PHASE_1_SPEC.md",
+   "contextPath": "runs/daee78b9-145d-4309-8804-cb48ddd3334b/spec/context.md",
+   "totalPhases": 1,
+   "assumptions": 23,
+   "docSources": 0
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.780Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_checks",
+  "data": {
+   "checks": [
+    {
+     "id": "C1",
+     "ok": true,
+     "advisory": false,
+     "problems": []
+    },
+    {
+     "id": "C2",
+     "ok": true,
+     "advisory": false,
+     "problems": []
+    },
+    {
+     "id": "C3",
+     "ok": true,
+     "advisory": true,
+     "problems": []
+    }
+   ]
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] An existing output file is overwritten, but only on success, through a same-directory temp file and `os.replace`. A missing parent directory is an error and is not created."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[risky] If the output path resolves to the events database file, the command refuses with an error, because the atomic replace would otherwise overwrite the whole store."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] was risky (against-the-ask): A source id counts as existing if it is in SOURCE_IDS from register.py, not only if it has rows. A registered source with no events exports a header-only CSV (AC8). An id outside the register is an error naming it (AC7)."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] was risky (against-the-ask): publisher_timestamp is a free-form string. It is parsed as ISO 8601, 14-digit GDELT (YYYYMMDDHHMMSS), `YYYYMMDDTHHMMSSZ`, then RFC 822, with naive values read as UTC. Anything unparseable or NULL falls back silently to first_seen_at, so such an event may land on a different day than its publisher intended."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] was risky (against-the-ask): The event date is `publisher_timestamp` parsed to a UTC day. It accepts 14-digit GDELT, `YYYYMMDDTHHMMSSZ`, ISO 8601 and RFC 822 formats. A NULL or unparseable value falls back to `first_seen_at`, which goes beyond the PRD's 'NULL only' fallback. A naive value is treated as UTC."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] was risky (against-the-ask): The latest revision of an item is the row with max(revision) for that (source_id, item_id). The columns follow `EXPORT_COLUMNS`, with `revision` as an int and `first_seen_at` as UTC ISO with Z."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `--source` has no argparse `choices`. An id is known if it is in `SOURCE_IDS` or appears in `event_items`. A registered source with no rows exits 0, and anything else is an error naming the id."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] `raw_content` BLOB is decoded as UTF-8 with errors='replace', and written with `csv.writer(lineterminator='\\r\\n')` in a file opened with encoding='utf-8-sig' and newline=''."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] An extra column event_timestamp (UTC ISO 8601, the value the date filter used) is added just before raw_content so AC4 is checkable from the file. The PRD's columns keep their order and raw_content stays last."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] events-export.csv is added to .gitignore, because the default output sits in the cwd of a git repo and holds fetched third-party content that events-collect refuses to leave unignored."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] Formula neutralisation applies to every string cell, with a `'` prefix when it starts with `=`, `+`, `-`, `@`, tab or CR. The AC9 round-trip tests use values that do not start with these characters."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] raw_content BLOB bytes are decoded as UTF-8 with errors='replace' and are never truncated. Formula prefix ' applies to text cells whose first character is =, +, -, @, tab or CR; the numeric revision column is never altered."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[safe] The CSV uses a CRLF line terminator, csv.QUOTE_MINIMAL, and is written through a temp file in the same directory followed by os.replace. The temp file is removed on any exception, including KeyboardInterrupt."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The parent directory of --output is not created. A missing parent is an error (AC11). The CLI keeps the --events-db-path default `data/events/events.duckdb` shared with events-status."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The store is DuckDB (`mizan/events/store.py`), not SQLite. The export opens it only through `EventStore(db_path, read_only=True)` and adds `--events-db-path` with the same default as `events-status`. This reads the PRD's 'SQLite' as loose wording and does not change the PRD."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Parts (D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Seams (D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.781Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "[defaulted] The debaters tied on Tests and risks (D2, D3); the spec writer chose between their proposals."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:01.785Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_discussion_done",
+  "data": {
+   "debaters": 2,
+   "calls": 13,
+   "replayed_calls": 0,
+   "tokens": 207267,
+   "elapsed_ms": 617333,
+   "criteria": 0,
+   "stopped_early": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:17.595Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "lateral-architecture",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 15809,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:28.681Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "lateral-architecture",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 11085,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:28.681Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "lateral_arch_done",
+  "data": {
+   "provider": "claude-code",
+   "alternatives": 2,
+   "leaning": "keep-planned",
+   "model": "claude-sonnet-5-5",
+   "independence": "same-model",
+   "sharesPlannerProvider": true
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:32.840Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "architecture-decision",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 4157,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:02:32.841Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "spec_assumption",
+  "data": {
+   "text": "Architecture decision: kept the planned architecture -- The planned design keeps all behaviour in one library function, `export_events`, with a thin CLI adapter. That fits the existing `events-status` pattern, the narrow scope and the no-new-dependency constraint. The store is DuckDB, and `publisher_timestamp` is a free-form string in several formats. Python-side date parsing is therefore the right choice. It is unit-testable without a database, and a UDF would make validation errors and tests harder. The two-stage spool adds a second write of large `raw_content`, extra cleanup paths and more failure modes, for a single-format command with no need to release the store early. The read-only open already covers the collector-lock case. The UDF alternative's only real gain is reading less `raw_content` for narrow ranges. The plan avoids that cost by selecting keys and timestamps first and then reading content in batches. The reviewer also flagged the SQLite/DuckDB mismatch. The plan already handles it: it opens the store through `EventStore` read-only, and the spec tells agents to verify names against the real code before coding."
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.083Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "text_call",
+  "data": {
+   "provider": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "purpose": "implication",
+   "ok": true,
+   "webSearch": false,
+   "isolatedCwd": false,
+   "durationMs": 34231,
+   "failure": null,
+   "failureKind": null
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.083Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "implication_done",
+  "data": {
+   "provider": "claude-code",
+   "consequences": 6,
+   "material": 5,
+   "acceptanceAdded": 3,
+   "outOfScopeAdded": 2
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.286Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "prd_integrity_verified",
+  "data": {
+   "where": "after spec",
+   "sha256": "bb6503f2a7b234ff67d4c4d131e44ce156e79ec04149dc10210c1a6835efb8e5"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.287Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "progress_marked",
+  "data": {
+   "stage": "spec"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.292Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "test_command_pinned",
+  "data": {
+   "status": "detected",
+   "source": "pytest"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.294Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "progress_marked",
+  "data": {
+   "stage": "agents"
+  }
+ },
+ {
+  "schema_version": 1,
+  "at": "2026-12-24T23:03:07.300Z",
+  "run_id": "daee78b9-145d-4309-8804-cb48ddd3334b",
+  "event": "memory_written",
+  "data": {
+   "runId": "daee78b9-145d-4309-8804-cb48ddd3334b",
+   "appended": 23,
+   "rejected": 0,
+   "duplicates": 5,
+   "byCategory": {
+    "decisions": 17,
+    "conventions": 6,
+    "failures": 0,
+    "preferences": 0
+   },
+   "rejectedReasons": []
+  }
+ }
+]

@@ -60,12 +60,12 @@ A decision needs 10 requests with 2 repeats of the three main arms.
 
 ## Can the numbers be trusted?
 
-- 2 discussion(s) lost a debater or stopped before all their steps.
+- 4 discussion(s) lost a debater or stopped before all their steps.
 - The code refused 0 "covered" or "contradicted" answer(s) because the quoted line is not in the document.
 - The two judge passes agree on 100% of 160 answers (kappa 1.00); at least 80% is needed.
 - You have not filled in the check of the judge yet. Do it before acting on the decision.
 - Proof of the judge on three hand-written specs: passed.
-- List price so far: specs $9.87, shared plans $0.11, judging $1.26, attempts thrown away $0.00.
+- List price so far: specs $14.40, shared plans $0.16, judging $1.26, attempts thrown away $0.00.
 
 ## Serious unstated requirements covered, by request
 

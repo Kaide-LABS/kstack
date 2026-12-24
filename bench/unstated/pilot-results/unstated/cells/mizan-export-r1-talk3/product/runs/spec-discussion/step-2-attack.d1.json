@@ -1,0 +1,39 @@
+{
+  "inputHash": "ebcae3ce7c5d83769e38718c60ee598cbd3f67c9cc3c5b1d6976e1f3985a920d",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "D3 checks `--source` only against SOURCE_IDS from register.py. `mizan/cli/events.py` already uses `choices=SOURCE_IDS` for events-collect, so a builder may copy that. AC7 says the id must be missing from the STORE. A store with items under an id outside the register is rejected by the SOURCE_IDS-only check. A test seeded with 'fed' or 'ecb' fails AC3, or the builders disagree on this check.",
+        "test": "Seed event_items with source_id='fed', not in SOURCE_IDS. Run `export_events(..., source='fed')`. AC3 needs rows back, but the plan raises 'unknown source'."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "EXPORT_COLUMNS adds `event_timestamp`, which is not in the PRD column list and has no format. A formats it as a UTC ISO string, but when the fallback to first_seen_at is used, the contract does not say whether it ends in Z, has microseconds, or comes back empty. Part B's docs table and the CLI tests that read the file guess the shape.",
+        "test": "Export an item whose publisher_timestamp is NULL and compare event_timestamp to first_seen_at. The contract gives no format, so B cannot write the assertion."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "The plan never fixes the latest-revision rule (max(revision) per source_id, item_id) or the tie-break between two rows. It also does not say whether the date filter runs on the latest revision's publisher_timestamp or on any revision. An item whose old revision is in range and whose latest is out of range, or the reverse, is exported or dropped depending on the builder's guess. Every listed test still passes.",
+        "test": "Seed one item with rev1 pub=2026-01-05 and rev2 pub=2026-02-05. Run --since 2026-01-01 --until 2026-01-31. Expected: 0 rows if the filter uses the latest revision. A builder who filters first gets 1 row."
+      },
+      {
+        "point": "P1",
+        "severity": "minor",
+        "scenario": "PRD constraint: fixtures go in tests/fixtures/events/. Neither part's file list contains a fixture file. Both parts build stores with inline dicts through make_export_store, so the AC13 and AC15 'fixture data' requirement is only met by a Python helper. The Arabic, comma/quote/newline and multi-revision cases are not in a shared file that A documents for B.",
+        "test": "`git diff --stat` after both parts shows nothing under tests/fixtures/events/. The PRD constraint 'fixtures in tests/fixtures/events/' is unmet."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "AC14 is proved by `table_row_counts`, which reads fetch_attempts, event_items and fetch_notes. It misses any other table, and a write that leaves counts unchanged, such as a changed value or a created file, would pass. The static test that greps export.py for INSERT/UPDATE/DELETE/CREATE is also easy to evade or can give false hits. A builder who calls EventStore(db_path) without read_only=True still creates the schema, and the counts stay equal.",
+        "test": "Mutate export.py to call `EventStore(db_path)` without `read_only=True`. The counts test still passes. Only an assertion that the DuckDB file bytes and mtime are unchanged, or a read-only opener, would catch it."
+      }
+    ]
+  },
+  "tokens": 12625,
+  "durationMs": 17913
+}

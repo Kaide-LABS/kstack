@@ -1,0 +1,206 @@
+[
+ {
+  "kind": "brainstorm",
+  "ms": 67366,
+  "exit": 0,
+  "cost": 0.2084451,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 26405,
+   "cache_read_input_tokens": 106851,
+   "output_tokens": 9212
+  }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 82173,
+  "exit": 0,
+  "cost": 0.2295583,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 24456,
+   "cache_read_input_tokens": 173063,
+   "output_tokens": 11440
+  }
+ },
+ {
+  "kind": "brainstorm",
+  "ms": 85418,
+  "exit": 0,
+  "cost": 0.24473620000000001,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 29308,
+   "cache_read_input_tokens": 88942,
+   "output_tokens": 11859
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 26971,
+  "exit": 0,
+  "cost": 0.1301571,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 22731,
+   "cache_read_input_tokens": 50111,
+   "output_tokens": 3421
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 24115,
+  "exit": 0,
+  "cost": 0.1127061,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 19847,
+   "cache_read_input_tokens": 26501,
+   "output_tokens": 3066
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 28490,
+  "exit": 0,
+  "cost": 0.140954,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 24263,
+   "cache_read_input_tokens": 75360,
+   "output_tokens": 3635
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 17798,
+  "exit": 0,
+  "cost": 0.11031540000000001,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 20799,
+   "cache_read_input_tokens": 50274,
+   "output_tokens": 2208
+  }
+ },
+ {
+  "kind": "attack",
+  "ms": 8816,
+  "exit": 0,
+  "cost": 0.0813983,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 17845,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 960
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 33743,
+  "exit": 0,
+  "cost": 0.11387629999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 14857,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 5403
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 23599,
+  "exit": 0,
+  "cost": 0.1066275,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 16653,
+   "cache_read_input_tokens": 23875,
+   "output_tokens": 3762
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 38557,
+  "exit": 0,
+  "cost": 0.12166429999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 15139,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 6069
+  }
+ },
+ {
+  "kind": "defend",
+  "ms": 29437,
+  "exit": 0,
+  "cost": 0.1090203,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 14973,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 4871
+  }
+ },
+ {
+  "kind": "spec",
+  "ms": 149389,
+  "exit": 0,
+  "cost": 0.3411883,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 28235,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 22783
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 15709,
+  "exit": 0,
+  "cost": 0.038032300000000005,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 5191,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1685
+  }
+ },
+ {
+  "kind": "alternatives",
+  "ms": 10995,
+  "exit": 0,
+  "cost": 0.0337423,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 5266,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 1226
+  }
+ },
+ {
+  "kind": "decision",
+  "ms": 4067,
+  "exit": 0,
+  "cost": 0.08081429999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 19169,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 372
+  }
+ },
+ {
+  "kind": "implications",
+  "ms": 34144,
+  "exit": 0,
+  "cost": 0.1145143,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 18289,
+   "cache_read_input_tokens": 4143,
+   "output_tokens": 4094
+  }
+ }
+]

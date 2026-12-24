@@ -1,0 +1,39 @@
+{
+  "inputHash": "62d78106f03fdf03001e5c12294ddd947e5478dbf6f83f6fe7d3cc758d7d9a4c",
+  "reply": {
+    "attacks": [
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "The `seed_events` contract says it inserts directly into `event_items` from a `SeedItem` with no content_hash, fetch_id or present_at_first_collection. In `mizan/events/store.py` those columns are NOT NULL, and row_id and previous_success_at are also unspecified. Part A has to invent them. Part B builds on this helper without seeing the code, so it can't tell whether fetch_id links to `fetch_attempts` or whether content_hash is a real SHA-256.",
+        "test": "Build `seed_events` exactly as specified and run it. Part A has to guess the missing NOT NULL columns. Then check that content_hash equals sha256(raw_content) and that fetch_id matches a fetch_attempts row."
+      },
+      {
+        "point": "P2",
+        "severity": "major",
+        "scenario": "Part B's tests assert 'exported 3 events to', but the contract never says how many rows `export_items.json` gives with no filters. It says only that Part A documents the counts in a header comment, which Part B can't read. The fixture also holds a multi-revision item, so the latest-revision count is easy to get wrong. Part B's assertions on the count and on source or date subsets are guesses, and a wrong guess fails the suite.",
+        "test": "Check whether the spec states the unfiltered row count and the per-source and per-range counts for `export_items.json`. If it only says Part A will document them, Part B can't hard-code 3."
+      },
+      {
+        "point": "P2",
+        "severity": "minor",
+        "scenario": "The `run_export` contract is marked 'owner Part B | used by Part A', but Part A runs first and Part B continues from A's commits. Part A has nothing to import from B. Part A's messages also 'quote flag names' that B defines later, so A hard-codes `--since` and `--until` in its error strings. A reader who takes the owner line literally may expect A to call `run_export`.",
+        "test": "Read the contract owner and used-by lines against the build order (A, then B). Part A's tests must not import `mizan.cli.events.run_export`."
+      },
+      {
+        "point": "P3",
+        "severity": "major",
+        "scenario": "The AC6 tests cover '2026/01/01', '2026-13-01' and '', so they pass with `datetime.strptime(s, '%Y-%m-%d')`. strptime accepts '2026-1-5' and ignores the zero-padding rule, so the command exits 0 on a non-YYYY-MM-DD date. `date.fromisoformat` also accepts '20260101' on Python 3.11 and later. The contract does not say the parse must be strict.",
+        "test": "Run `export_events(..., since='2026-1-5')` and `since='20260101'`. Both must raise ExportError (AC6). The fix is a `^\\d{4}-\\d{2}-\\d{2}$` ASCII regex before parsing."
+      },
+      {
+        "point": "P3",
+        "severity": "minor",
+        "scenario": "AC14 says the row counts of the store's tables are unchanged, but D2's test compares only `event_items` and `fetch_attempts`. The schema in `store.py` has a third table, `fetch_notes`. An implementation that wrote to `fetch_notes` would pass the test and still break AC14. The AC13 proof, that the autouse fixture raises on any socket call, is also weak: it proves nothing unless the test makes the export attempt a connection.",
+        "test": "In the AC14 test, count all three tables (`event_items`, `fetch_attempts`, `fetch_notes`) before and after the export. Also check that opening the store with `read_only=True` makes an INSERT raise."
+      }
+    ]
+  },
+  "tokens": 12496,
+  "durationMs": 27075
+}
