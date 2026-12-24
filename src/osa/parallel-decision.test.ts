@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideParallel, type ParallelDecisionInput } from "./parallel-decision.ts";
+import { decideParallel, waveSlotProblem, type ParallelDecisionInput } from "./parallel-decision.ts";
 
 const SPEC = [
   "# Phase 1",
@@ -169,4 +169,14 @@ test("the order of the checks is the order of section 3: each check fails togeth
     const reason = refusedReason(passing({ ...later, specMd: split ? (check.fail.specMd ?? SPEC) : SPEC }));
     assert.match(reason, check.reason, `${check.name} must give its own reason, not a later one`);
   });
+});
+
+test("waves: slots are checked one wave at a time, a one-part wave never queues, and a wave that would run one by one is refused", () => {
+  const waves = [["A"], ["B", "C"], ["D"]] as const;
+  const on = (providers: ParallelDecisionInput["partProviders"], limits: ParallelDecisionInput["limits"]): string | null => waveSlotProblem(1, waves, { partProviders: providers, limits });
+  const one = ["codex-cli", "codex-cli", "codex-cli", "codex-cli"] as const;
+  assert.equal(on(one, { "codex-cli": 2 }), null, "two slots are enough for four parts: at most two are in one wave");
+  assert.equal(on(one, { "codex-cli": 1 }), "Parallel parts are not used because parts B and C would queue: their first turns all need codex-cli, which has 1 slot.");
+  assert.equal(on(["codex-cli", "codex-cli", "claude-code", "codex-cli"], {}), null, "two providers with one slot each");
+  assert.match(on(["codex-cli", "codex-cli"], { "codex-cli": 4 }) ?? "", /Part C has no planned provider/);
 });

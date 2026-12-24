@@ -26,7 +26,7 @@ import { abortMerge, checkParts, combineParts, mergeInProgress, type CombineDeps
 import { repairPartRecord, missingFieldOf, type RepairPartRecordInput, type RepairPartRecordResult } from "../dispatch/part-record-repair.ts";
 import { commitCombine, copyPartRecords, neutralCommitProblem, restoreCombineSidecar, sealCombineSeed, writeCombineRecord, type CombineRecordPart } from "../dispatch/combine-record.ts";
 import type { PartDeclaration } from "../dispatch/part-split.ts";
-import { balanceReport, partSizeOf } from "../dispatch/part-balance.ts";
+import { balanceReport, builderTurnsOf, partSizeOf, type PartBalanceReport } from "../dispatch/part-balance.ts";
 import { partName, readPartsIndex } from "../dispatch/parts-index.ts";
 import type { EarlyReviewOutcome } from "../dispatch/part-early-review.ts";
 import type { PartReviewOutcome } from "../dispatch/part-reviewer.ts";
@@ -604,25 +604,34 @@ function lastPartOf(built: PartsRunResult): string | null {
   return ended.length === 0 ? null : (ended.reduce((a, b) => (b.at >= a.at ? b : a)).name);
 }
 
-/** Records how even the parts were: lines changed on each part's branch from the base, and each part's wall, setup and reviewer time. Never fails the phase. */
+/**
+ * The `parts_balance` event's data: how even the parts were (lines changed on each part's branch from the base, and each part's wall, setup and reviewer
+ * time), and when each builder turn had a slot and a running process, by Harnessify's own clock, from the part's own turn ledger.
+ */
+export async function partsBalanceData(where: { readonly repoDir: string; readonly osaRunId: string; readonly phase: number; readonly baseSha: string }, built: PartsRunResult): Promise<{ readonly phase: number } & PartBalanceReport> {
+  const rows = await Promise.all(
+    built.parts.map(async (p) => {
+      const review = built.partReviews?.find((r) => r.letter === p.letter);
+      const ledger = p.worktreePath === null ? null : await readTurnLedger(p.worktreePath, where.osaRunId).catch(() => null);
+      return {
+        part: p.name,
+        state: p.state,
+        size: p.branch !== null && p.state === "built" ? await partSizeOf(where.repoDir, where.baseSha, p.branch) : null,
+        startedAt: p.startedAt ?? null,
+        endedAt: p.endedAt ?? null,
+        builderStartedAt: p.builderStartedAt ?? null,
+        reviewMs: review?.kind === "done" ? Math.max(0, review.endedAt - review.startedAt) : null,
+        builderTurns: ledger === null ? null : builderTurnsOf(ledger.entries, p.name),
+      };
+    }),
+  );
+  return { phase: where.phase, ...balanceReport(rows) };
+}
+
+/** Records {@link partsBalanceData}. Never fails the phase. */
 async function emitPartsBalance(input: ParallelPhaseInput, built: PartsRunResult, baseSha: string): Promise<void> {
   try {
-    const rows = await Promise.all(
-      built.parts.map(async (p) => {
-        const review = built.partReviews?.find((r) => r.letter === p.letter);
-        return {
-          part: p.name,
-          state: p.state,
-          size: p.branch !== null && p.state === "built" ? await partSizeOf(input.repoDir, baseSha, p.branch) : null,
-          startedAt: p.startedAt ?? null,
-          endedAt: p.endedAt ?? null,
-          builderStartedAt: p.builderStartedAt ?? null,
-          reviewMs: review?.kind === "done" ? Math.max(0, review.endedAt - review.startedAt) : null,
-        };
-      }),
-    );
-    const report = balanceReport(rows);
-    await input.events.emit("parts_balance", { phase: input.runConfig.phase, ...report });
+    await input.events.emit("parts_balance", { ...(await partsBalanceData({ repoDir: input.repoDir, osaRunId: input.osaRunId, phase: input.runConfig.phase, baseSha }, built)) });
   } catch {
     // The record is a measurement: failing to take it never changes the build.
   }

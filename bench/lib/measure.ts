@@ -13,7 +13,8 @@ export interface Measured {
   readonly build_started: boolean;
   readonly total_wall_ms: number | null;
   readonly turns: number;
-  readonly parallel_engaged: boolean;
+  /** Null when it is not known (see `partClock`). */
+  readonly parallel_engaged: boolean | null;
 }
 
 export interface TokenCount {
@@ -68,7 +69,10 @@ export function maxConcurrent(spans: readonly { readonly key?: string; readonly 
   return best;
 }
 
-/** The most executor turns of one phase of the record that were in flight at the same moment. */
+/**
+ * The most executor turns of one phase of the record that were in flight at the same moment. These are the main repository's turns, on the harness's clock;
+ * the builders of parts are not among them (see `partClock`).
+ */
 export function recordBuildersOverlapped(record: MeasurementRecord): number {
   const byPhase = new Map<string, { from: number; to: number }[]>();
   for (const t of record.turns) {
@@ -96,38 +100,67 @@ export async function partsMade(runDir: string): Promise<number> {
   }
 }
 
-/**
- * The executor turns of each build part, from the part hand-over records under `parts/<part>/handoff/`. A part's turns are not in the
- * measurement record's turn list (that holds the combined review), so overlap has to be read from these. Unreadable files are skipped.
- */
-export async function partSpans(runDir: string): Promise<{ readonly part: string; readonly from: number; readonly to: number }[]> {
-  const out: { part: string; from: number; to: number }[] = [];
-  let parts: string[];
+/** When the builders of a run's parts were at work, by the harness's own clock. */
+export interface PartClock {
+  /** One span per builder turn whose two times are known: from the provider slot to the end of the provider process. */
+  readonly spans: readonly { readonly part: string; readonly from: number; readonly to: number }[];
+  /** True when a time is known for every builder turn of every part. False (an older run, a run cut off while parts were built) means the spans are not all of them. */
+  readonly complete: boolean;
+}
+
+const time = (v: unknown): number => (typeof v === "string" ? Date.parse(v) : Number.NaN);
+
+/** The part names in the run's `parts.json`; none when there is no such file, null when there is one that cannot be read. */
+async function partNames(runDir: string): Promise<string[] | null> {
+  let text: string;
   try {
-    parts = await readdir(join(runDir, "parts"));
-  } catch {
-    return out;
+    text = await readFile(join(runDir, "parts.json"), "utf8");
+  } catch (err) {
+    return (err as { code?: unknown }).code === "ENOENT" ? [] : null;
   }
-  for (const part of parts) {
-    let files: string[];
+  try {
+    const names = (JSON.parse(text) as { entries: { name?: unknown }[] }).entries.map((e) => e.name);
+    return names.every((n) => typeof n === "string") ? names : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The builder turns of each part, from the run's `parts_balance` events (the last one of each phase: a resumed phase writes a complete one again). The
+ * part hand-over records are never read for this: their two times are typed by the model that built the part, and say nothing about the clock.
+ */
+export async function partClock(runDir: string, eventsJsonl: string): Promise<PartClock> {
+  const byPhase = new Map<unknown, unknown[]>();
+  for (const line of eventsJsonl.split("\n")) {
+    if (!line.includes('"parts_balance"')) continue;
     try {
-      files = (await readdir(join(runDir, "parts", part, "handoff"), { recursive: true })).map(String).filter((f) => f.endsWith(".json"));
+      const e = JSON.parse(line) as { event?: unknown; data?: { phase?: unknown; parts?: unknown } };
+      if (e.event === "parts_balance" && Array.isArray(e.data?.parts)) byPhase.set(e.data.phase, e.data.parts);
     } catch {
+      /* a line that was cut off */
+    }
+  }
+  const names = await partNames(runDir);
+  let complete = names !== null;
+  const spans: { part: string; from: number; to: number }[] = [];
+  const seen = new Set<unknown>();
+  for (const row of [...byPhase.values()].flat() as { part?: unknown; builder_turns?: unknown }[]) {
+    if (typeof row.part !== "string" || !Array.isArray(row.builder_turns)) {
+      complete = false;
       continue;
     }
-    for (const f of files) {
-      try {
-        const rec = JSON.parse(await readFile(join(runDir, "parts", part, "handoff", f), "utf8")) as { role?: unknown; started_at?: unknown; completed_at?: unknown };
-        if (rec.role !== "executor" || typeof rec.started_at !== "string" || typeof rec.completed_at !== "string") continue;
-        const from = Date.parse(rec.started_at);
-        const to = Date.parse(rec.completed_at);
-        if (Number.isFinite(from) && Number.isFinite(to)) out.push({ part, from, to });
-      } catch {
-        /* not a hand-over record */
-      }
+    seen.add(row.part);
+    for (const t of row.builder_turns as { slot_granted_at?: unknown; process_ended_at?: unknown }[]) {
+      const from = time(t.slot_granted_at);
+      const to = time(t.process_ended_at);
+      // A clock that went backwards says as little as no clock.
+      if (Number.isFinite(from) && Number.isFinite(to) && from <= to) spans.push({ part: row.part, from, to });
+      else complete = false;
     }
   }
-  return out;
+  if (names?.some((n) => !seen.has(n)) === true) complete = false;
+  return { spans, complete };
 }
 
 export function measureRecord(record: MeasurementRecord): Measured {
@@ -172,8 +205,11 @@ export function tokensFromEvents(jsonl: string): TokenCount {
   return { tokens: null, source: "none" };
 }
 
-/** Reads the newest run's record and token count from a repository folder; null when it has no parseable record. `partInfo` is what --max-parts reports. */
-export async function collectRun(repoDir: string): Promise<{ measured: Measured; tokens: TokenCount; partInfo: { readonly parts_made: number; readonly builders_overlapped: number } } | null> {
+/**
+ * Reads the newest run's record and token count from a repository folder; null when it has no parseable record. `partInfo` is what --max-parts reports;
+ * `builders_overlapped` is null when it is not known (see {@link partClock}), and so is `parallel_engaged`.
+ */
+export async function collectRun(repoDir: string): Promise<{ measured: Measured; tokens: TokenCount; partInfo: { readonly parts_made: number; readonly builders_overlapped: number | null } } | null> {
   const runsDir = join(repoDir, ".osa", "runs");
   let ids: string[];
   try {
@@ -200,8 +236,9 @@ export async function collectRun(repoDir: string): Promise<{ measured: Measured;
     /* no events: tokens unknown */
   }
   const measured = measureRecord(parsed.data);
-  const spans = await partSpans(join(runsDir, best.id));
-  const engaged = measured.parallel_engaged || spansOverlap(spans);
-  const builders = Math.max(recordBuildersOverlapped(parsed.data), maxConcurrent(spans.map((x) => ({ key: x.part, from: x.from, to: x.to }))));
+  const clock = await partClock(join(runsDir, best.id), events);
+  // Two known builders that overlapped are enough for a yes; a no, and the number, need every builder's times.
+  const engaged = measured.parallel_engaged === true || spansOverlap(clock.spans) ? true : clock.complete ? false : null;
+  const builders = clock.complete ? Math.max(recordBuildersOverlapped(parsed.data), maxConcurrent(clock.spans.map((x) => ({ key: x.part, from: x.from, to: x.to })))) : null;
   return { measured: { ...measured, parallel_engaged: engaged }, tokens: tokensFromEvents(events), partInfo: { parts_made: await partsMade(join(runsDir, best.id)), builders_overlapped: builders } };
 }
