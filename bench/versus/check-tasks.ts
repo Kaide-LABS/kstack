@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { proveTask } from "./lib/prove.ts";
-import { sharedPython } from "./lib/python.ts";
+import { SHARED_PYTHON_DIR, sharedPython } from "./lib/python.ts";
 import { VERSUS_DIR, exportMizan, loadTasks } from "./lib/tasks.ts";
 
 const { values: v } = parseArgs({ options: { mizan: { type: "string", default: join(VERSUS_DIR, "..", "..", "..", "mizan") }, tasks: { type: "string" }, show: { type: "boolean", default: false } } });
@@ -16,7 +16,7 @@ try {
   const needsMizan = tasks.some((t) => t.base === "mizan");
   const mizanBase = needsMizan ? join(dir, "mizan") : null;
   if (mizanBase !== null) await exportMizan(v.mizan, mizanBase);
-  const python = needsMizan ? await sharedPython(join(VERSUS_DIR, ".cache", "python")) : null;
+  const python = needsMizan ? await sharedPython(SHARED_PYTHON_DIR) : null;
   const all = (await Promise.all(tasks.map((t) => proveTask(t, { python, mizanBase }, dir)))).flat();
   for (const r of all) {
     process.stdout.write(`${r.ok ? "ok  " : "BAD "} ${r.task} / ${r.solution}: ${String(r.passed)} of ${String(r.total)} checks pass${r.problem === null ? "" : ` -- ${r.problem}`}\n`);

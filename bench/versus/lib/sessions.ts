@@ -72,10 +72,12 @@ const KSTACK_ROLES: readonly (readonly [string, RegExp])[] = [
   ["probe", /^Reply with exactly the single word OK/],
   ["review", /role: exactly "executor" or "reviewer"\. For this turn it is "reviewer"/],
   ["build", /role: exactly "executor" or "reviewer"\. For this turn it is "executor"/],
-  ["intake", /Turn it into a TL;DR and a baby PRD/],
-  ["spec", /=== PHASE_1_SPEC\.MD ===|=== ARCHITECTURE_DECISION ===/],
-  ["research", /research (?:item|report)|key_findings|cited sources/i],
-  ["premortem", /pre-?mortem/i],
+  ["intake", /You are the intake stage/],
+  ["research", /You are (?:a research agent|the independent reviewer of a research report)/],
+  ["spec", /You are the (?:spec author|final writer|planner who)/],
+  ["spec critics", /You are the (?:request-fidelity|lateral-architecture|implication) reviewer|You are the RED TEAM/],
+  ["pre-mortem", /You are the pre-mortem agent/],
+  ["final check", /You are the application tester/],
 ];
 
 /** What a session was for. The wording of KStack's prompts decides; one that matches nothing is "other" and still counts in full. */
