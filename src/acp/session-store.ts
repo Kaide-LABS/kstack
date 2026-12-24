@@ -18,13 +18,15 @@ export const SessionRecord = z.strictObject({
   request: z.string(),
   files: z.array(z.string()),
   questions: z.array(z.string()),
+  /** Every answer given so far: a new plan starts from all of them. */
+  answers: z.record(z.string(), z.string()),
   /** The spec the person was last shown in this chat: an approval counts for exactly this one. */
   shown_spec_sha256: z.string().nullable(),
 });
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
 export function newSessionRecord(sessionId: string): SessionRecord {
-  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, request: "", files: [], questions: [], shown_spec_sha256: null };
+  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null };
 }
 
 const pathOf = (dir: string, sessionId: string): string => `${osaDir(dir)}/acp/${sessionId}.json`;

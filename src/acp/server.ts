@@ -59,11 +59,13 @@ async function sessionFolder(cwd: string): Promise<string> {
 export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog): AcpAgent {
   const sessions = new Map<string, AcpSession>();
 
-  const sender = (client: AgentContext, sessionId: string) => async (update: SessionUpdate): Promise<void> => {
+  const sender = (client: AgentContext, sessionId: string) => async (update: SessionUpdate): Promise<boolean> => {
     try {
       await client.notify(methods.client.session.update, { sessionId, update: redactJson(update) as SessionUpdate });
+      return true;
     } catch {
       // The client is gone; the connection's own end stops the work.
+      return false;
     }
   };
   const find = (sessionId: string): AcpSession => {

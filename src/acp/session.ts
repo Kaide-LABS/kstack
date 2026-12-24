@@ -7,14 +7,18 @@
 // Approval is deliberately NOT asked with session/request_permission: a client may answer that by itself (T3 Code does in Auto and Full access), and the
 // answer does not say who gave it. A message in the chat is the only thing taken as a person's decision. See docs/osa/ACP.md.
 
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
+import { LockHeldError } from "../domain/errors.ts";
 import type { OsaToolDeps, PlanOutput, ResolvedSeats, StatusOutput } from "../mcp/tools/osa.ts";
 import { cancelOsaRun, interruptOsaRun, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { runCancelScope } from "../util/exec.ts";
+import { acquireLockAt } from "../util/lock.ts";
 import { osaDir } from "../util/paths.ts";
 import { parseContinue, parseGateReply, parsePlanReply, PromptProblem } from "./prompt.ts";
 import type { ParsedPrompt } from "./prompt.ts";
@@ -100,7 +104,7 @@ export class AcpSession {
     await turn?.done;
   }
 
-  private say(text: string): Promise<void> {
+  private say(text: string): Promise<boolean> {
     return this.send(textUpdate(text));
   }
 
@@ -155,7 +159,7 @@ export class AcpSession {
     await this.say("Reading your request and writing a plan. This takes about a minute.");
     const plan = await runCancelScope(turn.abort.signal, () => planOsaRun(input.data, this.deps));
     if (turn.abort.signal.aborted) return { stopReason: "cancelled" };
-    await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), shown_spec_sha256: null });
+    await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), answers: { ...answers }, shown_spec_sha256: null });
     await this.say(await this.planMessage(plan));
     return { stopReason: "end_turn" };
   }
@@ -173,9 +177,9 @@ export class AcpSession {
         return { stopReason: "end_turn" };
       }
       case "answers":
-        return this.plan(turn, this.record.request, files, reply.answers);
+        return this.plan(turn, this.record.request, files, { ...this.record.answers, ...reply.answers });
       case "change":
-        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text}`, files);
+        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text}`, files, this.record.answers);
     }
   }
 
@@ -210,7 +214,10 @@ export class AcpSession {
   private async startSpec(turn: Turn): Promise<Reply> {
     const runId = this.record.run_id as string;
     const follower = await this.follower(runId, STAGE.research);
+    const elsewhere = await this.claimFolder(runId);
+    if (elsewhere !== null) return this.refused(elsewhere);
     const started = await startOsaSpec({ repo_dir: this.cwd, run_id: runId, plan_sha256: this.record.plan_sha256 as string, decision: "go" }, this.deps);
+    void this.freeFolder(runId);
     if ("refusal" in started) return this.refused(started.refusal);
     await this.say("Research has started, then the spec is written. You will be asked before anything is built.");
     return this.follow(turn, follower);
@@ -220,15 +227,15 @@ export class AcpSession {
 
   private async showGate(status: StatusOutput): Promise<Reply> {
     if (status.spec_sha256 === null || status.tldr === null) return this.refused("The spec's record cannot be read, so it cannot be approved. Nothing was built.");
-    const L = [status.message];
+    const L = [forChat(status.message)];
     if (status.risky_assumptions.length > 0) {
       L.push(`**Risky assumptions to decide:**\n${numbered(status.risky_assumptions)}`);
       L.push("To build, each one needs your decision: reply `approve with risks` to accept all of them, or decide one by one, for example:\n```\naccept 1\ncorrect 2: what should hold instead\napprove\n```");
     }
     L.push(await this.costNotes(status.seats, "A build usually takes 30 to 60 minutes."));
     L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, HOW_GATE);
-    await this.save({ shown_spec_sha256: status.spec_sha256 });
-    await this.say(L.join("\n\n"));
+    // Only what reached the client counts as shown: an approval is bound to it.
+    if (await this.say(L.join("\n\n"))) await this.save({ shown_spec_sha256: status.spec_sha256 });
     return { stopReason: "end_turn" };
   }
 
@@ -251,10 +258,14 @@ export class AcpSession {
   private async startBuild(turn: Turn, specSha256: string, d: { readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }): Promise<Reply> {
     const runId = this.record.run_id as string;
     const follower = await this.follower(runId, STAGE.build);
+    const elsewhere = await this.claimFolder(runId);
+    if (elsewhere !== null) return this.refused(elsewhere);
     const r = await startOsaBuild(
       { repo_dir: this.cwd, run_id: runId, spec_sha256: specSha256, decision: "lock", accept_risky_assumptions: d.acceptRisks, accepted_assumptions: [...d.accepted], assumption_corrections: [...d.corrections] },
       this.deps,
     );
+    void this.freeFolder(runId);
+    if ("refusal" in r && r.refusal.startsWith("The seats changed")) return this.refused(r.refusal, "Reply `reject`, then `continue`, and approve again: the build then uses the AI tools your config names now.");
     if ("refusal" in r) return this.refused(r.refusal, "To accept every risky assumption, add `with risks` to your reply: `approve with risks`, or `continue with risks` for a build that had already started.");
     await this.say("Approved. The build has started.");
     return this.follow(turn, follower);
@@ -263,6 +274,40 @@ export class AcpSession {
   private async refused(message: string, hint = ""): Promise<Reply> {
     await this.say([forChat(message), hint].filter((t) => t !== "").join("\n\n"));
     return { stopReason: "end_turn" };
+  }
+
+  // ---- one run per folder, across processes ----
+
+  private get folderLock(): string {
+    return `${osaDir(this.cwd)}/acp/folder.lock`;
+  }
+
+  /**
+   * A client may start one agent process per chat (T3 Code does), and the rule "one run at a time in a folder" is kept inside a process. This lock keeps it
+   * between them. Null when the folder is ours (now, or already: then the rule inside the process decides); otherwise what to tell the person. A process
+   * that is gone holds nothing.
+   */
+  private async claimFolder(runId: string): Promise<string | null> {
+    await mkdir(dirname(this.folderLock), { recursive: true });
+    try {
+      await acquireLockAt(this.folderLock, runId);
+      return null;
+    } catch (err) {
+      if (!(err instanceof LockHeldError)) throw err;
+      if (err.details["holderPid"] === process.pid && err.details["reason"] !== "cross-host") return null;
+      return "Another KStack chat is working in this folder, or is waiting there for its approval, so nothing was started. Finish or reject that one first, or use a separate folder (a git worktree). Then send the same reply again.";
+    }
+  }
+
+  /** Gives the folder back when the run no longer has a job in this process. */
+  private async freeFolder(runId: string): Promise<void> {
+    while (runningJobs().includes(runId)) await new Promise((r) => setTimeout(r, 200).unref());
+    try {
+      const held = JSON.parse(await readFile(this.folderLock, "utf8")) as { pid?: unknown; runId?: unknown };
+      if (held.pid === process.pid && held.runId === runId) await rm(this.folderLock, { force: true });
+    } catch {
+      // Not there, or not ours.
+    }
   }
 
   // ---- while a run works ----

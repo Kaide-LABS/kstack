@@ -16,7 +16,8 @@ import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { osaDir } from "../util/paths.ts";
 import { blobContentAt, changedPathsNoRenames, isOsaPath } from "../verify/git.ts";
 
-export type SendUpdate = (update: SessionUpdate) => Promise<void>;
+/** Sends one update; false when the client could not be reached. */
+export type SendUpdate = (update: SessionUpdate) => Promise<boolean>;
 
 /** The stages a person sees, in order. */
 export const STAGES = ["Understand the request and write a plan", "Research", "Write and check the spec", "Your approval", "Build, with an independent review", "Final check and summary"] as const;
@@ -178,8 +179,8 @@ export class RunFollower {
     await this.showPlan();
   }
 
-  private showPlan(): Promise<void> {
-    return this.send(planUpdate(this.stage, this.buildNote));
+  private async showPlan(): Promise<void> {
+    await this.send(planUpdate(this.stage, this.buildNote));
   }
 
   private async moveTo(stage: number): Promise<void> {

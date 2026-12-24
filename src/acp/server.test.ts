@@ -108,11 +108,13 @@ test("questions reach the person and the answers reach the planner; a change is 
     for (const m of ["continue", "approve", "go", "no"]) assert.match((await say(h, id, m)).text, /Nothing in this chat is waiting for that reply/, m);
     assert.match((await say(h, id, "make me a word counter")).text, /## Questions[\s\S]*1\. Should it count words[\s\S]*Suggested answer: words[\s\S]*2\. How should it handle/);
     await say(h, id, "1: count LINES-MARKER instead");
+    await say(h, id, "2: ASCII-MARKER only");
     await say(h, id, "call it CHANGE-MARKER");
     const prompts = (await readFile(join(h.dir, "intake.txt"), "utf8")).split("=====\n");
     assert.match(prompts[1] ?? "", /LINES-MARKER/);
-    assert.match(prompts[2] ?? "", /make me a word counter[\s\S]*CHANGE-MARKER/);
-    assert.equal(prompts.length - 1, 3, "nothing else was started");
+    assert.ok(["LINES-MARKER", "ASCII-MARKER"].every((m) => prompts[2]?.includes(m)), "earlier answers are kept");
+    assert.ok(["make me a word counter", "LINES-MARKER", "ASCII-MARKER", "CHANGE-MARKER"].every((m) => prompts[3]?.includes(m)));
+    assert.equal(prompts.length - 1, 4, "nothing else was started");
   });
 });
 
@@ -145,6 +147,27 @@ test("two sessions at once: separate folders run side by side, one folder takes 
       assert.ok(files(dirs[i] as string).includes("b-p1.txt"));
       assert.ok(h.seen(ids[i] as string).tools().every((t) => t.diffs.every((d) => d.path.startsWith(dirs[i] as string))), "a session sees only its own folder");
     }
+  });
+});
+
+test("two agent processes in one folder, as a client that starts one per chat has: the second waits for the first", { timeout: TEST_MS }, async () => {
+  const dir = await repo();
+  await withAgent({}, async (first) => {
+    await withAgent({}, async (second) => {
+      const [a, b] = [await first.open(dir), await second.open(dir)];
+      for (const [h, id] of [[first, a], [second, b]] as const) await say(h, id, "make me a word counter");
+      assert.match((await say(first, a, "go")).text, /Reply `approve`/);
+      assert.match((await say(second, b, "go")).text, /Another KStack chat is working in this folder/);
+      assert.match((await say(first, a, "reject")).text, /Rejected/);
+      await until("the folder is free", () => !existsSync(join(dir, ".osa", "acp", "folder.lock")));
+      assert.match((await say(second, b, "go")).text, /Reply `approve`/);
+    });
+  });
+  // The second process ended while its spec waited: its lock does not outlive it.
+  await withAgent({}, async (third) => {
+    const c = await third.open(dir);
+    await say(third, c, "make me a word counter");
+    assert.match((await say(third, c, "go")).text, /Reply `approve`/);
   });
 });
 
