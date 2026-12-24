@@ -85,7 +85,7 @@ export async function runArm(o: RunOptions): Promise<Row> {
   const startedAt = new Date().toISOString();
   try {
     let ended = await work(o, place);
-    const sessions: Session[] = await readSessions(o.arm, place.log, join(o.keep, "transcripts"));
+    const sessions: Session[] = await readSessions(o.arm, place.log, join(o.keep, "transcripts"), place.env["CLAUDE_CONFIG_DIR"]);
     await cp(place.log, join(o.keep, "sessions"), { recursive: true });
     const osa = join(place.repo, ".osa");
     await cp(osa, join(o.keep, "kstack"), { recursive: true }).catch(() => undefined);

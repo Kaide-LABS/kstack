@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -31,7 +31,7 @@ def scratch() -> Path:
     return Path(tempfile.mkdtemp(prefix="chk-"))
 
 
-def mizan(*args: object, now: datetime | None = None) -> Result:
+def mizan(*args: object) -> Result:
     """Runs `mizan <args>` in this process. An uncaught error is code 70 with its text."""
     from mizan.cli.main import main
 
@@ -48,21 +48,20 @@ def mizan(*args: object, now: datetime | None = None) -> Result:
 
 
 def seed_candles(db_path: Path, closes: dict[str, list[tuple[date, float]]]) -> None:
-    from mizan.crypto.models import CandleBar
-    from mizan.data.db import connect, ensure_schema, upsert_candles
+    """Writes daily prices into a new mizan database, in the columns its own ingestion fills. One
+    statement without parameters: DuckDB is very slow at taking values from Python one by one."""
+    from mizan.data.db import connect, ensure_schema
 
-    bars = [
-        CandleBar(
-            exchange="binance", symbol=symbol, granularity="1d",
-            ts=datetime(day.year, day.month, day.day, tzinfo=UTC),
-            open=close, high=close, low=close, close=close, volume=1.0, source="check",
-        )
+    rows = [
+        f"('binance', '{symbol}', '1d', '{day} 00:00:00', {close!r}, {close!r}, {close!r}, {close!r}, 1.0,"
+        f" 'check', '{day} 12:00:00')"
         for symbol, series in closes.items()
         for day, close in series
     ]
     with contextlib.closing(connect(db_path)) as con:
         ensure_schema(con)
-        upsert_candles(con, tuple(bars))
+        if rows:
+            con.execute(f"INSERT INTO candles VALUES {', '.join(rows)}")
 
 
 def days(start: date, count: int) -> list[date]:
