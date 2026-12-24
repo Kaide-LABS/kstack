@@ -45,5 +45,5 @@ async function attempt(label: string, cap: number, pad: Record<string, number>):
 await attempt("cap crossed in the spec stage alone", 30_000, { spec: 200_000 });
 await attempt("cap crossed in the research stage", 12_000, { "research:node-cli-conventions": 200_000 });
 await attempt("plan alone over the cap", 5_000, { intake: 100_000 });
-await attempt("plan and spec each under the cap, together over it", 50_000, { intake: 100_000, spec: 60_000 });
+await attempt("plan and spec each under the cap, together over it", 60_000, { intake: 100_000, spec: 60_000 });
 process.exit(0);
