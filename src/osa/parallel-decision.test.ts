@@ -90,6 +90,17 @@ test("the same provider with two slots holds both parts at once", () => {
   assert.equal(decideParallel(passing({ ...ONE_PROVIDER, limits: { "codex-cli": 2 } })).parallel, true);
 });
 
+test("five parts: on one provider with 4 slots the fifth waits and the run warns; over two providers with 4 slots each all five start (docs/osa/SWARM_STATUS.md section 3)", () => {
+  const specMd = `# Phase\n\n## Contract between parts\n\nnone\n\n${["A", "B", "C", "D", "E"].map((x) => `## Part ${x}: ${x}\n\nFiles: src/${x.toLowerCase()}.ts\n\nBuild it.\n`).join("\n")}\nParts are independent.\n`;
+  const one = decideParallel(passing({ specMd, maxParts: 5, partProviders: Array.from({ length: 5 }, () => "codex-cli" as const), limits: { "codex-cli": 4 } }));
+  assert.ok(one.parallel);
+  assert.match(one.warning ?? "", /only 4 can run at once .*Part E starts when an earlier turn ends/);
+  const two = decideParallel(passing({ specMd, maxParts: 5, partProviders: ["claude-code", "codex-cli", "claude-code", "codex-cli", "claude-code"], limits: { "claude-code": 4, "codex-cli": 4 } }));
+  assert.ok(two.parallel);
+  assert.equal(two.parts.length, 5);
+  assert.equal(two.warning ?? null, null);
+});
+
 test("a provider with no limit entry counts as one slot, and distinct providers need no entry", () => {
   assert.equal(refusedReason(passing({ ...ONE_PROVIDER, limits: {} })), QUEUE_REASON);
   assert.equal(decideParallel(passing({ limits: {} })).parallel, true);

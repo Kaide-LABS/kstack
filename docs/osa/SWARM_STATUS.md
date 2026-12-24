@@ -33,7 +33,7 @@ A phase still builds one part after another, with the reason in the run's warnin
 ## 3. Limits that are really in the code
 
 - Parts per phase: at most 5 (`MAX_PARTS`, `src/domain/part-limits.ts`), letters A to E; `maxParts` default 2.
-- Seats: a run has two seats (`providers.pair`). `providers.pool` has 1 to 3 entries, each with `maxConcurrent` 1 to 4 (default 1). So at most 4 turns of one provider run together, and a fifth part always waits for a slot. Parts beyond the free slots wait and the run warns (`maxPartsPoolWarning`, `queueDecision`). With one slot on a single provider and no pool the phase is not split.
+- Seats: a run has two seats (`providers.pair`). `providers.pool` has 1 to 3 entries, each with `maxConcurrent` 1 to 4 (default 1). So at most 4 turns of one provider run together. When all parts use one provider, a fifth part waits for a slot; when the parts are spread over two providers with enough slots each (for example 4 and 4), all five start together. Parts beyond the free slots wait and the run warns (`maxPartsPoolWarning`, `queueDecision`). With one slot on a single provider and no pool the phase is not split.
 - A per-part reviewer needs a free slot beside a running builder, or its review is skipped (`partReviewersPoolWarning`).
 - Not allowed with the swarm: light runs, a token cap, submodules, parts whose `Files:` paths overlap or name a manifest, lockfile, `tsconfig*.json` or a path under `runs/` or `.osa/`.
 
