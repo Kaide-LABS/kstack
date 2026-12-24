@@ -1,9 +1,9 @@
 // Throw-away helpers for the swarm-scale simulations (docs/osa/SWARM_SCALE_DESIGN.md). Not product code, not a test, never calls a model.
 // The fake provider is the one `src/dispatch/parts-limits.test.ts` uses: a fake adapter and a fake process that commits a file and writes a hand-over record.
 
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { InternalError, TurnTimeoutError } from "../../../src/domain/errors.ts";
 import type { FileRef, HandoffRecord } from "../../../src/domain/relay.ts";
 import { writeHandoffRecord } from "../../../src/domain/relay.ts";
@@ -103,6 +103,10 @@ export function fakeProvider(opts: {
   readonly runIdOf: (part: string) => string;
   readonly workMs: (part: string) => number;
   readonly stamp: (part: string, from: number, to: number) => { started_at: string; completed_at: string };
+  /** The files the part's builder writes (repo-relative path and content). Absent = one file `<part>.txt`. */
+  readonly files?: (part: string) => readonly { readonly path: string; readonly content: string }[];
+  /** Runs in the part's worktree before it "works": throws when something the part needs is not there. Absent = no check. */
+  readonly check?: (part: string, cwd: string) => Promise<void>;
 }) {
   const spans: FakeSpan[] = [];
   let inFlight = 0;
@@ -114,9 +118,16 @@ export function fakeProvider(opts: {
     inFlight += 1;
     peak = Math.max(peak, inFlight);
     try {
+      if (opts.check !== undefined) await opts.check(part, o.cwd);
       await sleep(opts.workMs(part));
-      const file = `${part}.txt`;
-      await commitFile(o.cwd, file, `${part}\n`, `${part} work`);
+      const files = opts.files?.(part) ?? [{ path: `${part}.txt`, content: `${part}\n` }];
+      for (const f of files) {
+        await mkdir(dirname(join(o.cwd, f.path)), { recursive: true });
+        await writeFile(join(o.cwd, f.path), f.content, "utf8");
+        await git(o.cwd, ["add", f.path]);
+      }
+      await git(o.cwd, ["commit", "--quiet", "-m", `${part} work`]);
+      const file = files[0]?.path ?? `${part}.txt`;
       const reads: FileRef[] = [
         { path: "baby_prd.md", sha256: await sha256File(join(o.cwd, "baby_prd.md")) },
         { path: "context.md", sha256: await sha256File(join(o.cwd, "context.md")) },
