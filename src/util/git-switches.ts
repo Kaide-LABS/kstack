@@ -1,7 +1,9 @@
 // A repository can name programs in its own Git settings and in .git/hooks, and git starts them during ordinary calls. A copied or unpacked folder brings
 // both along. Until the person approved the build KStack therefore gives git settings of its own (GIT_CONFIG_COUNT, which wins over every file) that switch
-// those programs off. A program that the person's own settings name (their user or system file) keeps working. Pure; src/util/exec.ts applies it.
+// those programs off. A program that the person's own settings name (their user or system file) keeps working. Git also fetches nothing until then
+// (NO_FETCHING): getting a missing file from a remote has too many ways to start a program. src/util/exec.ts applies all of it.
 
+import { randomUUID } from "node:crypto";
 import { devNull } from "node:os";
 
 /** One Git setting: its name and its value. */
@@ -9,6 +11,23 @@ export type GitSetting = readonly [name: string, value: string];
 
 /** For every git call KStack makes: the file system monitor may be a program of the repository, and it only makes git faster. */
 export const NO_MONITOR: readonly GitSetting[] = [["core.fsmonitor", "false"]];
+
+/**
+ * Until the approval git fetches nothing, neither here nor in a submodule: these variables win over every setting. No KStack call needs a remote before it.
+ * The first keeps git from getting a missing file by itself. A Git before 2.45 may not know it. The second closes every transport, in every version: it names
+ * the only one that is allowed, and there is none of that name. A repository could make one (`remote.<name>.vcs` with an alias, also for an empty name), so
+ * the name cannot be guessed.
+ */
+export const NO_FETCHING = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: `none-${randomUUID()}` } as const;
+
+/** What the person reads when git failed because {@link NO_FETCHING} kept it from getting something; null when it failed for another reason. */
+export function missingHistory(stderr: string): string | null {
+  if (!/lazy fetching disabled|transport '.*' not allowed/.test(stderr)) return null;
+  return (
+    "KStack: a part of this project's Git history is missing on this computer, and before you approve the build KStack lets git fetch nothing. " +
+    "If you trust the folder, get everything with `git fetch --refetch --no-filter` in it, then try again. Git said:"
+  );
+}
 
 /** Until the approval, in every repository: no hooks, and no clean-up in the background (it can start `gc.recentObjectsHook`). */
 const ALWAYS_OFF: readonly GitSetting[] = [...NO_MONITOR, ["core.hooksPath", devNull], ["gc.auto", "0"], ["maintenance.auto", "false"]];
@@ -70,6 +89,10 @@ export function switchesFor(listing: string): GitSwitches {
     if (program !== undefined) settings.push([name, ownValue(name) ?? program[1]]);
     // The first of these settings counts, so another one cannot win; without the protocol git never asks for it.
     if (name === "core.gitproxy") settings.push(["protocol.git.allow", "never"]);
+    // Git asks `protocol.allow` for every protocol without a rule of its own, and `ext::` starts any program.
+    // Of several upload programs git takes the first, which is the repository's; it starts one only for a remote that is a folder.
+    if (/^remote\..*\.uploadpack$/s.test(name)) settings.push(["protocol.file.allow", "never"]);
+    if (name === "protocol.allow") settings.push(["protocol.ext.allow", ownValue("protocol.ext.allow") ?? "never"]);
   }
   // An empty helper clears the list that git collected from all files; the person's own follow again.
   if (theirs.some((e) => /^credential\.(?:.*\.)?helper$/s.test(e.name))) {
@@ -102,8 +125,18 @@ export function withGitSettings(env: Readonly<Record<string, string | undefined>
   return { ...out, GIT_CONFIG_COUNT: String(n) };
 }
 
-/** A git call of KStack's own with the options that keep `diff`, `log` and `show` from starting a program that turns files into text or compares them. */
-export function withoutDiffPrograms(args: readonly string[]): readonly string[] {
+const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"];
+/** Git looks for changed files in a submodule with the submodule's own settings, and those can name a filter. Another commit in it is still seen. */
+const NOT_INSIDE_SUBMODULES = "--ignore-submodules=dirty";
+const SAFE_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  diff: [...NO_DIFF_PROGRAMS, NOT_INSIDE_SUBMODULES],
+  log: NO_DIFF_PROGRAMS,
+  show: NO_DIFF_PROGRAMS,
+  status: [NOT_INSIDE_SUBMODULES],
+};
+
+/** A git call of KStack's own with the options that keep it from starting a program that compares files, turns them into text, or is named in a submodule. */
+export function withSafeOptions(args: readonly string[]): readonly string[] {
   const at = args.findIndex((a, i) => !a.startsWith("-") && args[i - 1] !== "-c");
-  return ["diff", "log", "show"].includes(args[at] ?? "") ? [...args.slice(0, at + 1), "--no-ext-diff", "--no-textconv", ...args.slice(at + 1)] : args;
+  return [...args.slice(0, at + 1), ...(SAFE_OPTIONS[args[at] ?? ""] ?? []), ...args.slice(at + 1)];
 }

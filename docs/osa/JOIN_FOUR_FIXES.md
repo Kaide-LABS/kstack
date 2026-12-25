@@ -2,6 +2,8 @@
 
 Branch `join/four-fixes`, from `main` at `953724b`. Last code commit: `3ee74fb`. Only fake AI tools and made-up secrets were used. The one real AI tool on this machine was kept off the PATH, and so was its sign-in. Nothing was spent.
 
+**Later:** the review of this branch found that a copied `.git` could still start a program when a file of its history is missing (`ext::`, an upload program). `JOIN_REPAIR.md` says how that is closed.
+
 ## Summary in plain words
 
 - **All four branches are joined, and every repair their reports promise still holds.** One part, two lines for Windows, was only tested and not damaged.
@@ -31,7 +33,7 @@ I damaged each repaired place by itself and ran its test, which passes without t
 |---|---|---|
 | Planted programs | Tools in the project are not started; children get a clean PATH; the missing `node` is named (H-4) | `planted-programs` |
 | | Hooks find the project's environment after the approval (H-1); a hook that stages a file (H-6) | `planted-git` |
-| | Before the approval: no hooks, filters, signing programs, text conversion, also for an AI tool's git; never a file monitor; git-lfs works; no note without its filter | `planted-git` |
+| | Before the approval: no hooks, filters, signing programs, text conversion, also for an AI tool's git (for programs of a remote only since `JOIN_REPAIR.md`); never a file monitor; git-lfs works; no note without its filter | `planted-git` |
 | | Subfolder: only the project is committed; merges, a busy Git, links, the message for an open merge (H-2, H-3) | `git-subfolder` |
 | | Claude Code's settings stop a run; only your own config allows a folder; the login question; hooks off | `claude-settings`, `provider-isolation` |
 | Chat | Hidden sentences get no code; new marks are judged by themselves; `rewrite` | `hidden-meaning`, `approval`, `prompt` |

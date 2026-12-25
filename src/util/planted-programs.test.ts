@@ -19,7 +19,7 @@ import { runTestSuite } from "../osa/test-runner.ts";
 import { suitePassesAtHead } from "../premortem/premortem.ts";
 import { gitVersion } from "../verify/git.ts";
 import { buildProviderPreflightReport, runPreflight } from "../verify/preflight.ts";
-import { runInteractive, runProcess, startLongLived } from "./exec.ts";
+import { afterApproval, runInteractive, runProcess, startLongLived } from "./exec.ts";
 import type { RunProcessOptions } from "./exec.ts";
 
 const WINDOWS = process.platform === "win32";
@@ -460,7 +460,7 @@ test("the approved test and install commands and the pre-mortem's test run find 
     assert.equal((await runTestSuite({ repoDir: repo, osaRunId: run, pin, kind: "baseline", phase: 0, phaseRunId: null })).entry.result, "passed");
     const installed = await runInstallStep({ worktreeDir: repo, partName: "p1", installCommand: argv, timeoutMs: 30_000 });
     assert.equal(installed.ok, true, installed.reason ?? "");
-    assert.equal(await suitePassesAtHead(repo), "passed");
+    assert.equal(await afterApproval(() => suitePassesAtHead(repo)), "passed");
   } finally {
     process.chdir(home);
   }

@@ -65,7 +65,7 @@ import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
-import { NO_MONITOR, switchesFor, withGitSettings, withoutDiffPrograms } from "./git-switches.ts";
+import { NO_FETCHING, NO_MONITOR, missingHistory, switchesFor, withGitSettings, withSafeOptions } from "./git-switches.ts";
 import type { GitSwitches } from "./git-switches.ts";
 import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
@@ -129,8 +129,8 @@ export function commitsAreWhole(): boolean {
 }
 
 // ---- the approval ----------------------------------------------------------------------------------------------------------------
-// Until the person approved the build, git may start no program that the repository itself names (src/util/git-switches.ts). Outside of these scopes there
-// was no approval.
+// Until the person approved the build, git may start no program that the repository itself names, and fetch nothing (src/util/git-switches.ts).
+// Outside of these scopes there was no approval.
 const approval = new AsyncLocalStorage<{ given: boolean }>();
 
 /** Runs `fn` as work before the approval, until something in it calls {@link giveApproval}. */
@@ -802,7 +802,7 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   if (o.command === "git") {
     // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
     if (approvalGiven()) return start({ ...o, env: withGitSettings(o.env ?? process.env, NO_MONITOR), keepProjectPath: true });
-    return startGuarded({ ...o, args: withoutDiffPrograms(o.args) });
+    return startGuarded({ ...o, args: withSafeOptions(o.args) });
   }
   return o.guardGit === true ? startGuarded(o) : start(o);
 }
@@ -837,7 +837,11 @@ export async function repositorySwitches(cwd: string, env: Readonly<Record<strin
 
 async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> {
   const switches = await repositorySwitches(o.cwd, o.env);
-  return typeof switches === "string" && o.command === "git" ? failed(switches) : start({ ...o, env: withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings) });
+  if (typeof switches === "string" && o.command === "git") return failed(switches);
+  const env = { ...withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings), ...NO_FETCHING };
+  const result = await start({ ...o, env });
+  const missing = o.command === "git" && result.exitCode !== 0 ? missingHistory(result.stderr) : null;
+  return missing === null ? result : { ...result, stderr: `${missing}\n${result.stderr}` };
 }
 
 function start(o: RunProcessOptions): Promise<RawInvocationResult> {

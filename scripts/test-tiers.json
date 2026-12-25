@@ -1758,6 +1758,11 @@
       "seconds": 0.27,
       "reason": "measured"
     },
+    "src/util/planted-transports.test.ts": {
+      "tier": "slow",
+      "seconds": 6.2,
+      "reason": "measured"
+    },
     "src/util/process-tree.test.ts": {
       "tier": "fast",
       "seconds": 0.13,

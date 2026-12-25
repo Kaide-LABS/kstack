@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterApproval } from "../util/exec.ts";
 import { createSandbox } from "../agents/application.ts";
 import type { Sandbox } from "../agents/application.ts";
 import type { PhaseHookContext } from "../dispatch/driver-loop.ts";
@@ -194,7 +195,7 @@ test("decision 5: the disposable copy has no origin remote, and the repository i
   const dir = await repo();
   const upstream = await tempGitRepo();
   git(dir, "remote", "add", "origin", upstream);
-  const box = await createSandbox(dir);
+  const box = await afterApproval(() => createSandbox(dir));
   try {
     assert.equal(git(box.dir, "remote"), "", "no remote in the copy");
     assert.equal(git(dir, "remote"), "origin");

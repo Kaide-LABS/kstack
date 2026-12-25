@@ -20,6 +20,7 @@ import { tempGitRepo } from "../osa/fixtures.test.ts";
 import { skipHandoffCommits } from "../osa/parallel-phase.ts";
 import { checkResumeSafety } from "../osa/resume-safety.ts";
 import { suitePassesAtHead } from "../premortem/premortem.ts";
+import { afterApproval } from "../util/exec.ts";
 import {
   blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitEmpty, commitPaths, outsideChanges, outsideState, projectPrefix, repositoryTop, resetHard, resetSoft, revParse, stageAllAndCommit,
   uncommittedPaths, workingTreeChanges,
@@ -110,11 +111,11 @@ test("a part that changes a file outside the project is not merged, and the reas
 
 test("the disposable copy for the application check and for the test script is the project's folder in a clone of the whole repository", { timeout: 60_000 }, async (t) => {
   const { dir } = await subfolder(t);
-  const box = await createSandbox(dir);
+  const box = await afterApproval(() => createSandbox(dir));
   t.after(() => box.cleanup());
   // Git for Windows checks a clone out with CRLF by default.
   assert.equal((await readFile(join(box.dir, "plan.md"), "utf8")).replace("\r\n", "\n"), "the project's plan\n");
-  assert.equal(await suitePassesAtHead(dir), "passed");
+  assert.equal(await afterApproval(() => suitePassesAtHead(dir)), "passed");
 });
 
 /** A person's work in another folder of the repository, in every state: changed, staged, staged and changed again, deleted, renamed in the index, never added. */
@@ -277,7 +278,7 @@ test("a project opened through a link: the repository's real top is found, and n
 
   assert.equal(git(await repositoryTop(link), "rev-parse", "--show-prefix"), "");
   assert.equal(await blobOidAt(await repositoryTop(link), start, `${PROJECT}/plan.md`), await blobOidAt(dir, start, "plan.md"));
-  const box = await createSandbox(link);
+  const box = await afterApproval(() => createSandbox(link));
   t.after(() => box.cleanup());
   assert.equal(existsSync(join(box.dir, "package.json")), true);
 

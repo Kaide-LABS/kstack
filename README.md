@@ -75,8 +75,8 @@ started, because a project can hold a harmful program under that name. The same 
 does not start.
 
 Until you approve a build, Harnessify switches off what the repository itself could start through git: its hooks, its file system monitor, and the
-filters and signing programs that only its own `.git/config` names (git-lfs keeps working). After the approval your commit hooks run as at a commit by
-hand. If the project's own `.claude/settings.json` or `settings.local.json` names a helper program, or sets a variable that loads code or sends the talk
+filters and signing programs that only its own `.git/config` names (git-lfs keeps working). Git fetches nothing until then either. If the folder is a partial clone in
+which something needed is missing, the run stops and says how to get it. After the approval your commit hooks run as at a commit by hand. If the project's own `.claude/settings.json` or `settings.local.json` names a helper program, or sets a variable that loads code or sends the talk
 elsewhere (for example `ANTHROPIC_BASE_URL`), a run with Claude Code stops before the first AI call and names the entry. If you trust the folder, add it
 to your own `~/.osa/config.json`, never to the project's config: `{ "allowProjectSettings": ["/full/path/of/the/folder"] }`.
 

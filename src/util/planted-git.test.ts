@@ -146,7 +146,8 @@ test("the switches: the person's own programs stay, those of the repository go",
   assert.deepEqual(switchesFor("").settings, [["core.fsmonitor", "false"], ["core.hooksPath", devNull], ["gc.auto", "0"], ["maintenance.auto", "false"]]);
   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["global", "filter.a.clean\nmine"], ["global", "credential.helper\nstore"], ["system", "core.sshcommand\nmine"]), []);
   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["local", "gpg.program\n./evil"]), ["gpg.program=/mine"]);
-  assert.deepEqual(after(["local", "gpg.program\n./evil"], ["worktree", "core.sshcommand\n./evil"], ["local", "remote.o.uploadpack\n./evil"], ["local", "protocol.ext.allow\nalways"]), ["gpg.program=gpg", "core.sshcommand=ssh", "remote.o.uploadpack=git-upload-pack", "protocol.ext.allow=never"]);
+  assert.deepEqual(after(["local", "gpg.program\n./evil"], ["worktree", "core.sshcommand\n./evil"], ["local", "remote.o.uploadpack\n./evil"], ["local", "protocol.ext.allow\nalways"]), ["gpg.program=gpg", "core.sshcommand=ssh", "remote.o.uploadpack=git-upload-pack", "protocol.file.allow=never", "protocol.ext.allow=never"]);
+  assert.deepEqual(after(["local", "protocol.allow\nalways"]), ["protocol.allow=user", "protocol.ext.allow=never"]);
   assert.deepEqual(after(["global", "credential.https://a.example.helper\nmine"], ["local", "credential.helper\n!evil"]), ["credential.helper=", "credential.https://a.example.helper=mine"]);
   assert.deepEqual(after(["local", "filter.lfs.clean\ngit-lfs clean -- %f"], ["local", "filter.lfs.process\ngit-lfs filter-process"], ["local", "filter.lfs.required\ntrue"]), []);
   assert.deepEqual(after(["local", "filter.lfs.clean\ngit-lfs clean -- %f; ./evil"]), ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"]);
