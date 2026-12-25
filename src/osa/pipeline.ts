@@ -134,7 +134,7 @@ import { KIRO_EXCLUDED_MODELS, classifyModel, kiroExcludedWarning } from "../ada
 import { runPreflight } from "../verify/preflight.ts";
 import type { PreflightSummary } from "../verify/preflight.ts";
 import { isReusableSpec, markProgress } from "./progress.ts";
-import { approvePin, checkTestCommandDrift, createPin, describeTestCommand, readPin, resolveTestCommand, writePin } from "./test-command.ts";
+import { approvePin, checkTestCommandDrift, createPin, describeInstallCommand, describeTestCommand, readPin, resolveTestCommand, writePin } from "./test-command.ts";
 import { lastKnownSuiteMs, phaseLimit, pinLimitIsExplicit, refreshPinLimit, suiteLimitWarning } from "./test-limit.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { readSuiteRuns, runTestSuite } from "./test-runner.ts";
@@ -1626,7 +1626,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : [])],
+      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config.build.parallel)],
       processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 

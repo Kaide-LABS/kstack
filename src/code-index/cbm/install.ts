@@ -6,14 +6,14 @@
 //   4. start a real session (the MCP handshake) in <dir>/work: CBM refuses to run beside a folder that grants write access to another account, and that
 //      is found out HERE, with advice, instead of in the middle of a build
 //
-// OSA never edits another tool's configuration, never runs CBM's own `install`, and only writes into <dir> (and, with --write-config, osa.config.json).
+// OSA never edits another tool's configuration, never runs CBM's own `install`, and only writes into <dir> (and, with --write-config, the project's and the person's own config).
 
 import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CBM_VERSION, CbmDownloadError, cbmAssetFor, downloadVerified } from "../../research/net/cbm-download.ts";
 import type { CbmAsset, DownloadDeps } from "../../research/net/cbm-download.ts";
-import { resolveConfigFile } from "../../util/config-file.ts";
+import { resolveConfigFile, userConfigPath } from "../../util/config-file.ts";
 import { runProcess } from "../../util/exec.ts";
 import { CbmSession, cbmEnvironment } from "./session.ts";
 import type { CbmPaths } from "./session.ts";
@@ -178,23 +178,37 @@ export async function installCbm(o: InstallOptions = {}): Promise<InstallReport>
   return { ok: true, version: CBM_VERSION, dir, binaryPath: binary, workDir, alreadyInstalled, steps, problems: [], config: { index: { engine: "cbm", cbm: { binaryPath: binary as string, workDir } } } };
 }
 
-/** Merges the engine settings into `the project config file (`harnessify.config.json` if present, else `osa.config.json`, created when neither exists), keeping everything else. Refuses an unreadable file. */
-export async function writeCbmConfig(repoDir: string, config: NonNullable<InstallReport["config"]>): Promise<string> {
-  const path = (await resolveConfigFile(repoDir)).path;
-  let current: Record<string, unknown> = {};
+/** A config file as an object, `{}` when it is absent. Refuses one that is not a JSON object. */
+async function readConfigObject(path: string): Promise<Record<string, unknown>> {
   try {
-    const text = await readFile(path, "utf8");
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not a JSON object");
-    current = parsed as Record<string, unknown>;
+    return parsed as Record<string, unknown>;
   } catch (err) {
-    const missing = err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT";
-    if (!missing) throw new Error(`${path} exists but is not valid JSON (${err instanceof Error ? err.message : String(err)}); fix it or add the settings by hand.`);
+    if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`${path} exists but is not valid JSON (${err instanceof Error ? err.message : String(err)}); fix it or add the settings by hand.`);
   }
-  const index = typeof current["index"] === "object" && current["index"] !== null && !Array.isArray(current["index"]) ? (current["index"] as Record<string, unknown>) : {};
-  const cbm = typeof index["cbm"] === "object" && index["cbm"] !== null && !Array.isArray(index["cbm"]) ? (index["cbm"] as Record<string, unknown>) : {};
-  const merged = { ...current, index: { ...index, engine: config.index.engine, cbm: { ...cbm, binaryPath: config.index.cbm.binaryPath, workDir: config.index.cbm.workDir } } };
-  await writeFile(path, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Turns the engine on for the project (in the config file it has, else a new `osa.config.json`) and writes where the program is into the person's own config,
+ * the only place such a path counts (HOME_ONLY_SETTINGS in util/config-file.ts); paths an earlier version left in the project file are taken out. Everything
+ * else is kept, and a file that cannot be read is refused before anything is written.
+ */
+export async function writeCbmConfig(repoDir: string, config: NonNullable<InstallReport["config"]>, userPath: string | null = userConfigPath()): Promise<string> {
+  if (userPath === null) throw new Error("there is no home config to write to");
+  const path = (await resolveConfigFile(repoDir)).path;
+  const [project, home] = [await readConfigObject(path), await readConfigObject(userPath)];
+  const section = (o: Record<string, unknown>, key: string): Record<string, unknown> => (typeof o[key] === "object" && o[key] !== null && !Array.isArray(o[key]) ? (o[key] as Record<string, unknown>) : {});
+  const { binaryPath, workDir } = config.index.cbm;
+  const homeIndex = section(home, "index");
+  const index = section(project, "index");
+  const { binaryPath: _oldPath, workDir: _oldDir, ...cbm } = section(index, "cbm");
+  const save = async (file: string, value: unknown): Promise<void> => writeFile(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await mkdir(dirname(userPath), { recursive: true });
+  await save(userPath, { ...home, index: { ...homeIndex, cbm: { ...section(homeIndex, "cbm"), binaryPath, workDir } } });
+  const { cbm: _cbm, ...rest } = index;
+  await save(path, { ...project, index: { ...rest, engine: config.index.engine, ...(Object.keys(cbm).length > 0 ? { cbm } : {}) } });
   return path;
 }
 

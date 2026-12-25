@@ -36,6 +36,15 @@ const io: LockIO = { show: () => undefined, choose: () => Promise.resolve("lock"
 const ok: RunResult = { ok: true, exitCode: 0, turns: [], halt: null, problems: [], warnings: [] };
 const ROOT = resolve(new URL("../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
+/** The person's own config for this test: where programs and addresses are named (a project may not, see util/config-file.ts). */
+async function homeConfig(t: { after(fn: () => void): void }, json: unknown): Promise<void> {
+  const path = `${await mkdtemp(`${tmpdir()}/osa-home-`)}/config.json`;
+  await writeFile(path, JSON.stringify(json));
+  const before = process.env["OSA_USER_CONFIG"];
+  t.after(() => (before === undefined ? delete process.env["OSA_USER_CONFIG"] : (process.env["OSA_USER_CONFIG"] = before)));
+  process.env["OSA_USER_CONFIG"] = path;
+}
+
 // ---- 1. the static import graph: with everything off, no entry point can even load the plug-ins ---------------------------------------
 
 /** The modules `src` imports at load time: `import … from`, `export … from` and bare `import "x"`; NOT `import type`, NOT dynamic `import(…)`. Pure. */
@@ -225,9 +234,10 @@ test("ALL ON: the CBM engine is opened and used, trim-1 is probed, the stated ru
   assert.deepEqual(events.events.filter((e) => e.event === "feature_state").map((e) => [e.data["state"], e.data["value"]]), [["enabled", "cbm"], ["enabled", "on"], ["enabled", "on"]]);
 });
 
-test("PRECEDENCE in a real run: osa.config.json switches CBM and trim-1 on, then --index-engine lexical / --no-trim turn them off for that run; the events say 'config' and 'flag'", async () => {
+test("PRECEDENCE in a real run: osa.config.json switches CBM and trim-1 on, then --index-engine lexical / --no-trim turn them off for that run; the events say 'config' and 'flag'", async (t) => {
   const repoDir = await tempGitRepo();
-  await writeFile(`${repoDir}/osa.config.json`, JSON.stringify({ index: { engine: "cbm", cbm: { binaryPath: "C:/x/cbm.exe", workDir: "C:/x" } }, trim: { enabled: true, binaryPath: "C:/x/trim.exe" } }));
+  await writeFile(`${repoDir}/osa.config.json`, JSON.stringify({ index: { engine: "cbm" }, trim: { enabled: true } }));
+  await homeConfig(t, { index: { cbm: { binaryPath: "C:/x/cbm.exe", workDir: "C:/x" } }, trim: { binaryPath: "C:/x/trim.exe" } });
   const run = async (features: object) => {
     const events = new MemoryEventSink(RUN_ID);
     const cbmCalls: string[] = [];
@@ -296,9 +306,10 @@ test("intake.quoteStatedRules OFF: the model is not asked for stated rules, no q
 
 // ---- 5. doctor and the CLI -------------------------------------------------------------------------------------------------------
 
-test("doctor: with the features OFF and their binaries absent, nothing fails or warns and each feature is reported 'disabled'; ON with the binary missing is a warning, not a failure; a broken config is a warning, not a crash", async () => {
+test("doctor: with the features OFF and their binaries absent, nothing fails or warns and each feature is reported 'disabled'; ON with the binary missing is a warning, not a failure; a broken config is a warning, not a crash", async (t) => {
   const dir = await mkdtemp(`${tmpdir()}/osa-doctor-feat-`);
-  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ index: { engine: "lexical", cbm: { binaryPath: "C:/nope/cbm.exe", workDir: "C:/nope" } }, trim: { enabled: false, binaryPath: "C:/nope/trim.exe" } }));
+  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ index: { engine: "lexical" }, trim: { enabled: false } }));
+  await homeConfig(t, { index: { cbm: { binaryPath: "C:/nope/cbm.exe", workDir: "C:/nope" } }, trim: { binaryPath: "C:/nope/trim.exe" } });
   const off = await featureReport(dir, {});
   assert.ok(off.features !== null);
   assert.deepEqual(off.warnings, [], "disabled + missing binaries = silence");
@@ -330,7 +341,7 @@ test("`osa features` lists each switch with its state and source, honours flags,
   assert.deepEqual(json.features.map((f) => [f.id, f.value, f.source]), [["index.engine", "cbm", "flag"], ["trim.enabled", "off", "flag"], ["intake.quoteStatedRules", "off", "default"]]);
 });
 
-test("the hybrid (embeddings) engine is a third value of the one index switch: flag, description, and a doctor warning while it is not configured", async () => {
+test("the hybrid (embeddings) engine is a third value of the one index switch: flag, description, and a doctor warning while it is not configured", async (t) => {
   const { parseFeatureFlag, describeFeatures: describe, applyFeatureFlags: apply } = await import("../features/features.ts");
   assert.deepEqual(parseFeatureFlag(["--index-engine", "hybrid"], 0), { patch: { indexEngine: "hybrid" }, last: 1 });
   assert.throws(() => parseFeatureFlag(["--index-engine", "semantic"], 0), /"lexical", "cbm" or "hybrid"/);
@@ -344,6 +355,7 @@ test("the hybrid (embeddings) engine is a third value of the one index switch: f
   await writeFile(`${dir}/osa.config.json`, JSON.stringify({ index: { engine: "hybrid" } }));
   const unconfigured = await featureReport(dir, {});
   assert.match(unconfigured.warnings.join(" "), /index\.semantic\.baseUrl and index\.semantic\.model/);
-  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ index: { engine: "hybrid", semantic: { baseUrl: "https://embed.example.org/v1", model: "m" } } }));
+  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ index: { engine: "hybrid", semantic: { model: "m" } } }));
+  await homeConfig(t, { index: { semantic: { baseUrl: "https://embed.example.org/v1" } } });
   assert.deepEqual((await featureReport(dir, {})).warnings, []);
 });

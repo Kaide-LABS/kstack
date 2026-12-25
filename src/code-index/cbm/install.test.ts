@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { CBM_ASSETS, CBM_VERSION } from "../../research/net/cbm-download.ts";
 import type { RawInvocationResult } from "../../domain/run.ts";
 import type { runProcess } from "../../util/exec.ts";
+import { loadOsaConfig } from "../../util/config-file.ts";
 import { hardeningAdvice, icaclsHardenArgs, installCbm, tarCommand, writeCbmConfig } from "./install.ts";
 
 const archive = Buffer.from("fake archive bytes");
@@ -100,17 +101,27 @@ test("install: a program that cannot start where it was put fails with the harde
   assert.notEqual(r.binaryPath, null, "it says where the program is, so nothing is lost");
 });
 
-test("writeCbmConfig: creates or merges osa.config.json keeping every other setting; refuses a file that is not JSON", async () => {
+test("writeCbmConfig: turns the engine on in the project, writes the paths into the person's own config, keeps every other setting of both; refuses a file that is not JSON", async () => {
   const dir = await mkdtemp(`${tmpdir()}/osa-cbmcfg-`);
   const cfg = { index: { engine: "cbm" as const, cbm: { binaryPath: "C:/x/bin/cbm.exe", workDir: "C:/x/work" } } };
-  await writeCbmConfig(dir, cfg);
-  assert.deepEqual(JSON.parse(await readFile(`${dir}/osa.config.json`, "utf8")), cfg);
-  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ memory: { enabled: false }, index: { topK: 3, cbm: { indexMode: "moderate" } } }));
-  await writeCbmConfig(dir, cfg);
-  assert.deepEqual(JSON.parse(await readFile(`${dir}/osa.config.json`, "utf8")), { memory: { enabled: false }, index: { topK: 3, engine: "cbm", cbm: { indexMode: "moderate", binaryPath: "C:/x/bin/cbm.exe", workDir: "C:/x/work" } } });
+  const home = `${dir}/home/.osa/config.json`;
+  const read = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"));
+  await writeCbmConfig(dir, cfg, home);
+  assert.deepEqual(await read(`${dir}/osa.config.json`), { index: { engine: "cbm" } });
+  assert.deepEqual(await read(home), { index: { cbm: cfg.index.cbm } });
+  // A project file as an earlier version left it, with the paths in it.
+  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ memory: { enabled: false }, index: { topK: 3, cbm: { indexMode: "moderate", binaryPath: "C:/old", workDir: "C:/old" } } }));
+  await writeFile(home, JSON.stringify({ notify: true, index: { topK: 9, cbm: { abstain: true } } }));
+  await writeCbmConfig(dir, cfg, home);
+  assert.deepEqual(await read(`${dir}/osa.config.json`), { memory: { enabled: false }, index: { topK: 3, engine: "cbm", cbm: { indexMode: "moderate" } } });
+  assert.deepEqual(await read(home), { notify: true, index: { topK: 9, cbm: { abstain: true, ...cfg.index.cbm } } });
+  const loaded = (await loadOsaConfig(dir, { env: { OSA_USER_CONFIG: home } })).config.index;
+  assert.deepEqual([loaded.engine, loaded.cbm.binaryPath, loaded.cbm.workDir, loaded.topK], ["cbm", "C:/x/bin/cbm.exe", "C:/x/work", 3], "what was written is what is used");
+  const before = await readFile(home, "utf8");
   await writeFile(`${dir}/osa.config.json`, "{ not json");
-  await assert.rejects(writeCbmConfig(dir, cfg), /not valid JSON/);
+  await assert.rejects(writeCbmConfig(dir, cfg, home), /not valid JSON/);
   assert.equal(await readFile(`${dir}/osa.config.json`, "utf8"), "{ not json", "a broken file is left exactly as it was");
+  assert.equal(await readFile(home, "utf8"), before, "and nothing is written next to it");
 });
 
 test("tarCommand: Windows unpacks with its own tar by full path (GNU tar cannot read zip); elsewhere plain tar", () => {

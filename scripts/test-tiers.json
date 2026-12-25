@@ -1738,6 +1738,11 @@
       "seconds": 0.13,
       "reason": "measured"
     },
+    "src/util/project-settings.test.ts": {
+      "tier": "fast",
+      "seconds": 0.92,
+      "reason": "measured"
+    },
     "src/util/redact-fixtures.test.ts": {
       "tier": "fast",
       "seconds": 0.17,

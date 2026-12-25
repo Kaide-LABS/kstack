@@ -76,7 +76,7 @@ Everything below was observed by running it, not read from the card:
   and is tested with both a fake engine and (opt-in) the real binary.
 - **Availability probe.** `resolveTrimmer` runs `trim --query probe` on a one-line input and requires exit 0 and
   a `trim:`-prefixed stderr line, so an unrelated executable named `trim` is never mistaken for it. If absent,
-  `NoopTrimmer` is used and `trim_skipped` carries the install hint. `trim.binaryPath` overrides PATH lookup.
+  `NoopTrimmer` is used and `trim_skipped` carries the install hint. `trim.binaryPath` (only in your own `~/.osa/config.json`) overrides PATH lookup.
 - **Where it runs (WS4.2):** research report -> spec input; each phase's output -> the next phase's
   `executor-context.md` (step 14). **Where it never runs (WS4.3):** the locked PRD, the spec, acceptance
   criteria, `context.md` -- `NEVER_TRIM_LABELS` makes marking them trimmable an `InternalError`, and

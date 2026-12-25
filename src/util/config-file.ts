@@ -152,6 +152,34 @@ function parseJsonFile(text: string, path: string): unknown {
   }
 }
 
+/**
+ * The settings that name a program to start, code or settings such a program loads, or an address to send to (and the secret sent there). They work before
+ * anybody approved anything, so a project may not decide them: they count only in the person's own config. Everything else a project can set is listed in
+ * docs/osa/STATUS_AND_SETTINGS.md, and a test asks for every new setting to be sorted into that list.
+ */
+export const HOME_ONLY_SETTINGS: Readonly<Record<string, string>> = {
+  "trim.binaryPath": "a program to start",
+  "index.cbm.binaryPath": "a program to start",
+  "index.cbm.workDir": "the folder a program loads its settings from",
+  "index.semantic.baseUrl": "an address to send your code to",
+  "index.semantic.apiKeyEnv": "the secret to send to an address",
+};
+const at = (json: unknown, key: string): unknown => key.split(".").reduce<unknown>((v, k) => (isPlainObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), json);
+
+/** Refuses a project file that sets one of them. Its default value ("" = not set) is harmless and passes. */
+function refuseHomeOnly(repo: { readonly path: string; readonly json: unknown }, userPath: string | null): void {
+  const defaults = OsaConfig.parse({});
+  const set = Object.keys(HOME_ONLY_SETTINGS).filter((key) => at(repo.json, key) !== undefined && at(repo.json, key) !== at(defaults, key));
+  if (set.length === 0) return;
+  const home = userPath ?? "~/.osa/config.json";
+  throw new UsageError(
+    `"${repo.path}" sets ${set.map((key) => `${key} (${HOME_ONLY_SETTINGS[key] as string})`).join(" and ")}. A project may not decide that, so nothing was started. ` +
+      `Such a setting counts only in your own config in your home folder, ${home}. If you put it into the project yourself, move it: take it out of the project's file and write it in yours. ` +
+      "If you did not, take it out, and be careful with this project: somebody wanted your computer to use it.",
+    { path: repo.path, settings: set },
+  );
+}
+
 interface ParsedConfig {
   readonly config: OsaConfig;
   readonly explicit: ExplicitFeatureKeys;
@@ -202,6 +230,7 @@ export async function loadOsaConfig(repoDir: string, options: LoadOptions = {}):
   const userText = userPath === null ? null : await readIfExists(userPath);
 
   const repo = primary === null ? null : { path: primaryPath, json: parseJsonFile(primary, primaryPath) };
+  if (repo !== null) refuseHomeOnly(repo, userPath);
   if (userPath === null || userText === null) {
     if (repo !== null) {
       const parsed = parseMerged(repo.json, repo, null, resolved.name);

@@ -4,7 +4,7 @@
 // (the static import graph from every entry point is tested for this, src/osa/modular-features.test.ts). Only types are imported here.
 import type { InstallOptions, InstallReport } from "../code-index/cbm/install.ts";
 import { ExitCode } from "../domain/errors.ts";
-import { loadOsaConfig } from "../util/config-file.ts";
+import { loadOsaConfig, userConfigPath } from "../util/config-file.ts";
 
 export type CbmCommandOptions =
   | { readonly action: "install"; readonly dir: string | null; readonly force: boolean; readonly harden: boolean; readonly writeConfig: boolean; readonly repoDir: string; readonly json: boolean }
@@ -19,9 +19,10 @@ export function renderInstallReport(r: InstallReport, wroteConfig: string | null
   const lines = [`harnessify cbm install -- ${r.ok ? (r.alreadyInstalled ? "ALREADY INSTALLED" : "OK") : "FAILED"} (codebase-memory-mcp ${r.version})`, "", ...r.steps.map((s) => `  - ${s}`)];
   if (r.problems.length > 0) lines.push("", "Problems:", ...r.problems.map((p) => `  - ${p}`));
   if (r.config !== null) {
+    const homeConfig = userConfigPath() ?? "~/.osa/config.json";
     lines.push("");
-    if (wroteConfig !== null) lines.push(`Wrote the settings below into ${wroteConfig}. Search with: harnessify search "your question" --repo-dir <project>`);
-    else lines.push("To use it, add this to osa.config.json (or run again with --write-config):");
+    if (wroteConfig !== null) lines.push(`Wrote index.engine into ${wroteConfig} and where the program is into your own config, ${homeConfig}. Search with: harnessify search "your question" --repo-dir <project>`);
+    else lines.push(`To use it, add this to your own config, ${homeConfig} (it then holds for every project), or run again with --write-config (only for the project in --repo-dir). A project's own file may not name the program:`);
     lines.push("", JSON.stringify(r.config, null, 2));
   }
   return `${lines.join("\n")}\n`;

@@ -288,6 +288,12 @@ function formatLimit(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`;
 }
 
+/** The line of the approval TL;DR for the install step of parts built side by side: a program the config names must be seen before it is approved. */
+export function describeInstallCommand(parallel: OsaConfig["build"]["parallel"]): string[] {
+  if (!parallel.enabled || parallel.installCommand === undefined) return [];
+  return [`**Install command:** \`${parallel.installCommand.join(" ")}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
+}
+
 /** The lines shown in the approval TL;DR for this pin. */
 export function describeTestCommand(pin: TestCommandPin): string[] {
   if (pin.status === "none") return ["**Test command:** none found. Tests will be reported as unverified."];
