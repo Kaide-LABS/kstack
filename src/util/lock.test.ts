@@ -12,13 +12,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, uptime } from "node:os";
 import { randomUUID } from "node:crypto";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import type { KillProbeFn } from "./lock.ts";
 import {
   acquireRunLock,
+  LOCK_SILENT_MS,
   isProcessAlive,
   processLivenessVerdict,
   readRunLock,
@@ -128,23 +130,72 @@ test("a second acquire in the same directory while the holder is alive throws Lo
 test("a lock from before a restart of the computer is free although another program has its process number now; without that proof it stays held", async () => {
   const dir = await freshRepoDir();
   try {
-    const left = { pid: process.ppid, runId: randomUUID(), host: hostname(), acquiredAt: new Date().toISOString() };
+    const left = { pid: process.ppid, runId: randomUUID(), host: hostname(), acquiredAt: new Date(0).toISOString() };
+    const look = (): Promise<void> => reclaimIfStaleOrThrow(runLockPath(dir), undefined, 1_000);
     // An older lock, one from this start of the computer, and a restart that cannot be shown: a program that holds it may be alive.
     for (const more of [{}, { uptime: 0 }, { uptime: uptime() - 1 }]) {
       await writeLockFile(dir, { ...left, ...more });
-      await assert.rejects(() => acquireRunLock(dir, randomUUID()), LockHeldError, JSON.stringify(more));
+      await assert.rejects(look, LockHeldError, JSON.stringify(more));
     }
     // The computer has been running for a shorter time than when the lock was made.
     await writeLockFile(dir, { ...left, uptime: uptime() + 3_600 });
+    await look();
+    assert.equal(await readRunLock(dir), null);
     const mine = await acquireRunLock(dir, randomUUID());
-    assert.equal(mine.pid, process.pid);
     assert.ok(typeof mine.uptime === "number");
     if (process.platform === "linux") {
       assert.ok(typeof mine.bootId === "string");
       await writeLockFile(dir, { ...left, bootId: mine.bootId, uptime: 0 });
-      await assert.rejects(() => acquireRunLock(dir, randomUUID()), LockHeldError);
+      await assert.rejects(look, LockHeldError);
+      await releaseRunLock(dir, left.runId);
       await writeLockFile(dir, { ...left, bootId: "another-start", uptime: 0 });
-      assert.equal((await acquireRunLock(dir, randomUUID())).pid, process.pid);
+      await look();
+      assert.equal(await readRunLock(dir), null);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("another computer of the same name keeps its lock: at once when this one ran before the lock was made, else as long as the holder touches it", async () => {
+  const dir = await freshRepoDir();
+  try {
+    const lockPath = runLockPath(dir);
+    const other = { pid: process.ppid, runId: randomUUID(), host: hostname(), uptime: uptime() + 3_600, bootId: "another-computer" };
+    const said = (err: unknown): boolean => err instanceof LockHeldError && err.message.includes("another computer or container") && err.message.includes(`delete ${lockPath} by hand`);
+    await writeLockFile(dir, { ...other, acquiredAt: new Date().toISOString() });
+    const from = Date.now();
+    await assert.rejects(() => acquireRunLock(dir, randomUUID()), said);
+    assert.ok(Date.now() - from < 5_000, "no waiting");
+    // A container that started after the lock was made, or a clock that was changed. The lock is touched by its real holder, this process.
+    await rm(lockPath);
+    await acquireRunLock(dir, other.runId);
+    const old = { ...other, acquiredAt: new Date(0).toISOString() };
+    await writeLockFile(dir, old);
+    await assert.rejects(() => reclaimIfStaleOrThrow(lockPath, undefined, 8_000), said);
+    assert.deepEqual(await readRunLock(dir), old);
+    // The holder is gone: nobody touches the lock any more.
+    await releaseRunLock(dir, other.runId);
+    await writeLockFile(dir, old);
+    await reclaimIfStaleOrThrow(lockPath, undefined, 3_000);
+    assert.equal(await readRunLock(dir), null);
+    assert.ok(LOCK_SILENT_MS >= 30_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("of many that find a left-over lock at the same moment, exactly one gets it", async () => {
+  const dir = await freshRepoDir();
+  try {
+    for (let round = 0; round < 10; round++) {
+      await writeLockFile(dir, { pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), host: hostname(), acquiredAt: new Date(0).toISOString() });
+      const got = await Promise.allSettled(Array.from({ length: 6 }, () => acquireRunLock(dir, randomUUID())));
+      const mine = got.flatMap((r) => (r.status === "fulfilled" ? [r.value.runId] : []));
+      assert.equal(mine.length, 1);
+      assert.ok(got.every((r) => r.status === "fulfilled" || r.reason instanceof LockHeldError));
+      assert.deepEqual(await readdir(osaDir(dir)), ["run.lock"]);
+      await releaseRunLock(dir, mine[0] as string);
     }
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -186,6 +237,9 @@ test("a lock recorded on a DIFFERENT host is refused, not reclaimed, even when i
       runId: randomUUID(),
       host: foreignHost,
       acquiredAt: new Date(0).toISOString(),
+      // Another computer's start says nothing about a restart of this one.
+      bootId: "its-own-start",
+      uptime: uptime() + 3_600,
     };
     await writeLockFile(dir, staleInfo);
 
@@ -282,6 +336,24 @@ test("after a stale reclaim, a live second holder still loses the retry (LockHel
 
     // A second acquire now contends with a genuinely live holder and must fail.
     await assert.rejects(() => acquireRunLock(dir, randomUUID()), LockHeldError);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("who judged a lock left over, but acts late, does not take the new holder's lock away", async () => {
+  const dir = await freshRepoDir();
+  try {
+    const old = { pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), host: hostname(), acquiredAt: new Date(0).toISOString() };
+    const next = { ...old, pid: process.pid, runId: randomUUID() };
+    await writeLockFile(dir, old);
+    // Between the look at the old lock and its removal another process has taken it.
+    const late: KillProbeFn = (pid, signal) => {
+      writeFileSync(runLockPath(dir), JSON.stringify(next));
+      process.kill(pid, signal);
+    };
+    await assert.rejects(() => reclaimIfStaleOrThrow(runLockPath(dir), late), LockHeldError);
+    assert.deepEqual(await readRunLock(dir), next);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

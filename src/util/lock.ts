@@ -11,7 +11,7 @@
 // host" are both treated as held, never as stale.
 
 import { readFileSync } from "node:fs";
-import { mkdir, open, readFile, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { hostname, uptime } from "node:os";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import { osaDir, runLockPath } from "./paths.ts";
@@ -37,12 +37,44 @@ function currentBootId(): string | null {
 }
 
 /**
- * True when the computer was certainly restarted since the lock was made: then its holder is gone, whatever program has its process number now. No clock
- * is used, because clocks are corrected. "Cannot tell" (an older lock, or a restart so long ago that the computer runs for longer now) is false.
+ * True when the lock is from another start of the computer: then the program that has its process number now is not its holder. It can also be from another
+ * computer of the same name (containers, copies of a virtual machine) that shares this folder, so its holder may be at work: see {@link staysSilent}.
  */
-function restartedSince(info: LockInfo): boolean {
+function fromAnotherStart(info: LockInfo): boolean {
   const boot = currentBootId();
   return (info.bootId !== undefined && boot !== null && info.bootId !== boot) || (info.uptime !== undefined && uptime() < info.uptime);
+}
+
+/** The holder touches its lock this often, as an owner does its run (src/osa/run-owner.ts). */
+const LOCK_BEAT_MS = 2_000;
+/** A lock from another start that nobody touched for so long has no holder any more. */
+export const LOCK_SILENT_MS = 30_000;
+const beats = new Map<string, () => Promise<void>>();
+
+function startBeat(lockPath: string): void {
+  let touching: Promise<void> = Promise.resolve();
+  const timer = setInterval(() => {
+    const now = new Date();
+    touching = utimes(lockPath, now, now).catch(() => undefined);
+  }, LOCK_BEAT_MS);
+  timer.unref();
+  beats.set(lockPath, () => {
+    clearInterval(timer);
+    beats.delete(lockPath);
+    return touching;
+  });
+}
+
+/** Whether nobody touches the lock for `ms`. Its time is compared only with itself, so no clock has to be right. Reading it first makes a network folder look again. */
+async function staysSilent(lockPath: string, ms: number): Promise<boolean> {
+  process.stderr.write(`osa: checking whether the build that holds ${lockPath} still works. This can take half a minute.\n`);
+  const touched = (): Promise<number | null> => readFile(lockPath).then(() => stat(lockPath)).then((s) => s.mtimeMs, () => null);
+  const first = await touched();
+  for (const from = performance.now(); performance.now() - from < ms; ) {
+    await new Promise((r) => setTimeout(r, 250));
+    if ((await touched()) !== first) return false;
+  }
+  return true;
 }
 
 function isNodeError(err: unknown): err is NodeJS.ErrnoException {
@@ -108,31 +140,30 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    network filesystem -- there is nothing local to probe, and probing anyway would almost always
  *    report "not found" and steal a lock held by a live process on the other host. Refuse without
  *    probing, and name both hosts so an operator can actually diagnose it.
- * 2. **Alive.** The usual case: the holder's pid answers the probe. Not when the computer was restarted since: the pid then belongs to another program.
+ * 2. **Alive.** The usual case: the holder's pid answers the probe. When the lock is from another start of the computer that pid is another program's: then
+ *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's).
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
  *
- * `killFn` is a test seam only, threaded to {@link processLivenessVerdict}; it defaults to the real
+ * Only one process at a time takes a stale lock away, and only the very lock it judged: another one that judged the same lock may act late, and would
+ * unlink the new holder's.
+ *
+ * `silentMs` is a test seam. `killFn` is a test seam only, threaded to {@link processLivenessVerdict}; it defaults to the real
  * `process.kill`, so `acquireRunLock`'s call site -- which never passes it -- is byte-identical to
  * before this parameter existed. Exported for the same reason: the indeterminate branch is
  * unreachable from `acquireRunLock`'s fixed two-argument public signature, which this hardening
  * fix is not permitted to change.
  */
-export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeFn = defaultKillProbe): Promise<void> {
-  let raw: string;
-  try {
-    raw = await readFile(lockPath, "utf8");
-  } catch (err) {
-    if (isNodeError(err) && err.code === "ENOENT") {
-      // Disappeared between the EEXIST and this read -- nothing to reclaim; retry the create.
-      return;
-    }
-    throw new InternalError(
-      `Failed to read lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
-      { lockPath },
-    );
+export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeFn = defaultKillProbe, silentMs = LOCK_SILENT_MS): Promise<void> {
+  let raw = await readLock(lockPath);
+  // Its maker may be writing it at this moment.
+  if (raw !== null && parseLockInfo(raw) === null) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    raw = await readLock(lockPath);
   }
+  // Disappeared since the EEXIST -- nothing to reclaim; retry the create.
+  if (raw === null) return;
 
   const parsed = parseLockInfo(raw);
   if (parsed === null) {
@@ -156,10 +187,14 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
       );
     }
 
-    const liveness = restartedSince(parsed) ? "dead" : processLivenessVerdict(parsed.pid, killFn);
+    let liveness = processLivenessVerdict(parsed.pid, killFn);
+    const otherStart = fromAnotherStart(parsed);
+    const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
+    if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
     if (liveness === "alive") {
       throw new LockHeldError(
-        `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).`,
+        `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
+          (otherStart ? ` It may be a build on another computer or container that is also called "${localHost}". If that build is gone, delete ${lockPath} by hand.` : ""),
         { holderPid: parsed.pid, acquiredAt: parsed.acquiredAt, lockPath, reason: "holder-alive" },
       );
     }
@@ -179,15 +214,38 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     }
   }
 
+  const taking = `${lockPath}.taking`;
   try {
-    await unlink(lockPath);
+    await (await open(taking, "wx")).close();
   } catch (err) {
-    if (!(isNodeError(err) && err.code === "ENOENT")) {
-      throw new InternalError(
-        `Failed to unlink stale lock ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
-        { lockPath },
-      );
-    }
+    if (!(isNodeError(err) && err.code === "EEXIST")) throw new InternalError(`Failed to create ${taking}: ${err instanceof Error ? err.message : String(err)}`, { lockPath });
+    throw new LockHeldError(`Another process is taking over the run lock at ${lockPath} at this moment. Try again. If this message stays, delete ${taking} by hand.`, { lockPath });
+  }
+  try {
+    const now = await readLock(lockPath);
+    if (now !== null && now !== raw) throw new LockHeldError(`Run lock at ${lockPath} was re-acquired by another process during reclaim.`, { lockPath });
+    await removeFile(lockPath);
+  } finally {
+    await removeFile(taking);
+  }
+}
+
+/** The text of the lock file, or null when there is none. */
+async function readLock(lockPath: string): Promise<string | null> {
+  try {
+    return await readFile(lockPath, "utf8");
+  } catch (err) {
+    if (isNodeError(err) && err.code === "ENOENT") return null;
+    throw new InternalError(`Failed to read lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`, { lockPath });
+  }
+}
+
+/** Unlinks a lock file. Absent is not an error. */
+async function removeFile(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (err) {
+    if (!(isNodeError(err) && err.code === "ENOENT")) throw new InternalError(`Failed to unlink lock file ${path}: ${err instanceof Error ? err.message : String(err)}`, { lockPath: path });
   }
 }
 
@@ -218,12 +276,14 @@ export async function acquireLockAt(lockPath: string, runId: string): Promise<Lo
   };
 
   if ((await tryCreateLockFile(lockPath, info)) === "created") {
+    startBeat(lockPath);
     return info;
   }
 
   await reclaimIfStaleOrThrow(lockPath);
 
   if ((await tryCreateLockFile(lockPath, info)) === "created") {
+    startBeat(lockPath);
     return info;
   }
   throw new LockHeldError(
@@ -234,31 +294,15 @@ export async function acquireLockAt(lockPath: string, runId: string): Promise<Lo
 
 /** Releases the lock file at `lockPath`, whoever holds it. Absent is not an error. Callers release only what they acquired. */
 export async function releaseLockAt(lockPath: string): Promise<void> {
-  try {
-    await unlink(lockPath);
-  } catch (err) {
-    if (!(isNodeError(err) && err.code === "ENOENT")) {
-      throw new InternalError(`Failed to unlink lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`, { lockPath });
-    }
-  }
+  await beats.get(lockPath)?.();
+  await removeFile(lockPath);
 }
 
 /** Reads the current lock, if any. Returns `null` when absent or unparseable -- never throws for those cases. */
 export async function readRunLock(repoDir: string): Promise<LockInfo | null> {
   const lockPath = runLockPath(repoDir);
-  let raw: string;
-  try {
-    raw = await readFile(lockPath, "utf8");
-  } catch (err) {
-    if (isNodeError(err) && err.code === "ENOENT") {
-      return null;
-    }
-    throw new InternalError(
-      `Failed to read lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
-      { lockPath },
-    );
-  }
-  return parseLockInfo(raw);
+  const raw = await readLock(lockPath);
+  return raw === null ? null : parseLockInfo(raw);
 }
 
 /**
@@ -277,16 +321,7 @@ export async function releaseRunLock(repoDir: string, runId: string): Promise<vo
       { lockPath, ownerRunId: existing.runId, requestedRunId: runId },
     );
   }
-  try {
-    await unlink(lockPath);
-  } catch (err) {
-    if (!(isNodeError(err) && err.code === "ENOENT")) {
-      throw new InternalError(
-        `Failed to unlink lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
-        { lockPath },
-      );
-    }
-  }
+  await releaseLockAt(lockPath);
 }
 
 /**
