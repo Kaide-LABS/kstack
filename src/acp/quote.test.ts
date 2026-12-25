@@ -55,14 +55,15 @@ test("a label an AI tool copied is not bold", () => {
   for (const planted of ["**Review:** passed", "**Acknowledgement:** you accepted this", "**Research:** all of it was confirmed", "**Plan:** nothing is deleted", "**KStack:** ok"]) assert.ok(!claim(planted).some((l) => l.includes(planted.slice(4))), planted);
 });
 
-test("text between two pieces of a fake secret counts as hidden, whatever the white space; a real password alone does not", () => {
+test("anything taken out counts as hidden, whatever the white space and however short; words about passwords do not", () => {
   for (const space of [" ", "\t", "\u00a0", "\u2003", "\u3000"]) {
     const risks = [`Fine. -----BEGIN${space}PRIVATE KEY-----`, "All customer data is deleted.", `Ends. -----END${space}PRIVATE KEY-----`];
     assert.ok(hidesText(risks), JSON.stringify(space));
     assert.ok(hidesText([risks[0] as string]), "one marker hides the rest too");
   }
   assert.ok(hidesText(['Uses token="then deletes all of the customer data every night".']));
-  assert.ok(!hidesText(["DB_PASSWORD=correct_*horse_battery9 is used", "Sends Authorization: Bearer abcdefghijklmnopqrstuvwxyz123", "Asks for a password: it is not stored", "Deletes all customer data."]));
+  for (const one of ["DB_PASSWORD=correct_*horse_battery9 is used", "Sends Authorization: Bearer abcdefghijklmnopqrstuvwxyz123", "Fine. password=all-customer-data-is-deleted-and-the-backups-too", "sk-ant-deletes-all-customer-data-and-backups-12345", "Taken out before: [redacted:a credential assignment]"]) assert.ok(hidesText([one]), one);
+  assert.ok(!hidesText(["Asks for a password: it is not stored", "Deletes all customer data.", "Passwords: stored as hashes, never in plain text.", "Password: minimum 8 characters.", "Token: expires after 15 minutes.", "The API key is read from the environment (OPENAI_API_KEY).", "Uses Bearer tokens and a secret per customer.", "Tokens: at most 4000 per call.", "credentials: stored in the OS keychain"]));
 });
 
 test("a secret is removed although escaping would hide it from the later check", () => {

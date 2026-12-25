@@ -135,12 +135,12 @@ function textRequest(overrides: Partial<TextRequest> = {}): TextRequest {
 }
 
 /** The settings the invocation points at: `--settings <file>`, never inline JSON (see provider-isolation.ts for why). */
-function settingsOf(args: readonly string[]): { claudeMdExcludes: string[] } {
+function settingsOf(args: readonly string[]): { claudeMdExcludes: string[]; disableAllHooks?: boolean } {
   const at = args.indexOf("--settings");
   assert.ok(at >= 0, `no --settings in ${args.join(" ")}`);
   const file = args[at + 1] as string;
   assert.ok(!file.trim().startsWith("{"), "the settings must be a file path, not inline JSON");
-  return JSON.parse(readFileSync(file, "utf8")) as { claudeMdExcludes: string[] };
+  return JSON.parse(readFileSync(file, "utf8")) as { claudeMdExcludes: string[]; disableAllHooks?: boolean };
 }
 
 test("claude-code build turn: --settings excludes the operator's memory files by absolute forward-slash path, auto-memory is off, project files are not excluded", async () => {
@@ -230,6 +230,8 @@ test("makeTextCall sends the exclusion in the args and the env var in the enviro
   const codex = seen.find((s) => s.command === "codex");
   assert.ok(claude !== undefined && codex !== undefined);
   assert.ok(settingsOf(claude.args).claudeMdExcludes.length >= 2);
+  // A text call is made before the approval too, so the hooks of a project's .claude/settings.json are off; a build turn (test above) keeps them.
+  assert.equal(settingsOf(claude.args).disableAllHooks, true);
   assert.equal(claude.env?.["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
   assert.ok(!codex.args.includes("--settings"));
   assert.equal(codex.env?.["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);

@@ -15,6 +15,7 @@ import { combineHashPath, combinePath, handoffPath, partCopyDir } from "../util/
 import { checkCommitNeutrality } from "../verify/commits.ts";
 import { verifyContinuation } from "../verify/continuity.ts";
 import { changedPaths, commitsBetween, revParse } from "../verify/git.ts";
+import { afterApproval } from "../util/exec.ts";
 import { combineParts, type CombinePart } from "./parts-combine.ts";
 import { partName, type PartLetter } from "./parts-index.ts";
 import { reconcileHandoffRecord } from "./record.ts";
@@ -333,7 +334,7 @@ test("commitCombine: a pre-commit hook that changes the merge is reported with t
   const { main, mergedFiles } = await mergedMain();
   try {
     await installHook(main, "pre-commit", ["#!/bin/sh", 'echo "// formatted" >> src/slug.ts', "git add src/slug.ts", ""]);
-    const out = await commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles });
+    const out = await afterApproval(() => commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles }));
     assert.equal(out.ok, false);
     if (out.ok) return;
     const commit = await revParse(main.repoDir, "HEAD");
@@ -350,7 +351,7 @@ test("commitCombine: a commit-msg hook that adds an attribution trailer is repor
   const { main, mergedFiles } = await mergedMain();
   try {
     await installHook(main, "commit-msg", ["#!/bin/sh", 'printf "\\nCo-Authored-By: Claude <noreply@example.com>\\n" >> "$1"', ""]);
-    const out = await commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles });
+    const out = await afterApproval(() => commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles }));
     assert.equal(out.ok, false);
     if (out.ok) return;
     const commit = await revParse(main.repoDir, "HEAD");
@@ -1238,7 +1239,7 @@ test("neutralCommitProblem is null for the combine's own commit, and gives commi
   const { main, mergedFiles } = await mergedMain();
   try {
     await installHook(main, "commit-msg", ["#!/bin/sh", "printf '\\nCo-Authored-By: Claude <noreply@anthropic.com>\\n' >> \"$1\"", "exit 0"]);
-    const done = await commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles });
+    const done = await afterApproval(() => commitCombine({ repoDir: main.repoDir, phase: PHASE, parts: ["A", "B"], mergedFiles }));
     assert.equal(done.ok, false);
     if (done.ok) throw new Error("expected a refusal");
     const head = await revParse(main.repoDir, "HEAD");

@@ -13,6 +13,7 @@ import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
 import { AGENT_SPECS } from "./spec.ts";
+import { afterApproval } from "../util/exec.ts";
 import { ApplicationReportSchema, applicationNotes, buildApplicationPrompt, chooseApplicationProvider, collectCriteria, createSandbox, evaluateEvidence, runApplicationAgent, writeApplicationReport } from "./application.ts";
 import { ImplicationReportSchema, applyImplications, buildImplicationPrompt, runImplicationAgent } from "./implication.ts";
 import { LateralReportSchema, chooseLateralProvider, extractPlannedArchitecture, renderAlternatives, runLateralArchitectureAgent } from "./lateral-architecture.ts";
@@ -277,7 +278,7 @@ test("application agent: a sandbox that cannot be deleted (EPERM on a folder the
 test("the sandbox is a real git clone of the COMMITTED state only, and is removed on cleanup", async () => {
   const repoDir = await tempGitRepo();
   await writeFile(`${repoDir}/untracked.txt`, "not committed", "utf8");
-  const sb = await createSandbox(repoDir);
+  const sb = await afterApproval(() => createSandbox(repoDir));
   assert.ok((await stat(`${sb.dir}/README.md`)).isFile());
   await assert.rejects(stat(`${sb.dir}/untracked.txt`), "uncommitted files are not in the copy");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.dir }).toString().trim();
@@ -324,5 +325,9 @@ test("only providers that declare `execute` can serve an execute call; claude ge
   assert.equal(refused.outcome.ok, false);
   assert.match(refused.outcome.failure?.message ?? "", /cannot run commands/);
   assert.equal(spawned, false);
+
+  let own: unknown;
+  await makeTextCall({ runProcessFn: (o) => { own = o.ownGroup; return Promise.resolve(raw()); } })("claude-code", req(false), "spec");
+  assert.equal(own, true, "a stop reaches everything the AI tool started");
   void FAKE_SPEC_REPLY;
 });

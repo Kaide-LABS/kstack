@@ -28,7 +28,7 @@ import { ExitCode, InternalError, LockHeldError, MissingHandoffError, RelaySchem
 import { getRole } from "../domain/roles.ts";
 import type { ContinuityVerdict, ContinuityVerdictLabel } from "../verify/continuity.ts";
 import { verifyContinuation } from "../verify/continuity.ts";
-import { changedPathsNoRenames, commitsBetween, diffText, resetHard, resetSoft, revParse, stageAllAndCommit, workingTreeChanges, workingTreeFingerprint } from "../verify/git.ts";
+import { changedPathsNoRenames, commitLeftovers, commitsBetween, diffText, resetHard, resetSoft, revParse, workingTreeChanges, workingTreeFingerprint } from "../verify/git.ts";
 import type { ResumeSnapshot } from "./resume-snapshot.ts";
 import { discardResumeSnapshot, restoreResumeSnapshot, takeResumeSnapshot } from "./resume-snapshot.ts";
 import { cutOffWorkUsable } from "./cut-off-work.ts";
@@ -53,7 +53,7 @@ import { homedir } from "node:os";
 import { kiroRunWarnings } from "./provider-isolation.ts";
 import { OSA_DIR_NAME, agentTestReportPath, buildTurnsPath, handoffPath, repoRelToAbs, toRepoRelPosix } from "../util/paths.ts";
 import { sha256File } from "../util/hash.ts";
-import { cancellableSleep, currentRunSignal, outsideCancelScope, runCancelScope, runProcess } from "../util/exec.ts";
+import { afterApproval, cancellableSleep, currentRunSignal, outsideCancelScope, runCancelScope, runProcess } from "../util/exec.ts";
 import { ensureChatLogGitignore } from "./chat-log.ts";
 import { nextPhaseSpecPath } from "./artifacts.ts";
 import type { VerifiedCombineRecord } from "./combine-record.ts";
@@ -1113,6 +1113,10 @@ async function runExtendedPreflight(
  * propagation). Implements PHASE_3_SPEC.md §6.5.
  */
 export async function runDispatch(config: RunConfig, deps?: RunDispatchDeps): Promise<RunResult> {
+  return afterApproval(() => dispatch(config, deps));
+}
+
+async function dispatch(config: RunConfig, deps?: RunDispatchDeps): Promise<RunResult> {
   // A combined review (reviewer_only) is refused before preflight, the lock or any turn, unless it has its verified combine record. A resume goes
   // through here too, so a resumed combined review is refused the same way.
   if (config.reviewer_only === true) {
@@ -1192,7 +1196,7 @@ async function readRoleTaskInstructions(config: RunConfig): Promise<{ executor: 
 /** Commits what a combined review's reviewer left uncommitted (never `.osa/`), as the sequential turn does, and returns the paths it committed. */
 async function commitReviewerLeftovers(repoDir: string): Promise<string[]> {
   const before = await revParse(repoDir, "HEAD");
-  await stageAllAndCommit(repoDir, "chore: commit the reviewer's leftover changes", [OSA_DIR_NAME]);
+  await commitLeftovers(repoDir, "chore: commit the reviewer's leftover changes", [OSA_DIR_NAME]);
   return [...(await changedPathsNoRenames(repoDir, before, await revParse(repoDir, "HEAD")))];
 }
 

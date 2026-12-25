@@ -5,7 +5,7 @@ import { access, mkdir, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/exec.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
-import { workingTreeChanges } from "../verify/git.ts";
+import { projectNames, workingTreeChanges } from "../verify/git.ts";
 
 // ---- Throwaway files -------------------------------------------------------------------------------------------------------------------------------
 //
@@ -75,7 +75,7 @@ async function referencedCandidates(repoDir: string, candidates: readonly string
 async function addedSince(repoDir: string, sinceCommit: string): Promise<string[]> {
   const result = await runProcess({ command: "git", args: ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", `${sinceCommit}..HEAD`], cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS });
   if (result.exitCode !== 0) return [];
-  return result.stdout.split("\0").filter((p) => p !== "");
+  return result.stdout.split("\0").filter((p) => p !== "").map(await projectNames(repoDir));
 }
 
 /**
@@ -89,7 +89,7 @@ export async function setAsideScratchFiles(repoDir: string, runId: string, optio
   const before = options.untrackedBefore ?? new Set<string>();
   const found = new Set(untracked.filter((p) => looksLikeScratch(p) && !before.has(p)));
   if (options.sinceCommit !== undefined) for (const p of await addedSince(repoDir, options.sinceCommit)) if (looksLikeScratch(p) && (await exists(join(repoDir, p)))) found.add(p);
-  const candidates = [...found];
+  const candidates = [...found].filter((p) => !p.startsWith("../")); // a file outside the project is not ours to move
   const kept = candidates.length === 0 ? new Set<string>() : await referencedCandidates(repoDir, candidates);
   const moved: string[] = [];
   const failed: string[] = [];

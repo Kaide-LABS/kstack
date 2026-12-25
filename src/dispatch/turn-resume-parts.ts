@@ -252,7 +252,7 @@ async function planOnePart(input: {
   const work = resume.cutOff;
   if (resume.unfinished !== null && work !== undefined && work.unproven.length > 0) {
     return fail(
-      `${String(work.unproven.length)} commit(s) on its branch since its unfinished turn started are not in the ledger, so they cannot be shown to be that turn's own work (${work.why ?? "unproven"})`,
+      `${String(work.unproven.length)} commit(s) on its branch since its unfinished turn started are not in the ledger, so they cannot be shown to be that turn's own work (${work.why ?? "unproven"}); the first of them is ${work.unproven[0] as string}`,
     );
   }
 

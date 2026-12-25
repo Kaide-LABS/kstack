@@ -418,20 +418,23 @@ test("runTurn: the environment passed to runProcessFn is {...process.env-with-un
   }
 });
 
-test("runTurn: timeoutMs passes straight through to runProcessFn, unmodified", async () => {
+test("runTurn: timeoutMs passes straight through to runProcessFn, unmodified, and the turn asks to keep the project's folders on PATH (a virtual environment)", async () => {
   const dir = await freshRepo();
   try {
     await commitFile(dir, "foo.txt", "v0\n", "initial");
     let capturedTimeout: number | undefined;
+    let keepsPath: boolean | undefined;
     const req = baseReq({ repoDir: dir, timeoutMs: 123456 });
     const fakeRunProcess: typeof runProcess = async (o) => {
       capturedTimeout = o.timeoutMs;
+      keepsPath = o.keepProjectPath;
       return { exitCode: 1, signal: null, stdout: "", stderr: "boom", durationMs: 1, timedOut: false };
     };
 
     await runTurn(req, { adapter: new FakeAdapter(), runProcessFn: fakeRunProcess });
 
     assert.equal(capturedTimeout, 123456);
+    assert.equal(keepsPath, true);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

@@ -10,6 +10,7 @@ import { RunCancelledError } from "../domain/errors.ts";
 import type { OsaConfig } from "../domain/osa-config.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { cancellableSleep, currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
+import { showHidden } from "../util/hidden-meaning.ts";
 import { suiteOutputPath } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { revParse, uncommittedPaths } from "../verify/git.ts";
@@ -82,9 +83,9 @@ export function remoteBranchName(prefix: string, osaRunId: string, phase: number
 export function describeRemoteTests(tests: OsaConfig["tests"]): string[] {
   if (tests.runner !== "github-actions") return [];
   const r = tests.remote;
-  const workflow = r.workflow === undefined ? "any workflow the push triggers" : `the workflow ${r.workflow}`;
+  const workflow = r.workflow === undefined ? "any workflow the push triggers" : `the workflow ${showHidden(r.workflow)}`;
   return [
-    `**Test runner:** GitHub Actions (tests.runner). Tests will run on GitHub Actions: Harnessify pushes branch \`${r.branchPrefix}<run id>-p<phase>\` to remote \`${r.remote}\` (this sends the code under test to that remote), waits up to ${formatMinutes(r.waitMs)} for ${workflow}, then deletes the branch. The command above is not run on this machine, and if the remote run cannot be read the tests are reported as unverified; they are never run locally instead.`,
+    `**Test runner:** GitHub Actions (tests.runner). Tests will run on GitHub Actions: Harnessify pushes branch \`${showHidden(r.branchPrefix)}<run id>-p<phase>\` to remote \`${showHidden(r.remote)}\` (this sends the code under test to that remote), waits up to ${formatMinutes(r.waitMs)} for ${workflow}, then deletes the branch. The command above is not run on this machine, and if the remote run cannot be read the tests are reported as unverified; they are never run locally instead.`,
   ];
 }
 

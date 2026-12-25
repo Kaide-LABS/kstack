@@ -113,6 +113,19 @@ test("sessionLogTargets: copilot-cli watches session-state and logs under COPILO
   assert.deepEqual(sessionLogTargets({ provider: "antigravity-cli", repoDir: ".", cwd: ".", env: {}, homeDir: HOME }), []);
 });
 
+test("fileChangeProbe: in a project in a subfolder of a repository, writes under its .osa/ do not count either", { timeout: 20_000 }, async () => {
+  await withRepo(async (repo) => {
+    await mkdir(join(repo, "app", ".osa"), { recursive: true });
+    const probe = fileChangeProbe(join(repo, "app"));
+    const fp = async (): Promise<unknown> => fingerprintOf(await probe.sample(CTX));
+    const before = await fp();
+    await writeFile(join(repo, "app", ".osa", "events.jsonl"), "one\n", "utf8");
+    assert.deepEqual(await fp(), before);
+    await writeFile(join(repo, "app", "code.txt"), "one\n", "utf8");
+    assert.notDeepEqual(await fp(), before);
+  });
+});
+
 test("fileChangeProbe: a re-edit of an already-modified file changes the fingerprint; writes under .osa/ do not", { timeout: 20_000 }, async () => {
   await withRepo(async (repo) => {
     const probe = fileChangeProbe(repo);

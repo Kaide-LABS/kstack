@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { forgetPart, readPartsIndex, upsertPart } from "../dispatch/parts-index.ts";
+import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { acquireLockAt } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
@@ -28,6 +29,17 @@ async function setUp(state: "none" | "pending" | "running" | "built" = "running"
   if (state !== "none") for (const s of order.slice(0, order.indexOf(state) + 1)) await upsertPart(repoDir, runId, { ...entry, state: s });
   return { repoDir, runId, path: made.path, branch: made.branch, root };
 }
+/** What a builder's ledger in `dir` holds once its first turn has started. */
+async function writeStartedTurn(dir: string, runId: string): Promise<void> {
+  const path = join(dir, ".osa", "runs", runId, "build-turns.json");
+  await mkdir(dirname(path), { recursive: true });
+  const entry = {
+    phase: 1, phase_run_id: randomUUID(), part: "p1-a", turn_index: 0, slot_index: 0, archetype: "executor", provider: "codex-cli", session: { support: "none", id: null, mode: "none" }, state: "started",
+    head_before: git(dir, "rev-parse", "HEAD"), commits: [], handoff_path: "x.json", failure_kind: null, started_at: "2026-12-01T10:00:00.000Z", ended_at: null,
+  };
+  await writeFile(path, JSON.stringify({ schema_version: 1, osa_run_id: runId, entries: [entry] }));
+  assert.equal((await readTurnLedger(dir, runId))?.entries.length, 1);
+}
 const branches = (repoDir: string): string => git(repoDir, "branch", "--list", "osa/*");
 
 for (const state of ["none", "pending", "running"] as const) {
@@ -43,6 +55,27 @@ for (const state of ["none", "pending", "running"] as const) {
   });
 }
 
+test("a project in a folder of a larger repository: the builder's ledger is found there, so a builder that has started stays as it is", async () => {
+  const top = await realpath(await tempGitRepo());
+  const project = join(top, "pkg");
+  await mkdir(project);
+  await writeFile(join(project, "a.txt"), "x\n");
+  git(top, "add", "-A");
+  git(top, "commit", "-qm", "project");
+  const baseSha = git(top, "rev-parse", "HEAD");
+  for (const started of [true, false]) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "kstack-unstarted-")));
+    const runId = randomUUID();
+    const made = await createPartWorktree({ repoDir: project, root, runId, part: "p1-a", baseSha });
+    if (!made.created) throw new Error(made.reason);
+    const entry = { phase: 1, part: "A" as const, name: "p1-a", phase_run_id: randomUUID(), updated_at: "2026-12-01T10:00:00.000Z" };
+    for (const state of ["pending", "running"] as const) await upsertPart(project, runId, { ...entry, state });
+    if (started) await writeStartedTurn(join(made.path, "pkg"), runId);
+    assert.deepEqual(await clearUnstartedParts(project, runId), started ? [] : ["p1-a"]);
+    assert.equal(existsSync(made.path), started);
+  }
+});
+
 test("a half made worktree and files left in one are moved aside, never deleted", async () => {
   const r = await setUp("pending");
   await writeFile(join(r.path, "from-the-install.txt"), "keep me\n");
@@ -53,9 +86,27 @@ test("a half made worktree and files left in one are moved aside, never deleted"
   assert.equal((await createPartWorktree({ repoDir: r.repoDir, root: r.root, runId: r.runId, part: "p1-a", baseSha: git(r.repoDir, "rev-parse", "HEAD") })).created, true);
 });
 
+test("nothing somebody left in the folder is deleted: not a file git ignores, and not a commit without a branch", async () => {
+  const r = await setUp();
+  await writeFile(join(r.repoDir, ".git", "info", "exclude"), ".env\n");
+  await writeFile(join(r.path, ".env"), "KEEP=1\n");
+  git(r.path, "checkout", "-q", "--detach");
+  git(r.path, "commit", "--allow-empty", "-m", "first of mine");
+  git(r.path, "commit", "--allow-empty", "-m", "second of mine");
+  const mine = git(r.path, "rev-parse", "HEAD");
+  git(r.path, "checkout", "-q", r.branch);
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId), ["p1-a"]);
+  const [aside] = (await readdir(r.root)).filter((n) => n.startsWith("p1-a.unused-"));
+  assert.equal(await readFile(join(r.root, aside as string, ".env"), "utf8"), "KEEP=1\n");
+  const kept = git(r.repoDir, "for-each-ref", "--format=%(objectname)", "refs/heads/kstack-unused/");
+  assert.equal(kept, mine, "one branch for the two commits");
+  assert.equal(branches(r.repoDir), "");
+});
+
 test("a part with any sign of work, a live lock, or a record that cannot be read stays as it is", async () => {
   const signs: Record<string, (r: Awaited<ReturnType<typeof setUp>>) => Promise<void> | void> = {
     "a commit on its branch": (r) => void git(r.path, "commit", "--allow-empty", "-m", "work"),
+    "a turn in its ledger, with nothing committed yet": (r) => writeStartedTurn(r.path, r.runId),
     "a ledger that cannot be read": async (r) => {
       const path = join(r.path, ".osa", "runs", r.runId, "build-turns.json");
       await mkdir(dirname(path), { recursive: true });

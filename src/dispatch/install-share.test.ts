@@ -29,7 +29,7 @@ interface Setup {
   readonly dirs: readonly string[];
 }
 
-async function setup(t: { after: (fn: () => Promise<void>) => void }, opts: { readonly gitignore?: string; readonly parts?: number } = {}): Promise<Setup> {
+async function setup(t: { after: (fn: () => Promise<void>) => void }, opts: { readonly gitignore?: string; readonly parts?: number; readonly sub?: string } = {}): Promise<Setup> {
   const repo = await mkdtemp(join(tmpdir(), "osa-share-repo-"));
   const root = await mkdtemp(join(tmpdir(), "osa-share-root-"));
   t.after(async () => {
@@ -41,6 +41,10 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }, opts: { re
   await git(repo, ["config", "user.name", "t"]);
   await writeFile(join(repo, ".gitignore"), opts.gitignore ?? "node_modules/\n.venv/\n", "utf8");
   await writeFile(join(repo, "package.json"), '{"name":"fixture"}\n', "utf8");
+  if (opts.sub !== undefined) {
+    await mkdir(join(repo, opts.sub));
+    await writeFile(join(repo, opts.sub, "package.json"), '{"name":"in a subfolder"}\n', "utf8");
+  }
   await git(repo, ["add", "-A"]);
   await git(repo, ["commit", "--quiet", "-m", "base"]);
   const base = await git(repo, ["rev-parse", "HEAD"]);
@@ -48,7 +52,7 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }, opts: { re
   for (const letter of ["a", "b", "c", "d", "e"].slice(0, opts.parts ?? 3)) {
     const created = await createPartWorktree({ repoDir: repo, root: join(root, "wt"), runId: RUN, part: `p1-${letter}`, baseSha: base });
     if (!created.created) throw new Error(created.reason);
-    dirs.push(created.path);
+    dirs.push(join(created.path, opts.sub ?? ""));
   }
   return { repo, root: join(root, "wt"), base, dirs };
 }
@@ -124,6 +128,19 @@ test("three parts start together: the command runs once, the other two copy its 
   assert.equal(existsSync(join(s.root, WARM_DIR_NAME)), false);
   await share.dispose();
   assert.ok(out.every((o) => o.copyMs !== null || o.how === "ran"));
+});
+
+test("a project in a subfolder: its .osa/, which git does not ignore, does not stop the parts from sharing one install", async (t) => {
+  const s = await setup(t, { sub: "mein prøjekt" });
+  for (const dir of s.dirs) {
+    await mkdir(join(dir, ".osa"));
+    await writeFile(join(dir, ".osa", "note.txt"), "KStack's own\n", "utf8");
+  }
+  const counter: Counter = { installs: [] };
+  const share = createInstallShare({ installCommand: NPM_CI, root: s.root, baseSha: s.base }) as InstallShare;
+  const out = await Promise.all(s.dirs.map(runner(s, counter, share)));
+  await share.dispose();
+  assert.deepEqual(out.map((o) => o.how).sort(), ["copied", "copied", "ran"]);
 });
 
 test("the install changed more than node_modules: nothing is copied, and every part runs the command in its own worktree, with the reason", async (t) => {

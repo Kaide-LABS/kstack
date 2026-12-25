@@ -70,6 +70,26 @@ harnessify "Build a command line tool that counts the words in text files and pr
 
 Harnessify shows a plain-language plan and asks you to confirm once; after that it runs on its own.
 
+Install your AI tools and git outside the project: one that lies only in the project's repository (`npm install --save-dev`, then `npx`) is not
+started, because a project can hold a harmful program under that name. The same holds for a `node` that lies only in the project: a tool that needs it
+does not start.
+
+Until you approve a build, Harnessify switches off what the repository itself could start through git: its hooks, its file system monitor, and the
+filters and signing programs that only its own `.git/config` names (git-lfs keeps working). Git fetches nothing until then either. If the folder is a partial clone in
+which something needed is missing, the run stops and says how to get it. After the approval your commit hooks run as at a commit by hand. If the project's own `.claude/settings.json` or `settings.local.json` names a helper program, or sets a variable that loads code or sends the talk
+elsewhere (for example `ANTHROPIC_BASE_URL`), a run with Claude Code stops before the first AI call and names the entry. If you trust the folder, add it
+to your own `~/.osa/config.json`, never to the project's config: `{ "allowProjectSettings": ["/full/path/of/the/folder"] }`.
+
+This protection is made for a project that you download from GitHub: `git clone` brings no settings or hooks of the other side's `.git` folder.
+A project folder that somebody copied with its hidden `.git` folder (for example in a zip) can hold settings that start programs before you approve
+anything; open such folders only from people you trust.
+
+**Not covered yet:** project files of OpenCode, Copilot CLI and Antigravity (for example `.opencode/plugins/`, `.github/hooks/`, `.agents/hooks.json`) may start
+programs before you approve anything. Look at them before you use one of these tools in a project that somebody else wrote.
+
+In a subfolder of a larger repository Harnessify commits and resets only that
+folder; if a builder changed files beside it, you are told which ones.
+
 ## Use Harnessify from your AI tool (MCP)
 
 Harnessify is also a local MCP server, so you can build from inside Claude Code, Cursor, VS Code or any MCP client instead of the terminal.
@@ -137,6 +157,16 @@ The project config is read from `harnessify.config.json` if that file exists, ot
 
 Every key is optional; these are the defaults. A typo'd key is an error, not silently ignored.
 
+**Only in your own config.** Six settings name a program to start, an address to send to or a folder to build in: `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`,
+`index.semantic.baseUrl`, `index.semantic.apiKeyEnv` and `build.parallel.worktreeRoot`. A seventh, `allowProjectSettings` (see "Quick start"), is your word for a folder. They count only in your own config in your home folder, `~/.osa/config.json` (the same shape as the
+project's file). A project that sets one is refused with a message that names the setting: a project is often written by somebody else, and these work before you
+have approved anything. If you had one in a project, move it.
+
+**For limits and checks the stricter value wins.** A project may lower a limit (cost, time, how much runs at once), but not raise it above yours, or above the default where you set none.
+It may switch a check on, but not off against your config. The lists `process.riskyPaths`, `level.hardPaths` and `level.hardKeywords` are joined. No run is refused for this: the stricter value is
+used, and the warnings name the line for your own config if you want more. The approval says which commands, AI tools and weaker checks the project chose. Flags for one run win as before.
+All rules: [docs/osa/STRICTER_LIMIT_WINS.md](docs/osa/STRICTER_LIMIT_WINS.md).
+
 ```jsonc
 {
   "intake":   { "autoLockWhenNoRisky": true, "quoteStatedRules": false },
@@ -166,7 +196,7 @@ Every key is optional; these are the defaults. A typo'd key is an error, not sil
 }
 ```
 
-**User-level defaults.** A file `~/.osa/config.json` (or the file named by the environment variable `OSA_USER_CONFIG`, an absolute path) holds the same keys as `osa.config.json` and applies to every project. Each project's `osa.config.json` is merged over it: objects merge key by key, arrays and single values in the project file replace the user file's, and the project wins. A missing user file is ignored; one that is not valid JSON or has a typo'd key stops Harnessify with an error naming the file. When it applies, the run's warnings say so, and `harnessify features` / `harnessify doctor --json` report a switch only it sets as `user-config`. For example, `{"build":{"parallel":{"enabled":true}}}` turns the build swarm on for every project (it still needs the passing gate record for the exact build). A `providers.pair` or `roles` in the user file counts as set, so Harnessify no longer chooses the seats from what is installed.
+**User-level defaults.** A file `~/.osa/config.json` (or the file named by the environment variable `OSA_USER_CONFIG`, an absolute path) holds the same keys as `osa.config.json` and applies to every project. Each project's `osa.config.json` is merged over it: objects merge key by key, arrays and single values in the project file replace the user file's, and the project wins, except for limits and checks (above). A missing user file is ignored; one that is not valid JSON or has a typo'd key stops Harnessify with an error naming the file. When it applies, the run's warnings say so, and `harnessify features` / `harnessify doctor --json` report a switch only it sets as `user-config`. For example, `{"build":{"parallel":{"enabled":true}}}` turns the build swarm on for every project (it still needs the passing gate record for the exact build). A `providers.pair` or `roles` in the user file counts as set, so Harnessify no longer chooses the seats from what is installed.
 
 **Token cap (off by default).** `"providers": { "maxRunTokens": 2000000 }` is one ceiling, in estimated tokens, for a whole run: plan, spec, build and every resume draw on it. Once it is reached no new model call or turn starts, a finished build whose final check it stops is not reported as ok, and a later session of the run says what was used and how to raise the limit. A run it stops in research or spec is carried on with `harnessify resume <run-id>` or `osa_spec` after the limit is raised. A call cut off before it returned, and work a provider CLI does not print, cannot be counted; see "Run token cap" in `docs/osa/DEFAULT_CHANGES.md`. A run with a cap does not use parallel parts.
 
@@ -349,14 +379,14 @@ is always on** (`token_breakdown` per phase and per run).
 opt in, run the eval, and turn it off again without touching code or config (`harnessify "<prompt>" --trim --index-engine cbm`).
 Each run logs one `feature_state` event per switch (`feature`, `state`, `value`, `source`). To use CBM, run **`harnessify cbm install --write-config`**:
 it downloads the one pinned release (version and SHA-256 are in the code; a download that does not match is discarded; only GitHub's release hosts are contacted),
-unpacks it into `~/.osa/cbm`, checks the version, proves it can start there, and writes the settings into `osa.config.json`. `harnessify cbm status` re-checks it later.
+unpacks it into `~/.osa/cbm`, checks the version, proves it can start there, switches the engine on in the project's config and writes where the program is into your own (`~/.osa/config.json`). `harnessify cbm status` re-checks it later.
 It never runs CBM's own installer or touches any other tool's configuration. See `docs/osa/CBM_NOTES.md` section 6 for what it does for search and what is not measured.
 
 ## Context trimming (trim-1, off by default)
 
 Handoff text between stages (research -> spec, phase N -> phase N+1) can be shortened by
 [trim-1](https://github.com/caveman-ai/trim-1) (Apache-2.0, ~1 MB, local, no network) when `trim.enabled` is true and
-you have installed it (`go install github.com/caveman-ai/trim-1/cmd/trim@latest`, or set `trim.binaryPath`). Without it
+you have installed it (`go install github.com/caveman-ai/trim-1/cmd/trim@latest`, or set `trim.binaryPath` in `~/.osa/config.json`). Without it
 (or with trim off) Harnessify uses a no-op trimmer and logs `trim_skipped` -- nothing is faked. The **locked PRD, the spec, acceptance criteria and `context.md`
 are never trimmed**, and paths, hashes, errors, URLs and test names always survive. Details: `docs/osa/TRIM1_NOTES.md`.
 
@@ -385,7 +415,7 @@ harnessify cancel <run-id>                               # stop a run started fr
 
 - `watch` prints the existing events, then new ones as they are written (polled every 300 ms). When the run ends it prints one last line: `DONE <run-id> | tests: <...> | typecheck: <...> | review: <...> | folder: <path>` or the same with `FAILED`. Exit codes: 0 completed, 1 failed, cancelled or unknown run, 2 usage error.
 - `--json` prints one JSON object and nothing else. `watch --json` does not stream: it waits for the end, then prints `runId`, `status`, `verification`, `folder` and `eventCount`. An unknown run prints `{"error": "unknown run <id>"}` on stdout and exits 1.
-- A run with no final-state file counts as running. `watch` waits until the file appears or you interrupt it; there is no timeout and no check that the process is still alive.
+- A run with no final-state file counts as running. `watch` waits until the file appears, or ends with exit code 1 and says how to carry on when nobody works on the run any more (its window or program was closed). A run that does not say who works on it is given up after three hours without an event.
 - `resume` and `cancel` work; see "resume, cancel and notifications" below.
 - Run ids match `^[A-Za-z0-9_-]{1,100}$`. Anything else is reported as an unknown run.
 - Both `osa` and `harnessify` print a plan summary to **stderr** before the first stage call: the seats, their provider and model, an `opt-in provider:` line for opt-in providers, a `note:` line for providers with a caveat, and, only when kiro-cli is in the plan, a notice that Kiro's pricing page says third-party automation harnesses that route requests outside Kiro's native interfaces are not permitted, so you should confirm Kiro's terms. stdout is unchanged.
@@ -394,7 +424,7 @@ harnessify cancel <run-id>                               # stop a run started fr
 
 ### resume, cancel and notifications
 
-- `harnessify resume <run-id> [--accept-risky]` carries on a failed or cancelled build through the same carry-on as `osa_build`. It refuses (exit 1) a run that is not failed or cancelled, a run whose event log has no `build_started` (a run waiting at the approval gate is approved with `osa_build`, because approving it here would build a spec nobody was shown), and a run with no `plan-request.json`: a run started from the command line can be carried on once it has a saved plan record. The one exception to the `build_started` rule is a run the token cap stopped before its build: after `providers.maxRunTokens` is raised or removed, resume carries it on to the approval gate and asks there (in an interactive terminal). `--accept-risky` accepts every risky assumption, as on the goal path; without it resume never accepts any. While a resumed run builds, `watch` in another terminal still sees the earlier `mcp-result.json` until the job writes a new one.
+- `harnessify resume <run-id> [--accept-risky]` carries on a failed or cancelled build through the same carry-on as `osa_build`. It refuses (exit 1) a run that is not failed or cancelled, a run another window or program still works on, a run whose event log has no `build_started` (a run waiting at the approval gate over MCP is approved with `osa_build`, because approving it here would build a spec nobody was shown), and a run with no `plan-request.json`: a run started from the command line can be carried on once it has a saved plan record. Two kinds of run without `build_started` are carried on, to the approval gate, where resume shows the spec and asks (in an interactive terminal): one whose terminal window was closed before the approval, and one the token cap stopped before its build, after `providers.maxRunTokens` is raised or removed. `--accept-risky` accepts every risky assumption, as on the goal path; without it resume never accepts any. While a resumed run builds, `watch` in another terminal still sees the earlier `mcp-result.json` until the job writes a new one.
 - `harnessify cancel <run-id>` stops a run that was started from this terminal on this machine. It writes `cancel-request.json`; the running process sees it within about 500 ms and stops its provider process trees. If the run has not ended after a 30 s grace and its process name contains `node`, the process tree is stopped by force (`taskkill /PID <pid> /T /F` on Windows, SIGTERM then SIGKILL after 5 s elsewhere). Runs started through MCP are stopped with `osa_cancel`. `status` and `watch` then report cancelled.
 - `--notify` (on `watch`, or on a goal run of either command) or `"notify": true` in `osa.config.json` sends one desktop notification when the run ends: title `Harnessify run completed`, `failed` or `cancelled`, body `<run-id> | tests | typecheck | review`. The goal text is never sent. It uses PowerShell on Windows, `osascript` on macOS and `notify-send` on Linux, with an argument array and no shell, and any failure or a 10 s timeout is ignored. A non-boolean `notify` value is treated as false with a warning.
 - New run files in `.osa/runs/<run-id>/`: `cli-run.json` (`{runId, pid, host, startedAt}`, written before a terminal run starts), `cli-result.json` (same shape as `mcp-result.json`, written when it ends, so `watch` ends for terminal runs) and `cancel-request.json`. Status precedence: the final state is `mcp-result.json`, else `cli-result.json` (the later `finished_at` wins when both exist). A completed final state is completed whatever a cancel request says; a cancel request with no final state, or a non-completed one, is cancelled; otherwise failed, cancelled or running as recorded.
@@ -497,7 +527,7 @@ At the approval gate, `osa_build` with `level` switches the build's level: resea
 
 ### Parallel parts
 
-**Read this first.** Parallel parts are **off by default** (`build.parallel.enabled`). When on, a phase is still built one part after another unless every condition below holds, and the run's warnings give the reason. The speed benefit is **not proven**: the harness in `bench/` (five tiny tasks) has never been run with real providers and no results file is committed, so this README quotes no speed or cost number. With `build.parallel.enabled` true, a full phase whose spec has two independent parts is built by two builders at the same time, each in its own git worktree, then combined and reviewed once. The settings are `enabled`, `maxParts` (up to 2), `secondPass`, `worktreeRoot`, `installCommand` and the opt-in `partReviewers`. A parallel build also needs a passed swarm gate record for the exact Harnessify build (`evals/sw5/README.md`). Because the record is tied to the build stamp, a person must re-run the gate on a new build before real use.
+**Read this first.** Parallel parts are **off by default** (`build.parallel.enabled`). When on, a phase is still built one part after another unless every condition below holds, and the run's warnings give the reason. The speed benefit is **not proven**: the harness in `bench/` (five tiny tasks) has never been run with real providers and no results file is committed, so this README quotes no speed or cost number. With `build.parallel.enabled` true, a full phase whose spec has two independent parts is built by two builders at the same time, each in its own git worktree, then combined and reviewed once. The settings are `enabled`, `maxParts` (2 unless your own config allows more), `secondPass`, `worktreeRoot`, `installCommand` and the opt-in `partReviewers`. A parallel build also needs a passed swarm gate record for the exact Harnessify build (`evals/sw5/README.md`). Because the record is tied to the build stamp, a person must re-run the gate on a new build before real use.
 
 **Part shape.** A phase spec has exactly the parts the build runs. A light phase has one builder turn and one part, with no Part A / Part B split. A full phase has Part A and Part B. When parallel parts are enabled, every prompt that writes or rewrites a full phase's spec asks for either independent parts, each with exactly one `Files:` line (comma-separated repo-relative paths that do not overlap), or the line `Parts are not independent.`. A missing or invalid declaration never fails the spec: the phase is built one part after another, and the run warns with the reason.
 

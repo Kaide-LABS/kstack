@@ -102,7 +102,7 @@ test("user config: the repo file wins over the user file; sibling keys from both
     assert.equal(r.source, "osa.config.json");
     assert.equal(r.config.build.parallel.enabled, false, "repo false beats user true");
     assert.equal(r.config.build.parallel.maxParts, 2, "a sibling only the user file sets is kept");
-    assert.equal(r.config.research.maxItems, 5, "repo wins on a shared key");
+    assert.equal(r.config.research.maxItems, 3, "the lower limit counts, whoever set it");
     assert.equal(r.config.research.academic, false, "a sibling only the user file sets is kept");
     assert.deepEqual(r.config.tests.command, ["pytest"], "arrays are replaced, not concatenated");
   });

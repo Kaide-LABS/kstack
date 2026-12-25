@@ -9,10 +9,14 @@ import { InternalError } from "../domain/errors.ts";
 import { MemoryEventSink } from "../osa/events.ts";
 import { scriptedTextCall, tempGitRepo } from "../osa/fixtures.test.ts";
 import type { Finding, PremortemReport, PremortemInput } from "./premortem.ts";
-import { buildFixPhaseSpec, buildPremortemPrompt, evaluatePremortem, premortemContextBlock, readOpenFindings, runPremortem, suitePassesAtHead, writePremortemReport } from "./premortem.ts";
+import { afterApproval } from "../util/exec.ts";
+import { buildFixPhaseSpec, buildPremortemPrompt, evaluatePremortem, premortemContextBlock, readOpenFindings, runPremortem as premortem, suitePassesAtHead, writePremortemReport } from "./premortem.ts";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { Sandbox } from "../agents/application.ts";
+
+// It runs after a build that was approved.
+const runPremortem: typeof premortem = (i) => afterApproval(() => premortem(i));
 
 const WITHHELD = "[withheld: looks like a secret]";
 const SECRET = `ghp_${"Q".repeat(36)}`;
@@ -380,7 +384,7 @@ test("suitePassesAtHead: the test script does not see a credential inherited fro
   execFileSync("git", ["remote", "add", "origin", repoDir], { cwd: repoDir });
   process.env["PREMORTEM_FAKE_API_KEY"] = "fake-test-value";
   try {
-    assert.equal(await suitePassesAtHead(repoDir), "passed");
+    assert.equal(await afterApproval(() => suitePassesAtHead(repoDir)), "passed");
   } finally {
     delete process.env["PREMORTEM_FAKE_API_KEY"];
   }
@@ -403,7 +407,7 @@ test("runPremortem: a test script that changes the real repository is detected a
 
 test("suitePassesAtHead: a project that declares dependencies the copy does not have is could_not_run; nothing is installed", async () => {
   const repoDir = await commitFiles(await tempGitRepo(), { "package.json": packageJson('node -e "process.exit(0)"', { devDependencies: { typescript: "7.0.2" } }) });
-  assert.equal(await suitePassesAtHead(repoDir), "could_not_run");
+  assert.equal(await afterApproval(() => suitePassesAtHead(repoDir)), "could_not_run");
 });
 
 test("evaluatePremortem: when the suite could not run, a finding reported fixed with passing output stays open and is listed as unconfirmed; one not reported fixed is not", () => {

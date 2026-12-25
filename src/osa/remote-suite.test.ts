@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { OsaConfig } from "../domain/osa-config.ts";
-import { runCancelScope } from "../util/exec.ts";
+import { afterApproval, runCancelScope } from "../util/exec.ts";
 import { checkRemoteTests, createRemoteSuiteRunner, describeRemoteTests, redactSecrets, remoteBranchName, repoFromRemoteUrl, selectSuiteRunner, stripGhLogPrefix, type RemoteSuiteOptions } from "./remote-suite.ts";
 import { fakeGh, git, installPushHook, markerPin, remoteBranches, repoWithRemote, RUN_ID, type FakeGhConfig } from "./remote-suite-kit.test.ts";
 import { readSuiteRuns, runTestSuite, type RunTestSuiteInput } from "./test-runner.ts";
@@ -35,7 +35,7 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }, gh: FakeGh
   const { pin, marker } = await markerPin(t);
   const warnings: string[] = [];
   const runner = createRemoteSuiteRunner({ remote: settings(opts.remote), ghCommand: opts.ghCommand ?? fake.command, env: fake.env, onWarning: (m) => warnings.push(m), ...TIGHT });
-  const run = (over: Partial<RunTestSuiteInput> = {}) => runner({ repoDir: repo, osaRunId: RUN_ID, pin, kind: "phase", phase: 1, phaseRunId: null, ...over });
+  const run = (over: Partial<RunTestSuiteInput> = {}) => afterApproval(() => runner({ repoDir: repo, osaRunId: RUN_ID, pin, kind: "phase", phase: 1, phaseRunId: null, ...over }));
   return { repo, bare, head, gh: fake, warnings, run, marker };
 }
 

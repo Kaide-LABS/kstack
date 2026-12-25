@@ -5,15 +5,11 @@
 //
 // Nothing is removed or reworded here: a Markdown client shows every character of the text. (Secrets are the one exception, as everywhere in KStack.) Pure.
 
+import { hidesMeaning, showHidden, spaced } from "../util/hidden-meaning.ts";
 import { redactText } from "../util/redact.ts";
 
 /** Addresses go into a code span: many clients turn a bare address into a link even when its punctuation is escaped. */
 const ADDRESS = /(?:(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/|www\.)[^\s`<>\\]+|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
-/**
- * What a person cannot see: control characters, marks that change the reading direction, joiners, soft hyphens, "tag" letters and the like. They can make a
- * text read differently from what it says, so they are shown by name. Only the mark that asks for the coloured form of the emoji before it is left alone.
- */
-const HIDDEN = /(?<!\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?![\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const NEW_LINE = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
 /** Written as character references. A backslash before a bracket starts a formula in chats that show TeX (T3 Code with "Render math"), and hides what follows a `%` in it. */
@@ -24,12 +20,11 @@ const escaped = (s: string): string =>
     // An underscore between two letters or digits is not Markdown; everywhere else it can be.
     REFERENCE[c] ?? (c === "_" && /[A-Za-z0-9]/.test(s[at - 1] ?? "") && /[A-Za-z0-9]/.test(s[at + 1] ?? "") ? c : `\\${c}`));
 
-/** Every kind of space as a plain one, BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
-const spaced = (text: string): string => text.replace(/[\t\p{Zs}]/gu, " ");
+/** Spaces are made plain BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
 const withoutSecrets = (text: string): string => redactText(spaced(text));
 
 function inertLine(line: string): string {
-  const text = spaced(line).replace(HIDDEN, (c) => `⟨U+${(c.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}⟩`).trim();
+  const text = showHidden(spaced(line)).trim();
   let out = "";
   let at = 0;
   for (const m of text.matchAll(ADDRESS)) {
@@ -127,20 +122,12 @@ export function quoteSummary(summary: readonly string[]): string {
   return bar(rows);
 }
 
-const wordsIn = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
-/** A name, a scheme and a key (`Authorization: Bearer abc`): more than that is not a secret but a text dressed up as one. */
-const WORDS_OF_A_SECRET = 3;
-
 /**
- * Whether taking secrets out hides more of these texts than a secret: a key block reaches from its first marker to its last (or to the end), and a quoted
- * "password" can hold a whole sentence. A person must not approve what they were not shown, so there is no approval code then. Pure.
+ * Whether anything that can matter is taken out of these texts because it looks like a secret (src/util/hidden-meaning.ts). One long "password" can be a whole
+ * sentence written without spaces: a person must not approve what they were not shown, and there is no approval code then. Pure.
  */
 export function hidesText(texts: readonly string[]): boolean {
-  const block = "[redacted:a private key block]";
-  return withoutSecrets(texts.join("\n")).includes(block) || texts.flatMap((t) => t.split(NEW_LINE)).some((t) => {
-    const left = withoutSecrets(t);
-    return left.includes(block) || wordsIn(t) - wordsIn(left.replace(/\[redacted:[^\]]*\]/g, " ")) > WORDS_OF_A_SECRET;
-  });
+  return [texts.join("\n"), ...texts, ...texts.flatMap((t) => t.split(NEW_LINE))].some(hidesMeaning);
 }
 
 /** A text as a code block it cannot end by itself. */

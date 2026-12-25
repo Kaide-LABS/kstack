@@ -84,7 +84,7 @@ const ProcessConfig = z.strictObject({
   /** `auto` lets the classifier decide; `light` / `full` override it (the `--level` flag wins over this). */
   level: z.enum(["auto", "light", "full"]).default("auto"),
   /** Extra path globs that count as a risky area. Added to the built-in list, never replacing it. */
-  riskyPaths: z.array(z.string().min(1).max(300)).max(100).default([]),
+  riskyPaths: z.array(z.string().min(1).max(300)).max(200).default([]),
   light: LightLimitsSchema.prefault({}),
 });
 
@@ -96,9 +96,9 @@ export const LIGHT_RISK_MODES = ["warn", "refuse"] as const;
 const LevelConfig = z.strictObject({
   lightRisk: z.enum(LIGHT_RISK_MODES).default("warn"),
   /** Extra path globs that always refuse light (added to the built-in secrets, CI/release and migration paths). */
-  hardPaths: z.array(z.string().min(1).max(300)).max(100).default([]),
+  hardPaths: z.array(z.string().min(1).max(300)).max(200).default([]),
   /** Extra phrases in the request that always refuse light (added to the built-in destructive-git and data-migration phrases). */
-  hardKeywords: z.array(z.string().min(1).max(100)).max(100).default([]),
+  hardKeywords: z.array(z.string().min(1).max(100)).max(200).default([]),
 });
 export type LevelConfig = z.infer<typeof LevelConfig>;
 
@@ -440,7 +440,7 @@ const BuildParallelConfig = z.strictObject({
    * part, as before). A part keeps the value it started with.
    */
   secondPass: SecondPass.default("when-blocked"),
-  /** Absolute directory for part worktrees. Absent = the default root under the user temp directory. */
+  /** Absolute directory for part worktrees. Absent = the default root under the user temp directory. Counts only in the person's own config. */
   worktreeRoot: z.string().min(1).refine((p) => ABSOLUTE_PATH.test(p), { message: "worktreeRoot must be an absolute path" }).optional(),
   /**
    * Argv of the install step run ONCE in each part's worktree before its builder starts, e.g. ["npm", "ci"]. Element 0 is the program; no shell runs it.
@@ -584,6 +584,8 @@ export const OsaConfig = z
     roles: RolesConfig.optional(),
     /** Desktop notification when a run ends (harnessify). Accepts any value here; the loader turns a non-boolean into false with a warning. */
     notify: z.unknown().optional(),
+    /** Folders whose own Claude Code settings may name programs and addresses (src/util/claude-settings.ts). Only in the person's own config; the loader refuses it in a project's. */
+    allowProjectSettings: z.array(z.string()).optional(),
   });
 
 /** The parsed (defaults applied) configuration. */

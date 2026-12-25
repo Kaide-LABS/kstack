@@ -46,6 +46,22 @@ test("cancel in the middle of a build stops every process, answers cancelled, an
   assertProtocolOnly(h.stdout());
 });
 
+test("a stop while the spec is written ends every process also when the system's process list hangs, and claims no more than it knows", { timeout: TEST_MS, skip: process.platform === "win32" ? "Windows does not read the list for a stop" : false }, async () => {
+  for (const hangs of [false, true]) {
+    const h = await startAgent({ hang: "spec" }, hangs ? { ps: "exec sleep 60" } : {});
+    try {
+      const id = await h.open(await repo());
+      const { reply, pids } = await hangAt(h, id, TO_BUILD.slice(0, 2));
+      await h.connection.agent.notify(methods.agent.session.cancel, { sessionId: id });
+      assert.equal((await reply).stopReason, "cancelled");
+      await gone(pids);
+      assert.match(h.seen(id).text(), hangs ? /Cancelled\. KStack told the AI tools to stop, but could not check/ : /Cancelled\. The AI tools were stopped/);
+    } finally {
+      await h.stop();
+    }
+  }
+});
+
 // T3 Code does this by default with any message typed while KStack works: session/cancel, then the message.
 const CUT_OFF: readonly [string, Omit<FakeScenario, "dir">][] = [
   ["the first turn", {}],

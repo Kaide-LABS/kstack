@@ -357,6 +357,9 @@ export async function defaultCancel(runId: string, pid: number, deps: CancelDeps
 
 // ---- default resume ------------------------------------------------------------------------------------------------------------
 
+/** Said when a command waits to find out whether another process still works on a run. */
+export const SLOW_LOOK = "Checking whether another window or program still works on this run. This can take half a minute.\n";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -371,19 +374,16 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   const folder = runFolder(runsDir, runId);
   // Looked at before anything about the run is read: if another process takes it after this, takeRun in resumeAfterCap refuses. A build is looked at again
   // by startOsaBuild.
-  const look = await lookAtRun(folder);
+  const look = await lookAtRun(folder, undefined, () => err.write(SLOW_LOOK));
   if (look.heldBy !== null) {
-    err.write(`error: ${(await import("../../mcp/tools/osa.ts")).ownedElsewhere(runId, look.heldBy)}\n`);
+    err.write(`error: ${await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoDir, runId, look)}\n`);
     return 1;
   }
   const final = await readFinalState(folder);
   if (!(await hasEvent(folder, "build_started"))) {
-    if (stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps, look);
-    // The record of the stop was taken between the caller's look and this one: another process is carrying the run on.
-    if (final === null && (await hasEvent(folder, "prd_locked")) && (await stat(join(folder, "mcp-result.capped.json")).then(() => true, () => false))) {
-      err.write(`error: run ${runId} is already being carried on. Nothing was changed.\n`);
-      return 1;
-    }
+    // Also a run whose window was closed before its approval. If another process has taken it since the look above, takeRun refuses.
+    const closed = final === null && (await hasEvent(folder, "prd_locked"));
+    if (closed || stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps, look, closed);
   }
   const filled = await backfillPlanRequest(repoDir, runId);
   if (!filled.ok) {
@@ -431,10 +431,10 @@ async function putBackCapStop(folder: string, cli: string | null, mcpRecord: str
 }
 
 /**
- * Carries on a run the token cap stopped before its build: the pipeline runs here from the saved plan (research that finished is reused), and the person
+ * Carries on a run that the token cap stopped before its build, or whose window was `closed` before it: the pipeline runs here from the saved plan (research that finished is reused), and the person
  * is asked at the approval gate in this terminal. Every refusal comes before anything is changed.
  */
-async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, look: RunLook): Promise<number> {
+async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, look: RunLook, closed: boolean): Promise<number> {
   const refuse = (why: string): number => {
     err.write(`error: ${why}\n`);
     return 1;
@@ -457,21 +457,21 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
   const owner = await takeRun(folder, look);
   if (owner === null) return refuse(`run ${runId} is already being carried on. Nothing was started.`);
   try {
-    return await carryOnAfterCap(repoDir, runsDir, runId, request, opts, err, toolDeps, owner, refuse);
+    return await carryOnAfterCap(repoDir, runsDir, runId, request, opts, err, toolDeps, owner, refuse, closed);
   } finally {
     await owner.release();
   }
 }
 
 /** {@link resumeAfterCap} once this process owns the run. */
-async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, request: PlanRequestFile, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, owner: RunOwner, refuse: (why: string) => number): Promise<number> {
+async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, request: PlanRequestFile, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, owner: RunOwner, refuse: (why: string) => number, closed: boolean): Promise<number> {
   const mcp = await import("../../mcp/tools/osa.ts");
   const folder = runFolder(runsDir, runId);
   // The record of the stop is kept under another name. A run stopped over MCP is decided by its MCP record, which osa_spec moves aside too.
   const fromMcp = await mcp.stoppedByCap(repoDir, runId);
   const cliRecord = await archiveCliResult(folder);
   const mcpRecord = fromMcp ? await mcp.archiveResult(repoDir, runId, "capped") : null;
-  if (fromMcp ? mcpRecord === null : cliRecord === null) {
+  if (!closed && (fromMcp ? mcpRecord === null : cliRecord === null)) {
     if (!(await hasEvent(folder, "prd_locked"))) return refuse(`the event log of run ${runId} (.osa/runs/${runId}/events.jsonl) is missing or damaged, so it cannot be shown that the run may be carried on. Nothing was changed.`);
     return refuse(`run ${runId} is already being carried on. Nothing was started.`);
   }

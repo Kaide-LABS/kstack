@@ -222,6 +222,7 @@ export async function runInstallStep(input: InstallStepInput, deps: InstallStepD
       timeoutMs: input.timeoutMs,
       maxOutputBytes: MAX_CAPTURED_OUTPUT_BYTES,
       killTree: true,
+      projectCommand: true,
       ...(launch.verbatim ? { windowsVerbatimArguments: true } : {}),
     }).catch(() => null);
   }

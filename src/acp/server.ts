@@ -18,6 +18,7 @@ import type { AgentConnection, AgentContext, SessionUpdate, Stream } from "@agen
 import pkg from "../../package.json" with { type: "json" };
 import type { OsaToolDeps } from "../mcp/tools/osa.ts";
 import { closeCodeSearchers } from "../mcp/tools/code-search.ts";
+import { runsAreOpenIn } from "../osa/run-owner.ts";
 import { redactJson, redactText } from "../util/redact.ts";
 import { buildFreshnessWarning } from "../verify/build-stamp.ts";
 import { parsePrompt } from "./prompt.ts";
@@ -179,6 +180,7 @@ function claimStdout(): { readonly write: (bytes: Uint8Array) => Promise<void>; 
 
 /** Runs the agent on this process's stdin and stdout until the client goes away, then ends the process. */
 export async function runAcpServer(): Promise<never> {
+  runsAreOpenIn("chat");
   const log: AcpLog = (line) => void process.stderr.write(`kstack acp: ${redactText(line)}\n`);
   process.stderr.on("error", () => undefined);
   const stdout = claimStdout();

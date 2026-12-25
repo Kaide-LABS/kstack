@@ -22,7 +22,7 @@ import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
 import { runDispatch } from "./run-loop.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { runPreflight } from "../verify/preflight.ts";
-import { runProcess } from "../util/exec.ts";
+import { afterApproval, runProcess } from "../util/exec.ts";
 import { driverLogPath, repoRelToAbs } from "../util/paths.ts";
 import { nextPhaseSpecPath } from "./artifacts.ts";
 import type { TurnResumeStart } from "./turn-resume.ts";
@@ -282,6 +282,10 @@ function withProcessLevel(config: DriveConfig, level: "light" | "full"): DriveCo
  * §6.4.
  */
 export async function runDrive(config: DriveConfig, deps?: DriveDispatchDeps): Promise<DriveResult> {
+  return afterApproval(() => drive(config, deps));
+}
+
+async function drive(config: DriveConfig, deps?: DriveDispatchDeps): Promise<DriveResult> {
   const runDispatchFn = deps?.runDispatchFn ?? runDispatch;
   const logPath = driverLogPath(config.repo_dir, config.driver_run_id);
   const entries: DriverLogEntry[] = [];

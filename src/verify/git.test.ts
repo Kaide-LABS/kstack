@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { InternalError } from "../domain/errors.ts";
-import { runProcess } from "../util/exec.ts";
+import { afterApproval, runProcess } from "../util/exec.ts";
 import { sha256File, sha256String } from "../util/hash.ts";
 import { discardResumeSnapshot, restoreResumeSnapshot, takeResumeSnapshot } from "../dispatch/resume-snapshot.ts";
 import { blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitPaths, commitSummaries, resetHard, revParse, stageAllAndCommit, uncommittedPaths } from "./git.ts";
@@ -21,7 +21,7 @@ import { blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitPa
 const GIT_TIMEOUT_MS = 120_000;
 
 async function git(repoDir: string, args: readonly string[]): Promise<string> {
-  const result = await runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS });
+  const result = await afterApproval(() => runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS }));
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(" ")} failed (exit ${String(result.exitCode)}): ${result.stderr}`);
   }
@@ -331,7 +331,7 @@ test("a resume snapshot that cannot be put back throws an error naming where the
       assert.ok(err.message.includes(`${snapshot.dir}/files`), err.message);
       assert.ok(err.message.includes(`${snapshot.dir}/manifest.json`), err.message);
       assert.ok(err.message.includes(base), err.message);
-      assert.match(err.message, /copy each file under files\/ to the same path in the repository/);
+      assert.match(err.message, /copy each file under files\/ to the same path in the project.s folder/);
       return true;
     });
   } finally {

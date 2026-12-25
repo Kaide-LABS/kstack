@@ -84,7 +84,7 @@ export function capRefusal(repoDir: string, runId: string, saved: SavedTotals, c
   }
   const used = totalOf(saved.sessions);
   if (used < cap) return null;
-  return `This run has already used its token cap: about ${String(used)} tokens used, limit ${String(cap)} (providers.maxRunTokens). Nothing was started. To carry on, raise providers.maxRunTokens above ${String(used)} in osa.config.json (or remove it), then repeat the step that was just refused.`;
+  return `This run has already used its token cap: about ${String(used)} tokens used, limit ${String(cap)} (providers.maxRunTokens). Nothing was started. To carry on, raise providers.maxRunTokens above ${String(used)} in every config that sets it (yours, ~/.osa/config.json, and the project's: the lower one counts), or remove it, then repeat the step that was just refused.`;
 }
 
 /** One session's writer of the run's total. */

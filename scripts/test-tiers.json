@@ -40,7 +40,12 @@
     },
     "src/acp/carry-on.test.ts": {
       "tier": "slow",
-      "seconds": 90.0,
+      "seconds": 90,
+      "reason": "measured"
+    },
+    "src/acp/chat-text.test.ts": {
+      "tier": "fast",
+      "seconds": 0.3,
       "reason": "measured"
     },
     "src/acp/client-kit.test.ts": {
@@ -51,6 +56,21 @@
     "src/acp/fakes.test.ts": {
       "tier": "fast",
       "seconds": 0.89,
+      "reason": "measured"
+    },
+    "src/acp/folder-claim.test.ts": {
+      "tier": "fast",
+      "seconds": 1.44,
+      "reason": "measured"
+    },
+    "src/acp/hostile-project.test.ts": {
+      "tier": "fast",
+      "seconds": 3.44,
+      "reason": "measured"
+    },
+    "src/acp/one-run.test.ts": {
+      "tier": "slow",
+      "seconds": 87.7,
       "reason": "measured"
     },
     "src/acp/prompt.test.ts": {
@@ -71,6 +91,11 @@
     "src/acp/server.test.ts": {
       "tier": "slow",
       "seconds": 21.1,
+      "reason": "measured"
+    },
+    "src/acp/ways-out.test.ts": {
+      "tier": "slow",
+      "seconds": 27.6,
       "reason": "measured"
     },
     "src/adapters/antigravity-cli.test.ts": {
@@ -848,6 +873,11 @@
       "seconds": 12.51,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-elsewhere.test.ts": {
+      "tier": "slow",
+      "seconds": 24.02,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa-gate-level.test.ts": {
       "tier": "fast",
       "seconds": 4.84,
@@ -1238,6 +1268,11 @@
       "seconds": 0.38,
       "reason": "measured"
     },
+    "src/osa/run-owner-lost.test.ts": {
+      "tier": "slow",
+      "seconds": 35.95,
+      "reason": "measured"
+    },
     "src/osa/run-owner.test.ts": {
       "tier": "slow",
       "seconds": 10.78,
@@ -1463,6 +1498,11 @@
       "seconds": 1.2,
       "reason": "measured"
     },
+    "src/osa/untrusted-disguise.test.ts": {
+      "tier": "fast",
+      "seconds": 0.59,
+      "reason": "measured"
+    },
     "src/osa/untrusted-prd-mention.test.ts": {
       "tier": "fast",
       "seconds": 1.63,
@@ -1643,6 +1683,11 @@
       "seconds": 0.31,
       "reason": "measured"
     },
+    "src/util/claude-settings.test.ts": {
+      "tier": "fast",
+      "seconds": 3,
+      "reason": "measured"
+    },
     "src/util/config-file-lookup.test.ts": {
       "tier": "fast",
       "seconds": 0.31,
@@ -1683,6 +1728,11 @@
       "seconds": 1.3,
       "reason": "measured"
     },
+    "src/util/hidden-meaning.test.ts": {
+      "tier": "fast",
+      "seconds": 0.53,
+      "reason": "measured"
+    },
     "src/util/lock.test.ts": {
       "tier": "fast",
       "seconds": 0.18,
@@ -1698,9 +1748,29 @@
       "seconds": 0.12,
       "reason": "measured"
     },
+    "src/util/planted-git.test.ts": {
+      "tier": "slow",
+      "seconds": 9,
+      "reason": "measured"
+    },
+    "src/util/planted-programs.test.ts": {
+      "tier": "fast",
+      "seconds": 0.27,
+      "reason": "measured"
+    },
+    "src/util/planted-transports.test.ts": {
+      "tier": "slow",
+      "seconds": 6.2,
+      "reason": "measured"
+    },
     "src/util/process-tree.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
+      "reason": "measured"
+    },
+    "src/util/project-settings.test.ts": {
+      "tier": "fast",
+      "seconds": 0.92,
       "reason": "measured"
     },
     "src/util/redact-fixtures.test.ts": {
@@ -1746,6 +1816,11 @@
     "src/verify/git-osa-skip.test.ts": {
       "tier": "fast",
       "seconds": 1.56,
+      "reason": "measured"
+    },
+    "src/verify/git-subfolder.test.ts": {
+      "tier": "fast",
+      "seconds": 1.05,
       "reason": "measured"
     },
     "src/verify/git-whole-commits.test.ts": {

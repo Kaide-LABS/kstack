@@ -5,13 +5,15 @@
 // (`-z`, `--format=%B`), because porcelain output is documented by git as subject to change.
 
 import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { ContinuityError, InternalError } from "../domain/errors.ts";
-import { commitsAreWhole, currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
+import { join, posix, resolve } from "node:path";
+import { ContinuityError, InternalError, UsageError } from "../domain/errors.ts";
+import { approvalGiven, commitsAreWhole, currentRunCancelled, outsideCancelScope, repositorySwitches, runProcess } from "../util/exec.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
+import { isRefusal } from "../util/program-path.ts";
 import { recordOwnCommit } from "./own-commits.ts";
 
 const GIT_TIMEOUT_MS = 30_000;
@@ -19,7 +21,7 @@ const GIT_TIMEOUT_MS = 30_000;
 /** How many independent read-only git calls of one list run at once (see `mapOrdered`). */
 const READS_IN_PARALLEL = 6;
 
-async function git(repoDir: string, args: readonly string[], extra: { readonly env?: Readonly<Record<string, string>> } = {}) {
+async function git(repoDir: string, args: readonly string[], extra: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string } = {}) {
   return runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS, ...extra });
 }
 
@@ -30,6 +32,12 @@ export async function gitVersion(repoDir: string): Promise<string | null> {
     return null;
   }
   return result.stdout.trim();
+}
+
+/** Why KStack did not start the git it found (it lies in the project), or null. */
+export async function gitRefusal(repoDir: string): Promise<string | null> {
+  const { exitCode, stderr } = await git(repoDir, ["--version"]);
+  return exitCode === null && isRefusal(stderr) ? stderr : null;
 }
 
 /** Resolves `rev` (e.g. `HEAD`, a short SHA, a ref name) to its full object id. Throws on failure. */
@@ -79,8 +87,42 @@ export async function isAncestor(repoDir: string, ancestor: string, descendant: 
   );
 }
 
+/** The project's folder as git counts it from the top of the repository (`packages/app`), or "" when the project is the whole repository. */
+export async function projectPrefix(repoDir: string): Promise<string> {
+  if (existsSync(join(repoDir, ".git"))) return "";
+  const result = await git(repoDir, ["rev-parse", "--show-prefix"]);
+  // Never guessed: taken for the whole repository by mistake, a project would have the folders beside it committed and reset.
+  if (result.exitCode !== 0) throw new InternalError(`git rev-parse --show-prefix failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, stderr: result.stderr });
+  return result.stdout.replace(/\/?\r?\n?$/, "");
+}
+
 /**
- * `git diff --name-only -z <fromOid>..<toOid>`. `-z` is mandatory: paths with spaces or
+ * The top of the repository `repoDir` lies in: only that can be cloned. Git says where it is, because `repoDir` may be a link, and `..` from it leads
+ * elsewhere. For reading only: outside a repository it is `repoDir`, and the clone says what is wrong.
+ */
+export async function repositoryTop(repoDir: string): Promise<string> {
+  if (existsSync(join(repoDir, ".git"))) return repoDir;
+  const top = await git(repoDir, ["rev-parse", "--show-toplevel"]);
+  return top.exitCode === 0 ? resolve(top.stdout.replace(/\r?\n$/, "")) : repoDir;
+}
+
+/** The project's folder in `copy`, a clone or a worktree of the whole repository. */
+export async function projectIn(copy: string, repoDir: string): Promise<string> {
+  const prefix = await projectPrefix(repoDir);
+  return prefix === "" ? copy : join(copy, prefix);
+}
+
+/**
+ * Turns a name that `git diff` counts from the top of the repository into the name the project uses, counted from `repoDir`: the plan, the hand-over
+ * records and the parts' file lists are written that way. A file outside the project starts with `../`.
+ */
+export async function projectNames(repoDir: string): Promise<(name: string) => string> {
+  const prefix = await projectPrefix(repoDir);
+  return prefix === "" ? (name) => name : (name) => posix.relative(`/${prefix}`, `/${name}`);
+}
+
+/**
+ * `git diff --name-only -z <fromOid>..<toOid>`, the names counted from `repoDir` ({@link projectNames}). `-z` is mandatory: paths with spaces or
  * non-ASCII characters break the newline-separated form. Splits on `\0` and drops the trailing
  * empty element.
  */
@@ -109,15 +151,16 @@ async function namesBetween(repoDir: string, fromOid: string, toOid: string, fla
   if (parts.length > 0 && parts[parts.length - 1] === "") {
     parts.pop();
   }
-  return parts;
+  return parts.map(await projectNames(repoDir));
 }
 
 /**
- * `git rev-parse <oid>:<repoRelPath>`. Exit `0` -> the blob OID (trimmed); non-zero -> `null`
- * (the path did not exist at that commit).
+ * `git rev-parse <oid>:./<repoRelPath>`. Exit `0` -> the blob OID (trimmed); non-zero -> `null`
+ * (the path did not exist at that commit). `./` makes git count the path from `repoDir`; without it git counts from the top of the repository,
+ * which is another place when the project is a subfolder.
  */
 export async function blobOidAt(repoDir: string, oid: string, repoRelPath: string): Promise<string | null> {
-  const result = await git(repoDir, ["rev-parse", `${oid}:${repoRelPath}`]);
+  const result = await git(repoDir, ["rev-parse", `${oid}:./${repoRelPath}`]);
   if (result.exitCode !== 0) {
     return null;
   }
@@ -151,7 +194,7 @@ export async function blobOidAt(repoDir: string, oid: string, repoRelPath: strin
 export async function blobContentAt(repoDir: string, oid: string, repoRelPath: string): Promise<string | null> {
   // Fast path: `git cat-file blob <oid>:<path>` resolves and reads in one process start and emits the very bytes the two-step form below does. Whenever it
   // does not succeed (the path is absent, or is not a blob), the two-step form decides between `null` and the error exactly as before.
-  const direct = await git(repoDir, ["cat-file", "blob", `${oid}:${repoRelPath}`]);
+  const direct = await git(repoDir, ["cat-file", "blob", `${oid}:./${repoRelPath}`]);
   if (direct.exitCode === 0) {
     return direct.stdout;
   }
@@ -218,22 +261,20 @@ export async function diffText(repoDir: string, fromOid: string, toOid: string):
 }
 
 /**
- * Builds the pathspec list every working-tree primitive below passes after `--`: one positive
- * `:(top)` (the whole repository, resolved from its root rather than from the process cwd) followed
- * by two exclusions per caller-supplied path: from the top, and from `repoDir`. They differ when the project is a subfolder of a larger repository, where
- * its `.osa/` lies in that subfolder (a part's worktree has it at the top).
+ * Builds the pathspec list every working-tree primitive below passes after `--`: `.`, the project's folder (git runs in it), and one exclusion per
+ * caller-supplied path in it. At the top of a repository that is the whole repository. In a subfolder of a larger one it is that subfolder only: what
+ * lies beside it belongs to the person, and no primitive here may look at it, commit it or put it back.
  *
- * `:(top)` is mandatory as the positive element. An `:(exclude)` pathspec only ever *subtracts*
- * from the set some positive pathspec already selected, so an exclude-only list matches nothing at
- * all. [Verified empirically on git 2.x/Windows: with `:/` used as the positive element and
- * `:(exclude):/.osa` as the exclusion, `git ls-files --others` still listed
- * `.osa/runs/x/rec.json` -- `:/` is only valid as *shorthand* magic for a whole pathspec,
- * not as a prefix inside another pathspec's `:(...)` magic, so that form silently excludes nothing.
- * `:(top)` on both sides excludes correctly.]
+ * The positive element is mandatory. An `:(exclude)` pathspec only ever *subtracts* from the set some positive pathspec already selected, so an
+ * exclude-only list matches nothing at all.
  */
 function treePathspecs(excludeDirs: readonly string[]): readonly string[] {
-  return [":(top)", ...excludeDirs.flatMap((d) => [`:(exclude,top)${d}`, `:(exclude)${d}`])];
+  return [PROJECT_FOLDER, ...excludeDirs.map((d) => `:(exclude)${d}`)];
 }
+
+const PROJECT_FOLDER = ".";
+/** Everything of the repository that lies outside the project's folder. Only where that is a subfolder: at the top git would refuse it as empty. */
+const OUTSIDE_PROJECT: readonly string[] = [":(top)", ":(exclude)."];
 
 /**
  * `git diff --quiet [--cached] -- <pathspecs>`. Exit `0` -> `false` (no difference); exit `1` ->
@@ -287,7 +328,7 @@ export interface WorkingTreeChanges {
  * the untracked probe honour `.gitignore`/`.git/info/exclude`, so a repo's own ignored build output
  * never counts as "the agent left work behind".
  *
- * `excludeDirs` holds directories to leave out of all three probes, at the top of the repository and in `repoDir`.
+ * Only `repoDir` itself is looked at, see {@link treePathspecs}. `excludeDirs` holds directories in it to leave out of all three probes.
  */
 export async function workingTreeChanges(
   repoDir: string,
@@ -322,13 +363,13 @@ export async function workingTreeChanges(
 /**
  * Keeps `git add -A` from even opening the files under `.osa/`. They are rewritten and renamed while OSA runs (the live turn record is written in the
  * background), and an `add` that reads one mid-write fails as a whole ("short read while indexing", "unable to stat"). Unstaging them afterwards is
- * too late for that. The `[a]` is on purpose: a plain `:(exclude,top).osa` names the directory, which makes `git add` exit 1 when the repository
- * ignores it; a wildcard names nothing. One for the top of the repository and one for the folder git runs in, see {@link treePathspecs}.
+ * too late for that. The `[a]` is on purpose: a plain `:(exclude).osa` names the directory, which makes `git add` exit 1 when the repository
+ * ignores it; a wildcard names nothing.
  */
-const SKIP_OSA_PATHSPECS: readonly string[] = [":(exclude,top,glob).os[a]/**", ":(exclude,glob).os[a]/**"];
+const SKIP_OSA_PATHSPECS: readonly string[] = [":(exclude,glob).os[a]/**"];
 
-/** The directories to unstage, at the top of the repository and in the folder git runs in (see {@link treePathspecs}). */
-const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.flatMap((d) => [`:(top)${d}`, `:(literal)${d}`]);
+/** The directories of the project to unstage. */
+const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.map((d) => `:(literal)${d}`);
 
 /**
  * [DET] `git add -A` (skipping `.osa/`, then undoing `excludeDirs` and always `.osa/` again with `git reset`) followed by
@@ -361,6 +402,9 @@ const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.fl
  * Throws {@link InternalError} if any step fails -- including the "nothing to commit" case, which
  * `git commit` reports as exit `1`. Callers must therefore establish that there is something to
  * commit (via {@link workingTreeChanges}) before calling this.
+ *
+ * In a subfolder of a larger repository the commit names the project's folder (`git commit -- <paths>`), so what the person has staged elsewhere is
+ * neither committed nor unstaged.
  */
 export async function stageAllAndCommit(
   repoDir: string,
@@ -376,7 +420,7 @@ function wholeWhenAsked<T>(commit: () => Promise<T>): Promise<T> {
 }
 
 async function addAllAndCommit(repoDir: string, message: string, excludeDirs: readonly string[]): Promise<string> {
-  const added = await git(repoDir, ["add", "-A", "--", ":(top)", ...SKIP_OSA_PATHSPECS]);
+  const added = await git(repoDir, ["add", "-A", "--", PROJECT_FOLDER, ...SKIP_OSA_PATHSPECS]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add -A failed in ${repoDir}: ${added.stderr.trim()}`, {
       repoDir,
@@ -396,7 +440,8 @@ async function addAllAndCommit(repoDir: string, message: string, excludeDirs: re
     });
   }
 
-  const committed = await git(repoDir, ["commit", "--quiet", "-m", message]);
+  const only = (await projectPrefix(repoDir)) === "" ? [] : ["--", ...treePathspecs(excluded)];
+  const committed = await git(repoDir, ["commit", "--quiet", "-m", message, ...only]);
   if (committed.exitCode !== 0) {
     throw new InternalError(`git commit failed in ${repoDir}: ${committed.stderr.trim() || committed.stdout.trim()}`, {
       repoDir,
@@ -410,11 +455,26 @@ async function addAllAndCommit(repoDir: string, message: string, excludeDirs: re
 }
 
 /**
+ * {@link stageAllAndCommit} for what {@link workingTreeChanges} found, or null when there turns out to be nothing to commit: a commit hook that formats a
+ * file and stages it can leave the index different from HEAD while the files are not, and `git add` then puts the index right.
+ */
+export async function commitLeftovers(repoDir: string, message: string, excludeDirs: readonly string[]): Promise<string | null> {
+  try {
+    return await stageAllAndCommit(repoDir, message, excludeDirs);
+  } catch (err) {
+    if ((await workingTreeChanges(repoDir, excludeDirs)).hasAny) throw err;
+    return null;
+  }
+}
+
+/**
  * [DET] Records an EMPTY commit (`git commit --allow-empty`) and returns the new HEAD. Used only as an explicit "audit pass" marker for a turn that
- * found nothing left to change (see `runTurn`); it never stages or alters any file. Throws {@link InternalError} if git refuses.
+ * found nothing left to change (see `runTurn`); it never stages or alters any file. In a subfolder `--only` (without paths) keeps what the person has
+ * staged elsewhere out of it. Throws {@link InternalError} if git refuses.
  */
 export async function commitEmpty(repoDir: string, message: string): Promise<string> {
-  const committed = await wholeWhenAsked(() => git(repoDir, ["commit", "--quiet", "--allow-empty", "-m", message]));
+  const only = (await projectPrefix(repoDir)) === "" ? [] : ["--only"];
+  const committed = await wholeWhenAsked(() => git(repoDir, ["commit", "--quiet", "--allow-empty", ...only, "-m", message]));
   if (committed.exitCode !== 0) {
     throw new InternalError(`git commit --allow-empty failed in ${repoDir}: ${committed.stderr.trim() || committed.stdout.trim()}`, {
       repoDir,
@@ -443,11 +503,21 @@ export async function commitEmpty(repoDir: string, message: string): Promise<str
  * `captureTurnLeftovers()` deliberately never commits -- must survive the rewind so the run's audit
  * trail stays complete.
  *
+ * In a subfolder of a larger repository only the project's folder is put back, in the index and on disk. HEAD moves as above, but a file outside the
+ * folder keeps its content and its place in the index, also when a discarded commit had changed it.
+ *
  * A non-zero exit throws {@link InternalError}, exactly as {@link revParse} does. Every realistic
  * cause (a bad object, an unwritable index, a locked file) is a genuinely unexpected operator- or
  * environment-level condition, not a modelled outcome this wrapper should report by returning.
  */
 export async function resetHard(repoDir: string, rev: string): Promise<void> {
+  if ((await projectPrefix(repoDir)) !== "") {
+    const target = await revParse(repoDir, rev);
+    await resetSoft(repoDir, target);
+    const restored = await git(repoDir, ["restore", `--source=${target}`, "--staged", "--worktree", "--", PROJECT_FOLDER]);
+    if (restored.exitCode !== 0) throw new InternalError(`git restore --source=${target} failed in ${repoDir}: ${restored.stderr.trim()}`, { repoDir, rev, stderr: restored.stderr });
+    return;
+  }
   const result = await git(repoDir, ["reset", "--hard", "--quiet", rev]);
   if (result.exitCode !== 0) {
     throw new InternalError(`git reset --hard ${rev} failed in ${repoDir}: ${result.stderr.trim()}`, {
@@ -482,7 +552,7 @@ export async function resetSoft(repoDir: string, rev: string): Promise<void> {
 
 /** One path that differs between HEAD and the working tree, as {@link uncommittedPaths} reports it. */
 export interface UncommittedPath {
-  /** Repo-root-relative POSIX path. */
+  /** POSIX path, counted from the project's folder. */
   readonly path: string;
   /** True when the path is in HEAD but no longer in the working tree. */
   readonly deleted: boolean;
@@ -504,7 +574,7 @@ function inheritedEnv(): Record<string, string> {
 }
 
 /**
- * [DET] Every path outside `excludeDirs` whose working-tree state differs from HEAD -- edited or staged tracked files, deleted tracked
+ * [DET] Every path of the project's folder outside `excludeDirs` whose working-tree state differs from HEAD -- edited or staged tracked files, deleted tracked
  * files, new non-ignored files -- without moving HEAD, touching the real index or changing any file. Empty when nothing is uncommitted.
  *
  * Computed in a temporary copy of the index (`GIT_INDEX_FILE`), with the same `git add -A` then `git reset -- <dir>` sequence as
@@ -537,12 +607,12 @@ export async function uncommittedPaths(repoDir: string, excludeDirs: readonly st
     } catch {
       await step(["read-tree", base]);
     }
-    await step(["add", "-A", "--", ":(top)", ...(excludeDirs.includes(OSA_DIR_NAME) ? SKIP_OSA_PATHSPECS : [])]);
+    await step(["add", "-A", "--", PROJECT_FOLDER, ...(excludeDirs.includes(OSA_DIR_NAME) ? SKIP_OSA_PATHSPECS : [])]);
     if (excludeDirs.length > 0) {
       await step(["reset", "--quiet", "--", ...unstagePathspecs(excludeDirs)]);
     }
     // `--raw -z`: ":<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0" per path.
-    const fields = (await step(["diff-index", "--cached", "--raw", "--no-renames", "-z", base])).split("\0");
+    const fields = (await step(["diff-index", "--cached", "--raw", "--no-renames", "--relative", "-z", base])).split("\0");
     const out: UncommittedPath[] = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [oldMode = "", newMode = "", , , status = ""] = (fields[i] as string).replace(/^:/, "").split(" ");
@@ -627,7 +697,29 @@ export async function commitPaths(repoDir: string, message: string, paths: reado
   return wholeWhenAsked(() => addAndCommit(repoDir, message, paths));
 }
 
+/**
+ * Before the approval a filter that only the repository defines is switched off (src/util/git-switches.ts). A file it should change, for example encrypt,
+ * must not be committed without it, so such a commit is refused.
+ */
+async function refuseUnfiltered(repoDir: string, paths: readonly string[]): Promise<void> {
+  const switches = approvalGiven() ? null : await repositorySwitches(repoDir);
+  if (switches === null || typeof switches === "string" || switches.filtersOff.length === 0) return;
+  const files = await git(repoDir, ["ls-files", "-z", "--cached", "--others", "--", ...paths]);
+  const attributes = await git(repoDir, ["check-attr", "-z", "--stdin", "filter"], { stdin: files.stdout });
+  const fields = attributes.stdout.split("\0");
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const name = fields[i + 2] ?? "";
+    if (!switches.filtersOff.includes(name)) continue;
+    throw new UsageError(
+      `KStack did not commit ${fields[i] ?? ""}: this repository sends it through the filter "${name}", a program named in the repository's own Git settings. ` +
+        `KStack starts no such program before you approve the build. If you trust it, name it in your own Git settings too: git config --global filter.${name}.clean "...".`,
+      { repoDir, filter: name },
+    );
+  }
+}
+
 async function addAndCommit(repoDir: string, message: string, paths: readonly string[]): Promise<string> {
+  await refuseUnfiltered(repoDir, paths);
   const added = await git(repoDir, ["add", "--", ...paths]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add failed in ${repoDir}: ${added.stderr.trim()}`, { repoDir, paths, stderr: added.stderr });
@@ -661,8 +753,8 @@ export async function gitPathOf(repoDir: string, name: string): Promise<string> 
   if (result.exitCode !== 0) {
     throw new InternalError(`git rev-parse --git-path ${name} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, name, exitCode: result.exitCode, stderr: result.stderr });
   }
-  // The path is printed relative to the working directory git ran in (repoDir) unless it is already absolute.
-  return resolve(repoDir, result.stdout.trim());
+  // The path is printed relative to the working directory git ran in unless it is already absolute: the real folder, when repoDir is a link.
+  return resolve(realpathSync.native(repoDir), result.stdout.trim());
 }
 
 /** {@link gitPathOf} for several names in ONE git call (`rev-parse` accepts repeated `--git-path`), in the order of `names`. */
@@ -672,7 +764,7 @@ export async function gitPathsOf(repoDir: string, names: readonly string[]): Pro
   if (result.exitCode !== 0 || lines.length !== names.length) {
     throw new InternalError(`git rev-parse --git-path ${names.join(" --git-path ")} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, names, exitCode: result.exitCode, stderr: result.stderr });
   }
-  return lines.map((line) => resolve(repoDir, line.trim()));
+  return lines.map((line) => resolve(realpathSync.native(repoDir), line.trim()));
 }
 
 /** True when `git ls-files -u -z` lists any unmerged index entry. */
@@ -704,7 +796,7 @@ export async function headState(repoDir: string): Promise<"branch" | "unborn" | 
 }
 
 /**
- * A sha256 over the uncommitted state outside `excludeDirs`: `git diff --no-ext-diff --binary HEAD -- :(top) :(exclude,top)<dir>...`
+ * A sha256 over the uncommitted state of the project's folder outside `excludeDirs`: `git diff --no-ext-diff --binary HEAD -- . :(exclude)<dir>...`
  * stdout, then each untracked non-ignored path (sorted) with its size and mtimeMs. Equal fingerprints = nothing changed in between.
  */
 export async function workingTreeFingerprint(repoDir: string, excludeDirs: readonly string[] = []): Promise<string> {
@@ -733,4 +825,82 @@ export async function workingTreeFingerprint(repoDir: string, excludeDirs: reado
     hash.update(`${p}\0${String(size)}\0${String(mtimeMs)}\0`);
   }
   return hash.digest("hex");
+}
+
+/** An index of its own for git calls in a larger repository, see {@link projectIndex}. */
+export interface ProjectIndex {
+  /** The environment that makes git use it. */
+  readonly env: Readonly<Record<string, string>>;
+  /** Copies what it holds staged for the project's folder into the real index. */
+  adopt(): Promise<void>;
+  remove(): Promise<void>;
+}
+
+/**
+ * A temporary copy of the index in which everything outside the project's folder is as in HEAD, for the steps that take the whole index and cannot be
+ * told to look at one folder only: a merge, its abort and its commit. What the person has staged elsewhere would stop the merge, or be committed with
+ * it, or be lost in the abort; so git never sees it, and the real index keeps it. Null when the project is the whole repository.
+ */
+export async function projectIndex(repoDir: string): Promise<ProjectIndex | null> {
+  if ((await projectPrefix(repoDir)) === "") return null;
+  const scratch = await mkdtemp(join(tmpdir(), "osa-index-"));
+  const env = { ...inheritedEnv(), GIT_INDEX_FILE: join(scratch, "index") };
+  const step = async (args: readonly string[], extra: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string }): Promise<string> => {
+    const result = await git(repoDir, args, extra);
+    if (result.exitCode !== 0) throw new InternalError(`git ${args.join(" ")} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, stderr: result.stderr });
+    return result.stdout;
+  };
+  const remove = (): Promise<void> => rm(scratch, { recursive: true, force: true });
+  try {
+    await copyFile(await gitPathOf(repoDir, "index"), env.GIT_INDEX_FILE);
+    await step(["reset", "--quiet", "--", ...OUTSIDE_PROJECT], { env });
+  } catch (err) {
+    await remove();
+    throw err;
+  }
+  return {
+    env,
+    remove,
+    adopt: async () => {
+      // ":<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0" becomes "<new mode> <new oid> 0\t<path>\0"; mode 0 takes a path out.
+      const staged = await step(["diff-index", "--cached", "--raw", "--no-renames", "-z", "HEAD"], { env });
+      const entries = staged.replace(/:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) [A-Z]\d*\0([^\0]+)\0/g, "$1 $2 0\t$3\0");
+      if (entries !== "") await step(["update-index", "-z", "--index-info"], { stdin: entries });
+    },
+  };
+}
+
+/** What {@link outsideChanges} compares: per path, counted from the project's folder, how the file looks; and HEAD. */
+export interface OutsideState {
+  readonly head: string;
+  readonly files: ReadonlyMap<string, string>;
+}
+
+/**
+ * The changed, staged and new files outside the project's folder (ignored ones are not listed), or null when the project is the whole repository. They are the
+ * person's: KStack only reads their names, so it can say when a turn changed one.
+ */
+export async function outsideState(repoDir: string): Promise<OutsideState | null> {
+  if ((await projectPrefix(repoDir)) === "") return null;
+  const listed = await gitReadOnly(repoDir, ["ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", ...OUTSIDE_PROJECT]);
+  if (listed.exitCode !== 0) throw new InternalError(`git ls-files failed in ${repoDir}: ${listed.stderr.trim()}`, { repoDir, stderr: listed.stderr });
+  const staged = await gitReadOnly(repoDir, ["diff", "--cached", "--raw", "--no-renames", "--abbrev=40", "-z", "HEAD", "--", ...OUTSIDE_PROJECT]);
+  if (staged.exitCode !== 0) throw new InternalError(`git diff --cached failed in ${repoDir}: ${staged.stderr.trim()}`, { repoDir, stderr: staged.stderr });
+  const nameOf = await projectNames(repoDir);
+  const inIndex = new Map([...staged.stdout.matchAll(/(:[^\0]*)\0([^\0]+)\0/g)].map((m) => [nameOf(m[2] ?? ""), m[1] ?? ""]));
+  const names = [...new Set([...listed.stdout.split("\0").filter((p) => p !== ""), ...inIndex.keys()])];
+  const looks = await mapOrdered(names, READS_IN_PARALLEL, async (p): Promise<[string, string]> => {
+    const s = await stat(join(repoDir, p)).catch(() => null);
+    return [p, `${s === null ? "gone" : `${String(s.size)} ${String(s.mtimeMs)}`} ${inIndex.get(p) ?? ""}`];
+  });
+  return { head: await revParse(repoDir, "HEAD"), files: new Map(looks) };
+}
+
+/** The files outside the project's folder that differ since `before`: changed, new, gone or put back on disk, and those that commits made since then hold. Sorted. */
+export async function outsideChanges(repoDir: string, before: OutsideState | null): Promise<{ readonly files: readonly string[]; readonly committed: readonly string[] }> {
+  const now = before === null ? null : await outsideState(repoDir);
+  if (before === null || now === null) return { files: [], committed: [] };
+  const committed = now.head === before.head ? [] : (await changedPathsNoRenames(repoDir, before.head, now.head)).filter((p) => p.startsWith("../")).sort();
+  const files = [...new Set([...before.files.keys(), ...now.files.keys()])].filter((p) => before.files.get(p) !== now.files.get(p) && !committed.includes(p)).sort();
+  return { files, committed };
 }

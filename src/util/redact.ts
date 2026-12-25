@@ -223,13 +223,8 @@ function merge(spans: Span[]): Span[] {
   return out;
 }
 
-/**
- * Redacts every secret-shaped span of `text`, replacing it with `[redacted:<reason>]`, and reports what it removed.
- * Pure. Bare UUIDs (run ids) are preserved; UUIDs beside a credential word are redacted. The returned `fraction` lets a
- * caller refuse a husk; and because the detection rules can out-run the span rules in rare cases, callers run
- * {@link findSecret} on the result as the final gate.
- */
-export function redactSecrets(text: string, options: RedactOptions = {}): RedactionResult {
+/** What {@link redactSecrets} takes out of `text`, in document order. */
+function secretSpans(text: string, options: RedactOptions): Span[] {
   const keep = options.keepIdentifiers === true;
   const spans: Span[] = [];
   for (const { reason, re: fullRe, logRe, logOnly, logAccept } of PATTERNS) {
@@ -241,7 +236,22 @@ export function redactSecrets(text: string, options: RedactOptions = {}): Redact
     }
   }
   spans.push(...entropySpans(text, keep));
-  const merged = merge(spans);
+  return merge(spans);
+}
+
+/** The pieces {@link redactText} takes out of `text`, as they are written there. Never show or store them: they are for judging whether something that matters was hidden. */
+export function takenOut(text: string): string[] {
+  return secretSpans(text, { keepIdentifiers: true }).map((s) => text.slice(s.start, s.end));
+}
+
+/**
+ * Redacts every secret-shaped span of `text`, replacing it with `[redacted:<reason>]`, and reports what it removed.
+ * Pure. Bare UUIDs (run ids) are preserved; UUIDs beside a credential word are redacted. The returned `fraction` lets a
+ * caller refuse a husk; and because the detection rules can out-run the span rules in rare cases, callers run
+ * {@link findSecret} on the result as the final gate.
+ */
+export function redactSecrets(text: string, options: RedactOptions = {}): RedactionResult {
+  const merged = secretSpans(text, options);
   if (merged.length === 0) return { text, redactions: [], fraction: 0 };
 
   const parts: string[] = [];

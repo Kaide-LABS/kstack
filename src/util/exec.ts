@@ -52,13 +52,22 @@
 // that needs a reliable "is this CLI even installed" signal on Windows must not rely on
 // `exitCode === null` specifically -- treat any non-zero exit code as the failure signal, which
 // every current caller already does.
+//
+// A bare name is now resolved here first (`planStart`), so a shim is started through cmd.exe directly, by its full path, and a name that is on no
+// PATH folder resolves with `exitCode: null`. The ENOENT relaunch is left for a command given as a path without its extension.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
+import { NO_FETCHING, NO_MONITOR, missingHistory, switchesFor, withGitSettings, withSafeOptions } from "./git-switches.ts";
+import type { GitSwitches } from "./git-switches.ts";
+import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
 // ---- cancellation ----------------------------------------------------------------------------------------------------------------
 // A run is cancelled from outside the pipeline (osa_cancel), and the pipeline has no signal parameter threaded through its dozens of call
@@ -93,9 +102,55 @@ export function runWithWholeCommits<T>(fn: () => Promise<T>): Promise<T> {
   return wholeCommits.run(true, fn);
 }
 
+/** How long a git command that writes may go on after its run was cancelled. */
+const GIT_FINISH_MS = 10_000;
+/**
+ * Runs one short git command that writes. When the run is cancelled meanwhile it has {@link GIT_FINISH_MS} to finish, and is stopped only then: killed in the
+ * middle of writing a branch, git leaves `<branch>.lock` behind and refuses that name ever after. A run that is cancelled already starts nothing.
+ */
+export async function runToItsEnd<T>(command: () => Promise<T>): Promise<T> {
+  const outer = cancelScope.getStore();
+  if (outer === undefined || outer.aborted) return command();
+  const own = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const onAbort = (): void => void (timer = setTimeout(() => own.abort(), GIT_FINISH_MS));
+  outer.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await cancelScope.run(own.signal, command);
+  } finally {
+    clearTimeout(timer);
+    outer.removeEventListener("abort", onAbort);
+  }
+}
+
 /** Whether the surrounding run asked for whole commits. */
 export function commitsAreWhole(): boolean {
   return wholeCommits.getStore() === true;
+}
+
+// ---- the approval ----------------------------------------------------------------------------------------------------------------
+// Until the person approved the build, git may start no program that the repository itself names, and fetch nothing (src/util/git-switches.ts).
+// Outside of these scopes there was no approval.
+const approval = new AsyncLocalStorage<{ given: boolean }>();
+
+/** Runs `fn` as work before the approval, until something in it calls {@link giveApproval}. */
+export function beforeApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: false }, fn);
+}
+
+/** Runs `fn`, a build the person has approved or started themselves. */
+export function afterApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: true }, fn);
+}
+
+/** The person approved the build of the surrounding {@link beforeApproval}. */
+export function giveApproval(): void {
+  const state = approval.getStore();
+  if (state !== undefined) state.given = true;
+}
+
+export function approvalGiven(): boolean {
+  return approval.getStore()?.given === true;
 }
 
 /** The cancel signal of the surrounding run, or undefined outside a cancel scope. Reads only: it changes nothing and starts nothing. */
@@ -124,17 +179,89 @@ export function cancellableSleep(ms: number): Promise<void> {
   });
 }
 
+/** How often KStack looks whether a tool that has ended left something in its group. */
+const GROUP_LOOK_MS = 100;
+
+interface LedGroup {
+  /** Signals the whole group. False when nothing of ours can be in it any more; nobody is signalled then. */
+  signal(sig: NodeJS.Signals): boolean;
+  /** Stops looking after the group: the call is over. */
+  leave(): void;
+}
+
+/**
+ * The process group a child leads (Mac and Linux). Once the child has ended and nobody is left in its group, the system may give the number to any other
+ * program, while something that left the group can still keep the call open. So from that moment on the number is never signalled again, and `empty` is called.
+ */
+function groupLedBy(child: ChildProcess, empty: () => void = () => undefined): LedGroup {
+  let ours = child.pid !== undefined && process.platform !== "win32";
+  let timer: NodeJS.Timeout | undefined;
+  const send = (sig: NodeJS.Signals | 0): boolean => {
+    if (!ours) return false;
+    try {
+      return process.kill(-(child.pid as number), sig);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "EPERM";
+    }
+  };
+  const look = (): void => {
+    if (send(0)) {
+      timer = setTimeout(look, GROUP_LOOK_MS).unref();
+      return;
+    }
+    ours = false;
+    empty();
+  };
+  child.once("exit", look);
+  return { signal: send, leave: () => clearTimeout(timer) };
+}
+
+/** Whether a child has ended: its number may be another program's then. */
+const hasEnded = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
+
+/**
+ * Kills the group of an AI call when KStack ends in any way, also by force: a shell waits for the end of a pipe only KStack holds. Without a group of its own
+ * the call got a terminal's Ctrl+C, and died with KStack when both were killed at once; that must stay so. Returns what sends the shell away.
+ */
+function guardGroup(child: ChildProcess): () => void {
+  if (child.pid === undefined) return () => undefined;
+  const guard = spawn("/bin/sh", ["-c", 'read -r _; kill -9 -"$1"', "kstack-guard", String(child.pid)], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+  guard.on("error", () => undefined);
+  guard.stdin.on("error", () => undefined);
+  guard.unref();
+  (guard.stdin as unknown as { unref(): void }).unref();
+  return () => void guard.kill("SIGKILL");
+}
+
+let doubtfulStops = 0;
+/**
+ * How many children that had to be stopped may have left something running: they have not ended yet, or nothing could tell what they had started outside their
+ * group. Who asks for a stop compares the number before and after it, and says "stopped" only when it is the same.
+ */
+export function stopsInDoubt(): number {
+  return doubtfulStops;
+}
+
 /**
  * Stops a child and everything it started. On Windows the provider CLIs run under a `cmd.exe` shim, and `child.kill()` ends only the shim,
- * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere the child does not lead a group of its own, and a
- * provider CLI can be a launcher too (npm's `codex` starts the real program as its child), so its descendants are read from the process table while
- * they are still linked to it, and all of them get SIGKILL.
+ * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere a provider CLI can be a launcher too (npm's `codex` starts
+ * the real program as its child). With `group` the child leads a group, which is killed whole. Its descendants are also read from the process table while
+ * they are still linked to it: without a group that is the only way to them, with one it finds those that left it. `unsure` is called when that failed.
+ * Of a child that has ended only the group is left to signal: nothing is linked to it any more, and its number may be another program's.
  */
-function killProcessTree(child: ChildProcess): void {
+function killProcessTree(child: ChildProcess, group: LedGroup | null = null, unsure: () => void = () => undefined): void {
+  if (hasEnded(child)) {
+    group?.signal("SIGKILL");
+    return;
+  }
   if (process.platform === "win32" && child.pid !== undefined) {
     try {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill("SIGKILL"));
+      spawn(windowsProgram("taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {
+        unsure();
+        child.kill("SIGKILL");
+      });
     } catch {
+      unsure();
       child.kill("SIGKILL");
     }
     return;
@@ -144,10 +271,20 @@ function killProcessTree(child: ChildProcess): void {
     child.kill("SIGKILL");
     return;
   }
-  void outsideCancelScope(listProcessTable)
-    .then((table) => ("rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []))
-    .catch((): number[] => [])
+  // A process list that does not answer must not keep the child alive: then only the child, or its group, is stopped.
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ readonly error: string }>((resolve) => {
+    timer = setTimeout(() => resolve({ error: "the process list did not answer in time" }), KILL_LIST_WAIT_MS);
+  });
+  void Promise.race([outsideCancelScope(listProcessTable), late])
+    .finally(() => clearTimeout(timer))
+    .then((table) => {
+      if ("rows" in table) return descendantsOf(root, table.rows, 1).map((d) => d.pid);
+      unsure();
+      return [];
+    })
     .then((pids) => {
+      group?.signal("SIGKILL");
       // The child may have ended while the table was read; its number is then not ours to signal, but `child.kill` knows that.
       child.kill("SIGKILL");
       for (const pid of pids) {
@@ -162,6 +299,7 @@ function killProcessTree(child: ChildProcess): void {
 
 /** Options for {@link runProcess}. */
 export interface RunProcessOptions {
+  /** A path, or a bare name. A bare name is looked up by {@link planStart}, never by the system, so a program planted in the project is not started. */
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -187,8 +325,25 @@ export interface RunProcessOptions {
    * instead of the direct child alone. Off by default, so every existing caller keeps its behaviour.
    */
   readonly killTree?: boolean;
+  /**
+   * Fixed-timeout path, inside a cancel scope, on POSIX: the child leads a process group of its own, so a stop reaches everything it started without a list of
+   * processes. For AI calls. Outside a cancel scope nobody can stop the call but the terminal, and it stays in the terminal's group.
+   */
+  readonly ownGroup?: boolean;
   /** Spawn with `windowsVerbatimArguments`: only for a `cmd.exe` line built by {@link buildWindowsCmdRelaunch}. */
   readonly windowsVerbatimArguments?: boolean;
+  /**
+   * The project's own test or install command, which the person approved. It may rightly run programs of the project, so PATH and the environment are
+   * left as they are. The working folder itself is still not searched for a bare name.
+   */
+  readonly projectCommand?: boolean;
+  /**
+   * A turn after the person approved the build: the child keeps the PATH entries that lead into the project (an active virtual environment), as long as
+   * they are full paths. The program itself is still not taken from there. Everything else gets a PATH without them.
+   */
+  readonly keepProjectPath?: boolean;
+  /** An AI tool before the approval: the git it starts gets the settings that KStack's own git calls get then. */
+  readonly guardGit?: boolean;
   /**
    * Returns stdout byte for byte: each byte becomes one character (latin1), so a binary blob is not mangled by UTF-8 decoding. The caller turns the
    * string back into bytes with `Buffer.from(stdout, "latin1")`. Off by default: stdout is UTF-8 text.
@@ -292,6 +447,8 @@ const MAX_PROBE_ERRORS = 3;
 const MAX_PROBE_NOTES = 3;
 const MAX_NO_PROGRESS_PIDS = 10;
 const SIGKILL_GRACE_MS = 5000;
+/** How long stopping a child waits for the list of processes (normally some milliseconds). */
+const KILL_LIST_WAIT_MS = 1500;
 
 interface AccumState {
   readonly bytes: number;
@@ -418,6 +575,34 @@ export function buildWindowsCmdRelaunch(command: string, args: readonly string[]
   return ["/d", "/s", "/v:OFF", "/c", `"${line}"`];
 }
 
+/** How a process is started, see {@link planStart}. */
+interface StartPlan {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>> | undefined;
+  /** The program is a Windows `.cmd` or `.bat` shim, and `command` is cmd.exe with a finished command line. */
+  readonly viaCmdShim: boolean;
+}
+
+/**
+ * The one place that decides which file a bare program name starts (see src/util/program-path.ts), and with which environment. A string is the reason
+ * why nothing is started. A command given as a path is left alone.
+ */
+function planStart(o: Pick<RunProcessOptions, "command" | "args" | "cwd" | "env" | "noShellFallback" | "projectCommand" | "keepProjectPath">): StartPlan | string {
+  const windows = process.platform === "win32";
+  const trusted = o.projectCommand === true ? () => true : trustedFolders(o.cwd);
+  const env = o.projectCommand === true ? o.env : childEnvironment(o.env, o.keepProjectPath === true ? isFullPath : trusted);
+  const plan: StartPlan = { command: o.command, args: o.args, env, viaCmdShim: false };
+  if (windows && /^cmd(?:\.exe)?$/i.test(o.command)) return { ...plan, command: windowsProgram("cmd.exe") };
+  if (o.command.includes("/") || (windows && o.command.includes("\\"))) return plan;
+  const found = findProgram(o.command, { cwd: o.cwd, env: o.env ?? process.env, trusted, shims: o.noShellFallback !== true });
+  if (found === null) return `spawn ${o.command} ENOENT`;
+  if ("refusal" in found) return found.refusal;
+  if (!windows || o.noShellFallback === true || /\.(?:exe|com)$/i.test(found.path)) return { ...plan, command: found.path };
+  const line = buildWindowsCmdRelaunch(found.path, o.args);
+  return line === null ? `spawn ${o.command} ENOENT` : { ...plan, command: windowsProgram("cmd.exe"), args: line, viaCmdShim: true };
+}
+
 function isEnoent(err: Error): boolean {
   return "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT";
 }
@@ -446,6 +631,8 @@ function spawnOnce(
   return new Promise((resolve) => {
     const start = Date.now();
     const maxOutputBytes = o.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    const cancelSignal = cancelScope.getStore();
+    const group = o.ownGroup === true && cancelSignal !== undefined && process.platform !== "win32";
 
     let child: ChildProcess;
     try {
@@ -455,7 +642,7 @@ function spawnOnce(
         shell: false,
         windowsHide: true,
         windowsVerbatimArguments,
-        ...(o.killTree === true && process.platform !== "win32" ? { detached: true } : {}),
+        ...(group || o.killTree === true && process.platform !== "win32" ? { detached: true } : {}),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {
@@ -470,6 +657,8 @@ function spawnOnce(
       return;
     }
 
+    const dismissGuard = group ? guardGroup(child) : (): void => undefined;
+    const led = groupLedBy(child, dismissGuard);
     let settled = false;
     let timedOut = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
@@ -501,16 +690,19 @@ function spawnOnce(
     const childClosed = new Promise<void>((r) => {
       markChildClosed = r;
     });
+    let aborted = false;
+    let sure = true;
     const terminateTree = (): void => {
       if (o.killTree === true) {
-        void killTreeAndWait(child, childClosed).catch(() => undefined);
+        void killTreeAndWait(child, led, childClosed).catch(() => undefined);
         return;
       }
-      killProcessTree(child);
+      killProcessTree(child, group ? led : null, () => (sure = false));
     };
 
-    const cancelSignal = cancelScope.getStore();
     const onAbort = (): void => {
+      aborted = true;
+      doubtfulStops += 1;
       terminateTree();
     };
     if (cancelSignal !== undefined) {
@@ -535,6 +727,7 @@ function spawnOnce(
       }
       child.kill("SIGTERM");
       sigkillTimer = setTimeout(() => {
+        if (group) led.signal("SIGKILL");
         child.kill("SIGKILL");
       }, SIGKILL_GRACE_MS);
     }, o.timeoutMs);
@@ -544,6 +737,9 @@ function spawnOnce(
         return;
       }
       settled = true;
+      if (aborted && sure) doubtfulStops -= 1;
+      led.leave();
+      dismissGuard();
       clearTimeout(killTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       if (sigkillTimer !== null) {
@@ -573,7 +769,7 @@ function spawnOnce(
         }
         // `windowsVerbatimArguments: true` -- `relaunchArgs`'s last element is already a fully
         // escaped cmd.exe line; letting libuv re-quote it would corrupt it (see the file header).
-        resolve(spawnOnce(o, "cmd.exe", relaunchArgs, false, true));
+        resolve(spawnOnce(o, windowsProgram("cmd.exe"), relaunchArgs, false, true));
         return;
       }
       settle(null, null, err.message);
@@ -603,11 +799,65 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   if (cancelScope.getStore()?.aborted === true) {
     return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
   }
+  if (o.command === "git") {
+    // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
+    if (approvalGiven()) return start({ ...o, env: withGitSettings(o.env ?? process.env, NO_MONITOR), keepProjectPath: true });
+    return startGuarded({ ...o, args: withSafeOptions(o.args) });
+  }
+  return o.guardGit === true ? startGuarded(o) : start(o);
+}
+
+const failed = (stderr: string): RawInvocationResult => ({ exitCode: null, signal: null, stdout: "", stderr, durationMs: 0, timedOut: false });
+
+const MAX_GIT_SETTINGS_BYTES = 50_000_000;
+const knownSwitches = new Map<string, { readonly stamp: string; readonly switches: GitSwitches }>();
+
+/** What must be switched off in the repository around `cwd` before the approval, or why its settings could not be read. Reading them starts no program. */
+export async function repositorySwitches(cwd: string, env: Readonly<Record<string, string | undefined>> = process.env): Promise<GitSwitches | string> {
+  const key = JSON.stringify([cwd, Object.entries(env).filter(([k]) => /^(?:GIT_.*|HOME|USERPROFILE|XDG_CONFIG_HOME)$/i.test(k))]);
+  const stampOf = async (files: readonly string[]): Promise<string> =>
+    (await Promise.all(files.map((f) => stat(resolvePath(cwd, f)).then((s) => `${String(s.ino)} ${String(s.size)} ${String(s.mtimeMs)} ${String(s.ctimeMs)}`, () => "gone")))).join("\n");
+  const known = knownSwitches.get(key);
+  if (known !== undefined && (await stampOf(known.switches.files)) === known.stamp) return known.switches;
+  const listed = await start({
+    command: "git",
+    args: ["config", "--null", "--show-scope", "--show-origin", "--list"],
+    cwd,
+    env: withGitSettings(env, NO_MONITOR),
+    timeoutMs: 30_000,
+    maxOutputBytes: MAX_GIT_SETTINGS_BYTES,
+  });
+  if (listed.exitCode === null) return listed.stderr;
+  if (listed.stdout.length >= MAX_GIT_SETTINGS_BYTES) return "KStack did not start git: the Git settings of this repository are too large to check.";
+  const switches = switchesFor(listed.stdout);
+  // Git names the files from the top of the repository, so they can be looked at again only there.
+  if (existsSync(resolvePath(cwd, ".git"))) knownSwitches.set(key, { stamp: await stampOf(switches.files), switches });
+  return switches;
+}
+
+async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> {
+  const switches = await repositorySwitches(o.cwd, o.env);
+  if (typeof switches === "string" && o.command === "git") return failed(switches);
+  const env = { ...withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings), ...NO_FETCHING };
+  const result = await start({ ...o, env });
+  const missing = o.command === "git" && result.exitCode !== 0 ? missingHistory(result.stderr) : null;
+  return missing === null ? result : { ...result, stderr: `${missing}\n${result.stderr}` };
+}
+
+function start(o: RunProcessOptions): Promise<RawInvocationResult> {
+  if (cancelScope.getStore()?.aborted === true) {
+    return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
+  }
+  const plan = planStart(o);
+  if (typeof plan === "string") return Promise.resolve(failed(plan));
+  const { env, ...rest } = o;
+  const planned: RunProcessOptions = plan.env === undefined ? rest : { ...rest, env: plan.env };
+  const fallback = o.noShellFallback !== true && !plan.viaCmdShim;
   if (o.activity !== undefined) {
     const now = o.activity.now ?? Date.now;
-    return spawnMonitored(o, o.activity, o.command, o.args, o.noShellFallback !== true, false, now(), false);
+    return spawnMonitored(planned, o.activity, plan.command, plan.args, fallback, plan.viaCmdShim, now(), plan.viaCmdShim);
   }
-  return spawnOnce(o, o.command, o.args, o.noShellFallback !== true, o.windowsVerbatimArguments === true);
+  return spawnOnce(planned, plan.command, plan.args, fallback, plan.viaCmdShim || o.windowsVerbatimArguments === true);
 }
 
 // ---- activity-monitored spawn (build turns) --------------------------------------------------------------------------------------
@@ -634,7 +884,7 @@ function taskkillTree(pid: number): Promise<void> {
     };
     const timer = setTimeout(finish, TASKKILL_WAIT_MS);
     try {
-      const tk = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      const tk = spawn(windowsProgram("taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
       tk.on("error", finish);
       tk.on("exit", finish);
     } catch {
@@ -646,36 +896,34 @@ function taskkillTree(pid: number): Promise<void> {
 /**
  * Kills a monitored child's whole tree and resolves once that has been done. Windows: `taskkill /T /F`, which also reaches the provider
  * behind a `cmd.exe` shim, then SIGKILL on the direct child if it somehow survived. POSIX: the child was spawned `detached`, so it leads
- * its own process group; SIGTERM the group, then SIGKILL it after the grace if the child has not closed.
+ * its own process group; SIGTERM the group, then SIGKILL what is left of it once the child has closed or the grace is over.
  */
-async function killTreeAndWait(child: ChildProcess, closed: Promise<void>): Promise<void> {
+async function killTreeAndWait(child: ChildProcess, group: LedGroup, closed: Promise<void>): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) {
     child.kill("SIGKILL");
     return;
   }
   if (process.platform === "win32") {
+    if (hasEnded(child)) return;
     await taskkillTree(pid);
     if (pidAlive(pid)) child.kill("SIGKILL");
     return;
   }
   const signalGroup = (sig: NodeJS.Signals): void => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      child.kill(sig);
-    }
+    if (!group.signal(sig)) child.kill(sig);
   };
   signalGroup("SIGTERM");
   let graceTimer: NodeJS.Timeout | undefined;
-  const graceOver = await Promise.race([
-    closed.then(() => false),
-    new Promise<boolean>((resolve) => {
-      graceTimer = setTimeout(() => resolve(true), SIGKILL_GRACE_MS);
+  await Promise.race([
+    closed,
+    new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, SIGKILL_GRACE_MS);
     }),
   ]);
   clearTimeout(graceTimer);
-  if (graceOver) signalGroup("SIGKILL");
+  // Also when the child has ended: something it started may have ignored the SIGTERM.
+  signalGroup("SIGKILL");
 }
 
 /** The probes' own remarks for a stop message: at most {@link MAX_PROBE_NOTES}, never throwing. */
@@ -828,15 +1076,9 @@ function spawnMonitored(
     // POSIX: the child leads its own process group (`detached`), so a terminal SIGINT or the death of OSA would leave the whole provider tree
     // running, writing to the repo and spending credits. Kill the group when OSA itself is told to stop or exits, and drop the hooks on settle.
     let detachExitHooks: () => void = () => undefined;
-    const groupPid = child.pid;
-    if (process.platform !== "win32" && groupPid !== undefined) {
-      const killGroup = (): void => {
-        try {
-          process.kill(-groupPid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      };
+    const led = groupLedBy(child, () => detachExitHooks());
+    if (process.platform !== "win32" && child.pid !== undefined) {
+      const killGroup = (): void => void led.signal("SIGKILL");
       const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
       const onSignal = (sig: NodeJS.Signals): void => {
         killGroup();
@@ -854,6 +1096,9 @@ function spawnMonitored(
       };
     }
 
+    let aborted = false;
+    let sure = true;
+
     let ceilingTimer: NodeJS.Timeout | undefined;
     const clearTimers = (): void => {
       if (ceilingTimer !== undefined) clearTimeout(ceilingTimer);
@@ -866,7 +1111,7 @@ function spawnMonitored(
     const terminate = (): void => {
       if (terminating) return;
       terminating = true;
-      void killTreeAndWait(child, closed)
+      void killTreeAndWait(child, led, closed)
         .catch(() => undefined)
         .then(() => killTrackedPids(a.probes))
         .catch(() => undefined)
@@ -876,6 +1121,8 @@ function spawnMonitored(
             if (settled) return;
             child.stdout?.destroy();
             child.stderr?.destroy();
+            // Something still holds the pipes: it was not reached.
+            sure = false;
             settle(null, null);
           }, a.killDrainMs ?? DEFAULT_KILL_DRAIN_MS);
         });
@@ -904,6 +1151,8 @@ function spawnMonitored(
 
     const cancelSignal = cancelScope.getStore();
     const onAbort = (): void => {
+      aborted = true;
+      doubtfulStops += 1;
       clearTimers();
       terminate();
     };
@@ -930,7 +1179,10 @@ function spawnMonitored(
       // When this round began. A probe reads its evidence at some moment inside the round and may then take a long time to answer (a git process on a
       // loaded machine), so the evidence is no fresher than the round's start: the silence that is proven is measured to here, not to the answer's arrival.
       const roundStartedAt = now();
-      const ctx: ProbeContext = { pid: child.pid, viaCmdShim, startedAt };
+      // This whole process stood still (Ctrl+Z, a computer asleep), and the provider with it: that was no silence of the provider's.
+      if (roundStartedAt - dueAt >= a.stallMs) lastActivityAt = lastHardAt = lastChildChurnAt = roundStartedAt;
+      // Nothing is linked to a child that has ended (Windows keeps the link), and its number may be another program's: then no process is looked for below it.
+      const ctx: ProbeContext = { pid: hasEnded(child) && process.platform !== "win32" ? -1 : child.pid, viaCmdShim, startedAt };
       const results = await Promise.all(
         a.probes.map((p) =>
           Promise.resolve()
@@ -991,7 +1243,9 @@ function spawnMonitored(
       }
       schedule();
     };
+    let dueAt = 0;
     const schedule = (): void => {
+      dueAt = now() + a.pollMs;
       pollTimer = setTimeout(() => void round(), a.pollMs);
     };
     if (!terminating) schedule();
@@ -1002,6 +1256,8 @@ function spawnMonitored(
       }
       settled = true;
       clearTimers();
+      if (aborted && sure) doubtfulStops -= 1;
+      led.leave();
       detachExitHooks();
       if (drainTimer !== undefined) clearTimeout(drainTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
@@ -1024,7 +1280,7 @@ function spawnMonitored(
         clearTimers();
         detachExitHooks();
         cancelSignal?.removeEventListener("abort", onAbort);
-        resolve(spawnMonitored(o, a, "cmd.exe", relaunchArgs, false, true, startedAt, true));
+        resolve(spawnMonitored(o, a, windowsProgram("cmd.exe"), relaunchArgs, false, true, startedAt, true));
         return;
       }
       settle(null, null, err.message);
@@ -1047,7 +1303,7 @@ function spawnMonitored(
  */
 export function runInteractive(commandLine: string, cwd: string): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = spawn(commandLine, { cwd, stdio: "inherit", shell: true });
+    const child = spawn(commandLine, { cwd, env: childEnvironment(undefined, trustedFolders(cwd)), stdio: "inherit", shell: process.platform === "win32" ? windowsProgram("cmd.exe") : true });
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code));
   });
@@ -1090,7 +1346,7 @@ export interface LongLived {
 
 /**
  * Starts a child that stays alive across many requests. Same discipline as {@link runProcess}: an argument array, `shell: false`, a fixed
- * command, never a shell fallback; a command that cannot start is reported through `exited`, not thrown. Used only for the
+ * command, never a shell fallback, a bare name looked up by {@link planStart}; a command that cannot start is reported through `exited`, not thrown. Used only for the
  * codebase-memory-mcp session, whose start-up costs ~10 s and which would otherwise be paid on every query.
  */
 export function startLongLived(o: LongLivedOptions): Promise<LongLived> {
@@ -1104,7 +1360,9 @@ export function startLongLived(o: LongLivedOptions): Promise<LongLived> {
     });
     let child: ChildProcess;
     try {
-      child = spawn(o.command, [...o.args], { cwd: o.cwd, ...(o.env !== undefined ? { env: o.env } : {}), shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const plan = planStart({ ...o, noShellFallback: true });
+      if (typeof plan === "string") throw new Error(plan);
+      child = spawn(plan.command, [...plan.args], { cwd: o.cwd, ...(plan.env !== undefined ? { env: plan.env } : {}), shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (err) {
       settleExit({ code: null, signal: null, timedOut: false, error: err instanceof Error ? err.message : String(err) });
       stderrChunks.push(Buffer.from(err instanceof Error ? err.message : String(err)));

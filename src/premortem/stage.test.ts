@@ -17,6 +17,7 @@ import type { RunResult } from "../dispatch/run-loop.ts";
 import type { PhaseHookContext } from "../dispatch/driver-loop.ts";
 import { MemoryEventSink } from "../osa/events.ts";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
+import { afterApproval } from "../util/exec.ts";
 import { choosePremortemProvider, createPremortemStage } from "./stage.ts";
 import type { PremortemProviderChoice, PremortemStageInput } from "./stage.ts";
 import type { Finding } from "./premortem.ts";
@@ -208,7 +209,7 @@ test("the final phase: when the fix stage cannot be committed, BUILD_COMPLETE.md
   const repoDir = await repoWithBuildComplete();
   await rejectFixPhaseCommits(repoDir);
   const { stage } = stageFor(repoDir, premortem());
-  const result = await stage.afterPhase(phaseCtx(1, true), ok);
+  const result = await afterApproval(() => stage.afterPhase(phaseCtx(1, true), ok));
   assert.equal(result.outcome, undefined);
   await stat(`${repoDir}/BUILD_COMPLETE.md`);
   await assert.rejects(stat(`${repoDir}/specs/PHASE_2_SPEC.md`));
@@ -225,7 +226,7 @@ test("the final phase: when the fix stage cannot be committed and a fix spec alr
   git(repoDir, "commit", "-q", "-m", "existing spec");
   await rejectFixPhaseCommits(repoDir);
   const { stage } = stageFor(repoDir, premortem());
-  const result = await stage.afterPhase(phaseCtx(1, true), ok);
+  const result = await afterApproval(() => stage.afterPhase(phaseCtx(1, true), ok));
   assert.equal(result.outcome, undefined);
   assert.equal(await readFile(`${repoDir}/${PHASE_2_SPEC}`, "utf8"), "original spec\n");
   assert.equal(git(repoDir, "diff", "--cached", "--name-only"), "", "nothing is left staged");

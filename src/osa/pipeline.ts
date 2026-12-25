@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { ExitCode, PrdLockViolationError, UsageError, RunHaltedError } from "../domain/errors.ts";
+import { ExitCode, PrdLockViolationError, StageError, UsageError, RunHaltedError } from "../domain/errors.ts";
 import type { BabyPrd, ProcessAssessment } from "../domain/intake.ts";
 import { OsaConfig, resolvePool } from "../domain/osa-config.ts";
 import type { SeatChoice } from "../domain/osa-config.ts";
@@ -22,7 +22,7 @@ import { buildLightRiskCheck, guardedRiskCheck, recordedRiskStop } from "./light
 import type { PhaseRiskCheck } from "../dispatch/risk-check-types.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
-import { blobContentAt, commitPaths, commitSummaries, gitVersion, isAncestor, revParse } from "../verify/git.ts";
+import { blobContentAt, commitPaths, commitSummaries, gitRefusal, gitVersion, isAncestor, revParse } from "../verify/git.ts";
 import { packageRoot, type BuildStamp } from "../verify/build-stamp.ts";
 import { cpus } from "node:os";
 import { loadOsaConfig } from "../util/config-file.ts";
@@ -51,7 +51,9 @@ import { parseBabyPrd, renderBabyPrd } from "./baby-prd.ts";
 import { FileEventSink, eventsPath } from "./events.ts";
 import type { EventSink } from "./events.ts";
 import { InjectionTracker } from "./untrusted.ts";
-import { runProcess } from "../util/exec.ts";
+import { checkClaudeSettings } from "../util/claude-settings.ts";
+import { beforeApproval, giveApproval, runProcess } from "../util/exec.ts";
+import { isRefusal } from "../util/program-path.ts";
 import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall } from "./tokens.ts";
 import { osaDir } from "../util/paths.ts";
 import { capGuardedTextCall, capStopFor, carryOnAfterCap } from "./text-cap.ts";
@@ -134,7 +136,8 @@ import { KIRO_EXCLUDED_MODELS, classifyModel, kiroExcludedWarning } from "../ada
 import { runPreflight } from "../verify/preflight.ts";
 import type { PreflightSummary } from "../verify/preflight.ts";
 import { isReusableSpec, markProgress } from "./progress.ts";
-import { approvePin, checkTestCommandDrift, createPin, describeTestCommand, readPin, resolveTestCommand, writePin } from "./test-command.ts";
+import { describeSetByProject } from "../domain/setting-rules.ts";
+import { approvePin, checkTestCommandDrift, createPin, describeInstallCommand, describeTestCommand, readPin, resolveTestCommand, writePin } from "./test-command.ts";
 import { lastKnownSuiteMs, phaseLimit, pinLimitIsExplicit, refreshPinLimit, suiteLimitWarning } from "./test-limit.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { readSuiteRuns, runTestSuite } from "./test-runner.ts";
@@ -410,7 +413,7 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     tokenUse: null,
   };
   try {
-    const report = await runOsaCommandInner(opts, deps, track);
+    const report = await beforeApproval(() => runOsaCommandInner(opts, deps, track));
     await closeMeasurements(track);
     const use = track.tokenUse === null ? null : await track.tokenUse();
     return use === null ? report : { ...report, tokens: use };
@@ -821,8 +824,11 @@ export interface RunSeatChoice {
  */
 export async function planRunSeats(repoDir: string, config: OsaConfig, pairSet: boolean, deps: OsaDeps, options: { readonly discover?: boolean } = {}): Promise<RunSeatChoice> {
   const discover = options.discover !== false;
-  let healthy = pairSet ? [] : healthyProviders(await (deps.preflightFn ?? (() => runPreflight(repoDir)))());
+  const preflight = pairSet ? null : await (deps.preflightFn ?? (() => runPreflight(repoDir)))();
+  let healthy = preflight === null ? [] : healthyProviders(preflight);
+  const refusals = preflight?.providers.flatMap((p) => p.problems).filter(isRefusal) ?? [];
   let skipped: { provider: ProviderId; reason: string }[] = [];
+  if (discover && healthy.includes("claude-code")) checkClaudeSettings(repoDir);
   if (!pairSet && healthy.length > 0 && discover) {
     const probe = deps.probeProvider ?? (deps.textCall === undefined ? liveProbe({ cwd: repoDir, ...(config.providers.modelOverrides !== undefined ? { modelOverrides: config.providers.modelOverrides } : {}) }) : null);
     if (probe !== null) {
@@ -834,7 +840,7 @@ export async function planRunSeats(repoDir: string, config: OsaConfig, pairSet: 
   // Kiro's models, when a seat may be on Kiro and the config names none: Kiro's own listing, or the built-in list when that fails (src/osa/seats.ts).
   const kiroSeat = pairSet ? config.providers.pair.includes("kiro-cli") : healthy.includes("kiro-cli");
   const kiroListing = discover && kiroSeat && config.providers.models?.["kiro-cli"] === undefined ? await discoverKiroModels(deps.kiroModels ?? (() => new KiroCliAdapter().listModels())) : null;
-  const seatPlan = planSeats({ config, pairSet, healthy, skipped, ...(kiroListing !== null ? { discovered: { "kiro-cli": kiroListing.models }, kiroExcluded: kiroListing.kiroExcluded } : {}) });
+  const seatPlan = planSeats({ config, pairSet, healthy, skipped, refusals, ...(kiroListing !== null ? { discovered: { "kiro-cli": kiroListing.models }, kiroExcluded: kiroListing.kiroExcluded } : {}) });
   const applied = applySeatPlan(config, seatPlan);
   // Who does what, as it will really run. Reporting only: a failure here must never stop a run.
   let resolvedRoles: ResolvedRoles | null = null;
@@ -1053,7 +1059,7 @@ function pairPinnedSeatChoice(repoDir: string, config: OsaConfig, saved: SavedPa
 
 async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track: StopTracker): Promise<OsaRunReport> {
   const runId = deps.runId ?? randomUUID();
-  const loaded = deps.config === undefined ? await loadOsaConfig(opts.repoDir) : { config: deps.config, source: null, warnings: [] as string[], explicit: NO_EXPLICIT_KEYS, pairSet: true };
+  const loaded = deps.config === undefined ? await loadOsaConfig(opts.repoDir) : { config: deps.config, source: null, warnings: [] as string[], explicit: NO_EXPLICIT_KEYS, pairSet: true, setByProject: undefined };
   // The optional plug-ins (CBM, trim-1, quoted stated rules): config < flag. Each is off unless switched on; nothing of an off feature runs.
   const baseConfig = applyFeatureFlags(loaded.config, opts.features ?? {});
   const featureStates = describeFeatures(baseConfig, loaded.explicit, opts.features ?? {});
@@ -1080,6 +1086,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   const seatPlan: SeatPlan = choice.seatPlan;
   let config = choice.config;
+  const usedProviders = [...config.providers.pair, ...(config.providers.pool ?? []).map((p) => p.provider), config.providers.planner?.provider, ...Object.values(choice.resolvedRoles?.seats ?? {}).map((s) => s?.provider)];
+  if (usedProviders.includes("claude-code")) checkClaudeSettings(opts.repoDir);
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
   let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
@@ -1121,6 +1129,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   try {
     startingCommit = await revParse(opts.repoDir, "HEAD");
   } catch {
+    const refusal = await gitRefusal(opts.repoDir);
+    if (refusal !== null) throw new UsageError(refusal);
     throw new UsageError(
       `"${opts.repoDir}" is not a git repository with at least one commit. Harnessify builds inside git (it verifies every ` +
         "phase through git history): run `git init` and make an initial commit, then try again.",
@@ -1626,7 +1636,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : [])],
+      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config.build.parallel), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
       processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 
@@ -1942,6 +1952,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (processLevel === "light" && (processRecord?.declared_paths ?? []).length === 0) warnings.push(LIGHT_NO_PATHS_WARNING);
 
   // The person approved the spec, and with it the test command shown in the TL;DR. Nothing executes it before this point.
+  giveApproval();
   if (testPin !== null && testPin.argv !== null && !testPin.approved) {
     testPin = await approvePin(opts.repoDir, testPin, new Date());
     await events.emit("test_command_approved", { status: testPin.status });
@@ -2247,8 +2258,15 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     starting_spec_path: buildResume?.kind === "drive" ? buildResume.startingSpecPath : carried.spec.specPath,
   });
 
+  let specCheckedAtStart = false;
   const hooks: DrivePhaseHooks = {
     beforePhase: async (ctx) => {
+      // The setup above takes a while. The first builder reads the spec from disk, so the approved files are compared once more right before it starts.
+      if (!specCheckedAtStart) {
+        const changed = await changedApprovedSpecFiles(opts.repoDir, specGateRecord);
+        if (changed.length > 0) throw new StageError(`Spec file(s) the person approved changed since the approval: ${changed.join(", ")}. No builder was started. Undo the change to carry the build on.`, { runId, changed, field: "spec_files" });
+        specCheckedAtStart = true;
+      }
       acct.setPhase(ctx.phase);
       void measurements.startPhase(ctx.phase, ctx.runConfig.run_id, turnResume?.phase === ctx.phase);
       await assertPrdUnchanged(opts.repoDir, runId, `before phase ${String(ctx.phase)}`, events, pinned);

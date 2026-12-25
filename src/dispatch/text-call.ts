@@ -10,7 +10,7 @@ import type { AdapterRegistry } from "../ports/provider-adapter.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
-import { runProcess } from "../util/exec.ts";
+import { approvalGiven, runProcess } from "../util/exec.ts";
 import { withoutCredentials, withoutOsaSecrets } from "../util/safe-env.ts";
 import { findSecret } from "../memory/secrets.ts";
 import { redactText } from "../util/redact.ts";
@@ -84,8 +84,11 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
         args: invocation.args,
         cwd: invocation.cwd,
         env: { ...baseEnv, ...invocation.env },
+        // Only the checks of the finished work may run commands, and they come after the approval.
+        ...(req.execute === true ? { keepProjectPath: true } : approvalGiven() ? {} : { guardGit: true }),
         stdin: invocation.stdin,
         timeoutMs: req.timeoutMs,
+        ownGroup: true,
       });
     } finally {
       if (scratch !== null) await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);
