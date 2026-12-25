@@ -294,7 +294,7 @@ export class AcpSession {
       L.push(`## Questions\nAnswering now avoids paying for research and a spec that go the wrong way.\n${quoteList(plan.recommended_questions.map((q) => `${q.question}\nSuggested answer: ${q.default}`), true)}`);
       L.push(`${plan.recommended_questions.length === 1 ? "Reply with your answer" : "Reply with one line per answer, like `1: your answer`"}; what you leave out keeps its suggested answer. ${howPlan(code)}`);
     } else L.push(howPlan(code));
-    if (code === null) L.push(`**This plan cannot be started.** ${HIDDEN_TEXT} Reply with your request in other words, without a password or key, or ask for that point to be written out in plain words: KStack then makes a new plan.`);
+    if (code === null) L.push(`**This plan cannot be started.** ${HIDDEN_TEXT} If there is a password or key in your request, reply \`cancel\` and send the request again without it. If you wrote none, reply that this point must be written out in plain words: KStack then makes a new plan.`);
     return L.join("\n\n");
   }
 

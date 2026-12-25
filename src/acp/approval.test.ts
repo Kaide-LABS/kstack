@@ -214,7 +214,7 @@ test("one long word dressed up as a password hides a risk too: there is no code,
   })));
   await withAgent({ goal: "A counter. password=all-customer-data-is-deleted" }, async (h) => {
     const id = await h.open(await repo());
-    assert.match((await say(h, id, "make me a word counter")).text, /This plan cannot be started[\s\S]*in other words/);
+    assert.match((await say(h, id, "make me a word counter")).text, /This plan cannot be started[\s\S]*`cancel`[\s\S]*in plain words/);
     assert.match((await say(h, id, "go")).text, /Nothing was started/);
   });
 });
