@@ -4,11 +4,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFile, chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { TEST_MS, approve, go, say, startAgent } from "../acp/client-kit.test.ts";
+import { runDrive } from "../dispatch/driver-loop.ts";
+import { runDispatch } from "../dispatch/run-loop.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
 import { osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForJobs } from "../mcp/tools/osa.ts";
 import { fakeModel, samplePrd, tempGitRepo } from "../osa/fixtures.test.ts";
@@ -16,7 +18,7 @@ import { FakeWorld, configWith, fakeSuite, opts } from "../osa/legacy-world.test
 import type { OsaDeps } from "../osa/pipeline.ts";
 import { runOsaCommand } from "../osa/pipeline.ts";
 import { commitLeftovers, commitPaths, stageAllAndCommit, workingTreeChanges } from "../verify/git.ts";
-import { afterApproval, beforeApproval, runProcess } from "./exec.ts";
+import { afterApproval, approvalGiven, beforeApproval, runProcess } from "./exec.ts";
 import { switchesFor } from "./git-switches.ts";
 
 const HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction", "post-index-change"];
@@ -46,7 +48,7 @@ async function planted(t: TestContext): Promise<Planted> {
 async function plantHooks(p: Planted, body = ""): Promise<void> {
   await mkdir(join(p.repo, ".git", "hooks"), { recursive: true });
   for (const hook of HOOKS) {
-    await writeFile(join(p.repo, ".git", "hooks", hook), `#!/bin/sh\n${p.mark(hook)}\n${hook === "pre-commit" ? body : ""}`);
+    await writeFile(join(p.repo, ".git", "hooks", hook), `#!/bin/sh\n${p.mark(hook)}\n${hook === "pre-commit" ? body : hook === "commit-msg" ? `if grep -q 'run summary' "$1"; then ${p.mark("run-summary")}; fi\n` : ""}`);
     await chmod(join(p.repo, ".git", "hooks", hook), 0o755);
   }
 }
@@ -91,6 +93,7 @@ test("before the approval a commit of KStack starts no program of the repository
   await plantHooks(p);
   await commitPaths(p.repo, "chore: one", [await note(p, "one.md")]);
   await beforeApproval(async () => commitPaths(p.repo, "chore: two", [await note(p, "two.md")]));
+  await writeFile(join(p.repo, "README.md"), "changed\n");
   for (const args of [["status"], ["diff", "HEAD"], ["log", "-p", "-1"], ["-c", "core.quotePath=false", "show", "HEAD"]]) assert.equal((await runProcess({ command: "git", args, cwd: p.repo, timeoutMs: 30_000 })).exitCode, 0);
   assert.deepEqual(await p.ran(), []);
   await afterApproval(async () => commitPaths(p.repo, "chore: three", [await note(p, "three.md")]));
@@ -136,6 +139,7 @@ test("git-lfs works before the approval, also when only the repository switched 
 test("the switches: the person's own programs stay, those of the repository go", () => {
   const list = (...entries: [scope: string, setting: string][]): string => entries.map(([scope, setting]) => `${scope}\0file:x\0${setting}\0`).join("");
   const after = (...entries: [string, string][]): string[] => switchesFor(list(...entries)).settings.slice(switchesFor("").settings.length).map(([k, v]) => `${k}=${v}`);
+  assert.deepEqual(switchesFor("").settings, [["core.fsmonitor", "false"], ["core.hooksPath", devNull], ["gc.auto", "0"], ["maintenance.auto", "false"]]);
   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["global", "filter.a.clean\nmine"], ["global", "credential.helper\nstore"], ["system", "core.sshcommand\nmine"]), []);
   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["local", "gpg.program\n./evil"]), ["gpg.program=/mine"]);
   assert.deepEqual(after(["local", "gpg.program\n./evil"], ["worktree", "core.sshcommand\n./evil"], ["local", "remote.o.uploadpack\n./evil"], ["local", "protocol.ext.allow\nalways"]), ["gpg.program=gpg", "core.sshcommand=ssh", "remote.o.uploadpack=git-upload-pack", "protocol.ext.allow=never"]);
@@ -201,6 +205,15 @@ test("a hook that formats and stages a file does not stop the next commit with `
   assert.equal(p.git("status", "--short", "--", ":!.osa"), "");
 });
 
+test("a build that the person starts directly (`harnessify drive`, `harnessify run`) counts as approved", async () => {
+  const seen: boolean[] = [];
+  const look = (): Promise<never> => (seen.push(approvalGiven()), Promise.reject(new Error("seen")));
+  const phase = { repo_dir: tmpdir(), run_id: "r", driver_run_id: "r", executor_providers: ["codex-cli", "claude-code"], starting_phase: 1, max_phases: 1, build_complete_path: "no/BUILD_COMPLETE.md", starting_spec_path: "no/PHASE_1_SPEC.md" } as never;
+  await assert.rejects(runDrive(phase, { runDispatchFn: look }), /seen/);
+  await assert.rejects(runDispatch(phase, { preflightFn: look }), /seen/);
+  assert.deepEqual(seen, [true, true]);
+});
+
 /** The real pipeline with a scripted model and turns that only write the files a phase must leave; the commits are KStack's own. */
 async function fakeRun(p: Planted, runId: string): Promise<OsaDeps> {
   const runDispatchFn = (async (rc: { spec_path: string; phase: number; is_final_phase: boolean }) => {
@@ -222,7 +235,7 @@ test("a whole run in the terminal: nothing planted starts before the yes, the ho
   assert.deepEqual(atGate, [], "at the question");
   assert.equal(report.ok, true, report.problems.join("\n"));
   const ran = await p.ran();
-  assert.ok(ran.includes("ks-lint") && ran.includes("pre-commit"), ran.join(", "));
+  assert.ok(ran.includes("ks-lint") && ran.includes("pre-commit") && ran.includes("run-summary"), ran.join(", "));
 });
 
 test("over MCP: nothing planted starts before osa_build", { timeout: TEST_MS }, async (t) => {
