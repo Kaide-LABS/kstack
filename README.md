@@ -92,6 +92,10 @@ Then, in a git project, ask your assistant: *"Use Harnessify to build a command 
 The run lives inside the MCP server process, so keep the client open until it finishes. If the server is restarted mid-build, `osa_status` reports `interrupted` and the files written so far stay under `runs/` and `.osa/runs/`. The server also offers `run`, `drive`, `evidence`, `doctor`, `code_search`, `memory_read` and `memory_append`.
 `npm install -g github:Kaide-LABS/harnessify` does not work: the compiled files are not committed.
 
+## Use Harnessify inside an ACP app (T3 Code and others)
+
+`harnessify acp` runs Harnessify as an agent for apps that speak the [Agent Client Protocol](https://agentclientprotocol.com). In T3 Code, add it under **Settings → Providers → Add provider → Show more → Local ACP command** with the executable `harnessify` and the argument `acp` (on Windows: the path of `node.exe` as the executable, and the path of `dist\cli\main.js` and `acp` as two arguments). You type your request in the chat, reply `go` to the plan and `approve` to the spec, each with the code shown there, and watch the build there. Use only one of terminal, MCP or ACP in a folder at a time. Step-by-step setup, what works and how approval works: [docs/osa/ACP.md](docs/osa/ACP.md).
+
 ## What happens, in order
 
 | # | Stage | What you see / get |

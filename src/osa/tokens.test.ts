@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import type { RawInvocationResult } from "../domain/run.ts";
 import { MemoryEventSink } from "./events.ts";
 import { fakeModel } from "./fixtures.test.ts";
-import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall, callContext, categoryForPurpose, categoryForRead, categoryForTool, emptyTally, isExplorationCommand, parseClaudeTranscript, parseCodexEvents, tokensOf } from "./tokens.ts";
+import { noUsage, TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall, callContext, categoryForPurpose, categoryForRead, categoryForTool, emptyTally, isExplorationCommand, parseClaudeTranscript, parseCodexEvents, tokensOf } from "./tokens.ts";
 
 const raw = (stdout: string): RawInvocationResult => ({ exitCode: 0, signal: null, stdout, stderr: "", durationMs: 1, timedOut: false });
 const chars = (n: number): string => "x".repeat(n);
@@ -154,4 +154,15 @@ test("a real Claude transcript on disk is found through the JSON result's sessio
   // unknown session: falls back to the sizes it can see
   a.recordProcess("claude", chars(800), raw(JSON.stringify({ result: "ok", session_id: "ffffffff-ffff-4fff-8fff-ffffffffffff" })), null);
   assert.ok(a.breakdown(1).categories.handoffs >= 100 + 200);
+});
+
+test("a Claude message written over several transcript lines has its usage counted once, and runs without usage are counted", () => {
+  const line = (id: string, text: string): string => JSON.stringify({ type: "assistant", message: { id, role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 10, output_tokens: 4 } } });
+  assert.deepEqual(parseClaudeTranscript([line("m1", "a"), line("m1", "b"), line("m2", "c")].join("\n")).usage, { ...noUsage, inputTokens: 20, outputTokens: 8 });
+  const a = new TokenAccountant();
+  const raw = { exitCode: 0, signal: null, stderr: "", durationMs: 1, timedOut: false };
+  a.recordProcess("codex", "", { ...raw, stdout: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 5, output_tokens: 2 } }) }, null);
+  a.recordProcess("opencode", "", { ...raw, stdout: "x" }, null);
+  const b = a.breakdown();
+  assert.deepEqual([b.reported.inputTokens, b.reportedRuns, b.unreportedRuns], [5, 1, 1]);
 });

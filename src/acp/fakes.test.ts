@@ -1,0 +1,254 @@
+// Fake AI tools for the ACP tests (no test() calls; the `.test.ts` suffix keeps the boundary scan and the build from treating this as product code).
+//
+// Loaded with `node --import <this file> src/cli/main.ts acp`, so the process under test is the real `acp` command and the real pipeline, with fake
+// models, fake research and fake builder turns that really commit files. The scenario comes from KSTACK_ACP_FAKE (JSON), read only by this file.
+// Nothing here can reach a model or a network.
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
+import { runDispatch } from "../dispatch/run-loop.ts";
+import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
+import { InternalError } from "../domain/errors.ts";
+import { OsaConfig } from "../domain/osa-config.ts";
+import type { FileRef, HandoffRecord } from "../domain/relay.ts";
+import { writeHandoffRecord } from "../domain/relay.ts";
+import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../domain/run.ts";
+import type { OsaToolDeps } from "../mcp/tools/osa.ts";
+import { FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
+import { writeParallelGate } from "../osa/parallel-gate.ts";
+import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
+import type { TextCall } from "../ports/text-provider.ts";
+import { MinIntervalLimiter } from "../research/net/http.ts";
+import { NoopTrimmer } from "../trim/trimmer.ts";
+import { currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
+import { sha256File, sha256String } from "../util/hash.ts";
+import { combinePath, handoffPath } from "../util/paths.ts";
+import { blobContentAt } from "../verify/git.ts";
+import { setAcpToolDepsForTests } from "./server.ts";
+
+export interface FakeScenario {
+  readonly risky?: boolean;
+  readonly broad?: boolean;
+  readonly parts?: boolean;
+  /** The step that starts a real, silent child process (with a child of its own) and never ends by itself. `turn-once`: only while the marker file is new. */
+  readonly hang?: "intake" | "spec" | "turn" | "turn-once";
+  /** With `hang: "turn-once"`: hang at this turn (1 = the first), so the turns before it finish. */
+  readonly hangAt?: number;
+  /** The hanging turn first commits its file, as an agent does that is cut off after its commit. */
+  readonly commitFirst?: boolean;
+  /** The first line of the plan, and one risky assumption of the spec: text an AI model wrote. */
+  readonly goal?: string;
+  readonly risk?: string;
+  /** Where the hanging step writes the pids of its processes, and the fakes log each intake prompt. */
+  readonly dir: string;
+  /** Text the first builder writes into its file. */
+  readonly fileText?: string;
+  /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
+  readonly stepAt?: number | string;
+}
+
+const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
+const PARTS_SPEC = ONE_PHASE.replace("## Part A (first agent)\n", "## Contract between parts\nPart A provides what Part B uses; Part A owns it.\n\n## Part A (first agent)\nFiles: a-p1.txt\n").replace("## Part B (second agent)\n", "## Part B (second agent)\nFiles: b-p1.txt\n");
+const STAMP = "a".repeat(64);
+const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+const done: RawInvocationResult = { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
+
+/** A git command of a fake AI tool. Once begun it is finished: one that is killed part-way can leave `.git/index.lock`, which KStack rightly does not remove by itself. */
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const begin = currentRunCancelled() ? <T>(fn: () => Promise<T>): Promise<T> => fn() : outsideCancelScope;
+  const r = await begin(() => runProcess({ command: "git", args, cwd, env: { ...(process.env as Record<string, string>), ...GIT_ENV }, timeoutMs: 60_000 }));
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+class FakeWorld {
+  private readonly byPrompt = new Map<string, TurnRequest>();
+  private readonly s: FakeScenario;
+  private readonly hangScript: string;
+  private ids = 0;
+  private turns = 0;
+
+  constructor(s: FakeScenario) {
+    this.s = s;
+    this.hangScript = join(s.dir, "hang.mjs");
+    writeFileSync(this.hangScript, [
+      'import { spawn } from "node:child_process";',
+      'import { appendFileSync } from "node:fs";',
+      'const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });',
+      'appendFileSync(process.argv[2], `${process.pid}\\n${c.pid}\\n`);',
+      "setInterval(() => {}, 1000);",
+    ].join("\n"));
+  }
+
+  /** Starts the silent child through the real process wrapper with the options a real call has, and waits for it. */
+  hang(base: Partial<Parameters<typeof runProcess>[0]> = {}): Promise<RawInvocationResult> {
+    return runProcess({ cwd: this.s.dir, timeoutMs: 120_000, ...base, command: process.execPath, args: [this.hangScript, join(this.s.dir, "pids.txt")] });
+  }
+
+  adapter(id: ProviderId): ProviderAdapter {
+    const real = id === "claude-code" ? new ClaudeCodeAdapter() : null;
+    return {
+      id,
+      preflight: (): Promise<PreflightReport> => Promise.resolve({ provider: id, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated", problems: [] }),
+      resolveEffort: () => "low",
+      buildInvocation: (req: TurnRequest): Invocation => {
+        this.byPrompt.set(req.prompt, req);
+        return real !== null ? real.buildInvocation(req) : { command: "fake-cli", args: [], env: {}, cwd: req.repoDir, stdin: req.prompt };
+      },
+      interpretResult: (raw: RawInvocationResult): TurnOutcome => (raw.exitCode !== 0 ? { ok: false, record: null, failure: new InternalError(raw.stderr || "fake-cli failed") } : { ok: true, record: null, failure: null }),
+    };
+  }
+
+  readonly runProcessFn: typeof runProcess = async (o) => {
+    const req = this.byPrompt.get(String(o.stdin ?? ""));
+    if (req === undefined) throw new Error("the fake provider got a turn it did not recognise");
+    const marker = join(this.s.dir, "hung-once");
+    this.turns += 1;
+    if (this.s.hang === "turn" || (this.s.hang === "turn-once" && this.turns >= (this.s.hangAt ?? 1) && (await readFile(marker, "utf8").catch(() => null)) === null)) {
+      await writeFile(marker, "x");
+      if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
+      return this.hang(o);
+    }
+    return this.turn(req);
+  };
+
+  private async commit(dir: string, rel: string, content: string): Promise<FileRef> {
+    await mkdir(dirname(join(dir, rel)), { recursive: true });
+    await writeFile(join(dir, rel), content, "utf8");
+    await git(dir, "add", "--", rel);
+    // A turn that is done again after a stop may write what is already committed: that is not an error of the tool.
+    await git(dir, "commit", "-q", "--allow-empty", "-m", `write ${rel}`);
+    return { path: rel, sha256: await sha256File(join(dir, rel)) };
+  }
+
+  private async turn(req: TurnRequest): Promise<RawInvocationResult> {
+    const dir = req.repoDir;
+    const main = !/p1-[ab]$/.test(dir);
+    const head = await git(dir, "rev-parse", "HEAD");
+    const read: FileRef[] = [];
+    for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
+    for (const rel of ["a-p1.txt", "b-p1.txt"]) {
+      const text = await blobContentAt(dir, head, rel);
+      if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
+    }
+    let written: FileRef;
+    if (req.archetype === "reviewer") {
+      try {
+        const combined = JSON.parse(await readFile(combinePath(dir, req.babyPrdPath.split("/")[1] as string, 1), "utf8")) as HandoffRecord;
+        for (const r of combined.artifacts_written) if (!read.some((x) => x.path === r.path)) read.push(r);
+      } catch {
+        // Not built in parts.
+      }
+      written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
+    } else {
+      const letter = main ? (req.provider === "codex-cli" ? "a" : "b") : dir.slice(-1);
+      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
+    }
+    const after = await git(dir, "rev-parse", "HEAD");
+    await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
+      schema_version: 1, run_id: req.runId, phase: req.phase, turn_index: req.turnIndex, role: req.archetype as "executor" | "reviewer", provider: req.provider,
+      model_tier: "high-volume-low-effort", started_at: "2026-12-01T10:00:00Z", completed_at: "2026-12-01T10:05:00Z",
+      repo: { branch: await git(dir, "rev-parse", "--abbrev-ref", "HEAD"), head_before: head, head_after: after, commits: [after] },
+      spec_ref: { path: req.specRef.path, sha256: req.specRef.sha256 }, artifacts_read: read, artifacts_written: [written],
+      status: "completed", work_done: "did work", next_steps: [], open_questions: [], halt: null,
+    });
+    return done;
+  }
+
+  readonly sessionIdFn = (format: "uuid" | "opencode"): string => {
+    const d = String((this.ids += 1)).padStart(2, "0");
+    return format === "uuid" ? `00000000-0000-4000-8000-0000000000${d}` : `ses_${"a".repeat(24)}${d}`;
+  };
+}
+
+export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
+  const world = new FakeWorld(s);
+  const base = s.parts === true ? PARTS_SPEC : ONE_PHASE;
+  const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
+  writeFileSync(suite, "process.exit(0);\n");
+  if (s.parts === true) {
+    process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
+    await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
+  }
+  const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  const prd = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
+  const model = fakeModel({ spec, prd: { ...prd, tldr: [s.goal ?? (prd.tldr[0] as string), ...prd.tldr.slice(1)] } }).call;
+  const textCall: TextCall = async (provider, req, purpose) => {
+    appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
+    if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
+    if (purpose === s.hang) await world.hang();
+    return model(provider, req, purpose);
+  };
+  const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
+  const preflightFn = () => Promise.resolve({
+    node: { found: true, version: "24.15.0", inRange: true }, git: { found: true, version: "2.54.0", inRange: true }, ok: true, problems: [],
+    providers: (["claude-code", "codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] as const).map((provider) => ({ provider, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated" as const, problems: [] })),
+  });
+  const dispatch = (rc: RunConfig, d?: RunDispatchDeps) =>
+    runDispatch(rc, {
+      ...(d ?? {}),
+      adapters,
+      preflightFn,
+      sessionIdFn: world.sessionIdFn,
+      monitorOverride: { stallMs: 60_000, pollMs: 200, ceilingMs: 120_000 },
+    });
+  return {
+    buildWarning: () => null,
+    pipeline: {
+      config: OsaConfig.parse({
+        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
+        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+      }),
+      ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
+      textCall,
+      research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
+      trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },
+      drive: { runDispatchFn: dispatch as never, runProcessFn: world.runProcessFn, adapters: adapters as never, preflightFn },
+    },
+  };
+}
+
+/**
+ * Lets a test stop or kill KStack at every single step, not after a number of milliseconds: from the moment the file `armed` exists, every process KStack
+ * starts and every file it writes is a step, named in `steps.txt`. Before step `at` (its number, or a pattern its name matches first) the file `at-step` is written and the whole process stands still for a
+ * moment, so a Stop sent then is the first thing it sees afterwards, and a kill sent then comes before the step has happened.
+ */
+export function standStillAt(dir: string, at: number | string): void {
+  const fsNow = { existsSync, appendFileSync, writeFileSync };
+  const wanted = typeof at === "string" ? new RegExp(at) : null;
+  let n = 0;
+  let stood = false;
+  const step = (what: string): void => {
+    if (!fsNow.existsSync(join(dir, "armed"))) return;
+    n += 1;
+    fsNow.appendFileSync(join(dir, "steps.txt"), `${what.replaceAll("\n", " ").slice(0, 160)}\n`);
+    if (stood || (wanted === null ? n !== at : !wanted.test(what.replaceAll("\\", "/")))) return;
+    stood = true;
+    fsNow.writeFileSync(join(dir, "at-step"), what);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  };
+  const wrap = (owner: Record<string, unknown>, names: readonly string[], name: (args: readonly unknown[]) => string): void => {
+    for (const k of names) {
+      const real = owner[k] as (...args: unknown[]) => unknown;
+      owner[k] = (...args: unknown[]): unknown => {
+        step(`${k} ${name(args)}`);
+        return real.apply(owner, args);
+      };
+    }
+  };
+  const require = createRequire(import.meta.url);
+  wrap(require("node:child_process") as Record<string, unknown>, ["spawn"], (a) => [a[0], ...(Array.isArray(a[1]) ? (a[1] as unknown[]) : [])].join(" "));
+  wrap((require("node:fs") as { promises: Record<string, unknown> }).promises, ["writeFile", "appendFile", "rename", "rm", "open", "copyFile"], (a) => String(a[0]));
+  syncBuiltinESMExports();
+}
+
+const scenario = process.env["KSTACK_ACP_FAKE"];
+if (scenario !== undefined) {
+  const s = JSON.parse(scenario) as FakeScenario;
+  if (s.stepAt !== undefined) standStillAt(s.dir, s.stepAt);
+  setAcpToolDepsForTests(await fakeToolDeps(s));
+}

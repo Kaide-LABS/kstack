@@ -33,6 +33,46 @@
       "seconds": 5.6,
       "reason": "measured"
     },
+    "src/acp/approval.test.ts": {
+      "tier": "slow",
+      "seconds": 20.01,
+      "reason": "measured"
+    },
+    "src/acp/carry-on.test.ts": {
+      "tier": "slow",
+      "seconds": 90.0,
+      "reason": "measured"
+    },
+    "src/acp/client-kit.test.ts": {
+      "tier": "fast",
+      "seconds": 0.48,
+      "reason": "measured"
+    },
+    "src/acp/fakes.test.ts": {
+      "tier": "fast",
+      "seconds": 0.89,
+      "reason": "measured"
+    },
+    "src/acp/prompt.test.ts": {
+      "tier": "fast",
+      "seconds": 0.74,
+      "reason": "measured"
+    },
+    "src/acp/quote.test.ts": {
+      "tier": "fast",
+      "seconds": 0.2,
+      "reason": "measured"
+    },
+    "src/acp/server-stop.test.ts": {
+      "tier": "slow",
+      "seconds": 26.41,
+      "reason": "measured"
+    },
+    "src/acp/server.test.ts": {
+      "tier": "slow",
+      "seconds": 21.1,
+      "reason": "measured"
+    },
     "src/adapters/antigravity-cli.test.ts": {
       "tier": "fast",
       "seconds": 0.28,
@@ -1418,6 +1458,11 @@
       "seconds": 10.02,
       "reason": "measured"
     },
+    "src/osa/unstarted-parts.test.ts": {
+      "tier": "fast",
+      "seconds": 1.2,
+      "reason": "measured"
+    },
     "src/osa/untrusted-prd-mention.test.ts": {
       "tier": "fast",
       "seconds": 1.63,
@@ -1711,6 +1756,11 @@
     "src/verify/git-subfolder.test.ts": {
       "tier": "fast",
       "seconds": 1.05,
+      "reason": "measured"
+    },
+    "src/verify/git-whole-commits.test.ts": {
+      "tier": "fast",
+      "seconds": 2.6,
       "reason": "measured"
     },
     "src/verify/git.test.ts": {
