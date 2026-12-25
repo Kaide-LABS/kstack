@@ -239,7 +239,9 @@ export function combineSettings(theirs: unknown, mine: unknown, projectFile: str
     if (name === null) continue;
     const rule = SETTING_RULES[name] as SettingRule;
     const [wanted, held] = [settingAt(theirs, key), settingAt(mine, key)];
-    if (JSON.stringify(wanted) === JSON.stringify(held)) continue;
+    // A default written out says nothing, except the pair: without one KStack chooses the tools itself.
+    const same = held === undefined && key !== "providers.pair" ? settingAt(DEFAULTS, key) : held;
+    if (JSON.stringify(wanted) === JSON.stringify(same)) continue;
     if (rule.kind === "ai" || rule.kind === "command") said[rule.kind].add(name === "roles" ? key.split(".").slice(0, 2).join(".") : name);
     else if (rule.kind === "join" && held !== undefined && Array.isArray(wanted)) change(key, Array.isArray(held) ? [...new Set<unknown>([...held, ...(wanted as unknown[])])] : held);
     else if (rule.kind === "pool" && Array.isArray(wanted)) {

@@ -168,6 +168,8 @@ test("the pool: the project chooses the tools, how many run at once is the perso
 
 test("what is said: once, short, with a line for the own config that works; nothing for an ordinary project", async (t) => {
   assert.deepEqual([(await both(t, {})).warnings, (await both(t, {})).setByProject], [[], undefined]);
+  const defaults = await both(t, OsaConfig.parse({ spec: {} }));
+  assert.deepEqual([defaults.warnings, defaults.setByProject], [[], { commands: [], ai: ["providers.pair"], weaker: [] }], "defaults written out are no news, only the pair is a choice");
   const parts = { build: { parallel: { enabled: true, maxParts: 5 } }, tests: { timeoutMs: 3_600_000 } };
   const capped = await both(t, parts);
   assert.equal(capped.warnings.length, 1);
