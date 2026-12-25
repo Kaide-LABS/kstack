@@ -1,0 +1,25 @@
+diff --git a/src/acp/fakes.test.ts b/src/acp/fakes.test.ts
+index c2dba3f..ce52ec6 100644
+--- a/src/acp/fakes.test.ts
++++ b/src/acp/fakes.test.ts
+@@ -138,10 +138,19 @@ class FakeWorld {
+     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
+     const head = await git(dir, "rev-parse", "HEAD");
+     const read: FileRef[] = [];
++    let bad = false;
+     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
++    if (process.env["REV_REDO"] !== undefined && this.turns === 2) {
++      // A person commits beside the project while this turn works; the turn then hands over something KStack must throw away.
++      const { execFileSync } = await import("node:child_process");
++      const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8" }).trim();
++      writeFileSync(join(top, "beside.txt"), "a day of work\n");
++      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "the person's commit", "--", "beside.txt"], { cwd: top });
++      bad = true;
++    }
+     for (const rel of ["a-p1.txt", "b-p1.txt"]) {
+       const text = await blobContentAt(dir, head, rel);
+-      if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
++      if (text !== null && !bad) read.push({ path: rel, sha256: sha256String(text) });
+     }
+     let written: FileRef;
+     if (req.archetype === "reviewer") {

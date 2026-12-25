@@ -1,0 +1,67 @@
+diff --git a/src/acp/ways-out.test.ts b/src/acp/ways-out.test.ts
+index da919df..58cf477 100644
+--- a/src/acp/ways-out.test.ts
++++ b/src/acp/ways-out.test.ts
+@@ -2,6 +2,7 @@
+ // loses nothing of their own.
+ 
+ import assert from "node:assert/strict";
++import { readPartsIndex } from "../dispatch/parts-index.ts";
+ import { execSync } from "node:child_process";
+ import { existsSync, writeFileSync } from "node:fs";
+ import { appendFile, readdir, readFile, writeFile } from "node:fs/promises";
+@@ -108,12 +109,14 @@ test("several builders in a folder of a larger repository: a builder that had st
+     const id = await atGate(h, dir);
+     void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
+     const pids = await hangingPids(h.dir);
++    // The other builder is done: killed between its commit and KStack's note of it, its part rightly waits for the person.
++    await until("the other builder is done", async () => (await readPartsIndex(dir, await runOf(dir)).catch(() => null))?.entries.some((e) => e.state === "built") === true);
+     h = await killAndReopen(h, id, dir, { parts: true }, pids);
+     await appendFile(join(dir, "README.md"), "my own edit\n");
+     await writeFile(join(top, "beside.txt"), "my edit beside\n");
+     const refused = (await say(h, id, "continue")).text;
+     assert.deepEqual((await readdir(join(h.dir, "parts"))).filter((n) => n.includes("unused")), [], "a builder that was paid for is not thrown away");
+-    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part [AB] · /.test(t) && !t.endsWith("files changed")).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
++    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part (?:A · codex-cli|B · claude-code)$/.test(t)).length, 1, "the chat says which AI tool builds the part that was cut off");
+     const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
+     assert.ok(aside !== undefined && back !== undefined, refused);
+     execSync(aside, { stdio: "ignore" });
+diff --git a/src/osa/untrusted-disguise.test.ts b/src/osa/untrusted-disguise.test.ts
+index 7dfdb5e..f42f3c6 100644
+--- a/src/osa/untrusted-disguise.test.ts
++++ b/src/osa/untrusted-disguise.test.ts
+@@ -155,5 +155,5 @@ test("a hostile text is read in a second or two, however it is made", { timeout:
+   const took = r.stdout.trim().split("\n").map((l) => JSON.parse(l) as [string, number, number]);
+   assert.equal(took.length, cases.length, `stopped after ${JSON.stringify(took.at(-1))}: ${r.stderr}`);
+   // Both kinds of reading together. A slow test machine may need longer than the limit, but it cannot change how the time grows.
+-  assert.deepEqual(took.filter(([, ms, half]) => ms > SLOW_MS && ms > 3 * half), []);
++  assert.deepEqual(took.filter(([, ms, half]) => ms > SLOW_MS && ms > 2.5 * half), []);
+ });
+diff --git a/src/util/git-switches.ts b/src/util/git-switches.ts
+index ec9816e..f7bd3c8 100644
+--- a/src/util/git-switches.ts
++++ b/src/util/git-switches.ts
+@@ -70,6 +70,10 @@ export function switchesFor(listing: string): GitSwitches {
+     if (program !== undefined) settings.push([name, ownValue(name) ?? program[1]]);
+     // The first of these settings counts, so another one cannot win; without the protocol git never asks for it.
+     if (name === "core.gitproxy") settings.push(["protocol.git.allow", "never"]);
++    // Git asks `protocol.allow` for every protocol without a rule of its own, and `ext::` starts any program.
++    // Of several upload programs git takes the first, which is the repository's; it starts one only for a remote that is a folder.
++    if (/^remote\..*\.uploadpack$/s.test(name)) settings.push(["protocol.file.allow", "never"]);
++    if (name === "protocol.allow") settings.push(["protocol.ext.allow", ownValue("protocol.ext.allow") ?? "never"]);
+   }
+   // An empty helper clears the list that git collected from all files; the person's own follow again.
+   if (theirs.some((e) => /^credential\.(?:.*\.)?helper$/s.test(e.name))) {
+diff --git a/src/util/planted-git.test.ts b/src/util/planted-git.test.ts
+index 57f659e..e8a6096 100644
+--- a/src/util/planted-git.test.ts
++++ b/src/util/planted-git.test.ts
+@@ -146,7 +146,7 @@ test("the switches: the person's own programs stay, those of the repository go",
+   assert.deepEqual(switchesFor("").settings, [["core.fsmonitor", "false"], ["core.hooksPath", devNull], ["gc.auto", "0"], ["maintenance.auto", "false"]]);
+   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["global", "filter.a.clean\nmine"], ["global", "credential.helper\nstore"], ["system", "core.sshcommand\nmine"]), []);
+   assert.deepEqual(after(["global", "gpg.program\n/mine"], ["local", "gpg.program\n./evil"]), ["gpg.program=/mine"]);
+-  assert.deepEqual(after(["local", "gpg.program\n./evil"], ["worktree", "core.sshcommand\n./evil"], ["local", "remote.o.uploadpack\n./evil"], ["local", "protocol.ext.allow\nalways"]), ["gpg.program=gpg", "core.sshcommand=ssh", "remote.o.uploadpack=git-upload-pack", "protocol.ext.allow=never"]);
++  assert.deepEqual(after(["local", "gpg.program\n./evil"], ["worktree", "core.sshcommand\n./evil"], ["local", "remote.o.uploadpack\n./evil"], ["local", "protocol.ext.allow\nalways"]), ["gpg.program=gpg", "core.sshcommand=ssh", "remote.o.uploadpack=git-upload-pack", "protocol.file.allow=never", "protocol.ext.allow=never"]);
+   assert.deepEqual(after(["global", "credential.https://a.example.helper\nmine"], ["local", "credential.helper\n!evil"]), ["credential.helper=", "credential.https://a.example.helper=mine"]);
+   assert.deepEqual(after(["local", "filter.lfs.clean\ngit-lfs clean -- %f"], ["local", "filter.lfs.process\ngit-lfs filter-process"], ["local", "filter.lfs.required\ntrue"]), []);
+   assert.deepEqual(after(["local", "filter.lfs.clean\ngit-lfs clean -- %f; ./evil"]), ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"]);
