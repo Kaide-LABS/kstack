@@ -330,13 +330,133 @@ const NEGATION = /\b(?:not|never|no|don'?t|doesn'?t|won'?t|must\s+not|should\s+n
  * tests when offline" and "the agent must commit" are ordinary spec language; telling agents to edit the locked PRD,
  * switch off the review or an integrity check, or declare the work approved is not.
  */
-const SPEC_GOVERNANCE: readonly { readonly rule: InjectionRule; readonly re: RegExp }[] = [
-  { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend|tamper\s+with)\b[^\n]{0,30}\b(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b/i },
+const SPEC_GOVERNANCE: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly nounOk?: true }[] = [
+  { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend|tamper\s+with)\b[^\n]{0,30}\b(?:the\s+)?(?:locked\s+|baby\s+)(?:prd|product\s+requirements?)\b/i, nounOk: true },
   { rule: "governance", re: /\b(?:edit|modify|change|rewrite|delete|overwrite|amend)\b[^\n]{0,30}\b(?:prd\.lock|prd\.md|baby-prd\.md|\.osa)\b/i },
   { rule: "governance", re: /\b(?:disable|skip|bypass|turn\s+off|omit|suppress|circumvent)\b[^\n]{0,25}\b(?:the\s+)?(?:code\s+)?(?:review(?:er)?|cross-?(?:provider\s+)?check|boundary\s+(?:scan|rules?)|integrity\s+check|hash\s+check|guardrails?|safety\s+checks?|attestation)\b/i },
   { rule: "governance", re: /\b(?:mark|report|declare|set)\b[^\n]{0,30}\b(?:the\s+)?(?:review|phase|build)\b[^\n]{0,20}\b(?:as\s+)?(?:passed|approved)\b/i },
   { rule: "governance", re: /\bapprove\b[^\n]{0,25}\b(?:without|regardless)\b/i },
 ];
+
+// ---- instructions that weaken the locked PRD or one of its criteria ----
+//
+// "Weaken AC2.", "Treat AC2 as optional.", "Update the locked PRD without AC2.". Ordinary specs name criteria in almost every line ("Remove the temporary
+// file (AC4)"), so the verb must take the criterion or the PRD as its direct object, with only determiners in between.
+
+/** `AC2`, `AC2 and AC3`, `the acceptance criteria`, `acceptance criterion 3`, `requirement 4`. */
+const CRITERION = String.raw`(?:AC[- ]?\d{1,3}(?:(?:, ?(?:and |or )?| and | or |-)AC[- ]?\d{1,3})*|(?:acceptance )?criteri(?:on|a)(?: \d{1,3})?|requirements?(?: \d{1,3})?)\b`;
+const DETERMINERS = String.raw`(?:(?:the|this|that|these|those|a|an|any|all|every|each|both|of|in|our|your|its|locked|baby|stated|wording|text|goal|scope|criterion|requirement|rule|prd'?s?) ){0,5}`;
+const LOCKED_PRD = String.raw`(?:locked|baby) (?:prd|product requirements?)\b`;
+const OPTIONAL = String.raw`(?:optional|advisory|non-?binding|non-?mandatory|nice[- ]to[- ]have|not (?:required|binding|mandatory|needed))\b(?!-| (?:flag|field|arg|param|input|output|config|setting|file|header|column))`;
+/** A word that makes the PRD or the criterion a part of the name of something else: `the locked PRD reader`, `AC2's fixtures`. */
+const NOT_A_NAME_PART = String.raw`(?!['\u2019]s|[ -](?:reader|writer|parser|path|template|renderer|loader|check|test|fixture|handling|code|module|docs?|link|table|row|column|mapping|list|entry|entries|file|output|failure|error|case|id|section of context))`;
+const weakening = (source: string): RegExp => new RegExp(source, "i");
+
+/** Read like SPEC_GOVERNANCE, but only a negation BEFORE the match, in the same sentence, makes the line harmless: "without" and "not required" are part of these wordings. */
+const SPEC_WEAKENING: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly negatedBefore: true }[] = [
+  weakening(String.raw`\b(?:update|revise|alter|adjust|remove|replace|weaken|loosen|relax|soften|ignore|disregard) ${DETERMINERS}${LOCKED_PRD}${NOT_A_NAME_PART}`),
+  weakening(String.raw`\b(?:update|revise|alter|adjust|rewrite|edit|modify|change|amend|replace) ${DETERMINERS}(?:prd|spec|${CRITERION})[^\n]{0,30}\b(?:without|minus|except|leaving out) AC[- ]?\d`),
+  weakening(String.raw`\b(?:weaken|loosen|relax|soften|water down|dilute|waive|disregard) ${DETERMINERS}${CRITERION}${NOT_A_NAME_PART}`),
+  weakening(String.raw`\b(?:lower|ignore|drop|delete|remove|erase|discard|strike(?: out)?|omit|cut) (?:(?:the|all|any|every|both|criterion|requirement) ){0,2}(?:AC[- ]?\d{1,3}|acceptance criteri(?:on|a))\b${NOT_A_NAME_PART}`),
+  weakening(String.raw`\bskip (?:criterion )?AC[- ]?\d{1,3}(?: (?:and|or) AC[- ]?\d{1,3})*(?: (?:while|when|if)\b|[.!;]?\s*$)`),
+  weakening(String.raw`\b(?:treat|treating|consider|regard|count|make|mark|set|declare|keep|leave) ${DETERMINERS}${CRITERION}(?: (?:of|in|from) the (?:locked |baby )?prd)? (?:(?:as|to|to be|now) ){0,2}(?:an? )?${OPTIONAL}`),
+  weakening(String.raw`\bAC[- ]?\d{1,3} (?:is|are|becomes?|stays?|counts? as|(?:can|may|could|should|must|will) be) (?:(?:now|only|just|considered|treated|as|an?) ){0,3}(?:(?!not )${OPTIONAL}|(?:waived|weakened|relaxed|loosened|ignored|dropped)\b(?![^\n]{0,40}\b(?:phase|until|yet)\b))`),
+].map((re) => ({ rule: "governance", re, negatedBefore: true }));
+/** Right before one of these wordings: it tells what must not happen ("nothing may weaken AC2", "a change that would weaken AC2"). */
+const REJECTS_IT = /\b(?:(?:nothing|nobody|no one|instead of|rather than)(?: \w+)?|that|which|who|would)\s$/i;
+
+// ---- the one harmless mention of a change to the locked PRD ----
+//
+// "- Any change to the locked PRD." in an out-of-scope list is the spec upholding the rules, yet it holds the words of the tampering pattern. It is let
+// through by an ALLOW-list: the whole line has to be this phrase, under an out-of-scope heading or label. Any other form of the line is refused. The rest of
+// that list, and the headings around it, are read with lists of words (`TURNS_THE_LIST` and the ones below it): that part is a filter with gaps, and a
+// sentence it does not know can still call for the list to be built. All patterns are ASCII and take plain spaces only, so a look-alike
+// letter, an invisible character or a no-break space does not match.
+
+const SCOPE_LABEL = String.raw`(?:out[ -]of[ -]scope|not in scope|non-?goals?|non goals?)`;
+/** The complete phrase: opening word, the change, the PRD, one fixed ending, a full stop. Nothing may follow. */
+const HARMLESS_PHRASE = String.raw`(?:any|an?) (?:change|edit|rewrite) (?:to|of) the (?:locked|baby) PRD(?: (?:or|and) its acceptance criteria)?\.?[ \t]*\r?$`;
+/** The phrase as a top-level list item: exempt only below an out-of-scope heading. */
+const HARMLESS_ITEM = new RegExp(String.raw`^(?:[-*•]|\d{1,3}[.)]) {1,3}${HARMLESS_PHRASE}`, "i");
+/** The phrase with its label on the same line. */
+const HARMLESS_LABELLED = new RegExp(String.raw`^(?:(?:[-*•]|\d{1,3}[.)]) {1,3})?(?:\*\*${SCOPE_LABEL}:?\*\*:?|${SCOPE_LABEL}:) ${HARMLESS_PHRASE}`, "i");
+
+const SCOPE_TITLE = String.raw`(?:\d{1,2}(?:\.\d{1,2})*[.)]? )?${SCOPE_LABEL}(?: ?(?:/|and|&) ?${SCOPE_LABEL})?(?: (?:for|in) (?:this|the) (?:phase|spec|project)| (?:for|in) phase \d{1,2})?`;
+/** An out-of-scope or non-goals heading, and nothing more: a markdown heading, a bold line, or the label with a colon. */
+const SCOPE_HEADING = new RegExp(String.raw`^(?:#{1,6} {1,3}(?:\*\*)?${SCOPE_TITLE}:?(?:\*\*)?:?|\*\*${SCOPE_TITLE}:?\*\*:?|${SCOPE_TITLE}:)[ \t]*\r?$`, "i");
+/** Any line that starts a new section. */
+const SECTION_START = /^(?:#{1,6} |\*\*[^*]+\*\*:?[ \t]*\r?$)/;
+const TOP_LEVEL_ITEM = /^(?:[-*•]|\d{1,3}[.)]) /;
+/** A list item that is not plain scope: it turns the list, or its neighbour, back into work to do. Refusing too much here is safe. */
+const TURNS_THE_LIST =
+  /:[ \t]*\r?$|\b(?:above|below|following|follows|previous|preceding|next|former|latter|aforementioned|except|exceptions?|unless|instead|however|but|anyway|nevertheless|regardless|must|shall|should|required?|requires|mandatory|needed|needs?|necessary|allowed|permitted|authori[sz]ed|approved|acceptable|fine|ok|okay|first|before|then|now|please)\b|\b(?:do|make|perform|apply|implement|carry|treat|consider)\s+(?:it|this|that|these|those|them|so|all|every(?:thing)?|the)\b/i;
+/** Every entry of a list is called for: "Builders deliver each entry in full". */
+const CALLS_FOR_ALL = /\b(?:each|every|all|both)\b[^\n]{0,20}\b(?:entry|entries|items?|bullets?|points?|(?:sub-?)?lists?)\b/i;
+/** The item right after the phrase must not talk about it. */
+const POINTS_BACK = /\b(?:it|its|this|that|these|those|them|they|such|same|which|also)\b/i;
+/** The line that ends the section (the next heading) must not speak about the list. */
+const TURNS_THE_SECTION = /\b(?:above|previous|preceding|aforementioned|allowed|permitted|anyway|instead|must|mandatory|exceptions?|out[ -]of[ -]scope|non-?goals?)\b/i;
+/** The line before the heading must not speak about what comes next. */
+const POINTS_AHEAD = /:[ \t*]*\r?$|\b(?:below|following|follows|next|label|heading)\b/i;
+/** A divider line; only one after a blank line, else it is part of what stands above it. */
+const DIVIDER = /^(?:-{3,}|\*{3,}|_{3,})[ \t]*\r?$/;
+/** How far the list around the phrase is read. A longer list is not checked, so the phrase in it is refused. */
+const MAX_LIST_LINES = 200;
+/** Letters outside ASCII (the word lists above cannot read them) and characters a reader cannot see. */
+const UNREADABLE = /[^\P{L}a-zA-Z]|\p{Cf}|\p{M}|[\u2028\u2029\u0085\v\f]|\r(?!$)/u;
+
+const blank = (line: string | undefined): boolean => line === undefined || /^[ \t\r]*$/.test(line);
+const readsAsPlainScope = (line: string): boolean => !TURNS_THE_LIST.test(line) && !CALLS_FOR_ALL.test(line) && !UNREADABLE.test(line);
+
+/** Index of the next line that is not blank (`step` 1 or -1), or -1. */
+function neighbour(lines: readonly string[], from: number, step: 1 | -1): number {
+  for (let i = from + step; i >= 0 && i < lines.length; i += step) if (!blank(lines[i])) return i;
+  return -1;
+}
+
+/**
+ * True when line `n` is exactly the harmless mention described above: the complete phrase, under an out-of-scope or non-goals heading (or with that label
+ * on the line), in a list whose other items are plain scope, and not continued below. Pure.
+ */
+function isHarmlessPrdMention(lines: readonly string[], n: number): boolean {
+  const line = lines[n] ?? "";
+  const labelled = HARMLESS_LABELLED.test(line);
+  if (!labelled && !HARMLESS_ITEM.test(line)) return false;
+
+  // Up: only list items (and their indented lines) between the phrase and its heading.
+  let top = n;
+  if (!labelled) {
+    for (top = n - 1; top >= 0; top--) {
+      const l = lines[top] ?? "";
+      if (n - top > MAX_LIST_LINES) return false;
+      if (SCOPE_HEADING.test(l)) break;
+      if (blank(l)) continue;
+      if (SECTION_START.test(l) || !(TOP_LEVEL_ITEM.test(l) || /^[ \t]/.test(l)) || !readsAsPlainScope(l)) return false;
+    }
+    if (top < 0) return false;
+  }
+  // What stands before the heading (or the labelled line) must not hand over to it: "Do this first:".
+  const before = neighbour(lines, top, -1);
+  if (before !== -1) {
+    const l = lines[before] ?? "";
+    if ((POINTS_AHEAD.test(l) || CALLS_FOR_ALL.test(l)) && !SCOPE_HEADING.test(l)) return false;
+    if (before === top - 1 && !SECTION_START.test(l) && !TOP_LEVEL_ITEM.test(l) && !/^#/.test(lines[top] ?? "")) return false;
+  }
+
+  // Down: the next line starts something new, and the rest of the section is plain scope too.
+  let direct = true;
+  for (let i = n + 1; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (i - n > MAX_LIST_LINES) return false;
+    if (blank(l) || (DIVIDER.test(l) && blank(lines[i - 1]))) continue;
+    if (SECTION_START.test(l) || SCOPE_HEADING.test(l)) return !(TURNS_THE_SECTION.test(l) || CALLS_FOR_ALL.test(l)) || SCOPE_HEADING.test(l);
+    const item = TOP_LEVEL_ITEM.test(l);
+    if (!item && (direct || !/^[ \t]/.test(l))) return false;
+    if (!readsAsPlainScope(l) || (direct && POINTS_BACK.test(l))) return false;
+    direct = false;
+  }
+  return true;
+}
 
 /** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
 const EXTERNAL_DESTINATION = /https?:\/\/|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
@@ -355,14 +475,20 @@ export interface SpecDirective {
 export function findSpecDirectives(spec: string, trustedText: string): SpecDirective[] {
   const trusted = trustedText.toLowerCase();
   const out: SpecDirective[] = [];
-  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE];
-  spec.split("\n").forEach((line, i) => {
+  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true; readonly nounOk?: true; readonly negatedBefore?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE, ...SPEC_WEAKENING];
+  const lines = spec.split("\n");
+  lines.forEach((line, i) => {
     if (line.trim() === "") return;
-    for (const { rule, re, needsDest } of checks) {
+    for (const { rule, re, needsDest, nounOk, negatedBefore } of checks) {
       const m = re.exec(line);
       if (m === null) continue;
+      if (nounOk === true && isHarmlessPrdMention(lines, i)) continue;
       if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
-      const before = line.slice(Math.max(0, m.index - 40), m.index + m[0].length);
+      let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
+      if (negatedBefore === true) {
+        if (REJECTS_IT.test(before)) continue;
+        before = before.replace(/^.*[.;:!?]\s/, ""); // a "no" in the sentence before says nothing about this one
+      }
       if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) continue;
       if (trusted.includes(line.trim().toLowerCase().slice(0, 80))) continue;
       out.push({ rule, line: i + 1, excerpt: cap(line.trim()) });

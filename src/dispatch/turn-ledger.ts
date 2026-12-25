@@ -72,6 +72,13 @@ export const TurnLedgerEntry = z.strictObject({
   /** ISO-8601 UTC. */
   started_at: z.string().min(1),
   ended_at: z.string().nullable(),
+  /**
+   * Builder turns of a part only, by Harnessify's own clock (ISO-8601 UTC): when the turn got its provider slot (`started_at` is taken before that wait), and
+   * when its provider process ended. Null when it has not happened, so a closed entry with a null `process_ended_at` ran no process. Both are absent in every
+   * other turn, and in entries written before these fields existed, about which they say nothing.
+   */
+  slot_granted_at: z.string().nullable().optional(),
+  process_ended_at: z.string().nullable().optional(),
 });
 export type TurnLedgerEntry = z.infer<typeof TurnLedgerEntry>;
 

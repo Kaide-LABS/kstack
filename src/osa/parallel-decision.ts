@@ -3,7 +3,7 @@
 // the reason, as one plain sentence. Nothing is decided here that a later check would have to undo.
 
 import { CONTRACT_MISSING_REASON, hasContractSection, planPartSplit, type PartDeclaration } from "../dispatch/part-split.ts";
-import { PART_LETTERS } from "../dispatch/parts-index.ts";
+import { PART_LETTERS, type PartLetter } from "../dispatch/parts-index.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { ParallelGateCheck } from "./parallel-gate.ts";
 
@@ -19,7 +19,7 @@ function joinLetters(letters: readonly string[]): string {
  * Fewer than two parts able to start together is a refusal: nothing would overlap. Otherwise the phase is built in parts, and when more parts are planned
  * than can start together, `warning` names the parts that wait for a free slot (the scheduler queues them; no limit is ever exceeded).
  */
-function queueDecision(phase: number, parts: readonly PartDeclaration[], input: ParallelDecisionInput): { readonly reason: string | null; readonly warning: string | null } {
+function queueDecision(phase: number, parts: readonly Pick<PartDeclaration, "letter">[], input: Pick<ParallelDecisionInput, "partProviders" | "limits">): { readonly reason: string | null; readonly warning: string | null } {
   const demand = new Map<ProviderId, string[]>();
   for (const part of parts) {
     const provider = input.partProviders[PART_LETTERS.indexOf(part.letter)];
@@ -42,6 +42,19 @@ function queueDecision(phase: number, parts: readonly PartDeclaration[], input: 
     reason: null,
     warning: `Phase ${String(phase)} has ${String(parts.length)} parts but only ${String(startable)} can run at once (${slotText}, from providers.pool maxConcurrent). Part${waiting.length === 1 ? "" : "s"} ${joinLetters(waiting)} ${waiting.length === 1 ? "starts" : "start"} when an earlier turn ends. Raise maxConcurrent for ${raise} in providers.pool to run more at once.`,
   };
+}
+
+/**
+ * The slot check for a phase built in waves (docs/osa/SWARM_SCALE_DESIGN.md on branch docs/swarm-scale, section 2.5): each wave starts on its own, so the
+ * same check is made for one wave at a time. The first wave whose parts could not start together gives the reason; null when every wave can. A wave of one
+ * part never queues. Pure, and not called yet.
+ */
+export function waveSlotProblem(phase: number, waves: readonly (readonly PartLetter[])[], input: Pick<ParallelDecisionInput, "partProviders" | "limits">): string | null {
+  for (const wave of waves) {
+    const { reason } = queueDecision(phase, wave.map((letter) => ({ letter })), input);
+    if (reason !== null) return reason;
+  }
+  return null;
 }
 
 export interface ParallelDecisionInput {

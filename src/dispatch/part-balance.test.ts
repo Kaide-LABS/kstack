@@ -7,7 +7,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProcess } from "../util/exec.ts";
-import { balanceReport, parseNumstat, partSizeOf } from "./part-balance.ts";
+import type { TurnLedgerEntry } from "./turn-ledger.ts";
+import { balanceReport, builderTurnsOf, parseNumstat, partSizeOf } from "./part-balance.ts";
 
 async function git(cwd: string, args: readonly string[]): Promise<string> {
   const result = await runProcess({ command: "git", args, cwd, timeoutMs: 120_000 });
@@ -42,8 +43,8 @@ test("partSizeOf reads what a branch changed from the base, and says null for a 
 
 test("balanceReport: the ratios, the slowest part, and the imbalance (longest minus mean) of an uneven pair", () => {
   const report = balanceReport([
-    { part: "p1-a", state: "built", size: { files: 3, added: 150, deleted: 10 }, startedAt: 1000, endedAt: 61_000, builderStartedAt: 1500, reviewMs: 20_000 },
-    { part: "p1-b", state: "built", size: { files: 2, added: 90, deleted: 0 }, startedAt: 1000, endedAt: 41_000, builderStartedAt: 4000, reviewMs: null },
+    { part: "p1-a", state: "built", size: { files: 3, added: 150, deleted: 10 }, startedAt: 1000, endedAt: 61_000, builderStartedAt: 1500, reviewMs: 20_000, builderTurns: null },
+    { part: "p1-b", state: "built", size: { files: 2, added: 90, deleted: 0 }, startedAt: 1000, endedAt: 41_000, builderStartedAt: 4000, reviewMs: null, builderTurns: null },
   ]);
   assert.equal(report.parts[0]?.lines_changed, 160);
   assert.equal(report.parts[0]?.wall_ms, 60_000);
@@ -58,8 +59,8 @@ test("balanceReport: the ratios, the slowest part, and the imbalance (longest mi
 
 test("balanceReport: what is not known stays null, and nothing is guessed", () => {
   const report = balanceReport([
-    { part: "p1-a", state: "built", size: null, startedAt: null, endedAt: null, builderStartedAt: null, reviewMs: null },
-    { part: "p1-b", state: "failed", size: { files: 0, added: 0, deleted: 0 }, startedAt: 5, endedAt: 9, builderStartedAt: null, reviewMs: null },
+    { part: "p1-a", state: "built", size: null, startedAt: null, endedAt: null, builderStartedAt: null, reviewMs: null, builderTurns: null },
+    { part: "p1-b", state: "failed", size: { files: 0, added: 0, deleted: 0 }, startedAt: 5, endedAt: 9, builderStartedAt: null, reviewMs: null, builderTurns: null },
   ]);
   assert.equal(report.lines_ratio, null);
   assert.equal(report.wall_ratio, null);
@@ -68,4 +69,46 @@ test("balanceReport: what is not known stays null, and nothing is guessed", () =
   assert.equal(report.slowest_part, "p1-b");
   assert.equal(report.imbalance_ms, 0);
   assert.deepEqual(balanceReport([]).parts, []);
+});
+
+test("builderTurnsOf: a part's builder turns with their harness times; not known is null, and a turn that ran no process is left out", () => {
+  const entry = (o: Partial<TurnLedgerEntry>): TurnLedgerEntry => ({
+    phase: 1,
+    phase_run_id: "3fa85f64-5717-4562-b3fc-2c963f66afa1",
+    part: "p1-a",
+    turn_index: 0,
+    slot_index: 0,
+    archetype: "executor",
+    provider: "codex-cli",
+    session: { support: "none", id: null, mode: "none" },
+    state: "completed",
+    head_before: "0".repeat(40),
+    commits: [],
+    handoff_path: "x.json",
+    failure_kind: null,
+    started_at: "2026-12-24T12:00:00.000Z",
+    ended_at: "2026-12-24T12:05:00.000Z",
+    ...o,
+  });
+  const times = { slot_granted_at: "2026-12-24T12:01:00.000Z", process_ended_at: "2026-12-24T12:04:00.000Z" };
+  assert.deepEqual(
+    builderTurnsOf(
+      [
+        entry(times),
+        entry({ turn_index: 1 }),
+        entry({ turn_index: 2, state: "started", ended_at: null, slot_granted_at: null, process_ended_at: null }),
+        entry({ turn_index: 3, state: "failed", slot_granted_at: null, process_ended_at: null }),
+        entry({ turn_index: 4, state: "stopped", slot_granted_at: times.slot_granted_at, process_ended_at: null }),
+        entry({ turn_index: 5, archetype: "reviewer" }),
+        entry({ turn_index: 6, part: "p1-b", ...times }),
+      ],
+      "p1-a",
+    ),
+    [
+      { turn_index: 0, ...times },
+      { turn_index: 1, slot_granted_at: null, process_ended_at: null },
+      { turn_index: 2, slot_granted_at: null, process_ended_at: null },
+    ],
+    "kept: a timed turn, one from an older ledger, one never seen to end; left out: never got a slot, refused after it, a reviewer, another part",
+  );
 });

@@ -1,7 +1,9 @@
-// The run's token total across sessions. A build that is carried on starts a new process with a new accountant, so a summary written from the accountant alone
-// replaces the earlier session's (larger) total with the new session's. Each session's estimate is therefore kept in `.osa/runs/<id>/token-totals.json`, keyed by
-// a session id, and the summary reports the sum. Writing the same session twice replaces that session's entry, so a retry never counts twice.
+// The run's token total across sessions. A run carried on (plan, spec and build as separate calls, or a resume) starts a new process with a new accountant, so each
+// session's estimate is kept in `.osa/runs/<id>/token-totals.json`, keyed by a session id. It is written after every model call and provider process, so a
+// killed process loses at most the call in progress, and read at the start of every session: the sum is what `providers.maxRunTokens` has already used.
+// Writing the same session twice replaces that session's entry, and a session reads only the entries of OTHER sessions, so nothing counts twice.
 
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
@@ -32,31 +34,124 @@ export interface RunTokenTotal {
   readonly thisSession: number;
 }
 
-async function readTotals(repoDir: string, runId: string): Promise<TokenTotals> {
+/** What the file holds. A missing file (a run from before it existed) is no sessions; one that cannot be read or parsed is `damaged`, never zero. `newer` marks one a later version wrote. */
+export type SavedTotals = { readonly kind: "ok"; readonly sessions: TokenTotals["sessions"] } | { readonly kind: "damaged"; readonly reason: string; readonly newer?: true };
+
+/** A later version's file: a higher version number, or this version's shape with fields this one does not know. */
+function writtenByNewer(value: unknown): boolean {
+  const version = (value as { schema_version?: unknown } | null)?.schema_version;
+  if (typeof version === "number" && version > 1) return true;
+  const parsed = TokenTotals.safeParse(value);
+  return version === 1 && !parsed.success && parsed.error.issues.every((i) => i.code === "unrecognized_keys");
+}
+
+export async function readSavedTotals(repoDir: string, runId: string): Promise<SavedTotals> {
   try {
-    return TokenTotals.parse(JSON.parse(await readFile(tokenTotalsPath(repoDir, runId), "utf8")));
-  } catch {
-    return { schema_version: 1, run_id: runId, sessions: [] };
+    const value: unknown = JSON.parse(await readFile(tokenTotalsPath(repoDir, runId), "utf8"));
+    if (writtenByNewer(value)) return { kind: "damaged", reason: "it was written by a newer version of Harnessify", newer: true };
+    const file = TokenTotals.parse(value);
+    if (file.run_id !== runId) return { kind: "damaged", reason: `it belongs to run ${file.run_id}` };
+    return { kind: "ok", sessions: file.sessions };
+  } catch (err) {
+    if ((err as { code?: unknown }).code === "ENOENT") return { kind: "ok", sessions: [] };
+    return { kind: "damaged", reason: (err as { code?: unknown }).code === undefined ? "it is not a valid totals file" : String((err as { code?: unknown }).code) };
   }
 }
 
+/** The tokens all these sessions used. */
+export function totalOf(sessions: TokenTotals["sessions"]): number {
+  return sessions.reduce((n, s) => n + TOKEN_CATEGORIES.reduce((m, c) => m + s.categories[c], 0), 0);
+}
+
+export function damagedTotalsMessage(repoDir: string, runId: string, reason: string): string {
+  return `The file ${tokenTotalsPath(repoDir, runId)} cannot be read (${reason}), so how many tokens this run has already used is unknown.`;
+}
+
 /**
- * Records this session's estimate and returns the run's total over all sessions. A file that cannot be read counts as no earlier sessions; a write that
- * fails still returns the total it could compute, so a summary is never lost to this bookkeeping.
+ * Why a session of a run with a cap must not start, or null when it may: the run has already used the cap, or what it used cannot be read (counting that as
+ * zero would let the run spend the whole cap again).
  */
-export async function recordSessionTokens(repoDir: string, runId: string, sessionId: string, categories: Tally, now: Date = new Date()): Promise<RunTokenTotal> {
-  const existing = await readTotals(repoDir, runId);
-  const total = TOKEN_CATEGORIES.reduce((n, c) => n + categories[c], 0);
-  const sessions = [...existing.sessions.filter((s) => s.session_id !== sessionId), { session_id: sessionId, recorded_at: now.toISOString(), total, categories: { ...categories } }];
-  try {
-    await writeDurably(tokenTotalsPath(repoDir, runId), `${JSON.stringify({ schema_version: 1, run_id: runId, sessions }, null, 2)}\n`);
-  } catch {
-    // Bookkeeping only: the total below is still right for this process.
+export function capRefusal(repoDir: string, runId: string, saved: SavedTotals, cap: number): string | null {
+  if (saved.kind === "damaged") {
+    if (saved.newer === true) return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Update Harnessify to that version, or remove providers.maxRunTokens from osa.config.json.`;
+    return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Repair the file, delete it (the earlier sessions then count as zero), or remove providers.maxRunTokens from osa.config.json.`;
   }
-  const summed = emptyTally();
-  for (const s of sessions) for (const c of TOKEN_CATEGORIES) summed[c] += s.categories[c];
-  const sum = TOKEN_CATEGORIES.reduce((n, c) => n + summed[c], 0);
-  const shares = emptyTally();
-  for (const c of TOKEN_CATEGORIES) shares[c] = sum === 0 ? 0 : summed[c] / sum;
-  return { total: sum, sessions: sessions.length, categories: summed, shares, thisSession: total };
+  const used = totalOf(saved.sessions);
+  if (used < cap) return null;
+  return `This run has already used its token cap: about ${String(used)} tokens used, limit ${String(cap)} (providers.maxRunTokens). Nothing was started. To carry on, raise providers.maxRunTokens above ${String(used)} in osa.config.json (or remove it), then repeat the step that was just refused.`;
+}
+
+/** One session's writer of the run's total. */
+export class RunTokenLedger {
+  private readonly sessionId: string;
+  private earlierSessions: TokenTotals["sessions"];
+  private queue: Promise<void> = Promise.resolve();
+  private failed = false;
+  private readonly repoDir: string;
+  private readonly runId: string;
+  /** What was in the file when this session started. When it was damaged, this session never writes over it. */
+  readonly saved: SavedTotals;
+
+  private constructor(repoDir: string, runId: string, sessionId: string, saved: SavedTotals) {
+    this.repoDir = repoDir;
+    this.runId = runId;
+    this.sessionId = sessionId;
+    this.saved = saved;
+    this.earlierSessions = saved.kind === "ok" ? saved.sessions : [];
+  }
+
+  static async open(repoDir: string, runId: string, sessionId: string = randomUUID()): Promise<RunTokenLedger> {
+    const saved = await readSavedTotals(repoDir, runId);
+    return new RunTokenLedger(repoDir, runId, sessionId, saved.kind === "ok" ? { kind: "ok", sessions: saved.sessions.filter((s) => s.session_id !== sessionId) } : saved);
+  }
+
+  /** Tokens the earlier sessions of this run used. */
+  get earlier(): number {
+    return totalOf(this.saved.kind === "ok" ? this.saved.sessions : []);
+  }
+
+  /** True once a write has failed: the next session may then count less than was used. */
+  get writeFailed(): boolean {
+    return this.failed;
+  }
+
+  private entry(categories: Tally, now: Date): TokenTotals["sessions"][number] {
+    const total = TOKEN_CATEGORIES.reduce((n, c) => n + categories[c], 0);
+    return { session_id: this.sessionId, recorded_at: now.toISOString(), total, categories: { ...categories } };
+  }
+
+  /** Saves this session's estimate so far (temporary file, then rename). Writes run one at a time; never throws. */
+  save(categories: Tally, now: Date = new Date()): Promise<void> {
+    if (this.saved.kind === "damaged") return this.queue;
+    const entry = this.entry(categories, now);
+    this.queue = this.queue.then(async () => {
+      // Read again, so another process's entry written meanwhile is kept; a file damaged meanwhile is replaced by what this session knew.
+      const current = await readSavedTotals(this.repoDir, this.runId);
+      if (current.kind === "ok" && current.sessions.length > 0) this.earlierSessions = current.sessions.filter((s) => s.session_id !== this.sessionId);
+      try {
+        await writeDurably(tokenTotalsPath(this.repoDir, this.runId), `${JSON.stringify({ schema_version: 1, run_id: this.runId, sessions: [...this.earlierSessions, entry] }, null, 2)}\n`);
+      } catch {
+        this.failed = true;
+      }
+    });
+    return this.queue;
+  }
+
+  /** Saves and returns the run's total over all sessions, for the summary. With a damaged file it is this session alone. */
+  async record(categories: Tally, now: Date = new Date()): Promise<RunTokenTotal> {
+    await this.save(categories, now);
+    const mine = this.entry(categories, now);
+    const sessions = [...this.earlierSessions, mine];
+    const summed = emptyTally();
+    for (const s of sessions) for (const c of TOKEN_CATEGORIES) summed[c] += s.categories[c];
+    const sum = TOKEN_CATEGORIES.reduce((n, c) => n + summed[c], 0);
+    const shares = emptyTally();
+    for (const c of TOKEN_CATEGORIES) shares[c] = sum === 0 ? 0 : summed[c] / sum;
+    return { total: sum, sessions: sessions.length, categories: summed, shares, thisSession: mine.total };
+  }
+}
+
+/** Records one session's whole estimate at once and returns the run's total. */
+export async function recordSessionTokens(repoDir: string, runId: string, sessionId: string, categories: Tally, now: Date = new Date()): Promise<RunTokenTotal> {
+  return (await RunTokenLedger.open(repoDir, runId, sessionId)).record(categories, now);
 }

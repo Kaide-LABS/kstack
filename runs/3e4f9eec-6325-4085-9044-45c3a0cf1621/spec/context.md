@@ -24,7 +24,7 @@ OSA (One-Shot Anything) is a local, headless harness that turns ONE prompt into 
 - Comments in this repo are dense and explain *why* (often citing the run that found a bug); match that density and voice.
 - Lists in the PRD are stored without leading markers; numbering/bullets are added at render time (`stripListMarker`).
 - Tests are co-located `*.test.ts`; `*.test.ts` files are excluded from the boundary scan and publish build, so fixtures live in `fixtures.test.ts`.
-- Commit locally per phase, by explicit path, author `Kaide-LABS <Hafeedh.balogun@gmail.com>`, no `Co-Authored-By` and no "Generated with" lines. Never stage `osa.config.json`, `runs/`, or `.osa/`.
+- Commit locally per phase, by explicit path, author `Kaide-LABS <owner@example.com>`, no `Co-Authored-By` and no "Generated with" lines. Never stage `osa.config.json`, `runs/`, or `.osa/`.
 
 ## Constraints (hard)
 - No new model call, no new classifier, no small LLM/NN anywhere in the gate/scope/TL;DR path. Scope and recommended questions come from the single existing intake model call via its extended prompt/schema.

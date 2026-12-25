@@ -7,9 +7,11 @@
 // VERIFICATION.tests = the latest phase entries of suite-runs.json, worst wins (passed / failed / flaky / unverified; see testsState); typecheck has no existing record.
 // VERIFICATION.reviewVerdict = report.review.level from mcp-result.json, verbatim.
 // stage = report.stage from mcp-result.json, else the latest stage in progress.json.
+// cap_stopped = true in either result file: the token cap stopped the run before its build, so it can be carried on.
 
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { isValidRunId } from "./route.ts";
 import { readLiveTurns } from "./live-view.ts";
 import type { LiveTurnView } from "./live-view.ts";
@@ -31,6 +33,8 @@ export interface RunSnapshot {
   eventCount: number;
   lastEventType: string | null;
   verification: VerificationView;
+  /** Present only on a status of a run with a token cap: the run's estimate over all sessions (null when its totals file cannot be read) and the cap. */
+  tokens?: { used: number | null; cap: number };
   /** Present only while the run is running and some turn is live: the running turns (see live-view.ts). */
   liveTurns?: LiveTurnView[];
 }
@@ -147,6 +151,12 @@ export async function readFinalState(folder: string): Promise<Record<string, unk
   if (mcpAt === null) return cliAt === null ? mcp : cli;
   if (cliAt === null) return mcp;
   return Date.parse(cliAt) > Date.parse(mcpAt) ? cli : mcp;
+}
+
+/** True when the final state records that the token cap stopped the run before its build (never a cancelled one). */
+export function stoppedByCapState(final: Record<string, unknown> | null): boolean {
+  if (final === null || final["cancelled"] === true) return false;
+  return final["cap_stopped"] === true || stoppedByCapBeforeBuild(asObject(final["report"]) as { stage?: string; exit_code?: number } | null);
 }
 
 /** The status the final state alone gives (running when there is none). */

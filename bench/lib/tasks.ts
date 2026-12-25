@@ -14,6 +14,11 @@ const TaskFile = z.strictObject({
   /** Optional: the independent units of a task that is made of more than two (2 to 5). `parts` stays the two-way grouping the older tooling expects. */
   modules: z.array(TaskPartFile).min(2).max(5).optional(),
   estimate: z.strictObject({ sequentialTokens: z.number().int().positive() }),
+  /**
+   * Optional: what the planner should do with this task. `maxParts` is the most parts a sensible plan makes (a task whose files truly depend on each other
+   * should stay in one or two). The report checks every swarm run's part count against it; it is never shown to the planner.
+   */
+  expect: z.strictObject({ maxParts: z.number().int().min(1).max(5) }).optional(),
 });
 
 export const BENCH_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,9 +40,9 @@ export function taskUnits(task: TaskDef): readonly TaskDef["parts"][number][] {
 
 export async function loadTask(id: string, tasksDir: string = TASKS_DIR): Promise<TaskDef> {
   const dir = join(tasksDir, id);
-  const parsed = TaskFile.parse(JSON.parse(await readFile(join(dir, "task.json"), "utf8")));
+  const { expect, ...parsed } = TaskFile.parse(JSON.parse(await readFile(join(dir, "task.json"), "utf8")));
   if (parsed.id !== id) throw new Error(`task ${id}: task.json has id ${parsed.id}`);
-  return { ...parsed, dir };
+  return { ...parsed, ...(expect === undefined ? {} : { expectMaxParts: expect.maxParts }), dir };
 }
 
 export async function loadAllTasks(tasksDir: string = TASKS_DIR): Promise<TaskDef[]> {

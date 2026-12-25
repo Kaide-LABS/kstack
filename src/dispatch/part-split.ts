@@ -62,7 +62,8 @@ export const SHARED_FILE_NAMES: readonly string[] = [
   "podfile.lock",
 ];
 
-const PART_HEADING = /^(#{1,6})\s*Part\s+([A-Za-z])\b/i;
+/** The heading of one part's section: its level, then its letter. */
+export const PART_HEADING = /^(#{1,6})\s*Part\s+([A-Za-z])\b/i;
 const HEADING = /^(#{1,6})\s/;
 const FILES_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?Files(?:\*\*)?\s*:(?:\*\*)?(.*)$/i;
 const GLOB_CHARS = /[*?[\]{}]/;
@@ -86,7 +87,8 @@ function refuse(reason: string): { readonly ok: false; readonly reason: string }
   return { ok: false, reason };
 }
 
-function sectionBody(lines: readonly string[], start: number, level: number): string[] {
+/** The lines under the heading at `start`, up to the next heading of the same or a higher level. Pure. */
+export function sectionBody(lines: readonly string[], start: number, level: number): string[] {
   const body: string[] = [];
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i] ?? "";
@@ -154,8 +156,14 @@ export function isSharedFile(path: string): boolean {
   return segments.some((s) => SHARED_FOLDER_NAMES.includes(s));
 }
 
+/** True for a path under a `runs` or `.osa` folder (Harnessify's own files), and for an unreadable path. No part may ever declare one. */
+function isHarnessPath(path: string): boolean {
+  const normalised = normaliseDeclaredPath(path);
+  return normalised === null || normalised.toLowerCase().split("/").some((s) => SHARED_FOLDER_NAMES.includes(s));
+}
+
 /** True for the not-independent statement on its own line, also when wrapped in emphasis or written as a list item. */
-function saysNotIndependent(line: string): boolean {
+export function saysNotIndependent(line: string): boolean {
   return line.replace(/[*_]/g, "").trim().replace(/^[-+]\s+/, "") === NOT_INDEPENDENT_LINE;
 }
 
@@ -222,20 +230,29 @@ export function overlapReason(overlaps: readonly PartOverlap[], ending: string):
   return pairs.length === 1 ? `${pairs[0] ?? ""}, ${ending}.` : `${pairs.join("; ")}, ${ending}.`;
 }
 
+/** The reason for a spec that says its parts are not independent. */
+export const NOT_INDEPENDENT_REASON = "The spec says the parts are not independent, so they are built one after another.";
+
+export interface PartSplitOptions {
+  /**
+   * Parts that are alone in their wave (`./part-waves.ts`): no other part is built beside them, so they may name a manifest, a lockfile or a tsconfig.
+   * Paths under `runs/` and `.osa/` stay refused. Absent = no part may, as before.
+   */
+  readonly aloneInWave?: ReadonlySet<PartLetter>;
+}
+
 /**
  * Decides whether a spec's parts may be built at once. Any refusal, overlap or shared file gives a sequential plan with the reason.
  * It never gives a parallel plan that a later check would have to undo. Pure.
  */
-export function planPartSplit(specMd: string): PartSplitPlan {
-  if (specMd.split(/\r?\n/).some(saysNotIndependent)) {
-    return { parallel: false, reason: "The spec says the parts are not independent, so they are built one after another." };
-  }
+export function planPartSplit(specMd: string, options: PartSplitOptions = {}): PartSplitPlan {
+  if (specMd.split(/\r?\n/).some(saysNotIndependent)) return { parallel: false, reason: NOT_INDEPENDENT_REASON };
   const reading = parseDeclaredFiles(specMd);
   if (!reading.ok) return { parallel: false, reason: reading.reason };
   const { parts } = reading;
   if (parts.length < 2) return { parallel: false, reason: "The spec has fewer than two parts, so there is nothing to build at once." };
   for (const part of parts) {
-    const shared = part.files.find(isSharedFile);
+    const shared = part.files.find(options.aloneInWave?.has(part.letter) === true ? isHarnessPath : isSharedFile);
     if (shared !== undefined) return { parallel: false, reason: `Part ${part.letter} names a shared file (${shared}), so the parts are built one after another.` };
   }
   const overlaps = overlappingPairs(parts);

@@ -3,6 +3,8 @@
 // model call goes through the injected {@link TextCall}, so tests run with a fake and production uses the
 // providers' own CLIs (BYOA, no API key handled here).
 
+import { isDeepStrictEqual } from "node:util";
+import { braceExtents, holdsAnswer, JsonScanner } from "./json-scan.ts";
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
@@ -122,6 +124,8 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     "  process control, resume, data safety, git history, security or authentication, money, migrations, concurrency, verification itself, or anything",
     '  hard to undo. When unsure, say "full". List every file the work will touch in declaredPaths.',
     "",
+    ...limitsForPrompt(input.maxItems),
+    "",
     "JSON shape:",
     schemaDescription(input.quoteStatedRules === true),
     "",
@@ -155,32 +159,188 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
   return lines.join("\n");
 }
 
+/** A piece of a reply: where it is, and which fenced block holds it (`null` for the prose outside every fence). */
+interface ReplyPiece {
+  readonly start: number;
+  readonly length: number;
+  readonly block: number | null;
+}
+
+/** One complete JSON value of a reply. */
+interface FoundValue extends ReplyPiece {
+  readonly value: unknown;
+}
+
+/** A key and its colon, quoted or not, or any word in double quotes. Words in braces (`{name}`, `{not json}`) hold none, so they are not a broken answer. */
+const HOLDS_KEY = /\w["'`\u2018\u2019\u201c\u201d]?\s{0,20}:|["\u201c\u201d]\w/;
+/** The end of a quoted key and its colon. */
+const QUOTED_KEY = /\S["'\u201c\u201d]\s{0,20}:/;
+/** The same, and it introduces a list or an object that is not empty, or a second key follows after a comma. */
+const KEY_IN_AN_OBJECT = /\S["'\u201c\u201d]\s{0,20}:\s{0,20}(?:[[{](?!\s{0,200}[\]}])|[^\n]{0,200},\s{0,40}["'\u201c\u201d][^"\n]{1,60}["'\u201c\u201d]\s{0,20}:)/;
+
 /**
- * Extracts the first top-level JSON object from model output (tolerates code fences and surrounding prose). The whole reply is
- * tried first -- a valid object whose string values contain fenced code samples must not be cut at the first fence (found by the
- * Suite 2 red team) -- and only then each fenced block in turn.
+ * Every JSON value of a reply from left to right, and every BROKEN object. That is one that was started and is not valid JSON, or a piece of one: a key
+ * outside every object. In a fenced block, which holds no prose, any such key, a brace that closes nothing, or a `json` block without a value is enough;
+ * in prose the key must introduce a list or an object, or be followed by a second key or by a brace that closes nothing.
+ *
+ * A broken object runs to the brace that closes it by plain counting, else to the end of its fenced block or stretch of prose. Nothing inside it is a
+ * value of its own: a complete object inside a broken one is a fragment.
+ */
+function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: ReplyPiece[] } {
+  const scan = new JsonScanner(text);
+  const closes = braceExtents(text);
+  const found: FoundValue[] = [];
+  const broken: ReplyPiece[] = [];
+  let block: number | null = null;
+  let blocks = 0;
+  let blockAt = 0;
+  let proseStarted = false;
+  let blockStarted = false;
+  /** Start of the text since the last value, brace or fence. */
+  let gap = 0;
+  /** Where a quoted key stands outside every object since the last brace or fence, or -1. */
+  let looseKey = -1;
+  /** Braces before this index were already seen to hold no key. */
+  let keylessUntil = 0;
+  /** Reads the text since the last value up to `end`. `next` is the start of the value that stands there, if one does. */
+  const endGap = (end: number, next = ""): void => {
+    const between = text.slice(gap, end);
+    if (QUOTED_KEY.test(between)) {
+      if (looseKey === -1) looseKey = gap;
+      if (block !== null || KEY_IN_AN_OBJECT.test(between + next)) broken.push({ start: gap, length: text.length - gap, block });
+    }
+    gap = end;
+  };
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith("```", i)) {
+      endGap(i);
+      if (block !== null && !blockStarted && broken.at(-1)?.block !== block && /^json\b\s*[^\s`]/i.test(text.slice(blockAt, i))) broken.push({ start: blockAt, length: i - blockAt, block });
+      block = block === null ? blocks++ : null;
+      blockStarted = false;
+      i += 3;
+      blockAt = i;
+      gap = i;
+      looseKey = -1;
+      continue;
+    }
+    const c = text[i];
+    if (c === "}") {
+      endGap(i);
+      const start = looseKey === -1 ? i : looseKey;
+      if (block !== null || looseKey !== -1) broken.push({ start, length: text.length - start, block });
+      i++;
+      gap = i;
+      looseKey = -1;
+      continue;
+    }
+    // Brackets before the first `{` are not an answer of their own: `[1] {...}` and `[{...}]` are read from the `{`.
+    if (c !== "{" && !(c === "[" && (block === null ? proseStarted : blockStarted))) {
+      i++;
+      continue;
+    }
+    const end = scan.endOf(i);
+    if (end !== -1) {
+      const value = JSON.parse(text.slice(i, end + 1)) as unknown;
+      endGap(i, holdsAnswer(value) || (Array.isArray(value) && value.length > 0) ? "{." : c === "{" ? "{}" : "[]");
+      found.push({ value, start: i, length: end + 1 - i, block });
+      if (block === null) proseStarted = true;
+      else blockStarted = true;
+      i = end + 1;
+      gap = i;
+      continue;
+    }
+    if (c === "{") {
+      const close = closes.get(i);
+      const stop = close?.end ?? text.length;
+      // A fenced block that opens with the broken object, or never closes it, holds a broken answer whatever is in it.
+      const wholeBlock = block !== null && (close?.closed !== true || (i - blockAt < 200 && /^\w*\s*$/.test(text.slice(blockAt, i))));
+      if (wholeBlock || (i >= keylessUntil && HOLDS_KEY.test(text.slice(i, stop)))) {
+        endGap(i, "{.");
+        // A fence in the middle of a line stands in a string of the object, which then goes on after it: how far is unknown.
+        const goesOn = close?.closed !== true && text.startsWith("```", stop) && !/(?:^|\n)[ \t]*$/.test(text.slice(Math.max(i, stop - 200), stop));
+        broken.push({ start: i, length: (goesOn ? text.length : stop) - i, block });
+        i = stop;
+        gap = i;
+        looseKey = -1;
+        continue;
+      }
+      keylessUntil = Math.max(keylessUntil, stop);
+      if (close?.closed === true) {
+        i = stop;
+        continue;
+      }
+    }
+    i++;
+  }
+  endGap(text.length);
+  return { found, broken };
+}
+
+/** Equal JSON values, whatever the order of the keys. Values nested too deeply to compare count as different. */
+function sameJson(a: unknown, b: unknown): boolean {
+  try {
+    return isDeepStrictEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/** A key without its first quote, as `name":`. */
+const ANY_KEY = /[\w$-]+"(?=\s{0,20}:)/g;
+
+/** Words that end right before an object and say that it is an example. */
+const EXAMPLE_CUE = /\b(?:for example|for instance|e\.g\.|not like)[,:]?\s*[`"']?$/i;
+
+/**
+ * True when `piece` of the prose (an object, whole or broken) is plainly not another version of the fenced answer: it is shorter and names none of the
+ * answer's keys, at any depth (`The shape {"ok":true} is used.`), or it stands before the answer and is called an example.
+ */
+function isSideNote(text: string, piece: ReplyPiece, answer: FoundValue): boolean {
+  if (piece.block === answer.block) return false;
+  if (piece.start < answer.start && EXAMPLE_CUE.test(text.slice(Math.max(0, piece.start - 40), piece.start))) return true;
+  if (piece.length >= answer.length || typeof answer.value !== "object" || answer.value === null) return false;
+  const body = text.slice(piece.start, piece.start + piece.length).toLowerCase();
+  if (Object.keys(answer.value).some((key) => body.includes(key.toLowerCase()))) return false;
+  const keys = new Set(text.slice(answer.start, answer.start + answer.length).toLowerCase().match(ANY_KEY));
+  return !(body.match(ANY_KEY) ?? []).some((key) => keys.has(key));
+}
+
+/**
+ * Extracts the one JSON object a model reply gives as its answer (tolerates code fences and surrounding prose). Each object is read up to where it
+ * closes, so a string value may hold fences or braces, and brackets in the prose around the answer do not matter: citations (`[1]`), an empty `[]`
+ * or `{}`, a checkbox, words in braces.
+ *
+ * The answer is the object in a fenced block, or without one the object in the prose. It is only taken when nothing else in the reply may be the real
+ * answer. The reply is refused, so that the model is asked again, when it also holds
+ * - a DIFFERENT answer: another object, or an array of objects;
+ * - a BROKEN object: the model may have quoted an example and then made a typing error in its answer.
+ * Next to a fenced answer, an object in the prose that is plainly a side note ({@link isSideNote}) is left out of this. The same object twice is one answer.
  */
 export function extractJsonObject(text: string): unknown {
-  const attempt = (candidate: string): { ok: true; value: unknown } | { ok: false; error: string } => {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start === -1 || end <= start) return { ok: false, error: "no object" };
-    try {
-      return { ok: true, value: JSON.parse(candidate.slice(start, end + 1)) as unknown };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  const { found, broken } = findJsonValues(text);
+  const answers = found.filter((v) => holdsAnswer(v.value));
+  const answer = answers.find((v) => v.block !== null) ?? answers[0] ?? found.find((v) => !Array.isArray(v.value));
+  if (answer !== undefined) {
+    const mayBeTheAnswer = (p: ReplyPiece): boolean => answer.block === null || !isSideNote(text, p, answer);
+    if (Array.isArray(answer.value) || answers.some((v) => v !== answer && !sameJson(v.value, answer.value) && (v.block !== null || mayBeTheAnswer(v)))) {
+      throw new IntakeError("The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.");
     }
-  };
-  const whole = attempt(text);
-  if (whole.ok) return whole.value;
-  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
-    const inner = attempt(m[1] ?? "");
-    if (inner.ok) return inner.value;
+    if (broken.some(mayBeTheAnswer)) {
+      throw new IntakeError("The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object.");
+    }
+    return answer.value;
   }
-  if (text.indexOf("{") === -1 || text.lastIndexOf("}") <= text.indexOf("{")) {
-    throw new IntakeError("The model reply contained no JSON object.");
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first === -1 || last <= first) throw new IntakeError("The model reply contained no JSON object.");
+  let why = "the object never closes";
+  try {
+    JSON.parse(text.slice(first, last + 1));
+  } catch (err) {
+    why = err instanceof Error ? err.message : String(err);
   }
-  throw new IntakeError(`The model reply was not valid JSON: ${whole.error}`);
+  throw new IntakeError(`The model reply was not valid JSON: ${why}`);
 }
 
 /**
@@ -210,9 +370,51 @@ export function parseIntakeReplyFull(text: string): { readonly prd: BabyPrd; rea
   const { value: clamped, clamps } = clampOversizePlanStrings(isObject ? rest : json);
   const result = BabyPrdSchema.safeParse(clamped);
   if (!result.success) {
-    throw new IntakeError(`The reply did not match the required shape:\n${z.prettifyError(result.error)}`);
+    throw new IntakeError(`The reply did not match the required shape:\n${z.prettifyError(result.error)}\n${explainFailedRules(result.error, clamped)}`);
   }
   return { prd: result.data, quotes: Array.isArray(statedRequirements) ? statedRequirements.filter((q): q is string => typeof q === "string") : [], clamps, assessment: parseProcessAssessment(processAssessment) };
+}
+
+/** The value at `path` inside `root`, or undefined. */
+function valueAt(root: unknown, path: readonly PropertyKey[]): unknown {
+  let cur: unknown = root;
+  for (const key of path) {
+    if (typeof cur !== "object" || cur === null) return undefined;
+    cur = (cur as Record<PropertyKey, unknown>)[key];
+  }
+  return cur;
+}
+
+/**
+ * One line per broken rule, naming the field, the rule, the limit and what the reply had, so the retry note and the final error say exactly
+ * which rule failed (a bare "expected array to have <=40 items" did not get the model to fix it). Pure.
+ */
+export function explainFailedRules(error: z.ZodError, reply: unknown): string {
+  const lines = error.issues.slice(0, 12).map((issue) => {
+    const where = issue.path.length === 0 ? "the reply" : `"${issue.path.map(String).join(".")}"`;
+    const actual = valueAt(reply, issue.path);
+    if (issue.code === "too_big" && Array.isArray(actual)) return `- ${where}: at most ${String(issue.maximum)} items, your reply had ${String(actual.length)}.`;
+    if (issue.code === "too_small" && Array.isArray(actual)) return `- ${where}: at least ${String(issue.minimum)} items, your reply had ${String(actual.length)}.`;
+    if (issue.code === "too_small" && actual === undefined) return `- ${where}: required, and it is missing.`;
+    if (issue.code === "unrecognized_keys") return `- ${where}: these keys are not allowed: ${issue.keys.map((k) => `"${k}"`).join(", ")}. Use only the keys in the JSON shape.`;
+    if (issue.code === "too_big" && typeof actual === "string") return `- ${where}: at most ${String(issue.maximum)} characters, your text had ${String(actual.length)}.`;
+    return `- ${where}: ${issue.message}`;
+  });
+  return `The rules that failed:\n${lines.join("\n")}`;
+}
+
+/** The limits of the baby PRD, stated in the first prompt so the model does not learn them from a rejection. Pure. */
+export function limitsForPrompt(maxItems: number): string[] {
+  return [
+    "Hard limits (a reply with too many or too few items, or with a key that is not in the shape, is rejected; a text over its limit is cut to it, with a visible marker, so its end is lost):",
+    `- "tldr": 3 to 5 lines, each at most 300 characters. "problem" at most 1500 characters; "users" at most 800.`,
+    `- "acceptanceCriteria": 1 to ${String(ACCEPTANCE_CRITERIA_MAX)} items, each at most 500 characters. If there are more than ${String(ACCEPTANCE_CRITERIA_MAX)} checks, merge related ones into one`,
+    "  criterion (one criterion may list several checks). Never leave out a requirement the person stated to fit.",
+    '- "inScope": 1 to 30 items; "outOfScope" and "constraints": at most 30 items each, every item at most 400 characters.',
+    '- "assumptions": at most 60, each text at most 500 characters. "recommendedQuestions": at most 10.',
+    `- "researchPlan.items": 1 to 64 items (the research uses at most ${String(maxItems)}). Use only the keys of the JSON shape: no extra keys.`,
+    "- Reply with ONE JSON object and nothing after it: no second JSON value, no notes.",
+  ];
 }
 
 /** The model's process assessment, or null when it is missing, malformed or partial (never a failure of the reply). Pure. */
@@ -378,8 +580,22 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
         // The person is told at intake, not only inside the PRD's request section: an event here, and the notice in the run report's warnings (the caller).
         await deps.events.emit("request_cut", { dropped: cut, kept: REQUEST_MAX_CHARS, provider: deps.provider });
       }
-      const tagged0 = input.quoteStatedRules === true ? withStatedRequirements(withReq, verifiedQuotes(input.prompt, quotes)) : withReq;
-      const tagged = tagged0;
+      let tagged = withReq;
+      if (input.quoteStatedRules === true) {
+        const verified = verifiedQuotes(input.prompt, quotes);
+        tagged = withStatedRequirements(withReq, verified);
+        const dropped = verified.length - (tagged.acceptanceCriteria.length - withReq.acceptanceCriteria.length);
+        // Not silent: a stated rule that found no room among the criteria is named for the person at the gate (the request section still carries it).
+        if (dropped > 0) {
+          tagged = {
+            ...tagged,
+            assumptions: [
+              ...tagged.assumptions,
+              { text: `${String(dropped)} stated rule(s) from the request were not added as acceptance criteria because the PRD already holds the maximum of ${String(ACCEPTANCE_CRITERIA_MAX)}; they remain in the request section, which is authoritative.`, risk: "risky" },
+            ],
+          };
+        }
+      }
 
       // Derive defaulted assumptions for unanswered recommended questions.
       const answeredQuestions = new Set(Object.keys(input.answers ?? {}));

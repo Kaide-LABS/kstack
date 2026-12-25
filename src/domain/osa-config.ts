@@ -365,7 +365,10 @@ const ProvidersConfig = z.strictObject({
   pool: z.array(PoolEntryConfig).min(1).max(3).optional(),
   /** "off" (default) or "auto". "auto": a builder attempt that fails with cli_missing, auth or rate_limit is run once on a backup provider from the pool. */
   fallback: z.enum(["off", "auto"]).default("off"),
-  /** Token ceiling for one whole run. Absent = no ceiling. A new turn is refused once the cap is reached; a turn already running is not stopped. */
+  /**
+   * Token ceiling (an estimate) for one whole run, over all its sessions: plan, spec, build and every resume (`.osa/runs/<id>/token-totals.json`). Absent =
+   * no ceiling. Once it is reached no new call or turn starts; one already running is not stopped.
+   */
   maxRunTokens: z.number().int().min(1000).optional(),
 });
 

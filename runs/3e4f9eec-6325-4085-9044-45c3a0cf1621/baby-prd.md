@@ -29,7 +29,7 @@ Developers using OSA (One-Shot Anything) via its CLI and via its MCP tools from 
 - Phase 3: tool descriptions instruct the assistant to relay recommended questions as highly recommended, show the TL;DR before osa_build, and never set accept_risky_assumptions itself; update the surfaces test pinning the tool list.
 - Phase 4: add CONFLICTS.md entries (next free S-number) for lock moved to post-spec, 'defaulted' tag, nudge-not-interrogation, plan/spec/build MCP flow, and --accept-risky, each stating old rule, new rule, decider (user, 2026-10-24) and tests replaced; update README MCP and CLI sections.
 - Tests for each phase via the fake textCall seam plus integration tests of the whole new flow; run npm run typecheck and touched tests after each phase and npm run check at the end.
-- Commit locally per phase by explicit path, author Kaide-LABS <Hafeedh.balogun@gmail.com>, no Co-Authored-By or 'Generated with' lines.
+- Commit locally per phase by explicit path, author Kaide-LABS <owner@example.com>, no Co-Authored-By or 'Generated with' lines.
 
 ### Out of scope
 - Any new model, small LLM/NN or extra classifier -- scope detection and TL;DR must be deterministic/non-model.
@@ -57,7 +57,7 @@ Developers using OSA (One-Shot Anything) via its CLI and via its MCP tools from 
 12. --accept-risky passed without --yes is rejected as a usage error.
 13. The CLI interactive gate shows the TL;DR and asks y/N; answering no exits cleanly, keeps the run folder, and prints how to change direction.
 14. The surfaces test asserts the tool list is osa_plan, osa_spec, osa_build, osa_status (not the old osa_plan/osa_build two-step), and the assertions are replaced not weakened.
-15. osa.config.json, runs/ and .osa/ are not staged in any commit; each phase has its own local commit authored Kaide-LABS <Hafeedh.balogun@gmail.com> with no Co-Authored-By or 'Generated with' lines.
+15. osa.config.json, runs/ and .osa/ are not staged in any commit; each phase has its own local commit authored Kaide-LABS <owner@example.com> with no Co-Authored-By or 'Generated with' lines.
 16. docs/osa/CONFLICTS.md has new entries at the next free S-number covering all five reversals, each with old rule, new rule, decider and replaced tests; README MCP and CLI sections describe the plan/spec/build flow and the post-spec gate.
 17. Tool descriptions state the assistant must relay recommended questions as highly recommended, show the TL;DR before osa_build, and never set accept_risky_assumptions itself.
 
@@ -100,7 +100,7 @@ Developers using OSA (One-Shot Anything) via its CLI and via its MCP tools from 
   - deterministic directory file manifest sha256 reproducible hash node
 
 ## Assumptions
-- [risky] 'Commit locally per phase' means one commit per phase (4 phases), each authored Kaide-LABS <Hafeedh.balogun@gmail.com>, even though the branch git user is Kaide-LABS <Hafeedohwork@gmail.com>; the brief's author line takes precedence.
+- [risky] 'Commit locally per phase' means one commit per phase (4 phases), each authored Kaide-LABS <owner@example.com>, even though the branch git user is Kaide-LABS <owner@example.com>; the brief's author line takes precedence.
 - [risky] The spec-gate hash covers every file written under the spec output directory for the run; 'all spec files' excludes research and run-metadata files not part of the spec artifact.
 - [risky] The scope 'broad' vs 'narrow' signal is produced by the single existing intake model call via the extended prompt/schema, not by any added heuristic code, satisfying the no-new-model rule.
 - [risky] The interactive post-spec gate defaults to 'No' on empty/EOF input (y/N convention), so an accidental enter does not trigger a build.
@@ -117,7 +117,7 @@ Developers using OSA (One-Shot Anything) via its CLI and via its MCP tools from 
 
 The person's own words, unedited. Where anything above differs from this, this request wins.
 
-> TASK: Rebuild OSA's gate for the one-shot flow. Repo: OSA (github.com/Kaide-LABS/osa, package @kaide-labs/osa 0.4.1). You are ALREADY inside the git worktree for this work (branch feat/spec-gate, cut from origin/main 67e1961). Work ONLY inside this directory: never read or write outside it, never touch any other worktree (C:\Users\hp\OSA-clean, OSA-mcp, OSA-router and the others belong to other sessions). Commit locally per phase, by explicit path, author Kaide-LABS <Hafeedh.balogun@gmail.com>, NO Co-Authored-By or "Generated with" lines. Never commit osa.config.json, runs/ or .osa/ (they belong to the harness that is running you). Do NOT push, tag, or publish. Never paste secrets.
+> TASK: Rebuild OSA's gate for the one-shot flow. Repo: OSA (github.com/Kaide-LABS/osa, package @kaide-labs/osa 0.4.1). You are ALREADY inside the git worktree for this work (branch feat/spec-gate, cut from origin/main 67e1961). Work ONLY inside this directory: never read or write outside it, never touch any other worktree (C:\Users\hp\OSA-clean, OSA-mcp, OSA-router and the others belong to other sessions). Commit locally per phase, by explicit path, author Kaide-LABS <owner@example.com>, NO Co-Authored-By or "Generated with" lines. Never commit osa.config.json, runs/ or .osa/ (they belong to the harness that is running you). Do NOT push, tag, or publish. Never paste secrets.
 >
 > BACKGROUND (verified in the code, do not re-derive)
 > - Today: intake (src/osa/intake.ts, ONE model call) writes the baby PRD and tags each assumption risky/safe; applyRiskBackstop (src/osa/baby-prd.ts) deterministically upgrades some safe -> risky. There is NO separate classifier model. Then src/osa/lock.ts lockBabyPrd is a human gate BEFORE research (unattended/--yes locks only when zero risky, else exit 19 "refused"). Then research and spec run, anchored on the locked PRD's sha256 (prd_integrity_verified is checked before research).

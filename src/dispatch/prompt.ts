@@ -15,6 +15,7 @@ import { MODEL_TIERS } from "../domain/tiers.ts";
 import type { SecondPass, TestScope } from "../domain/run.ts";
 import { forPartWorktree, forSoleBuilder } from "./turn-rules-lines.ts";
 import { DEFAULT_PHASE_SHAPE, nextPhasePartLines, type PhaseShape } from "./phase-shape.ts";
+import { PHASE_MAPPING_FORMAT_LINES } from "../osa/criteria-map.ts";
 import { specFocusParagraph, type SpecFocus } from "./spec-focus.ts";
 
 function quotedList(values: readonly string[]): string {
@@ -769,14 +770,14 @@ export function buildArtifactProductionInstructions(
 }
 
 /** What the next phase's spec must contain: the part split, the contents, the acceptance-criteria mapping, the test advice. Shared by the full reviewer prompt and the hand-over spec prompt. */
-function nextSpecContentLines(nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">): readonly string[] {
+export function nextSpecContentLines(nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">): readonly string[] {
   return [
     ...nextPhasePartLines(nextShape),
     "State behaviour, interfaces (signatures and data shapes), constraints, edge cases and tests. " +
       "Do NOT write near-code: no function bodies or step-by-step code. Code blocks only for interface or type declarations and data formats.",
-    "Keep every acceptance criterion, security constraint and cross-phase contract. Include an 'Acceptance-criteria mapping' section that " +
-      "lists each AC<n> ID (the n-th item of the locked PRD's acceptance-criteria list) with the phase that covers it; OSA checks it. " +
+    "Keep every acceptance criterion, security constraint and cross-phase contract. Include an 'Acceptance-criteria mapping' section; AC<n> is the n-th item of the locked PRD's acceptance-criteria list. " +
       "Length is guidance only (aim for roughly 15 KB or less) and is never a reason to drop required content.",
+    ...PHASE_MAPPING_FORMAT_LINES,
     "Tell the next agents to run only the tests relevant to the files they touch and their dependents; do not ask for repeated full-suite runs.",
   ];
 }

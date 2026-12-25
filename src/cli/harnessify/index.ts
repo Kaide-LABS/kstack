@@ -1,5 +1,8 @@
+import { resolve } from "node:path";
+import { loadOsaConfig } from "../../util/config-file.ts";
+import { readSavedTotals, totalOf } from "../../osa/token-totals.ts";
 import { isVerb, parseVerb } from "./route.ts";
-import { eventLogPath, hasEvent, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
+import { eventLogPath, hasEvent, readFinalState, stoppedByCapState, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
 import { removeCancelRequest, writeCancelRequest } from "./control.ts";
 import type { RunSnapshot } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
@@ -46,9 +49,19 @@ function unknown(runId: string, json: boolean, deps: HarnessifyDeps): number {
   return 1;
 }
 
+/** With a token cap configured for the run's repository, what the run has used of it. Without one, or with an unreadable config, nothing is added. */
+async function addTokenUse(snap: RunSnapshot): Promise<void> {
+  const repoDir = resolve(snap.folder, "..", "..", "..");
+  const cap = await loadOsaConfig(repoDir).then((l) => l.config.providers.maxRunTokens, () => undefined);
+  if (cap === undefined) return;
+  const saved = await readSavedTotals(repoDir, snap.runId);
+  snap.tokens = { used: saved.kind === "ok" ? totalOf(saved.sessions) : null, cap };
+}
+
 async function status(runId: string, json: boolean, deps: HarnessifyDeps): Promise<number> {
   const snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, json, deps);
+  await addTokenUse(snap);
   deps.out.write(json ? renderSnapshotJson(snap) : renderStatus(snap, deps.now()));
   return 0;
 }
@@ -110,7 +123,8 @@ async function resume(runId: string, acceptRisky: boolean, deps: HarnessifyDeps)
     deps.err.write(`error: run ${runId} is ${snap.status}; only a failed or cancelled build can be resumed.\n`);
     return 1;
   }
-  if (!(await hasEvent(snap.folder, "build_started"))) {
+  // A run the token cap stopped before its build is carried on to the approval gate, where the person is asked.
+  if (!(await hasEvent(snap.folder, "build_started")) && !stoppedByCapState(await readFinalState(snap.folder))) {
     deps.err.write(
       `error: run ${runId} never started its build. A run waiting at the approval gate is approved with osa_build, because approving it from here would build a spec nobody was shown.\n`,
     );

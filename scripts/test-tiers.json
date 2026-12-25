@@ -8,6 +8,11 @@
       "seconds": 5.94,
       "reason": "measured"
     },
+    "bench/lib/builders-at-once.test.ts": {
+      "tier": "fast",
+      "seconds": 2.41,
+      "reason": "measured"
+    },
     "bench/lib/manypart.test.ts": {
       "tier": "slow",
       "seconds": 5.5,
@@ -56,6 +61,11 @@
     "src/acp/server.test.ts": {
       "tier": "slow",
       "seconds": 21.1,
+      "reason": "measured"
+    },
+    "bench/lib/tightlycoupled.test.ts": {
+      "tier": "slow",
+      "seconds": 5.6,
       "reason": "measured"
     },
     "src/adapters/antigravity-cli.test.ts": {
@@ -473,6 +483,11 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/dispatch/next-spec-mapping-format.test.ts": {
+      "tier": "fast",
+      "seconds": 0.19,
+      "reason": "measured"
+    },
     "src/dispatch/no-progress-settings.test.ts": {
       "tier": "fast",
       "seconds": 1.54,
@@ -511,6 +526,11 @@
     "src/dispatch/part-split.test.ts": {
       "tier": "fast",
       "seconds": 0.22,
+      "reason": "measured"
+    },
+    "src/dispatch/part-waves.test.ts": {
+      "tier": "fast",
+      "seconds": 0.16,
       "reason": "measured"
     },
     "src/dispatch/parts-combine.test.ts": {
@@ -833,6 +853,11 @@
       "seconds": 15.37,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-token-cap.test.ts": {
+      "tier": "fast",
+      "seconds": 2.67,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa.test.ts": {
       "tier": "slow",
       "seconds": 50.87,
@@ -946,6 +971,11 @@
     "src/osa/errored-build.test.ts": {
       "tier": "fast",
       "seconds": 0.15,
+      "reason": "measured"
+    },
+    "src/osa/extract-json-search.test.ts": {
+      "tier": "fast",
+      "seconds": 0.87,
       "reason": "measured"
     },
     "src/osa/extract-json.test.ts": {
@@ -1403,6 +1433,11 @@
       "seconds": 0.15,
       "reason": "measured"
     },
+    "src/osa/token-cap-run.test.ts": {
+      "tier": "slow",
+      "seconds": 9.4,
+      "reason": "measured"
+    },
     "src/osa/tokens.test.ts": {
       "tier": "fast",
       "seconds": 0.29,
@@ -1411,6 +1446,11 @@
     "src/osa/turn-resume-e2e.test.ts": {
       "tier": "slow",
       "seconds": 10.02,
+      "reason": "measured"
+    },
+    "src/osa/untrusted-prd-mention.test.ts": {
+      "tier": "fast",
+      "seconds": 1.63,
       "reason": "measured"
     },
     "src/osa/untrusted.test.ts": {
