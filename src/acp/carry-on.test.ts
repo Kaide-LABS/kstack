@@ -29,6 +29,9 @@ async function atGate(h: Harness, dir: string): Promise<string> {
   return id;
 }
 
+/** The step in which a fake builder commits its file. */
+const BUILDER_SAVED = /commit .*write [ab]-p1\.txt/;
+
 /** Runs `work` for every item, a few at a time: each one is a process with a repository of its own. */
 async function each<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
   const left = [...items];
@@ -50,6 +53,12 @@ async function interruptAt(how: "stop" | "kill", scenario: Scenario, stepAt: num
     const build = h.send(id, `approve ${codeOf(h, id)}${risks}`).catch(() => undefined);
     await until(`KStack is at the step: ${why}`, () => existsSync(join(h.dir, "at-step")));
     rmSync(join(h.dir, "armed"));
+    // Builders work side by side, so a step's number is not the same in every run: here one had saved its work already, which is after the gap.
+    if (typeof stepAt === "number" && (await lines(h, "steps.txt")).some((l) => BUILDER_SAVED.test(l))) {
+      await cancel(h, id);
+      await build;
+      return;
+    }
     if (how === "stop") {
       await cancel(h, id);
       await build;
@@ -80,7 +89,7 @@ async function gap(scenario: Scenario): Promise<number[]> {
     const id = await atGate(h, await repo());
     writeFileSync(join(h.dir, "armed"), "");
     await approve(h, id, scenario.risky === true ? " with risks" : "");
-    const n = readFileSync(join(h.dir, "steps.txt"), "utf8").split("\n").findIndex((l) => l.includes("write a-p1.txt") || l.includes("write b-p1.txt"));
+    const n = readFileSync(join(h.dir, "steps.txt"), "utf8").split("\n").findIndex((l) => BUILDER_SAVED.test(l));
     assert.ok(n > 50, "the steps are seen");
     return Array.from({ length: n }, (_, i) => i + 1);
   } finally {
@@ -92,16 +101,19 @@ async function gap(scenario: Scenario): Promise<number[]> {
 const SETUP = ["^rename .*test-command\\.json", "suite\\.cjs$", "ls-files -z --cached", "^writeFile .*executor-context\\.md$", "commit .*initial phase context", "^open .*/build-turns\\.json"];
 const PARTS = ["worktree add .*p1-a", "worktree add .*p1-b", "^open .*/p1-[ab]/part\\.lock", "^rename .*/parts\\.json", "^open .*/p1-[ab]/\\.osa/run\\.lock"];
 
+/** A run takes ten times as long on the Windows test machines: there a stop is tried at every other step, and a kill at the ones between. */
+const some = (how: "stop" | "kill", steps: readonly string[]): readonly string[] => (process.platform === "win32" ? steps.filter((_, i) => (i % 2 === 0) === (how === "stop")) : steps);
+
 for (const how of ["stop", "kill"] as const) {
   for (const [name, scenario, steps] of [["one builder", {}, SETUP], ["accepted risks", { risky: true }, SETUP.slice(2, 5)], ["several builders", { parts: true }, [...SETUP.slice(3, 5), ...PARTS]]] as const) {
     test(`a ${how} between the approval and the first builder keeps the paid spec, and the build is finished from it: ${name}`, { timeout: TEST_MS }, async () => {
-      await each<number | string>(EVERY_STEP ? await gap(scenario) : steps, (s) => interruptAt(how, scenario, s));
+      await each<number | string>(EVERY_STEP ? await gap(scenario) : some(how, steps), (s) => interruptAt(how, scenario, s));
     });
   }
 }
 
 test("a stop while the last reviewer has written its result, but has not ended, can be carried on", { timeout: TEST_MS }, async () => {
-  await each<[Scenario, string]>([[{}, "add -- BUILD_COMPLETE\\.md"], [{}, "^writeFile .*reviewer-codex-cli\\.json"], [{ parts: true }, "add -- BUILD_COMPLETE\\.md"]], ([scenario, step]) => interruptAt("stop", scenario, step));
+  await each<[Scenario, string]>([[{}, "^writeFile .*/BUILD_COMPLETE\\.md$"], [{}, "^writeFile .*reviewer-codex-cli\\.json"], [{ parts: true }, "^writeFile .*/BUILD_COMPLETE\\.md$"]], ([scenario, step]) => interruptAt("stop", scenario, step));
 });
 
 test("a stop that comes as the build ends by itself still shows its result", { timeout: TEST_MS }, async () => {

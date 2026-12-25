@@ -24,7 +24,7 @@ import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/prov
 import type { TextCall } from "../ports/text-provider.ts";
 import { MinIntervalLimiter } from "../research/net/http.ts";
 import { NoopTrimmer } from "../trim/trimmer.ts";
-import { runProcess } from "../util/exec.ts";
+import { currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
 import { sha256File, sha256String } from "../util/hash.ts";
 import { combinePath, handoffPath } from "../util/paths.ts";
 import { blobContentAt } from "../verify/git.ts";
@@ -57,8 +57,10 @@ const STAMP = "a".repeat(64);
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
 const done: RawInvocationResult = { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
 
+/** A git command of a fake AI tool. Once begun it is finished: one that is killed part-way can leave `.git/index.lock`, which KStack rightly does not remove by itself. */
 async function git(cwd: string, ...args: string[]): Promise<string> {
-  const r = await runProcess({ command: "git", args, cwd, env: { ...(process.env as Record<string, string>), ...GIT_ENV }, timeoutMs: 60_000 });
+  const begin = currentRunCancelled() ? <T>(fn: () => Promise<T>): Promise<T> => fn() : outsideCancelScope;
+  const r = await begin(() => runProcess({ command: "git", args, cwd, env: { ...(process.env as Record<string, string>), ...GIT_ENV }, timeoutMs: 60_000 }));
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
