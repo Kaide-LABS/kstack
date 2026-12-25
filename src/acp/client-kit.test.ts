@@ -1,10 +1,10 @@
 // Test client for the ACP tests (no test() calls): starts the real `acp` command with fake AI tools and talks to it with the official SDK's client.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -67,10 +67,16 @@ export interface Harness {
   stop(): Promise<void>;
 }
 
-/** Starts the agent. `raw` keeps the SDK client off, for tests that write their own bytes. */
-export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean } = {}): Promise<Harness> {
+/** Starts the agent. `ps` is a shell script that stands for the system's process list. `raw` keeps the SDK client off, for tests that write their own bytes. */
+export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean; readonly ps?: string } = {}): Promise<Harness> {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "kstack-acp-")));
-  const child = spawn(process.execPath, ["--import", FAKES, MAIN, "acp"], { cwd: dir, env: { ...fakeEnv(), KSTACK_ACP_FAKE: JSON.stringify({ ...scenario, dir }), OSA_MEMORY_DB: join(dir, "memory.db"), HOME: dir, USERPROFILE: dir }, windowsHide: true });
+  const env = fakeEnv();
+  if (options.ps !== undefined) {
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin", "ps"), `#!/bin/sh\n${options.ps}\n`, { mode: 0o755 });
+    env["PATH"] = `${join(dir, "bin")}:${env["PATH"] ?? ""}`;
+  }
+  const child = spawn(process.execPath, ["--import", FAKES, MAIN, "acp"], { cwd: dir, env: { ...env, KSTACK_ACP_FAKE: JSON.stringify({ ...scenario, dir }), OSA_MEMORY_DB: join(dir, "memory.db"), HOME: dir, USERPROFILE: dir }, windowsHide: true });
   let out = "";
   let err = "";
   child.stdout.on("data", (c: Buffer) => void (out += c.toString("utf8")));
@@ -143,6 +149,13 @@ export function approve(h: Harness, id: string, how = ""): Promise<{ stop: strin
   return say(h, id, `approve ${codeOf(h, id)}${how}`);
 }
 
+/** Whether no chat claims the folder: the last claim was given back (or none was made). */
+export async function folderIsFree(dir: string): Promise<boolean> {
+  const claims = join(dir, ".osa", "acp", "folder");
+  const numbers = (await readdir(claims).catch(() => [])).map((n) => Number(/^owner\.(\d+)\.json$/.exec(n)?.[1] ?? 0));
+  return numbers.length === 0 || (await readFile(join(claims, `owner.${String(Math.max(...numbers))}.json`), "utf8")).includes('"released":true');
+}
+
 export async function repo(): Promise<string> {
   return realpath(await tempGitRepo("kstack-acp-repo-"));
 }
@@ -181,4 +194,32 @@ export async function hangingPids(dir: string): Promise<number[]> {
     return pids.length >= 2;
   });
   return pids;
+}
+
+export const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" });
+export const cancel = (h: Harness, sessionId: string): Promise<void> => h.connection.agent.notify(methods.agent.session.cancel, { sessionId });
+export const runOf = async (dir: string): Promise<string> => (await readdir(join(dir, "runs")))[0] as string;
+
+export async function atGate(h: Harness, dir: string): Promise<string> {
+  const id = await h.open(dir);
+  await say(h, id, "make me a word counter");
+  await go(h, id);
+  return id;
+}
+
+/** Ends the agent as a crash does, and opens the chat again in a new one. */
+export async function killAndReopen(h: Harness, id: string, dir: string, scenario: Omit<FakeScenario, "dir"> = {}, pids: readonly number[] = []): Promise<Harness> {
+  h.child.kill("SIGKILL");
+  await h.exited;
+  for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ }
+  const next = await startAgent(scenario, { dir: h.dir });
+  await next.connection.agent.request(methods.agent.session.resume, { sessionId: id, cwd: dir, mcpServers: [] });
+  return next;
+}
+
+/** The commands under "To take them off", exactly as they are written. */
+export function takeOff(text: string): string[] {
+  const block = /To take them off[^\n]*\n```\n([\s\S]*?)\n```/.exec(text)?.[1];
+  assert.ok(block !== undefined, text);
+  return block.split("\n");
 }

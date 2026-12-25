@@ -15,23 +15,25 @@
 // chat has had a build, every message that is not a reply is answered with a code, and only `new 4c1e` makes a plan of it.
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
-import { LockHeldError } from "../domain/errors.ts";
 import type { OsaToolDeps, PlanOutput, ResolvedSeats, StatusOutput } from "../mcp/tools/osa.ts";
-import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, releaseUnstartedBuild, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, releaseUnstartedBuild, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
+import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
-import { runCancelScope } from "../util/exec.ts";
+import { runCancelScope, stopsInDoubt } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
-import { acquireLockAt } from "../util/lock.ts";
+import { withoutMarks } from "../util/hidden-meaning.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
-import { CODE_LENGTH, EXAMPLE_CORRECTION, isReplyWord, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem } from "./prompt.ts";
+import { endOfRun, forChat, wayOutOf } from "./chat-text.ts";
+import { claimFolder } from "./folder-claim.ts";
+import type { FolderClaim } from "./folder-claim.ts";
+import { CODE_LENGTH, EXAMPLE_CORRECTION, isRemark, isReplyWord, isRewrite, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem } from "./prompt.ts";
 import type { ParsedPrompt } from "./prompt.ts";
 import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
 import { planUpdate, RunFollower, STAGE, textUpdate } from "./progress.ts";
@@ -62,34 +64,33 @@ interface Turn {
   run: { readonly id: string; readonly building: boolean } | null;
   /** The stop of that run, once asked for: whether there was something to stop. */
   halting: Promise<boolean> | null;
+  /** How many stops of processes were in doubt before this one. */
+  doubt: number;
 }
 
 const howPlan = (code: string | null): string =>
   code === null
     ? "Reply `cancel` to drop this plan, or say what to change."
     : `Reply \`go ${code}\` to start research and write the spec, \`cancel\` to drop it, or say what to change. Nothing is built yet: you approve the spec first.`;
-/** Said instead of a code when taking secrets out has hidden more than a secret, wherever that happened. */
-const HIDDEN_TEXT = "Part of the text above looks like a password or a key. KStack takes such text out of everything it shows, and here that hides more than a secret, so you cannot see all of what you would agree to.";
+/** Said instead of a code when anything was taken out of a text the person must judge. */
+const HIDDEN_TEXT = "Part of the text above looks like a password or a key, so KStack took it out (`[redacted: ...]`). You cannot see all of what you would agree to, and an AI tool can hide a risk that way.";
+/** The mark of the redactor, as quote.ts shows it. */
+const MARK = /&#91;redacted:/;
+/** Said when only harmless words were taken out (src/util/hidden-meaning.ts): the person sees a mark there and must know what it stands for. */
+const HARMLESS_TEXT = "Where it says `[redacted: ...]` above, KStack took out a short ordinary word or a placeholder, such as `stored` or `your-key-here`, because it stands where a password can stand. KStack checked only that every hidden word is on its list of everyday words, not what they mean together: it can still be a weak choice, such as the password `changeme`.";
 const howToApprove = (code: string, risky: boolean): string =>
   `**To build this, reply \`approve ${code}${risky ? " with risks" : ""}\`. To stop here, reply \`reject\`.** The code belongs to exactly this summary and spec. Only a message from you in this chat counts; nothing is built until then.`;
 const CHANGED_SPEC = "The spec files are not the ones KStack wrote and summarised: they were changed, or cannot be read. So this spec cannot be approved, and nothing was built. Undo the change in the files and reply `continue` to see the summary again, or reply `reject`. After `reject`, `continue` writes the spec again (this uses your AI tools), and `new: ...` asks for something else.";
 const NEXT_AFTER_STOP = "Reply `continue` to carry this run on, or start your message with `new:` to leave it and ask for something else.";
+const NOT_SURE = "KStack told the AI tools to stop, but could not check that every program they had started has ended. One may still run and use credits: look at your computer's list of running programs.";
 /** The refusals of startOsaBuild that a decision about the risks answers. */
 const RISKS_OPEN = /risky assumption\(s\) that remain unaccepted|^Some of the assumption decisions cannot be applied/;
+/** How long the look for another process in the folder may take before the person is told. */
+const SLOW_LOOK_MS = 4_000;
 const STILL_ENDING = "The run that was stopped in this folder is still ending, so nothing was started. Send the same reply again in a moment.";
 
 const seatName = (s: { readonly provider: string; readonly model: string | null }): string => (s.model === null ? `${inline(s.provider)} (its default model)` : `${inline(s.provider)} (${inline(s.model)})`);
 const bullets = (items: readonly string[]): string => items.map((i) => `- ${i}`).join("\n");
-
-/**
- * The MCP functions also say which MCP tool to call next. In this chat the person acts by replying, so those sentences are left out. Only for sentences
- * KStack wrote: never for the summary a person approves (see gateMessage). A list line holds an assumption or a reason, so it is always kept whole. Pure.
- */
-export function forChat(message: string): string {
-  const all = message.split("\n");
-  const kept = all.map((line) => (/^\s*- /.test(line) ? line : line.split(/(?<=[.;:!?])\s+/).filter((part) => !/\bosa_(?:plan|spec|build|cancel|status)\b/.test(part)).join(" ")));
-  return kept.filter((line, i) => line !== "" || all[i] === "").join("\n").trim();
-}
 
 /** What an approval is bound to: the run, its spec files, and the summary and risks shown with them. Its first characters are the code to repeat. Pure. */
 function fingerprintOf(s: StatusOutput): string {
@@ -105,7 +106,6 @@ export class AcpSession {
   private readonly send: SendUpdate;
   private readonly deps: OsaToolDeps;
   private turn: Turn | null = null;
-  private claims = 0;
   /** Messages that were not planned unasked, by the code that makes a plan of them. */
   private readonly offers = new Map<string, ParsedPrompt>();
 
@@ -123,7 +123,7 @@ export class AcpSession {
     if (this.turn !== null && this.turn.abort.signal.aborted) await this.turn.done;
     if (this.turn !== null) return null;
     let finished: () => void = () => undefined;
-    const turn: Turn = { abort: new AbortController(), done: new Promise<void>((r) => { finished = r; }), why: "cancel", waitMs: CANCEL_WAIT_MS, run: null, halting: null };
+    const turn: Turn = { abort: new AbortController(), done: new Promise<void>((r) => { finished = r; }), why: "cancel", waitMs: CANCEL_WAIT_MS, run: null, halting: null, doubt: 0 };
     this.turn = turn;
     try {
       return await this.answer(turn, await read());
@@ -143,6 +143,7 @@ export class AcpSession {
     if (turn !== null && !turn.abort.signal.aborted) {
       turn.why = why;
       turn.waitMs = waitMs;
+      turn.doubt = stopsInDoubt();
       turn.abort.abort();
       // At once, not when the turn notices: a client that no longer reads keeps the turn waiting in a write, and the AI tools must stop all the same.
       turn.halting = this.halt(turn);
@@ -185,6 +186,11 @@ export class AcpSession {
     if ("refusal" in status) return this.newRequest(turn, p, this.record.approved_spec_sha256 !== null);
     if (status.state === "awaiting_confirmation") return status.stage === "plan" ? this.planReply(turn, p) : this.gateReply(turn, status, p);
 
+    // KStack was killed after the run had ended and before this chat was told, or the run was ended somewhere else.
+    if (!this.record.end_told && !this.record.rejected && !canCarryOn(status)) {
+      await this.sayEnd(status);
+      if (isReplyWord(p.text) || isRemark(p.text)) return { stopReason: "end_turn" };
+    }
     const carryOn = parseContinue(p.text);
     const built = await hasEvent(`${osaDir(this.cwd)}/runs/${runId}`, "build_started");
     const hadBuild = built || this.record.approved_spec_sha256 !== null;
@@ -212,7 +218,7 @@ export class AcpSession {
    * (`hadBuild`) the message may have been typed while it ran, whenever it arrives, so it is planned only when the person repeats a code that did not exist then.
    */
   private async newRequest(turn: Turn, p: ParsedPrompt, hadBuild = false): Promise<Reply> {
-    if (p.text === "" || isReplyWord(p.text)) return this.note("Nothing in this chat is waiting for that reply, so nothing was started. Tell KStack what you want built.");
+    if (p.text === "" || isReplyWord(p.text) || (!hadBuild && isRemark(p.text))) return this.note("Nothing in this chat is waiting for that reply, so nothing was started. Tell KStack what you want built.");
     if (!hadBuild) return this.plan(turn, p.text, p.files);
     const code = this.offer(p);
     const shown = p.text.length > OFFER_SHOWN ? `${p.text.slice(0, OFFER_SHOWN)}...` : p.text;
@@ -251,7 +257,7 @@ export class AcpSession {
     await this.say("Reading your request and writing a plan. This takes about a minute.");
     const plan = await runCancelScope(turn.abort.signal, () => planOsaRun(input.data, this.deps));
     if (turn.abort.signal.aborted) return { stopReason: "cancelled" };
-    await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), answers: { ...answers }, plan_code: null, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false });
+    await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), answers: { ...answers }, plan_code: null, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true });
     this.offers.clear();
     const code = sha256String(JSON.stringify([plan.run_id, plan.plan_sha256])).slice(0, CODE_LENGTH);
     const texts = [plan.tldr, ...(plan.light_risk?.reasons ?? []), ...plan.risky_assumptions, ...plan.safe_assumptions, ...plan.warnings, ...plan.recommended_questions.flatMap((q) => [q.question, q.default])];
@@ -270,6 +276,8 @@ export class AcpSession {
         if (this.record.plan_code === null) return this.note(`Nothing was started: this plan was not shown whole. ${howPlan(null)}`);
         if (reply.code !== this.record.plan_code) return this.note(`Nothing was started: ${reply.code === null ? "that reply has no code" : "that code belongs to another plan"}. The code shows that you wrote it after seeing this plan. ${howPlan(this.record.plan_code)}`);
         return p.files.length > 0 ? this.unusedFile(p.files, `\`go ${reply.code}\``) : this.startSpec(turn);
+      case "remark":
+        return this.note(`Nothing was started, and no new plan was made: that reply is neither a change nor a go-ahead. ${this.record.questions.length > 0 ? "To answer a question, start the line with its number, like `1: your answer`. " : ""}${howPlan(this.record.plan_code)}`);
       case "too_early":
         return this.note(`This is only the plan: there is no spec to approve yet, and nothing was started. ${howPlan(this.record.plan_code)}`);
       case "cancel": {
@@ -296,7 +304,8 @@ export class AcpSession {
       L.push(`## Questions\nAnswering now avoids paying for research and a spec that go the wrong way.\n${quoteList(plan.recommended_questions.map((q) => `${q.question}\nSuggested answer: ${q.default}`), true)}`);
       L.push(`${plan.recommended_questions.length === 1 ? "Reply with your answer" : "Reply with one line per answer, like `1: your answer`"}; what you leave out keeps its suggested answer. ${howPlan(code)}`);
     } else L.push(howPlan(code));
-    if (code === null) L.push(`**This plan cannot be started.** ${HIDDEN_TEXT}`);
+    if (code !== null && MARK.test(L.join())) L.push(HARMLESS_TEXT);
+    if (code === null) L.push(`**This plan cannot be started.** ${HIDDEN_TEXT} If there is a password or key in your request, reply \`cancel\` and send the request again without it. If you wrote none, reply that this point must be written out in plain words: KStack then makes a new plan.`);
     return L.join("\n\n");
   }
 
@@ -317,11 +326,13 @@ export class AcpSession {
   private async startSpec(turn: Turn): Promise<Reply> {
     const runId = this.record.run_id as string;
     const follower = await this.follower(runId, STAGE.research);
-    const elsewhere = await this.claimFolder(runId);
-    if (elsewhere !== null) return this.note(elsewhere);
+    const claim = await this.claim(turn);
+    if (typeof claim === "string") return this.note(claim);
+    if (claim === null) return { stopReason: "cancelled" };
     turn.run = { id: runId, building: false };
+    await this.save({ end_told: false });
     const started = turn.abort.signal.aborted ? null : await startOsaSpec({ repo_dir: this.cwd, run_id: runId, plan_sha256: this.record.plan_sha256 as string, decision: "go" }, this.deps);
-    void this.freeFolder(runId);
+    void this.freeFolder(runId, claim);
     if (started === null) return { stopReason: "cancelled" };
     if ("refusal" in started) return this.refused(started.refusal);
     this.offers.clear();
@@ -336,11 +347,29 @@ export class AcpSession {
     if (!(await this.specIntact(status))) return this.note(CHANGED_SPEC);
     const code = fingerprintOf(status).slice(0, CODE_LENGTH);
     const whole = await this.gateMessage(status, code);
-    // The last thing done to every message is taking out secrets. If that, or an earlier check, hides a part of what is to be approved, there is no code.
-    if (hidesText([...(status.tldr ?? []), status.message]) || hidesText(status.risky_assumptions) || redactText(whole) !== whole) return this.note(await this.gateMessage(status, null));
+    // The last thing done to every message is taking out secrets. If that, or an earlier check, hides something that can matter, there is no code.
+    if (this.gateHides(status) || redactText(whole) !== whole) return this.note(await this.gateMessage(status, null));
     // Only what reached the client counts as shown: an approval is bound to it.
     if (await this.say(whole)) await this.save({ shown_spec_sha256: fingerprintOf(status) });
     return { stopReason: "end_turn" };
+  }
+
+  /** Whether something that can matter was taken out of what is to be approved. The summary, which names the assumed defaults too, was judged when its file was written. */
+  private gateHides(status: StatusOutput): boolean {
+    const judged = readGateFile(`${osaDir(this.cwd)}/runs/${status.run_id}/mcp-gate.json`)?.hides_meaning === false;
+    const summary = [...(status.tldr ?? []), status.message];
+    return hidesText(judged ? summary.map(withoutMarks) : summary) || hidesText(status.risky_assumptions);
+  }
+
+  /**
+   * Has a spec that cannot be approved, because of what was taken out of it, written again. The research is kept. Without the saved state the pipeline does not
+   * use the old spec again; the file is only moved aside.
+   */
+  private async rewriteSpec(turn: Turn, status: StatusOutput): Promise<Reply> {
+    await this.reject(status.run_id, status);
+    const saved = `${osaDir(this.cwd)}/runs/${status.run_id}/resume-state.json`;
+    await rename(saved, `${saved}.refused-${randomUUID().slice(0, 8)}`);
+    return this.startSpec(turn);
   }
 
   /** The spec to approve, with its code, or null when it must not be approved. */
@@ -358,8 +387,9 @@ export class AcpSession {
       L.push(`**Risky assumptions to decide:**\n${quoteList(status.risky_assumptions, true)}`);
       if (code !== null) L.push(`To build, each one needs your decision: reply \`approve ${code} with risks\` to accept all of them, or decide one by one in one message, for example with your own words instead of \`<...>\`:\n\`\`\`\naccept 1\ncorrect 2: ${EXAMPLE_CORRECTION}\napprove ${code}\n\`\`\``);
     }
+    if (code !== null && MARK.test(L.join())) L.push(HARMLESS_TEXT);
     L.push(await this.costNotes(status.seats, "A build usually takes 30 to 60 minutes."));
-    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`reject\`, and then send your request again without the password or key.`);
+    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about six calls: the spec and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
 
@@ -387,6 +417,7 @@ export class AcpSession {
     if (code !== null && this.offers.has(code) && p.files.length === 0) await this.reject(this.record.run_id as string, status);
     if (code !== null) return this.newByCode(turn, code, p.files);
     if (status === null || !(await this.specIntact(status))) return this.note(CHANGED_SPEC);
+    if (isRewrite(p.text) && this.gateHides(status)) return p.files.length > 0 ? this.unusedFile(p.files, "`rewrite`") : this.rewriteSpec(turn, status);
     // An approval holds for what this chat showed. When that is not what is there now, it is shown (again) first.
     const shown = fingerprintOf(status);
     if (shown !== this.record.shown_spec_sha256 || parseContinue(p.text) !== null) return this.showGate(status);
@@ -424,21 +455,25 @@ export class AcpSession {
   private async startBuild(turn: Turn, specSha256: string, withRisks: string, d: { readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }): Promise<Reply> {
     const runId = this.record.run_id as string;
     const follower = await this.follower(runId, STAGE.build);
-    const elsewhere = await this.claimFolder(runId);
-    if (elsewhere !== null) return this.note(elsewhere);
+    const claim = await this.claim(turn);
+    if (typeof claim === "string") return this.note(claim);
+    if (claim === null) return { stopReason: "cancelled" };
     turn.run = { id: runId, building: true };
     const before = this.record.approved_spec_sha256;
-    if (before !== specSha256) await this.save({ approved_spec_sha256: specSha256 });
+    // After a stop for files in a risky area, which this chat was told about, the build goes on with the full process (see nextStep).
+    const full = this.record.end_told && (await recordedRiskStop(this.cwd, runId)) !== null;
+    await this.save({ approved_spec_sha256: specSha256, end_told: false });
     // Stopped after the approval but before anything of the build was there: it starts from the approved spec instead.
     if (!turn.abort.signal.aborted) await releaseUnstartedBuild(this.cwd, runId);
     const r = turn.abort.signal.aborted ? null : await startOsaBuild(
-      { repo_dir: this.cwd, run_id: runId, spec_sha256: specSha256, decision: "lock", accept_risky_assumptions: d.acceptRisks, accepted_assumptions: [...d.accepted], assumption_corrections: [...d.corrections] },
+      { repo_dir: this.cwd, run_id: runId, spec_sha256: specSha256, decision: "lock", accept_risky_assumptions: d.acceptRisks, accepted_assumptions: [...d.accepted], assumption_corrections: [...d.corrections], ...(full ? { level: "full" as const } : {}) },
       this.deps,
     );
-    void this.freeFolder(runId);
+    void this.freeFolder(runId, claim);
     if (r === null) return { stopReason: "cancelled" };
     if ("refusal" in r && before !== specSha256) await this.save({ approved_spec_sha256: before });
     if ("refusal" in r && r.refusal.startsWith("The seats changed")) return this.refused(r.refusal, "Reply `reject`, then `continue`, and approve again: the build then uses the AI tools your config names now.");
+    if ("refusal" in r && r.refusal.startsWith("The spec_sha256 does not match")) return this.refused(r.refusal, "Undo the change in the spec files and reply `continue`, or start your message with `new:` to ask for something else.");
     if ("refusal" in r) return this.refused(r.refusal, RISKS_OPEN.test(r.refusal) ? `To accept every risky assumption, reply \`${withRisks}\`.` : "");
     this.offers.clear();
     if (!turn.abort.signal.aborted) await this.say("Approved. The build has started.");
@@ -458,41 +493,37 @@ export class AcpSession {
 
   // ---- one run per folder, across processes ----
 
-  private get folderLock(): string {
-    return `${osaDir(this.cwd)}/acp/folder.lock`;
-  }
-
   /**
-   * A client may start one agent process per chat (T3 Code does), and the rule "one run at a time in a folder" is kept inside a process. This lock keeps it
-   * between them. Null when the folder is ours (now, or already: then the rule inside the process decides); otherwise what to tell the person. A process
-   * that is gone holds nothing.
+   * Claims the folder for the run about to start (see folder-claim.ts). A text says why not; null means the turn was stopped meanwhile. Looking at a claim
+   * that a restart of the computer left behind takes half a minute, so the person is told that something happens.
    */
-  private async claimFolder(runId: string): Promise<string | null> {
+  private async claim(turn: Turn): Promise<FolderClaim | string | null> {
     if (isInterruptedRunEnding(this.cwd)) return STILL_ENDING;
-    this.claims += 1;
-    await mkdir(dirname(this.folderLock), { recursive: true });
+    const signal = turn.abort.signal;
+    const asked = claimFolder(this.cwd);
+    const slow = setTimeout(() => void this.say("Checking whether another KStack process still works here. This can take up to a minute."), SLOW_LOOK_MS);
+    const stopped = new Promise<"stopped">((resolve) => {
+      if (signal.aborted) resolve("stopped");
+      signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+    });
     try {
-      await acquireLockAt(this.folderLock, runId);
-      return null;
-    } catch (err) {
-      if (!(err instanceof LockHeldError)) throw err;
-      if (err.details["holderPid"] === process.pid && err.details["reason"] !== "cross-host") return null;
-      return "Another KStack chat is working in this folder, or is waiting there for its approval, so nothing was started. Finish or reject that one first, or use a separate folder (a git worktree). Then send the same reply again.";
+      const got = await Promise.race([asked, stopped]);
+      if (got === "stopped") {
+        void asked.then((c) => c?.release(), () => undefined);
+        return null;
+      }
+      return got ?? "Another KStack chat is working in this folder, or is waiting there for its approval, so nothing was started. Finish or reject that one first, or use a separate folder (a git worktree). Then send the same reply again.";
+    } finally {
+      clearTimeout(slow);
     }
   }
 
   /** Gives the folder back when the run no longer has a job in this process. */
-  private async freeFolder(runId: string): Promise<void> {
-    const claim = this.claims;
+  private async freeFolder(runId: string, claim: FolderClaim): Promise<void> {
+    // Another chat took the folder while this process was paused: two runs must not work in it.
+    claim.lost.addEventListener("abort", () => void interruptOsaRun(runId, CANCEL_WAIT_MS), { once: true });
     while (runningJobs().includes(runId)) await new Promise((r) => setTimeout(r, 200).unref());
-    // The same run was carried on meanwhile: the folder is that attempt's to give back.
-    if (claim !== this.claims) return;
-    try {
-      const held = JSON.parse(await readFile(this.folderLock, "utf8")) as { pid?: unknown; runId?: unknown };
-      if (held.pid === process.pid && held.runId === runId) await rm(this.folderLock, { force: true });
-    } catch {
-      // Not there, or not ours.
-    }
+    await claim.release();
   }
 
   // ---- while a run works ----
@@ -526,7 +557,7 @@ export class AcpSession {
       return this.showGate(status);
     }
     await f.finish(status.state === "finished" ? "done" : "stopped");
-    await this.say(await this.endMessage(status));
+    await this.sayEnd(status);
     return { stopReason: "end_turn", ...(f.usage !== null ? { usage: f.usage } : {}) };
   }
 
@@ -540,19 +571,37 @@ export class AcpSession {
     const status = await osaRunStatus({ repo_dir: this.cwd, run_id: f.runId }, this.deps);
     // The stop came as the build ended by itself: its result counts, not the stop.
     if (!("refusal" in status) && status.state === "finished") {
-      await this.say(await this.endMessage(status));
+      await this.sayEnd(status);
       return cancelled;
     }
     const canContinue = !("refusal" in status) && canCarryOn(status);
-    await this.say(`${stopped ? "Cancelled. The AI tools were stopped. Work already committed stays in the folder." : "The run had already ended."} ${canContinue ? NEXT_AFTER_STOP : "This run cannot be carried on; send a new request to start again."}`);
+    const how = !stopped ? "The run had already ended." : `Cancelled. ${stopsInDoubt() > turn.doubt ? NOT_SURE : "The AI tools were stopped."} Work already committed stays in the folder.`;
+    const told = await this.say(`${how} ${canContinue ? NEXT_AFTER_STOP : "This run cannot be carried on; send a new request to start again."}`);
+    if (told) await this.save({ end_told: true });
     return cancelled;
+  }
+
+  /** Says how the run ended, and remembers that this chat was told. */
+  private async sayEnd(status: StatusOutput): Promise<void> {
+    if (await this.say(await this.endMessage(status))) await this.save({ end_told: true });
   }
 
   private async endMessage(status: StatusOutput): Promise<string> {
     const report = status.report as OsaRunReport | null;
-    if (report === null || typeof report !== "object") return `The run has ended:\n\n${quote(forChat(status.message))}`;
-    const text = renderOsaRunReport(report, await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`));
-    const next = canCarryOn(status) ? "\n\nReply `continue` to carry this build on from where it stopped." : "";
-    return `${status.state === "finished" ? "## Finished" : "## Stopped before the end"}\n${codeBlock(text)}${next}`;
+    if (report === null || typeof report !== "object") return `The run has ended:\n\n${quote(forChat(status.message))}\n\n${await this.nextStep(status, status.message)}`;
+    const text = endOfRun(renderOsaRunReport(report, await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`)));
+    if (status.state === "finished") return `## Finished\n${codeBlock(text)}`;
+    return `## Stopped before the end\n${codeBlock(text)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
+  }
+
+  /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */
+  private async nextStep(status: StatusOutput, why: string): Promise<string> {
+    if (!canCarryOn(status)) return "This run cannot be carried on. Send a new request to start again.";
+    const out = await wayOutOf(this.cwd, status.run_id, why);
+    if (out !== null) return out;
+    if ((await recordedRiskStop(this.cwd, status.run_id)) !== null) return "Reply `continue` to accept that phase and build the rest with KStack's full process, or start your message with `new:` to ask for something else.";
+    if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in `osa.config.json`, then reply `continue` to carry this run on from where it stopped.";
+    if (why.includes("the person approved changed since the approval")) return "Undo the change in the spec files, then reply `continue`. Or start your message with `new:` to ask for something else.";
+    return "Reply `continue` to carry this build on from where it stopped.";
   }
 }

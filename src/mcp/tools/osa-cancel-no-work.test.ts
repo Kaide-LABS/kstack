@@ -11,6 +11,7 @@ import { planTurnSequence } from "../../dispatch/plan.ts";
 import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "../../osa/fixtures.test.ts";
 import type { OsaDeps } from "../../osa/pipeline.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
+import { commitsAreWhole } from "../../util/exec.ts";
 import { NoopTrimmer } from "../../trim/trimmer.ts";
 import { cancelOsaRun, forgetJobsAsIfRestarted, interruptOsaRun, isInterruptedRunEnding, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForAbandonedJobs, waitForJobs } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
@@ -578,4 +579,24 @@ test("an interrupted build that is slow to end is known by its folder until it h
   if ("refusal" in status) throw new Error(status.refusal);
   assert.equal(status.state, "interrupted", "nobody decided to end it");
   assert.equal(status.spec_sha256, planned.specSha);
+});
+
+test("commits of a build are finished after a stop only when the caller may be stopped anywhere (the chat): over MCP a stop still ends them", async () => {
+  for (const chat of [false, true]) {
+    const repoDir = await tempGitRepo();
+    await writeConfig(repoDir, OLD_CONFIG);
+    const base = fileDeps(repoDir);
+    const inner = base.pipeline?.drive?.runDispatchFn as (...args: unknown[]) => Promise<unknown>;
+    const seen: boolean[] = [];
+    const runDispatchFn = ((...args: unknown[]) => {
+      seen.push(commitsAreWhole());
+      return inner(...args);
+    }) as never;
+    const deps: OsaToolDeps = { pipeline: { ...base.pipeline, drive: { runDispatchFn }, ...(chat ? { stoppedAnywhere: true } : {}) } };
+    const planned = await gateUnderway(repoDir, deps);
+    const approved = await startOsaBuild(lockInput(repoDir, planned), deps);
+    if ("refusal" in approved) throw new Error(approved.refusal);
+    await waitForJobs();
+    assert.ok(seen.length > 0 && seen.every((whole) => whole === chat), JSON.stringify({ chat, seen }));
+  }
 });

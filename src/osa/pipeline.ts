@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { ExitCode, PrdLockViolationError, UsageError, RunHaltedError } from "../domain/errors.ts";
+import { ExitCode, PrdLockViolationError, StageError, UsageError, RunHaltedError } from "../domain/errors.ts";
 import type { BabyPrd, ProcessAssessment } from "../domain/intake.ts";
 import { OsaConfig, resolvePool } from "../domain/osa-config.ts";
 import type { SeatChoice } from "../domain/osa-config.ts";
@@ -2257,8 +2257,15 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     starting_spec_path: buildResume?.kind === "drive" ? buildResume.startingSpecPath : carried.spec.specPath,
   });
 
+  let specCheckedAtStart = false;
   const hooks: DrivePhaseHooks = {
     beforePhase: async (ctx) => {
+      // The setup above takes a while. The first builder reads the spec from disk, so the approved files are compared once more right before it starts.
+      if (!specCheckedAtStart) {
+        const changed = await changedApprovedSpecFiles(opts.repoDir, specGateRecord);
+        if (changed.length > 0) throw new StageError(`Spec file(s) the person approved changed since the approval: ${changed.join(", ")}. No builder was started. Undo the change to carry the build on.`, { runId, changed, field: "spec_files" });
+        specCheckedAtStart = true;
+      }
       acct.setPhase(ctx.phase);
       void measurements.startPhase(ctx.phase, ctx.runConfig.run_id, turnResume?.phase === ctx.phase);
       await assertPrdUnchanged(opts.repoDir, runId, `before phase ${String(ctx.phase)}`, events, pinned);

@@ -88,6 +88,7 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
         ...(req.execute === true ? { keepProjectPath: true } : approvalGiven() ? {} : { guardGit: true }),
         stdin: invocation.stdin,
         timeoutMs: req.timeoutMs,
+        ownGroup: true,
       });
     } finally {
       if (scratch !== null) await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);

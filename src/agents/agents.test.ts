@@ -324,5 +324,9 @@ test("only providers that declare `execute` can serve an execute call; claude ge
   assert.equal(refused.outcome.ok, false);
   assert.match(refused.outcome.failure?.message ?? "", /cannot run commands/);
   assert.equal(spawned, false);
+
+  let own: unknown;
+  await makeTextCall({ runProcessFn: (o) => { own = o.ownGroup; return Promise.resolve(raw()); } })("claude-code", req(false), "spec");
+  assert.equal(own, true, "a stop reaches everything the AI tool started");
   void FAKE_SPEC_REPLY;
 });

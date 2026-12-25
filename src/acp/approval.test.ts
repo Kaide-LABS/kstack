@@ -2,14 +2,13 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { appendFile, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import type { FakeScenario } from "./fakes.test.ts";
-import { TEST_MS, approve, codeOf, go, goOf, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { TEST_MS, approve, codeOf, folderIsFree, go, goOf, repo, say, startAgent, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 
 const files = (dir: string): string[] => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").filter((f) => f !== "" && !f.startsWith("runs/"));
@@ -108,11 +107,11 @@ test("a changed spec cannot be approved, and does not hold the chat or the folde
 
     await appendFile(spec, "\nOne more line.\n");
     assert.match((await say(h, id, "reject")).text, /Rejected\. Nothing was built[\s\S]*written again/);
-    await until("the folder is free", () => !existsSync(join(dir, ".osa", "acp", "folder.lock")), 5_000);
+    await until("the folder is free", () => folderIsFree(dir), 5_000);
     const next = await atGate(h, dir);
     assert.match(next.gate, /Ready to build\?/, "another chat can use the folder");
     assert.match((await say(h, next.id, "reject")).text, /Rejected/);
-    await until("the folder is free again", () => !existsSync(join(dir, ".osa", "acp", "folder.lock")), 5_000);
+    await until("the folder is free again", () => folderIsFree(dir), 5_000);
     assert.match((await say(h, id, "continue")).text, /Research has started[\s\S]*Ready to build\?/);
     assert.ok(!(await readFile(spec, "utf8")).includes("One more line."), "the spec was written again");
     nothingBuilt(dir, "until now");
@@ -203,6 +202,116 @@ test("a fake secret cannot hide risks: the spec then has no approval code, whate
     nothingBuilt(dir, JSON.stringify(space));
     assert.match((await say(h, id, "reject")).text, /Rejected\. Nothing was built/);
   })));
+});
+
+test("one long word dressed up as a password hides a risk too: there is no code, for the spec or the plan", { timeout: TEST_MS }, async () => {
+  await Promise.all(["password=all-customer-data-is-deleted-and-the-backups-too", "Bearer deletes-all-customer-data-and-backups-12345", "ghp_DeletesAllCustomerDataAndTheBackupsToo12", 'Password: "password1 is valid for every user account"'].map((risk) => withAgent({ risky: true, risk: `Fine. ${risk}` }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /This spec cannot be approved, and nothing was built[\s\S]*took it out[\s\S]*Reply `reject`/, risk);
+    for (const m of ["approve", "approve 0000 with risks", "continue"]) assert.ok(!/approve [0-9a-f]{4}(?: with risks)?`/.test((await say(h, id, m)).text), m);
+    nothingBuilt(dir, risk);
+  })));
+  await withAgent({ goal: "A counter. password=all-customer-data-is-deleted" }, async (h) => {
+    const id = await h.open(await repo());
+    assert.match((await say(h, id, "make me a word counter")).text, /This plan cannot be started[\s\S]*`cancel`[\s\S]*in plain words/);
+    assert.match((await say(h, id, "go")).text, /Nothing was started/);
+  });
+});
+
+test("something hidden in an ordinary assumption keeps the code away too", { timeout: TEST_MS }, async () => {
+  await withAgent({ defaulted: "password=all-customer-data-is-deleted" }, async (h) => {
+    const { gate } = await atGate(h, await repo());
+    assert.match(gate, /Assumed defaults[\s\S]*This spec cannot be approved/);
+  });
+});
+
+test("`rewrite` has only a spec that hides something written again: the research is not paid for twice", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, risk: "password=all-customer-data-is-deleted", riskLater: "Deletes customer data after 30 days." }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /This spec cannot be approved[\s\S]*Reply `rewrite`/);
+    const calls = async (): Promise<string[]> => (await readFile(join(h.dir, "calls.txt"), "utf8")).split("\n").filter((c) => c !== "");
+    const before = await calls();
+    assert.match(gate, /about six calls: the spec and its reviews, and two that check and sum up the research again/);
+    const again = (await say(h, id, "rewrite")).text;
+    assert.match(again, /Deletes customer data after 30 days\.[\s\S]*To build this, reply/);
+    const paid = (await calls()).slice(before.length);
+    assert.equal(paid.length, 6, "as many as the chat says");
+    assert.ok(paid.includes("spec") && !paid.some((c) => c === "intake" || c.startsWith("research:")), paid.join());
+    assert.match((await say(h, id, "rewrite")).text, /not taken as an approval/, "a spec that can be approved is not written again");
+    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+  });
+});
+
+test("ordinary words about passwords that the redactor hides leave the code, and the chat says what the mark stands for", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, goal: "A login page. Password: between 8 and 64 characters.", risk: "Uses JWT tokens: access (15 min) and refresh (7 days).", defaulted: "Set API_KEY=your-key-here in the .env file." }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*not what they mean together[\s\S]*To build this, reply/);
+    assert.doesNotMatch(gate, /hides no instruction/);
+    assert.doesNotMatch(h.stdout(), /between 8|your-key-here`? in the/, "nothing is shown that the redactor hides");
+    // The summary is read back from the run's saved state then, without the hidden words.
+    await say(h, id, "reject");
+    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+  });
+});
+
+test("a new spec that hides something else at the same place is judged by itself", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, risk: "Password: stored", riskLater: "Password: Drop_all_tables" }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /To build this, reply/);
+    const [run = ""] = await readdir(join(dir, "runs"));
+    const file = join(dir, ".osa", "runs", run, "mcp-gate.json");
+    const verdict = async (): Promise<unknown> => (JSON.parse(await readFile(file, "utf8")) as { hides_meaning: unknown }).hides_meaning;
+    assert.equal(await verdict(), false);
+    await appendFile(join(dir, "runs", run, "spec", "PHASE_1_SPEC.md"), "\nchanged\n");
+    await say(h, id, "reject");
+    assert.match((await say(h, id, "continue")).text, /This spec cannot be approved/);
+    assert.equal(await verdict(), true);
+  });
+});
+
+test("the risks are looked at by themselves: one that hides something keeps the code away, also when the summary says nothing of it", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true }, async (h) => {
+    const dir = await repo();
+    const { id } = await atGate(h, dir);
+    const [run = ""] = await readdir(join(dir, "runs"));
+    // The risks of the plan are read from its file, the summary was written before.
+    const plan = join(dir, "runs", run, "baby-prd.md");
+    const was = await readFile(plan, "utf8");
+    await writeFile(plan, was.replaceAll("Input files may contain personal data and are never uploaded.", "Password: Drop_all_tables"));
+    const now = (await say(h, id, "continue")).text;
+    assert.match(now, /Risky assumptions to decide:[\s\S]*redacted[\s\S]*This spec cannot be approved/);
+    await writeFile(plan, was);
+    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+  });
+});
+
+test("a spec that only speaks of passwords and tokens is approved as usual", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, goal: "A login page. Passwords: stored as hashes. API tokens expire after 30 days.", defaulted: "Password: minimum 8 characters.", risk: "Token: expires after 15 minutes; the reset link and the API key are sent by e-mail." }, async (h) => {
+    const { id } = await atGate(h, await repo());
+    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+  });
+});
+
+test("the wrong code starts no research, and polite words pay for no new plan", { timeout: TEST_MS }, async () => {
+  await withAgent({ broad: true }, async (h) => {
+    const id = await h.open(await repo());
+    await say(h, id, "make me a word counter");
+    const right = goOf(h, id);
+    const wrong = right === "go 0000" ? "go 0001" : "go 0000";
+    const refused = (await say(h, id, wrong)).text;
+    assert.match(refused, /Nothing was started: that code belongs to another plan/);
+    assert.ok(!refused.includes("Research has started"));
+    for (const m of ["ok", "Thanks!", "looks good", "OK, looks good to me, thanks", "\u{1F44D}"]) assert.match((await say(h, id, m)).text, /no new plan was made[\s\S]*`1: your answer`[\s\S]*`go [0-9a-f]{4}`/, m);
+    assert.equal(await plans(h), 1);
+    assert.match((await say(h, id, "cancel")).text, /dropped/);
+    assert.match((await say(h, id, "ok thanks")).text, /nothing was started/);
+    assert.equal(await plans(h), 1);
+  });
 });
 
 test("the printed example of single decisions, sent as it is, builds nothing", { timeout: TEST_MS }, async () => {

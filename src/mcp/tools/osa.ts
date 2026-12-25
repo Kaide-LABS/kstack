@@ -9,7 +9,7 @@
 // assumptions were not explicitly accepted, and a fingerprint that does not match, so a confirmation cannot be applied to a different plan.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -51,6 +51,7 @@ import { loadOsaConfig } from "../../util/config-file.ts";
 import { buildFreshnessWarning } from "../../verify/build-stamp.ts";
 import { runCancelScope, runWithWholeCommits } from "../../util/exec.ts";
 import { osaDir } from "../../util/paths.ts";
+import { hidesMeaning, withoutMarks } from "../../util/hidden-meaning.ts";
 import { redactJson, redactText } from "../../util/redact.ts";
 
 // ---- schemas ---------------------------------------------------------------------------------------------------------------------
@@ -585,6 +586,21 @@ export interface OsaToolDeps {
 
 const NO_TERMINAL = { show: (): void => undefined, edit: (): Promise<void> => Promise.resolve() };
 
+interface GateFile {
+  readonly tldr?: string[];
+  /** Whether something that can matter was taken out of the summary (src/util/hidden-meaning.ts). For the ACP agent, which shows no approval code then. */
+  readonly hides_meaning?: boolean;
+}
+
+/** The summary a run waits with, or null when there is none that can be read. */
+export function readGateFile(path: string): GateFile | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as GateFile;
+  } catch {
+    return null;
+  }
+}
+
 /** Creates a GateIO that writes the first show() call's text as TL;DR to mcp-gate.json and returns a promise for confirm(). */
 function makeWaitingGate(repoDir: string, runId: string, late: LateBuildOptions): GateIO {
   let tldrWritten = false;
@@ -596,7 +612,12 @@ function makeWaitingGate(repoDir: string, runId: string, late: LateBuildOptions)
       tldrWritten = true;
       const gateFile = `${osaDir(repoDir)}/runs/${runId}/mcp-gate.json`;
       mkdirSync(dirname(gateFile), { recursive: true });
-      writeFileSync(gateFile, JSON.stringify({ tldr: redactText(text).split("\n"), created_at: new Date().toISOString() }, null, 2) + "\n", "utf8");
+      const tldr = redactText(text).split("\n");
+      // A summary shown again comes from the run's saved state, partly without what was taken out of it: the first answer still holds for the marks in it. What
+      // is taken out only now is judged by itself: a new spec can hide something else at the same place, and look the same.
+      const before = readGateFile(gateFile);
+      const hides = before?.hides_meaning === false && before.tldr?.join("\n") === tldr.join("\n") ? hidesMeaning(withoutMarks(text)) : hidesMeaning(text);
+      writeFileSync(gateFile, JSON.stringify({ tldr, hides_meaning: hides, created_at: new Date().toISOString() }, null, 2) + "\n", "utf8");
     },
     confirm(): Promise<boolean> {
       return new Promise((resolve) => {
@@ -1008,6 +1029,18 @@ async function pausedResumableBuild(repoDir: string, runId: string): Promise<{ r
  */
 export async function releaseUnstartedBuild(repoDir: string, runId: string): Promise<void> {
   if (pendingGates.has(runId) || jobs.has(runId)) return;
+  // Nothing of a run another process works on is touched: startOsaBuild then says who has it.
+  const look = await lookAtRun(runDir(repoDir, runId));
+  const owner = look.heldBy !== null ? null : await takeRun(runDir(repoDir, runId), look);
+  if (owner === null) return;
+  try {
+    await releaseOwnedBuild(repoDir, runId);
+  } finally {
+    await owner.release();
+  }
+}
+
+async function releaseOwnedBuild(repoDir: string, runId: string): Promise<void> {
   await clearUnstartedParts(repoDir, runId);
   const events = await readEventNames(repoDir, runId);
   if (!events.includes("prd_locked") || !events.includes("build_started") || (await buildWorkEvidence(repoDir, runId, events)) !== null) return;

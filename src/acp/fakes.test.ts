@@ -18,7 +18,7 @@ import type { FileRef, HandoffRecord } from "../domain/relay.ts";
 import { writeHandoffRecord } from "../domain/relay.ts";
 import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../domain/run.ts";
 import type { OsaToolDeps } from "../mcp/tools/osa.ts";
-import { FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
+import { FAKE_LIGHT_SPEC_REPLY, FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
 import { writeParallelGate } from "../osa/parallel-gate.ts";
 import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -34,6 +34,8 @@ export interface FakeScenario {
   readonly risky?: boolean;
   readonly broad?: boolean;
   readonly parts?: boolean;
+  /** A light run whose last reviewer changes a file in a risky area. */
+  readonly light?: boolean;
   /** The step that starts a real, silent child process (with a child of its own) and never ends by itself. `turn-once`: only while the marker file is new. */
   readonly hang?: "intake" | "spec" | "turn" | "turn-once";
   /** With `hang: "turn-once"`: hang at this turn (1 = the first), so the turns before it finish. */
@@ -43,6 +45,9 @@ export interface FakeScenario {
   /** The first line of the plan, and one risky assumption of the spec: text an AI model wrote. */
   readonly goal?: string;
   readonly risk?: string;
+  /** The risky assumption when the spec is written a second time, and an ordinary one of the plan. */
+  readonly riskLater?: string;
+  readonly defaulted?: string;
   /** Where the hanging step writes the pids of its processes, and the fakes log each intake prompt. */
   readonly dir: string;
   /** Text the first builder writes into its file. */
@@ -167,7 +172,7 @@ class FakeWorld {
 
 export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const world = new FakeWorld(s);
-  const base = s.parts === true ? PARTS_SPEC : ONE_PHASE;
+  const base = s.parts === true ? PARTS_SPEC : s.light === true ? FAKE_LIGHT_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n") : ONE_PHASE;
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
   writeFileSync(suite, "process.exit(0);\n");
   if (s.parts === true) {
@@ -175,12 +180,15 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
-  const prd = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const model = fakeModel({ spec, prd: { ...prd, tldr: [s.goal ?? (prd.tldr[0] as string), ...prd.tldr.slice(1)] } }).call;
+  const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
+  const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  let model = fakeModel({ spec, prd }).call;
+  let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
-    if (purpose === s.hang) await world.hang();
+    if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
+    if (purpose === s.hang) await world.hang({ ownGroup: true });
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
@@ -202,6 +210,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       config: OsaConfig.parse({
         providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
         memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+        ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
       }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
       textCall,

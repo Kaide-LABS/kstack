@@ -97,6 +97,36 @@ const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
 const GO_CODE = new RegExp(`^(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 
+/**
+ * What people say to be polite, or to say that they have read something, in English and in other widely spoken languages. It decides nothing, so it is never
+ * taken as a change that pays for a new plan. Only thanks, praise and "I see" belong here: a word that can ask for something does not.
+ */
+const POLITE = [
+  "(?:(?:that|this|it) )?(?:s |is )?(?:all )?(?:looks?|sounds?|seems?) (?:very |really |all )?(?:good|great|fine|nice|right|ok|okay|perfect)(?: to me)?", "(?:many )?(?:thanks|thank you|thx|ty|cheers)(?: (?:a lot|so much|very much))?(?: for (?:the|this|your) (?:plan|help|work))?",
+  "(?:that|this|it) ?(?:s|is) (?:very |really |all )?(?:good|great|fine|nice|right|ok|okay|perfect|correct)", "(?:i )?(?:like|love) (?:it|this|that|the plan)", "(?:very )?(?:good|great|nice|excellent) (?:plan|work|job|idea)", "not bad", "well done",
+  "ok|okay|k|kk|okey|alright|all right|all good|very good|good|great|nice|perfect|excellent|awesome|fine|cool|super|lovely|wonderful|sure|yep|yeah|yup|lgtm|agreed|agree|understood|got it|i see|noted|right|correct|hm+",
+  "(?:that |this )?works(?: for me)?|do it|please do|please|go ahead|yes|no problem|no thanks|hi|hello",
+  // Spanish, Portuguese, French
+  "(?:muchas |mil )?gracias|muy bien|(?:está |todo )?bien|vale|de acuerdo|perfecto|genial|excelente|estupendo|me gusta|buen trabajo|se ve bien|entendido", "(?:muito )?obrigad[oa]|muito bom|(?:está |tudo )(?:bem|bom|ótimo)|ótimo|perfeito|gostei|bom trabalho|entendi|valeu", "merci(?: beaucoup| bien)?|d accord|parfait|très bien|c est (?:bon|bien|parfait)|génial|bon travail|ça marche|ça me va|bien reçu",
+  // German, Russian, Indonesian
+  "(?:vielen |besten |herzlichen )?dank|danke(?: schön| sehr| dir)?|passt(?: so)?|(?:das )?(?:sieht|klingt) (?:sehr )?gut(?: aus)?|(?:sehr |alles )?gut|gute arbeit|alles klar|in ordnung|prima|toll|verstanden|gefällt mir|einverstanden", "(?:большое )?спасибо(?: большое)?|хорошо|отлично|супер|прекрасно|понятно|понял|поняла|согласен|согласна|мне нравится|хорошая работа|ладно", "(?:oke )?terima kasih(?: banyak)?|makasih|bagus(?: sekali)?|baik(?:lah)?|oke|mantap|sempurna|saya suka",
+  // Hindi, Bengali, Urdu, Arabic
+  "(?:बहुत )?(?:धन्यवाद|शुक्रिया)|(?:बहुत )?(?:अच्छा|बढ़िया|बढ़िया)(?: है)?|ठीक है|dhanyavaad|shukriya", "(?:অনেক )?ধন্যবাদ|(?:খুব )?(?:ভালো|সুন্দর)(?: হয়েছে| হয়েছে)?|ঠিক আছে|দারুণ", "(?:بہت )?شکریہ|(?:بہت )?(?:اچھا|خوب)(?: ہے)?|ٹھیک ہے", "شكرا(?: جزيلا| لك)?|شكرًا|(?:جيد|ممتاز|رائع)(?: جدا)?|حسنا|حسنًا|تمام|موافق",
+];
+/** Chinese and Japanese are written without spaces between the words. */
+const POLITE_UNSPACED = "谢谢你?|多谢|感谢|非常感谢|好的?|很好|不错|太好了|太棒了|完美|没问题|明白了?|知道了|可以|謝謝你?|感謝|沒問題|ありがとう(?:ございます|ございました)?|どうも|いいですね|いいね|素晴らしい(?:です)?|完璧(?:です)?|了解(?:です|しました)?|わかりました|はい|大丈夫です?|良いですね";
+const REMARK = new RegExp(`^(?:(?:${POLITE.join("|")})(?: |$)|(?:${POLITE_UNSPACED}) ?)+$`);
+
+/** Whether a whole message is only such words (or only signs, like a thumbs-up). Pure. */
+export function isRemark(text: string): boolean {
+  const words = text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]|[\ufe0e\ufe0f]/gu, " ").trim().replace(/\s+/g, " ");
+  // Nobody is polite for longer; the limit also bounds the work of the pattern.
+  return words === "" || (words.length <= 100 && REMARK.test(words));
+}
+
+/** Polite words that also answer a question ("Left or right?", "May it store names?"). They count as the answer when one question waits and nothing else is said. */
+const SHORT_ANSWER = new Set(["right", "correct", "fine", "sure", "agreed", "agree", "yep", "yeah", "yup"]);
+
 /** What stands for the person's own words in the printed example of a correction. */
 export const EXAMPLE_CORRECTION = "<your own words: what should hold instead>";
 /** The example sent as it is, or with only its brackets gone: nobody decided anything. */
@@ -106,6 +136,9 @@ const isExample = (correction: string): boolean => /^<.*>$/.test(correction) || 
 export function parseNewCode(text: string): string | null {
   return NEW_CODE.exec(keyword(text))?.[1] ?? null;
 }
+
+/** Whether a message asks for a spec that cannot be approved to be written again. Pure. */
+export const isRewrite = (text: string): boolean => keyword(text) === "rewrite";
 
 export type GateReply =
   /** `code` is null when the message says approve without one: that is not an approval. */
@@ -149,15 +182,17 @@ export function parseContinue(text: string): { readonly acceptRisks: boolean } |
 
 /** Whether a whole message is one of the short replies, and so never a request of its own. Pure. */
 export function isReplyWord(text: string): boolean {
-  return parsePlanReply(text, []).kind !== "change";
+  return !["change", "remark"].includes(parsePlanReply(text, []).kind);
 }
 
 export type PlanReply =
   /** `code` is null for a bare `go` or `yes`: an app may have held it back since before the plan existed, so it starts nothing. */
   | { readonly kind: "go"; readonly code: string | null }
-  /** An approval, where there is only a plan and no spec yet. */
+  /** An approval, or `rewrite`, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
+  /** "ok", "thanks", "looks good": see {@link isRemark}. */
+  | { readonly kind: "remark" }
   | { readonly kind: "answers"; readonly answers: Readonly<Record<string, string>> }
   | { readonly kind: "change"; readonly text: string };
 
@@ -171,7 +206,8 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   if (go !== null || GO.has(k)) return { kind: "go", code: go?.[1] ?? null };
   if (REJECT.has(k)) return { kind: "cancel" };
   const gate = parseGateReply(text).kind;
-  if (gate === "approve" || gate === "example" || parseContinue(text) !== null) return { kind: "too_early" };
+  if (gate === "approve" || gate === "example" || parseContinue(text) !== null || isRewrite(text)) return { kind: "too_early" };
+  if (isRemark(text) && !(questions.length === 1 && SHORT_ANSWER.has(k))) return { kind: "remark" };
   const answers: Record<string, string> = {};
   let current: string | null = null;
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {

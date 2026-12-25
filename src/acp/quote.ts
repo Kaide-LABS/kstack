@@ -5,6 +5,7 @@
 //
 // Nothing is removed or reworded here: a Markdown client shows every character of the text. (Secrets are the one exception, as everywhere in KStack.) Pure.
 
+import { hidesMeaning, spaced } from "../util/hidden-meaning.ts";
 import { redactText } from "../util/redact.ts";
 
 /** Addresses go into a code span: many clients turn a bare address into a link even when its punctuation is escaped. */
@@ -24,8 +25,7 @@ const escaped = (s: string): string =>
     // An underscore between two letters or digits is not Markdown; everywhere else it can be.
     REFERENCE[c] ?? (c === "_" && /[A-Za-z0-9]/.test(s[at - 1] ?? "") && /[A-Za-z0-9]/.test(s[at + 1] ?? "") ? c : `\\${c}`));
 
-/** Every kind of space as a plain one, BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
-const spaced = (text: string): string => text.replace(/[\t\p{Zs}]/gu, " ");
+/** Spaces are made plain BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
 const withoutSecrets = (text: string): string => redactText(spaced(text));
 
 function inertLine(line: string): string {
@@ -127,20 +127,12 @@ export function quoteSummary(summary: readonly string[]): string {
   return bar(rows);
 }
 
-const wordsIn = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
-/** A name, a scheme and a key (`Authorization: Bearer abc`): more than that is not a secret but a text dressed up as one. */
-const WORDS_OF_A_SECRET = 3;
-
 /**
- * Whether taking secrets out hides more of these texts than a secret: a key block reaches from its first marker to its last (or to the end), and a quoted
- * "password" can hold a whole sentence. A person must not approve what they were not shown, so there is no approval code then. Pure.
+ * Whether anything that can matter is taken out of these texts because it looks like a secret (src/util/hidden-meaning.ts). One long "password" can be a whole
+ * sentence written without spaces: a person must not approve what they were not shown, and there is no approval code then. Pure.
  */
 export function hidesText(texts: readonly string[]): boolean {
-  const block = "[redacted:a private key block]";
-  return withoutSecrets(texts.join("\n")).includes(block) || texts.flatMap((t) => t.split(NEW_LINE)).some((t) => {
-    const left = withoutSecrets(t);
-    return left.includes(block) || wordsIn(t) - wordsIn(left.replace(/\[redacted:[^\]]*\]/g, " ")) > WORDS_OF_A_SECRET;
-  });
+  return [texts.join("\n"), ...texts, ...texts.flatMap((t) => t.split(NEW_LINE))].some(hidesMeaning);
 }
 
 /** A text as a code block it cannot end by itself. */

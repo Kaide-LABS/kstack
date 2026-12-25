@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EXAMPLE_CORRECTION, fileInSession, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
+import { EXAMPLE_CORRECTION, fileInSession, isRemark, isReplyWord, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
 import { usageOf } from "./progress.ts";
-import { forChat } from "./session.ts";
+import { forChat } from "./chat-text.ts";
 
 test("only a whole message that says so, with the code of the spec, is an approval", () => {
   for (const t of ["approve 7f3a", "Approve 7F3A.", " approved 7f3a! ", "approve and build 7f3a"]) assert.deepEqual(parseGateReply(t), { kind: "approve", code: "7f3a", acceptRisks: false, accepted: [], corrections: [] }, t);
@@ -45,8 +45,42 @@ test("replies to a plan: start, drop, answers by number, a single answer, a chan
   assert.deepEqual(parsePlanReply("2. Rust", q), { kind: "answers", answers: { [q[1] as string]: "Rust" } });
   assert.deepEqual(parsePlanReply("lines please", q.slice(0, 1)), { kind: "answers", answers: { [q[0] as string]: "lines please" } });
   assert.deepEqual(parsePlanReply("make it faster", q), { kind: "change", text: "make it faster" });
-  for (const t of ["approve", "approve 7f3a", "approve with risks"]) assert.equal(parsePlanReply(t, q.slice(0, 1)).kind, "too_early", t);
+  for (const t of ["approve", "approve 7f3a", "approve with risks", "Rewrite."]) assert.equal(parsePlanReply(t, q.slice(0, 1)).kind, "too_early", t);
+  assert.ok(isReplyWord("Rewrite.") && !isReplyWord("rewrite the parser"));
   assert.equal(parsePlanReply("7: what", q).kind, "change", "an unknown number is not dropped silently");
+});
+
+test("polite words are neither a change nor an answer; words that say something are", () => {
+  const q = ["Words or lines?"];
+  for (const t of ["ok", "OK!", "okay, thanks", "thanks a lot", "looks good", "Looks good to me.", "sounds great, thank you!", "yes please", "do it", "go ahead, thanks", "perfect", "lgtm", "?", "\u{1F44D}", "ok :)"]) {
+    assert.ok(isRemark(t), t);
+    for (const questions of [[], q]) assert.equal(parsePlanReply(t, questions).kind, "remark", t);
+  }
+  for (const t of ["ok, but use SQLite", "good, add tests", "not good", "looks good but slow", "make it nice", "lines", "no database", "thanks, now in Rust"]) assert.ok(!isRemark(t), t);
+  assert.deepEqual(parsePlanReply("1: ok", q), { kind: "answers", answers: { [q[0] as string]: "ok" } }, "with its number it is an answer");
+});
+
+test("a thank-you or praise in other languages is no change; the same with a wish of its own is", () => {
+  const polite = [
+    "cheers", "that's fine", "that\u2019s fine", "I like it", "good plan", "thank you very much for the plan", "\u{1F44D}\ufe0f", "\u{1F44D}\u{1F3FD}", // English and signs
+    "谢谢", "好的，谢谢！", "很好", "धन्यवाद", "बहुत बढ़िया", "ठीक है", "gracias", "Muchas gracias.", "está bien", "perfecto", "merci beaucoup", "d'accord", "très bien, merci", "شكرا", "ممتاز، شكرا", "ধন্যবাদ", "খুব ভালো",
+    "obrigado", "muito bom", "спасибо", "Хорошо, спасибо!", "شکریہ", "terima kasih", "bagus sekali", "danke", "Sieht gut aus, danke!", "passt", "ありがとうございます", "はい",
+  ];
+  assert.deepEqual(polite.filter((t) => parsePlanReply(t, ["Words or lines?"]).kind !== "remark"), []);
+  const changes = [
+    "ok aber blau", "danke, aber in Blau", "gut lesbar", "gracias, pero en azul", "bien, sin base de datos", "merci, mais en bleu", "спасибо, но синий", "谢谢，但是不要登录", "好的，用蓝色", "不好", "不可以", "可以改成蓝色吗", "धन्यवाद, नीला रंग",
+    "شكرا لكن بالازرق", "ধন্যবাদ, নীল রঙ", "obrigado, mas em azul", "شکریہ لیکن نیلا", "bagus tapi biru", "ありがとう、青にして", "love it dark", "this is fine print", "it is not good", "good plan b", "like it dark",
+  ];
+  assert.deepEqual(changes.filter(isRemark), []);
+});
+
+test("a short word that answers the one question that waits is its answer; without a single question it is not", () => {
+  const q = ["Left or right?"];
+  for (const t of ["right", "Fine.", "sure", "yep"]) {
+    assert.deepEqual(parsePlanReply(t, q), { kind: "answers", answers: { [q[0] as string]: t } }, t);
+    for (const none of [[], [...q, "Which language?"]]) assert.equal(parsePlanReply(t, none).kind, "remark", t);
+  }
+  for (const t of ["ok", "thanks", "good", "great plan", "sure, thanks", "\u{1F44D}"]) assert.equal(parsePlanReply(t, q).kind, "remark", t);
 });
 
 test("text a client adds around the person's words is removed", () => {
