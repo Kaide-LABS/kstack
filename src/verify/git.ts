@@ -9,12 +9,13 @@ import { existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
-import { ContinuityError, InternalError, UsageError } from "../domain/errors.ts";
+import { ContinuityError, ForeignCommitsError, InternalError, UsageError } from "../domain/errors.ts";
 import { approvalGiven, commitsAreWhole, currentRunCancelled, outsideCancelScope, repositorySwitches, runProcess } from "../util/exec.ts";
+import { BUILD_MARK } from "../util/git-switches.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
 import { isRefusal } from "../util/program-path.ts";
-import { recordOwnCommit } from "./own-commits.ts";
+import { readOwnCommits, recordOwnCommit } from "./own-commits.ts";
 
 const GIT_TIMEOUT_MS = 30_000;
 
@@ -269,8 +270,11 @@ export async function diffText(repoDir: string, fromOid: string, toOid: string):
  * exclude-only list matches nothing at all.
  */
 function treePathspecs(excludeDirs: readonly string[]): readonly string[] {
-  return [PROJECT_FOLDER, ...excludeDirs.map((d) => `:(exclude)${d}`)];
+  return [PROJECT_FOLDER, ...excludeDirs.flatMap((d) => [`:(exclude)${d}`, ...(d === OSA_DIR_NAME ? [`:(exclude,glob)${OSA_BELOW}`] : [])])];
 }
+
+/** `.osa/` in any folder: a folder of the project may be a project of its own, with KStack's notes in it. */
+const OSA_BELOW = `**/${OSA_DIR_NAME}/**`;
 
 const PROJECT_FOLDER = ".";
 /** Everything of the repository that lies outside the project's folder. Only where that is a subfolder: at the top git would refuse it as empty. */
@@ -361,15 +365,15 @@ export async function workingTreeChanges(
 }
 
 /**
- * Keeps `git add -A` from even opening the files under `.osa/`. They are rewritten and renamed while OSA runs (the live turn record is written in the
+ * Keeps `git add -A` from even opening the files under `.osa/`, in any folder. They are rewritten and renamed while OSA runs (the live turn record is written in the
  * background), and an `add` that reads one mid-write fails as a whole ("short read while indexing", "unable to stat"). Unstaging them afterwards is
  * too late for that. The `[a]` is on purpose: a plain `:(exclude).osa` names the directory, which makes `git add` exit 1 when the repository
  * ignores it; a wildcard names nothing.
  */
-const SKIP_OSA_PATHSPECS: readonly string[] = [":(exclude,glob).os[a]/**"];
+const SKIP_OSA_PATHSPECS: readonly string[] = [":(exclude,glob)**/.os[a]/**"];
 
 /** The directories of the project to unstage. */
-const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.map((d) => `:(literal)${d}`);
+const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.flatMap((d) => [`:(literal)${d}`, ...(d === OSA_DIR_NAME ? [`:(glob)${OSA_BELOW}`] : [])]);
 
 /**
  * [DET] `git add -A` (skipping `.osa/`, then undoing `excludeDirs` and always `.osa/` again with `git reset`) followed by
@@ -518,6 +522,7 @@ export async function resetHard(repoDir: string, rev: string): Promise<void> {
     if (restored.exitCode !== 0) throw new InternalError(`git restore --source=${target} failed in ${repoDir}: ${restored.stderr.trim()}`, { repoDir, rev, stderr: restored.stderr });
     return;
   }
+  await refuseOverForeignCommits(repoDir, rev);
   const result = await git(repoDir, ["reset", "--hard", "--quiet", rev]);
   if (result.exitCode !== 0) {
     throw new InternalError(`git reset --hard ${rev} failed in ${repoDir}: ${result.stderr.trim()}`, {
@@ -539,6 +544,7 @@ export async function resetHard(repoDir: string, rev: string): Promise<void> {
  * A non-zero exit throws {@link InternalError}, as {@link resetHard} does.
  */
 export async function resetSoft(repoDir: string, rev: string): Promise<void> {
+  await refuseOverForeignCommits(repoDir, rev);
   const result = await git(repoDir, ["reset", "--soft", "--quiet", rev]);
   if (result.exitCode !== 0) {
     throw new InternalError(`git reset --soft ${rev} failed in ${repoDir}: ${result.stderr.trim()}`, {
@@ -548,6 +554,31 @@ export async function resetSoft(repoDir: string, rev: string): Promise<void> {
       stderr: result.stderr,
     });
   }
+}
+
+/**
+ * The commits after `rev` that KStack cannot show to be its own or an AI tool's, oldest first. Git's log of the branch tells them apart ({@link BUILD_MARK}); the
+ * notes KStack commits before the approval are in a list of their own. A tool that hides KStack's variables from git looks like a person here.
+ */
+export async function foreignCommits(repoDir: string, rev: string): Promise<readonly string[]> {
+  const commits = await commitsBetween(repoDir, rev, "HEAD");
+  if (commits.length === 0) return [];
+  const log = await git(repoDir, ["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]);
+  const marked = new Set(log.stdout.split("\n").filter((l) => l.slice(l.indexOf(" ") + 1).startsWith(BUILD_MARK.GIT_REFLOG_ACTION)).map((l) => l.slice(0, l.indexOf(" "))));
+  const own = await readOwnCommits(repoDir);
+  return commits.filter((c) => !marked.has(c) && !own.has(c));
+}
+
+/** No reset takes a commit off the branch that KStack did not make: it may be a person's, made while an AI tool worked. */
+async function refuseOverForeignCommits(repoDir: string, rev: string): Promise<void> {
+  const foreign = await foreignCommits(repoDir, rev);
+  if (foreign.length === 0) return;
+  const shown = (await commitSummaries(repoDir, foreign.slice(0, 5))).map((c) => `${c.id} ${c.subject}`).join("; ");
+  throw new ForeignCommitsError(
+    `The last AI tool's work has to be done again, but meanwhile commits that KStack did not make came onto the branch: ${shown}${foreign.length > 5 ? ` and ${String(foreign.length - 5)} more` : ""}. ` +
+      "KStack takes no such commit off the branch, so it stopped, and nothing was changed.",
+    { repoDir, rev, commits: foreign },
+  );
 }
 
 /** One path that differs between HEAD and the working tree, as {@link uncommittedPaths} reports it. */
@@ -667,10 +698,9 @@ export async function commitSummaries(repoDir: string, oids: readonly string[]):
   });
 }
 
-/** True for `.osa` and anything under it: OSA's own local files, which no OSA commit step may ever stage. */
+/** True for `.osa` in any folder and anything under it: OSA's own local files, which no OSA commit step may ever stage. */
 export function isOsaPath(path: string): boolean {
-  const p = path.replace(/\\/g, "/").replace(/^\.\//, "");
-  return p === OSA_DIR_NAME || p.startsWith(`${OSA_DIR_NAME}/`);
+  return path.split(/[\\/]/).includes(OSA_DIR_NAME);
 }
 
 /** Unstages `paths` only (`git reset -q -- <paths>`); the rest of the index is left as it is. */
@@ -882,7 +912,7 @@ export interface OutsideState {
  */
 export async function outsideState(repoDir: string): Promise<OutsideState | null> {
   if ((await projectPrefix(repoDir)) === "") return null;
-  const listed = await gitReadOnly(repoDir, ["ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", ...OUTSIDE_PROJECT]);
+  const listed = await gitReadOnly(repoDir, ["ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", ...OUTSIDE_PROJECT, `:(exclude,top,glob)${OSA_BELOW}`]);
   if (listed.exitCode !== 0) throw new InternalError(`git ls-files failed in ${repoDir}: ${listed.stderr.trim()}`, { repoDir, stderr: listed.stderr });
   const staged = await gitReadOnly(repoDir, ["diff", "--cached", "--raw", "--no-renames", "--abbrev=40", "-z", "HEAD", "--", ...OUTSIDE_PROJECT]);
   if (staged.exitCode !== 0) throw new InternalError(`git diff --cached failed in ${repoDir}: ${staged.stderr.trim()}`, { repoDir, stderr: staged.stderr });

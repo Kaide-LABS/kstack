@@ -13,12 +13,14 @@ import type { HandoffRecord } from "../domain/relay.ts";
 import { writeHandoffRecord } from "../domain/relay.ts";
 import { buildTurnsPath, handoffPath, partsIndexPath } from "../util/paths.ts";
 import { upsertPart } from "../dispatch/parts-index.ts";
+import { BUILD_MARK } from "../util/git-switches.ts";
 
 const RUN = "abcdabcd-abcd-4bcd-8bcd-abcdabcdabcd";
 const SPEC1 = "runs/abcdabcd-abcd-4bcd-8bcd-abcdabcdabcd/spec/PHASE_1_SPEC.md";
 const SPEC = (n: number): string => `runs/${RUN}/spec/PHASE_${String(n)}_SPEC.md`;
 
-const git = (repo: string, ...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+/** The commits stand for those of a build, so they carry its mark. */
+const git = (repo: string, ...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, ...BUILD_MARK } }).trim();
 
 async function commit(repo: string, file: string, text: string, message: string): Promise<string> {
   await mkdir(`${repo}/${file.split("/").slice(0, -1).join("/") || "."}`, { recursive: true });
@@ -76,6 +78,17 @@ test("an interruption after phase 2: the build restarts at phase 3, its spec pat
   assert.equal(await readFile(`${repo}/src/phase3-part.txt`, "utf8"), "half of phase 3\n", "the interrupted phase's work is still in the tree");
   assert.equal(await readFile(`${repo}/src/phase3-loose.txt`, "utf8"), "uncommitted\n", "including what was never committed");
   assert.match(git(repo, "status", "--porcelain"), /phase3-part\.txt/, "and it is staged for the retry's commit to cover");
+});
+
+test("a commit of a person after the last closed phase stays on the branch: nothing is folded back", async () => {
+  const { repo } = await buildUpTo(2);
+  await commit(repo, "src/phase3-part.txt", "half of phase 3\n", "phase 3 turn 1");
+  await writeFile(`${repo}/mine.txt`, "mine\n", "utf8");
+  execFileSync("git", ["add", "mine.txt"], { cwd: repo });
+  execFileSync("git", ["commit", "-q", "-m", "the person's commit"], { cwd: repo });
+  const head = git(repo, "rev-parse", "HEAD");
+  assert.deepEqual(await planBuildResume(input(repo)), { kind: "drive", lastFinishedPhase: 2, startingPhase: 3, startingSpecPath: SPEC(3), foldedCommits: 0 });
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
 });
 
 test("an interruption with nothing committed since the last closed phase changes nothing in git", async () => {

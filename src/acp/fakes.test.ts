@@ -5,6 +5,7 @@
 // Nothing here can reach a model or a network.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -54,6 +55,8 @@ export interface FakeScenario {
   readonly fileText?: string;
   /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
   readonly stepAt?: number | string;
+  /** While this turn works (1 = the first) a person commits `beside.txt` at the top of the repository. With `redo` the turn hands over a record that KStack must throw away. */
+  readonly personCommits?: { readonly turn: number; readonly redo?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
 }
@@ -140,16 +143,27 @@ class FakeWorld {
     return { path: rel, sha256: await sha256File(join(dir, rel)) };
   }
 
+  /** Not through {@link git}: nobody but the person started this. In parts the builder works in a copy, and the person in the project. */
+  private personCommits(dir: string): void {
+    const by = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
+    const top = dirname(by(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+    writeFileSync(join(top, "beside.txt"), "a day of work\n");
+    by(top, "add", "beside.txt");
+    by(top, "commit", "-qm", "the person's commit", "--", "beside.txt");
+  }
+
   private async turn(req: TurnRequest): Promise<RawInvocationResult> {
     const dir = req.repoDir;
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
+    const meanwhile = this.s.personCommits?.turn === this.turns;
+    if (meanwhile) this.personCommits(dir);
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
     for (const rel of ["a-p1.txt", "b-p1.txt"]) {
       const text = await blobContentAt(dir, head, rel);
-      if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
+      if (text !== null && !(meanwhile && this.s.personCommits?.redo === true)) read.push({ path: rel, sha256: sha256String(text) });
     }
     let written: FileRef;
     if (req.archetype === "reviewer") {

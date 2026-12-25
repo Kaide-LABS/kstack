@@ -129,6 +129,12 @@ export class RunCancelledError extends OsaError {
   readonly code = "RUN_CANCELLED";
 }
 
+/** KStack would have to take the branch back over commits it did not make. It never does; the person decides. */
+export class ForeignCommitsError extends OsaError {
+  readonly exitCode = ExitCode.RUN_HALTED;
+  readonly code = "FOREIGN_COMMITS";
+}
+
 /** A transcript-shaped key was found in a relay payload before schema parsing (PRD §9 FM2, §7 I5). */
 export class IsolationLeakError extends OsaError {
   readonly exitCode = ExitCode.ISOLATION_LEAK;

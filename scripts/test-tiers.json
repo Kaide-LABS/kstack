@@ -68,6 +68,11 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/acp/meanwhile.test.ts": {
+      "tier": "slow",
+      "seconds": 36,
+      "reason": "measured"
+    },
     "src/acp/one-run.test.ts": {
       "tier": "slow",
       "seconds": 87.7,

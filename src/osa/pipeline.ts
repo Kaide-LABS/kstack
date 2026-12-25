@@ -137,7 +137,7 @@ import { runPreflight } from "../verify/preflight.ts";
 import type { PreflightSummary } from "../verify/preflight.ts";
 import { isReusableSpec, markProgress } from "./progress.ts";
 import { describeSetByProject } from "../domain/setting-rules.ts";
-import { approvePin, checkTestCommandDrift, createPin, describeInstallCommand, describeTestCommand, readPin, resolveTestCommand, writePin } from "./test-command.ts";
+import { approvePin, checkTestCommandDrift, createPin, describeInstallCommand, describeTestCommand, installCommandNotShown, readPin, resolveTestCommand, writePin } from "./test-command.ts";
 import { lastKnownSuiteMs, phaseLimit, pinLimitIsExplicit, refreshPinLimit, suiteLimitWarning } from "./test-limit.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { readSuiteRuns, runTestSuite } from "./test-runner.ts";
@@ -1422,6 +1422,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     approvedSaved = saved.spec.specAssumptions;
     testPin = await loadSavedTestPin(opts.repoDir, runId, warnings, savedPinUnreadable);
     if (testPin !== null) testPin = await refreshSavedLimit(opts.repoDir, testPin, config, events, warnings);
+    const notShown = installCommandNotShown(testPin, config);
+    if (notShown !== null) warnings.push(notShown);
     track.stage = "spec";
     warnings.push("This run was carried on from its saved spec: intake, research and spec were not repeated.");
     await events.emit("run_resumed", { spec_gate_sha256: specGateRecord.spec_gate_sha256 });
@@ -1636,7 +1638,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config.build.parallel), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
+      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
       processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 
@@ -2201,7 +2203,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
             ? ""
             : cutOff.acceptedByPerson
               ? ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work.`
-              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: Harnessify's record of where each attempt stopped shows they are the turn's own.`;
+              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: by Harnessify's record they were made while it ran. A commit that a person made in that time is counted too.`;
         if (cutOff?.acceptedByPerson === true) {
           const accepted = await commitSummaries(opts.repoDir, cutOff.unproven);
           const list = accepted.map((c) => `${c.id} ${c.subject}`).join("; ");
@@ -2460,7 +2462,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         concurrentWorktrees: config.build.parallel.concurrentWorktrees !== false,
         sharedInstall: config.build.parallel.sharedInstall !== false,
         ...(config.build.parallel.partSpecFocus === true ? { partSpecFocus: true } : {}),
-        ...(config.build.parallel.installCommand !== undefined ? { installCommand: config.build.parallel.installCommand } : {}),
+        // The one the person saw, not the one the config names now.
+        ...(testPin?.install_argv != null ? { installCommand: testPin.install_argv } : {}),
         partDeps,
         review: { suiteGate, dispatchDeps: reviewDeps },
         events,

@@ -8,12 +8,14 @@ import { test } from "node:test";
 import { tempGitRepo } from "./fixtures.test.ts";
 import { phaseBoundaryMessage, planBuildResume } from "./build-resume.ts";
 import { upsertPart } from "../dispatch/parts-index.ts";
+import { BUILD_MARK } from "../util/git-switches.ts";
 
 const RUN = "abcdabcd-abcd-4bcd-8bcd-abcdabcdabcd";
 const SPEC1 = `runs/${RUN}/spec/PHASE_1_SPEC.md`;
 const PART_RUN = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-const git = (repo: string, ...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+/** The commits stand for those of a build, so they carry its mark. */
+const git = (repo: string, ...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, ...BUILD_MARK } }).trim();
 
 async function commit(repo: string, file: string, text: string, message: string): Promise<string> {
   await mkdir(`${repo}/${file.split("/").slice(0, -1).join("/") || "."}`, { recursive: true });

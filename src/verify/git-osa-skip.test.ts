@@ -4,7 +4,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { stageAllAndCommit, uncommittedPaths, workingTreeChanges, workingTreeFingerprint } from "./git.ts";
+import { afterApproval } from "../util/exec.ts";
+import * as real from "./git.ts";
+import { commitPaths, workingTreeChanges, workingTreeFingerprint } from "./git.ts";
+
+// Before the approval the filter that shows whether git opened a file would be off.
+const stageAllAndCommit: typeof real.stageAllAndCommit = (...a) => afterApproval(() => real.stageAllAndCommit(...a));
+const uncommittedPaths: typeof real.uncommittedPaths = (...a) => afterApproval(() => real.uncommittedPaths(...a));
 
 // Files under `.osa/` are rewritten while a run works, and a `git add` that reads one mid-write fails. A race cannot be asked for on demand, so these
 // tests make any read of an `.osa/` file by git fail: a required clean filter that always exits 1.
@@ -89,13 +95,22 @@ test("names that only look like .osa are committed like any other file, at the t
   }
 });
 
-test("a folder named .osa deeper in the project is the project's own and is committed", async () => {
+test("the notes of a run in a folder of the project are not a change and are not committed, also when a tool staged them", async () => {
   const repo = await makeRepo(null);
   try {
     await mkdir(join(repo, "fixtures", ".osa"), { recursive: true });
+    const before = await workingTreeFingerprint(repo, [".osa"]);
     await writeFile(join(repo, "fixtures", ".osa", "a.json"), "{}\n", "utf8");
+    assert.equal(await workingTreeFingerprint(repo, [".osa"]), before);
+    assert.deepEqual((await workingTreeChanges(repo, [".osa"])).untracked, ["work.txt"]);
+    assert.deepEqual((await uncommittedPaths(repo, [".osa"])).map((p) => p.path), ["work.txt"]);
+    git(repo, "add", "fixtures/.osa/a.json");
+    // From here on git fails when it opens a file there, as with one that is written at this moment.
+    await writeFile(join(repo, "fixtures", ".osa", "a.json"), "{ }\n", "utf8");
+    await writeFile(join(repo, ".git", "info", "attributes"), "fixtures/.osa/** filter=unreadable\n", "utf8");
     await stageAllAndCommit(repo, "the work");
-    assert.deepEqual(committed(repo), ["fixtures/.osa/a.json", "work.txt"]);
+    assert.deepEqual(committed(repo), ["work.txt"]);
+    await assert.rejects(commitPaths(repo, "notes", ["fixtures/.osa/a.json"]), /refusing to commit/);
   } finally {
     await rm(repo, { recursive: true, force: true });
   }

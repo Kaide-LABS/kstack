@@ -84,7 +84,10 @@ to your own `~/.osa/config.json`, never to the project's config: `{ "allowProjec
 programs before you approve anything. Look at them before you use one of these tools in a project that somebody else wrote.
 
 In a subfolder of a larger repository Harnessify commits and resets only that
-folder; if a builder changed files beside it, you are told which ones.
+folder; if a builder changed files beside it, you are told which ones. `.osa/` is never committed, in whatever folder it lies.
+
+If you commit while a build runs, your commit stays on the branch: Harnessify never resets over a commit that neither it nor its AI tools made. If a turn
+then has to be done again, it stops and says so, and the build can be carried on. An install command that you were not shown at the approval does not run.
 
 ## Use Harnessify from your AI tool (MCP)
 

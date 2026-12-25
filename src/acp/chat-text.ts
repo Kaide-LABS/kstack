@@ -49,7 +49,7 @@ interface TakeOff {
 }
 
 /** Which commits stand in the way of carrying a run on, from the refusals of build-resume.ts, turn-resume-parts.ts and parallel-phase.ts. */
-async function commitsInTheWay(repoDir: string, runId: string, why: string): Promise<{ readonly what: string; readonly off: readonly TakeOff[] } | null> {
+async function commitsInTheWay(repoDir: string, runId: string, why: string): Promise<{ readonly what: string; readonly off: readonly TakeOff[]; readonly bringBack?: true } | null> {
   const own = /commit\(s\) on the branch since it started cannot be shown to be its own work[\s\S]*?\n- ([0-9a-f]{7,64}) /.exec(why)?.[1];
   if (own !== undefined) return { what: "an AI tool was cut off after it had saved work that KStack had not noted yet. That turn has to be done again, so its commits must be taken off first.", off: [{ dir: repoDir, name: own.slice(0, 8), target: `${own}~1` }] };
   const parts = [...why.matchAll(/Part (p\d+-[a-e]) of phase \d+ cannot be carried on: [^\n]*?; the first of them is ([0-9a-f]{40,64})/g)];
@@ -62,6 +62,8 @@ async function commitsInTheWay(repoDir: string, runId: string, why: string): Pro
     if (off.length === parts.length) return { what: "a builder was cut off after it had saved work that KStack had not noted yet. That turn has to be done again, so its commits must be taken off first, in the builder's own folder.", off };
   }
   const merge = /combined-review attempt of phase \d+ committed: main is at [0-9a-f]{40,64}, not the merge ([0-9a-f]{40,64})/.exec(why)?.[1] ?? /only step 14's handoff commit\(s\) sit on top of the merge ([0-9a-f]{40,64})/.exec(why)?.[1];
+  const [, tip = "", base] = /The main repository is at ([0-9a-f]{40,64}), not the base ([0-9a-f]{40,64})\. Commits were made there/.exec(why) ?? [];
+  if (base !== undefined) return { what: "commits were made in your project while the builders worked, and KStack does not put the builders' work together on top of them. Nothing is lost, but they must be taken off for as long as the build runs.", off: [{ dir: repoDir, name: tip.slice(0, 8), target: base }], bringBack: true };
   if (merge !== undefined) return { what: "there are commits on top of the point the last reviewer has to check. For the review to be done again they must be taken off first.", off: [{ dir: repoDir, name: merge.slice(0, 8), target: merge }] };
   return null;
 }
@@ -128,7 +130,7 @@ async function takeOffLines(t: TakeOff): Promise<readonly string[] | string> {
  * Everything that keeps the builders' work out of the project, and nothing of KStack's own: the project's folder, as in src/verify/git.ts. In a subfolder of a
  * repository the files beside it are not in the way and stay as they are. `os[a]` because git refuses a line that names an ignored folder.
  */
-const STASH_PATHS = '"." ":(exclude,glob).os[a]/**"';
+const STASH_PATHS = '"." ":(exclude,glob)**/.os[a]/**"';
 
 /** Whether the merge that is open in the project is KStack's own: of nothing but the tips of this run's builders. */
 async function isOwnMerge(repoDir: string, runId: string): Promise<boolean> {
@@ -174,10 +176,12 @@ export async function wayOutOf(repoDir: string, runId: string, why: string): Pro
   const where = WHICH_SHELL(found.off.map((t) => t.dir));
   // Only lines without a branch end with a plain commit to go to.
   const loose = lines.flat().some((l) => l.includes(" --detach "));
+  const kept = found.bringBack === true ? lines.flat().find((l) => l.includes(" checkout -b ")) : undefined;
   return [
     `**\`continue\` alone cannot go on yet:** ${found.what}`,
     `To see them, run this in a terminal${where}:\n${codeBlock(found.off.map((t) => `git -C ${shellWord(t.dir)} log --stat ${t.target}..HEAD`).join("\n"))}`,
     `To take them off, run these lines one by one. They show your own changes, keep the commits on a branch of their own, and go back to the point before them.${loose ? " **Keep to the order:** you are on no branch, and only the second line gives your commits a name." : ""}\n${codeBlock(lines.flat().join("\n"))}`,
     "Then reply `continue`. Changes of your own that are not committed stay. If git says that files would be overwritten, it has not touched them: copy the files it names somewhere else, undo your changes in them (delete a file git calls untracked), and run the last line again. A commit you make in between stays on the `kept-...` branch.",
+    ...(kept !== undefined ? [`When the build has finished, this brings your commits back:\n${codeBlock(kept.replace(" checkout -b ", " merge --no-edit "))}`] : []),
   ].join("\n\n");
 }

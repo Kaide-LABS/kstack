@@ -24,7 +24,7 @@ import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import type { FileRef, HaltSignal, HandoffRecord } from "../domain/relay.ts";
 import { DEFAULT_REVIEWER_STYLE } from "../domain/run.ts";
 import type { NoProgressStop, ProcessStop, ProviderId, ReviewerStyle, RunConfig, TestScope, TurnRequest } from "../domain/run.ts";
-import { ExitCode, InternalError, LockHeldError, MissingHandoffError, RelaySchemaError, exitCodeFor } from "../domain/errors.ts";
+import { ExitCode, ForeignCommitsError, InternalError, LockHeldError, MissingHandoffError, RelaySchemaError, exitCodeFor } from "../domain/errors.ts";
 import { getRole } from "../domain/roles.ts";
 import type { ContinuityVerdict, ContinuityVerdictLabel } from "../verify/continuity.ts";
 import { verifyContinuation } from "../verify/continuity.ts";
@@ -1163,6 +1163,7 @@ async function dispatch(config: RunConfig, deps?: RunDispatchDeps): Promise<RunR
     return await runTurnLoop(config, deps, inactiveOverrideWarnings, parallel);
   } catch (err) {
     if (err instanceof TokenCapStop) return err.result;
+    if (err instanceof ForeignCommitsError) return { ok: false, exitCode: err.exitCode, turns: [], halt: null, problems: [err.message], warnings: inactiveOverrideWarnings };
     throw err;
   } finally {
     // A suite still running beside a review that ended early (a failed turn, a cancel) is stopped and waited for, so nothing outlives the run lock.

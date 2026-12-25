@@ -71,7 +71,7 @@ export function fileChangeProbe(repoDir: string): ActivityProbe {
     async sample(): Promise<ProbeSample> {
       const raw = await runProcess({
         command: "git",
-        args: ["--no-optional-locks", "ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", ":(top)", ":(exclude,top).osa", ":(exclude).osa", ":(exclude,top)node_modules"],
+        args: ["--no-optional-locks", "ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", ":(top)", ":(exclude,top).osa", ":(exclude).osa", ":(exclude,top,glob)**/.osa/**", ":(exclude,top)node_modules"],
         cwd: repoDir,
         timeoutMs: GIT_TIMEOUT_MS,
       });
