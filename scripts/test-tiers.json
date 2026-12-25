@@ -1708,6 +1708,11 @@
       "seconds": 1.56,
       "reason": "measured"
     },
+    "src/verify/git-subfolder.test.ts": {
+      "tier": "fast",
+      "seconds": 1.05,
+      "reason": "measured"
+    },
     "src/verify/git.test.ts": {
       "tier": "fast",
       "seconds": 3.66,

@@ -18,6 +18,7 @@ import { createSandbox } from "../agents/application.ts";
 import type { Sandbox } from "../agents/application.ts";
 import { findSecret } from "../memory/secrets.ts";
 import { runProcess } from "../util/exec.ts";
+import { projectIn, repositoryTop } from "../verify/git.ts";
 import { filteredProcessEnv, withoutCredentials } from "../util/safe-env.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson, redactText } from "../util/redact.ts";
@@ -298,7 +299,7 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
   const dir = await mkdtemp(`${tmpdir()}/premortem-suite-`);
   try {
     const cloneDir = `${dir}/repo`;
-    const clone = await runProcess({ command: "git", args: ["clone", "--local", "--no-hardlinks", "--quiet", repoDir, cloneDir], cwd: dir, timeoutMs: 120_000 });
+    const clone = await runProcess({ command: "git", args: ["clone", "--local", "--no-hardlinks", "--quiet", await repositoryTop(repoDir), cloneDir], cwd: dir, timeoutMs: 120_000 });
     if (clone.exitCode !== 0) return "could_not_run";
     const remotes = await runProcess({ command: "git", args: ["remote"], cwd: cloneDir, timeoutMs: 60_000 });
     if (remotes.exitCode !== 0) return "could_not_run";
@@ -306,11 +307,12 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
       const removed = await runProcess({ command: "git", args: ["remote", "remove", name], cwd: cloneDir, timeoutMs: 60_000 });
       if (removed.exitCode !== 0) return "could_not_run";
     }
-    const pkg = await readFile(`${cloneDir}/package.json`, "utf8").catch(() => null);
-    if (!hasTestScript(pkg) || (declaresDependencies(pkg) && !existsSync(`${cloneDir}/node_modules`))) return "could_not_run";
+    const project = await projectIn(cloneDir, repoDir);
+    const pkg = await readFile(`${project}/package.json`, "utf8").catch(() => null);
+    if (!hasTestScript(pkg) || (declaresDependencies(pkg) && !existsSync(`${project}/node_modules`))) return "could_not_run";
     const cli = npmCliScript();
     if (cli === null) return "could_not_run";
-    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: cloneDir, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
+    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: project, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
     if (run.timedOut || run.exitCode === null) return "could_not_run";
     return run.exitCode === 0 ? "passed" : "failed";
   } catch {

@@ -5,9 +5,10 @@
 // (`-z`, `--format=%B`), because porcelain output is documented by git as subject to change.
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { ContinuityError, InternalError } from "../domain/errors.ts";
 import { runProcess } from "../util/exec.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
@@ -79,8 +80,35 @@ export async function isAncestor(repoDir: string, ancestor: string, descendant: 
   );
 }
 
+/** The project's folder as git counts it from the top of the repository (`packages/app`), or "" when the project is the whole repository. */
+export async function projectPrefix(repoDir: string): Promise<string> {
+  if (existsSync(join(repoDir, ".git"))) return "";
+  return (await git(repoDir, ["rev-parse", "--show-prefix"])).stdout.replace(/\/?\r?\n?$/, "");
+}
+
+/** The top of the repository `repoDir` lies in: only that can be cloned, and {@link uncommittedPaths} counts from it. */
+export async function repositoryTop(repoDir: string): Promise<string> {
+  const prefix = await projectPrefix(repoDir);
+  return prefix === "" ? repoDir : join(repoDir, ...prefix.split("/").map(() => ".."));
+}
+
+/** The project's folder in `copy`, a clone or a worktree of the whole repository. */
+export async function projectIn(copy: string, repoDir: string): Promise<string> {
+  const prefix = await projectPrefix(repoDir);
+  return prefix === "" ? copy : join(copy, prefix);
+}
+
 /**
- * `git diff --name-only -z <fromOid>..<toOid>`. `-z` is mandatory: paths with spaces or
+ * Turns a name that `git diff` counts from the top of the repository into the name the project uses, counted from `repoDir`: the plan, the hand-over
+ * records and the parts' file lists are written that way. A file outside the project starts with `../`.
+ */
+export async function projectNames(repoDir: string): Promise<(name: string) => string> {
+  const prefix = await projectPrefix(repoDir);
+  return prefix === "" ? (name) => name : (name) => posix.relative(`/${prefix}`, `/${name}`);
+}
+
+/**
+ * `git diff --name-only -z <fromOid>..<toOid>`, the names counted from `repoDir` ({@link projectNames}). `-z` is mandatory: paths with spaces or
  * non-ASCII characters break the newline-separated form. Splits on `\0` and drops the trailing
  * empty element.
  */
@@ -109,15 +137,16 @@ async function namesBetween(repoDir: string, fromOid: string, toOid: string, fla
   if (parts.length > 0 && parts[parts.length - 1] === "") {
     parts.pop();
   }
-  return parts;
+  return parts.map(await projectNames(repoDir));
 }
 
 /**
- * `git rev-parse <oid>:<repoRelPath>`. Exit `0` -> the blob OID (trimmed); non-zero -> `null`
- * (the path did not exist at that commit).
+ * `git rev-parse <oid>:./<repoRelPath>`. Exit `0` -> the blob OID (trimmed); non-zero -> `null`
+ * (the path did not exist at that commit). `./` makes git count the path from `repoDir`; without it git counts from the top of the repository,
+ * which is another place when the project is a subfolder.
  */
 export async function blobOidAt(repoDir: string, oid: string, repoRelPath: string): Promise<string | null> {
-  const result = await git(repoDir, ["rev-parse", `${oid}:${repoRelPath}`]);
+  const result = await git(repoDir, ["rev-parse", `${oid}:./${repoRelPath}`]);
   if (result.exitCode !== 0) {
     return null;
   }
@@ -151,7 +180,7 @@ export async function blobOidAt(repoDir: string, oid: string, repoRelPath: strin
 export async function blobContentAt(repoDir: string, oid: string, repoRelPath: string): Promise<string | null> {
   // Fast path: `git cat-file blob <oid>:<path>` resolves and reads in one process start and emits the very bytes the two-step form below does. Whenever it
   // does not succeed (the path is absent, or is not a blob), the two-step form decides between `null` and the error exactly as before.
-  const direct = await git(repoDir, ["cat-file", "blob", `${oid}:${repoRelPath}`]);
+  const direct = await git(repoDir, ["cat-file", "blob", `${oid}:./${repoRelPath}`]);
   if (direct.exitCode === 0) {
     return direct.stdout;
   }

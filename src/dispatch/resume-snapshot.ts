@@ -13,7 +13,7 @@ import { dirname } from "node:path";
 import { InternalError } from "../domain/errors.ts";
 import { OSA_DIR_NAME, repoRelToAbs, resumeSnapshotDir } from "../util/paths.ts";
 import type { UncommittedPath } from "../verify/git.ts";
-import { revParse, uncommittedPaths } from "../verify/git.ts";
+import { repositoryTop, revParse, uncommittedPaths } from "../verify/git.ts";
 import { writeDurably } from "./turn-ledger.ts";
 
 export interface ResumeSnapshot {
@@ -45,12 +45,13 @@ export async function takeResumeSnapshot(repoDir: string, runId: string, turnInd
     return null;
   }
   const base = await revParse(repoDir, "HEAD");
+  const top = await repositoryTop(repoDir);
   const dir = resumeSnapshotDir(repoDir, runId, turnIndex);
   await mkdir(dir, { recursive: true });
   await writeFile(`${dir}/.gitignore`, "*\n", "utf8");
   for (const p of paths) {
     if (!p.deleted && !p.gitlink) {
-      await cp(repoRelToAbs(repoDir, p.path), `${dir}/files/${p.path}`, { verbatimSymlinks: true, force: true });
+      await cp(repoRelToAbs(top, p.path), `${dir}/files/${p.path}`, { verbatimSymlinks: true, force: true });
     }
   }
   const skipped = paths.filter((p) => p.gitlink).map((p) => ({ path: p.path, reason: GITLINK_SKIPPED }));
@@ -67,9 +68,10 @@ export async function takeResumeSnapshot(repoDir: string, runId: string, turnInd
  */
 export async function restoreResumeSnapshot(repoDir: string, snapshot: ResumeSnapshot): Promise<void> {
   try {
+    const top = await repositoryTop(repoDir);
     for (const p of snapshot.paths) {
       if (p.gitlink) continue;
-      const target = repoRelToAbs(repoDir, p.path);
+      const target = repoRelToAbs(top, p.path);
       // Without `recursive`, rm refuses a directory, so a folder (a nested repository among them) is never deleted here.
       await rm(target, { force: true });
       if (!p.deleted) {

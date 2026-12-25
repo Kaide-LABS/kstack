@@ -18,7 +18,7 @@ import { RunConfig, type SecondPass } from "../domain/run.ts";
 import type { EventSink } from "../osa/events.ts";
 import { acquireLockAt, reclaimIfStaleOrThrow, releaseLockAt } from "../util/lock.ts";
 import { partLockPath, repoRelToAbs } from "../util/paths.ts";
-import { currentBranch, isAncestor, revParse } from "../verify/git.ts";
+import { currentBranch, isAncestor, projectIn, revParse } from "../verify/git.ts";
 import { createPartWorktree } from "../verify/worktree.ts";
 import { DEFAULT_INSTALL_TIMEOUT_MS, runInstallStep, type InstallStepResult } from "./install-command.ts";
 import type { InstallHow, InstallShare } from "./install-share.ts";
@@ -158,8 +158,10 @@ function partConfigFor(input: PartRunInput, worktreeDir: string, secondPass: Sec
   };
 }
 
-async function registryEntryOf(repoDir: string, osaRunId: string, name: string): Promise<WorktreeEntry | undefined> {
-  return (await readWorktreeRegistry(repoDir, osaRunId))?.entries.find((e) => e.part === name);
+/** What the registry records for a part, with `path` as the project's folder in its worktree ({@link projectIn}). */
+export async function registryEntryOf(repoDir: string, osaRunId: string, name: string): Promise<WorktreeEntry | undefined> {
+  const entry = (await readWorktreeRegistry(repoDir, osaRunId))?.entries.find((e) => e.part === name);
+  return entry === undefined ? undefined : { ...entry, path: await projectIn(entry.path, repoDir) };
 }
 
 async function isAncestorSafe(dir: string, ancestor: string, descendant: string): Promise<boolean> {
@@ -284,8 +286,9 @@ async function runPartLocked(input: PartRunInput, deps: PartRunDeps, earlier: Pa
       return { state: created.cancelled === true ? "stopped" : "failed", worktreePath: null, branch: null, runResult: null, reason: created.reason };
     }
     const refusedLock = await takeLock();
-    if (refusedLock !== null) return { state: "failed", worktreePath: created.path, branch: created.branch, runResult: null, reason: refusedLock };
-    worktree = { path: created.path, branch: created.branch };
+    const path = await projectIn(created.path, input.repoDir);
+    if (refusedLock !== null) return { state: "failed", worktreePath: path, branch: created.branch, runResult: null, reason: refusedLock };
+    worktree = { path, branch: created.branch };
   } else {
     const recorded = await registryEntryOf(input.repoDir, input.osaRunId, name);
     const refusedLock = await takeLock();

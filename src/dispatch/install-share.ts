@@ -16,6 +16,7 @@ import type { EventSink } from "../osa/events.ts";
 import { runProcess } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
 import { osaDir } from "../util/paths.ts";
+import { projectNames } from "../verify/git.ts";
 import { writeInstallMarker, type InstallStepResult } from "./install-command.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -91,7 +92,8 @@ async function treeProblem(dir: string, baseSha: string, requireNodeModules: boo
   if (!head.ok || head.stdout.trim() !== baseSha) return "the worktree is not at the phase's base commit";
   const status = await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all"]);
   if (!status.ok) return "git status failed in the worktree";
-  const changed = status.stdout.split("\0").filter((entry) => entry !== "" && !/^.. \.osa(\/|$)/.test(entry) && !/^\?\? \.osa(\/|$)/.test(entry));
+  const nameOf = await projectNames(dir);
+  const changed = status.stdout.split("\0").filter((entry) => entry !== "").map((entry) => entry.slice(0, 3) + nameOf(entry.slice(3))).filter((entry) => !/^.. \.osa(\/|$)/.test(entry) && !/^\?\? \.osa(\/|$)/.test(entry));
   if (changed.length > 0) return `the worktree has changed or untracked files (${changed.slice(0, 3).map((e) => e.slice(3)).join(", ")})`;
   const ignored = await git(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]);
   if (!ignored.ok) return "git could not list the ignored paths of the worktree";

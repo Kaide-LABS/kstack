@@ -30,7 +30,7 @@ import { runProcess } from "../util/exec.ts";
 import { sha256Bytes, sha256File } from "../util/hash.ts";
 import { combineHashPath, combinePath, handoffPath, partCopyDir } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
-import { commitsBetween, currentBranch, isAncestor, isOsaPath } from "../verify/git.ts";
+import { commitsBetween, currentBranch, isAncestor, isOsaPath, projectNames } from "../verify/git.ts";
 import { gitUninterruptible } from "./parts-combine.ts";
 import { partName, type PartLetter } from "./parts-index.ts";
 
@@ -189,7 +189,8 @@ function parseRawChanges(text: string): Change[] {
 async function changesBetween(repoDir: string, from: string, to: string): Promise<Change[]> {
   const diff = await git(repoDir, ["diff", "--raw", "--no-renames", "-z", from, to]);
   if (diff.exitCode !== 0) throw new Error(`git diff ${from} ${to} failed: ${firstLine(diff.stderr)}`);
-  return parseRawChanges(diff.stdout);
+  const nameOf = await projectNames(repoDir);
+  return parseRawChanges(diff.stdout).map((c) => ({ ...c, path: nameOf(c.path) }));
 }
 
 /** The problem with a change's mode, or null when it may be combined. Pure. */
@@ -223,7 +224,7 @@ async function blobBytes(repoDir: string, sha: string, path: string): Promise<Bu
 }
 
 async function existsAt(repoDir: string, rev: string, path: string): Promise<boolean> {
-  return (await git(repoDir, ["cat-file", "-e", `${rev}:${path}`])).exitCode === 0;
+  return (await git(repoDir, ["cat-file", "-e", `${rev}:./${path}`])).exitCode === 0;
 }
 
 /** The commit message of the combine: fixed prose plus the phase and the parts, no attribution of any kind. Pure. */
@@ -251,7 +252,7 @@ export async function commitCombine(input: CommitCombineInput): Promise<CommitCo
   if (!(await mergeInProgress(repoDir))) return refuse("No merge is in progress in the main repository, so nothing was committed.");
   const staged = await git(repoDir, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD"]);
   if (staged.exitCode !== 0) return refuse(`The staged files could not be read: ${firstLine(staged.stderr)}. Nothing was committed and the merge is still in progress.`);
-  const stagedFiles = new Set(nulSeparated(staged.stdout));
+  const stagedFiles = new Set(nulSeparated(staged.stdout).map(await projectNames(repoDir)));
   const merged = new Set(input.mergedFiles);
   const unrelated = [...stagedFiles].filter((p) => !merged.has(p) || isOsaPath(p)).sort();
   if (unrelated.length > 0) {

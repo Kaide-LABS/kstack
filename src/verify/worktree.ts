@@ -127,7 +127,7 @@ export async function listWorktrees(repoDir: string): Promise<WorktreeListing[]>
 
 /** True when `baseSha` has a `.gitmodules` file or any gitlink (mode 160000) entry. Parallel parts are refused for such a repository. */
 export async function repositoryHasSubmodules(repoDir: string, baseSha = "HEAD"): Promise<boolean> {
-  const result = await git(repoDir, ["ls-tree", "-r", baseSha]);
+  const result = await git(repoDir, ["ls-tree", "-r", "--full-tree", baseSha]);
   if (result.exitCode !== 0) throw new InternalError(`git ls-tree -r ${baseSha} failed in ${repoDir}: ${firstLine(result.stderr)}`, { repoDir, baseSha });
   return result.stdout.split(/\r?\n/).some((line) => line.startsWith("160000 ") || line.endsWith("\t.gitmodules"));
 }
