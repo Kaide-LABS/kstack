@@ -18,13 +18,16 @@ import type { PartOutcome, PartsRunInput, PartsRunResult } from "../dispatch/par
 import type { PartReviewOutcome } from "../dispatch/part-reviewer.ts";
 import type { TurnAttemptSummary } from "../dispatch/run-loop.ts";
 import { createPartWorktree } from "../verify/worktree.ts";
-import { runCancelScope } from "../util/exec.ts";
+import { afterApproval, runCancelScope } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
 import { partsIndexPath, combineHashPath, combinePath, combineReviewPath, handoffPath, worktreeRegistryPath } from "../util/paths.ts";
 import type { PhaseSuiteGate } from "../dispatch/suite-gate-types.ts";
 import { MemoryEventSink } from "./events.ts";
-import { runParallelPhase, skipHandoffCommits, type ParallelPhaseDeps, type ParallelPhaseInput } from "./parallel-phase.ts";
+import { runParallelPhase as parallelPhase, skipHandoffCommits, type ParallelPhaseDeps, type ParallelPhaseInput } from "./parallel-phase.ts";
 import { gatherPhaseFacts, mergeInProgressProblem } from "./step14.ts";
+
+/** A phase is built after the approval, so the commit hooks of these tests run. */
+const runParallelPhase: typeof parallelPhase = (i, d) => afterApproval(() => parallelPhase(i, d));
 
 const OSA_RUN = "6f1c2d3e-4a5b-4c6d-8e7f-901a2b3c4d5e";
 const REVIEW_RUN = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
