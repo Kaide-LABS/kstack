@@ -186,6 +186,23 @@ test("no reset takes a commit off the branch that KStack did not make, also when
   }
 });
 
+test("a person's commit does not become KStack's because KStack, or a tool it started, moves to it", async () => {
+  const dir = await freshRepo();
+  try {
+    const good = await commitFile(dir, "kept.txt", "good\n", "good");
+    await writeFile(`${dir}/mine.txt`, "mine\n", "utf8");
+    for (const args of [["add", "mine.txt"], ["commit", "-q", "-m", "the person's commit"]]) execFileSync("git", args, { cwd: dir });
+    // Each of these writes the commit into git's log, under the mark, and none of them made it.
+    await git(dir, ["checkout", "--quiet", "-b", "other"]);
+    await git(dir, ["reset", "--quiet", "--soft", "HEAD"]);
+    await afterApproval(() => resetSoft(dir, "HEAD"));
+    await commitFile(dir, "kept.txt", "a tool's\n", "a tool");
+    await assert.rejects(resetHard(dir, good), (e: unknown) => e instanceof ForeignCommitsError && /did not make came onto the branch: [0-9a-f]+ the person's commit\. /.test(e.message));
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test("resetHard throws InternalError for a rev that does not resolve, rather than silently leaving HEAD where it was", async () => {
   const dir = await freshRepo();
   try {

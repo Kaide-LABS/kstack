@@ -563,10 +563,20 @@ export async function resetSoft(repoDir: string, rev: string): Promise<void> {
 export async function foreignCommits(repoDir: string, rev: string): Promise<readonly string[]> {
   const commits = await commitsBetween(repoDir, rev, "HEAD");
   if (commits.length === 0) return [];
-  const log = await git(repoDir, ["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]);
-  const marked = new Set(log.stdout.split("\n").filter((l) => l.slice(l.indexOf(" ") + 1).startsWith(BUILD_MARK.GIT_REFLOG_ACTION)).map((l) => l.slice(0, l.indexOf(" "))));
+  const log = await git(repoDir, ["log", "--walk-reflogs", "--format=%H%x00%gs%x00%s", "HEAD"]);
+  const made = new Set(log.stdout.split("\n").map((l) => l.split("\0")).filter(([, entry = "", subject = ""]) => madeUnderMark(entry, subject)).map(([oid]) => oid));
   const own = await readOwnCommits(repoDir);
-  return commits.filter((c) => !marked.has(c) && !own.has(c));
+  return commits.filter((c) => !made.has(c) && !own.has(c));
+}
+
+/**
+ * Whether this entry of git's log says that the commit was made under the mark, not only moved to: a checkout, a reset or a fast-forward carries the mark
+ * too and may lead to a person's commit. The entry of a new commit goes on with its subject, that of a merge says so.
+ */
+function madeUnderMark(entry: string, subject: string): boolean {
+  if (!entry.startsWith(BUILD_MARK.GIT_REFLOG_ACTION)) return false;
+  const said = /^(?: \([a-z ]+\))?: (.+)$/.exec(entry.slice(BUILD_MARK.GIT_REFLOG_ACTION.length))?.[1];
+  return said !== undefined && (subject.startsWith(said) || said.startsWith("Merge made by "));
 }
 
 /** No reset takes a commit off the branch that KStack did not make: it may be a person's, made while an AI tool worked. */

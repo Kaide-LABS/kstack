@@ -801,7 +801,8 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   }
   if (o.command === "git") {
     // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
-    if (approvalGiven()) return start({ ...o, env: { ...withGitSettings(o.env ?? process.env, NO_MONITOR), ...BUILD_MARK }, keepProjectPath: true });
+    // Not for a reset: it makes no commit, and in git's log a person should still read where it went.
+    if (approvalGiven()) return start({ ...o, env: { ...withGitSettings(o.env ?? process.env, NO_MONITOR), ...(o.args[0] === "reset" ? {} : BUILD_MARK) }, keepProjectPath: true });
     return startGuarded({ ...o, args: withSafeOptions(o.args) });
   }
   return o.guardGit === true ? startGuarded(o) : start(o);
