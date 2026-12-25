@@ -5,12 +5,12 @@
 // (`-z`, `--format=%B`), because porcelain output is documented by git as subject to change.
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
-import { ContinuityError, InternalError } from "../domain/errors.ts";
-import { commitsAreWhole, currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
+import { ContinuityError, InternalError, UsageError } from "../domain/errors.ts";
+import { approvalGiven, commitsAreWhole, currentRunCancelled, outsideCancelScope, repositorySwitches, runProcess } from "../util/exec.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
 import { isRefusal } from "../util/program-path.ts";
@@ -455,6 +455,19 @@ async function addAllAndCommit(repoDir: string, message: string, excludeDirs: re
 }
 
 /**
+ * {@link stageAllAndCommit} for what {@link workingTreeChanges} found, or null when there turns out to be nothing to commit: a commit hook that formats a
+ * file and stages it can leave the index different from HEAD while the files are not, and `git add` then puts the index right.
+ */
+export async function commitLeftovers(repoDir: string, message: string, excludeDirs: readonly string[]): Promise<string | null> {
+  try {
+    return await stageAllAndCommit(repoDir, message, excludeDirs);
+  } catch (err) {
+    if ((await workingTreeChanges(repoDir, excludeDirs)).hasAny) throw err;
+    return null;
+  }
+}
+
+/**
  * [DET] Records an EMPTY commit (`git commit --allow-empty`) and returns the new HEAD. Used only as an explicit "audit pass" marker for a turn that
  * found nothing left to change (see `runTurn`); it never stages or alters any file. In a subfolder `--only` (without paths) keeps what the person has
  * staged elsewhere out of it. Throws {@link InternalError} if git refuses.
@@ -684,7 +697,29 @@ export async function commitPaths(repoDir: string, message: string, paths: reado
   return wholeWhenAsked(() => addAndCommit(repoDir, message, paths));
 }
 
+/**
+ * Before the approval a filter that only the repository defines is switched off (src/util/git-switches.ts). A file it should change, for example encrypt,
+ * must not be committed without it, so such a commit is refused.
+ */
+async function refuseUnfiltered(repoDir: string, paths: readonly string[]): Promise<void> {
+  const switches = approvalGiven() ? null : await repositorySwitches(repoDir);
+  if (switches === null || typeof switches === "string" || switches.filtersOff.length === 0) return;
+  const files = await git(repoDir, ["ls-files", "-z", "--cached", "--others", "--", ...paths]);
+  const attributes = await git(repoDir, ["check-attr", "-z", "--stdin", "filter"], { stdin: files.stdout });
+  const fields = attributes.stdout.split("\0");
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const name = fields[i + 2] ?? "";
+    if (!switches.filtersOff.includes(name)) continue;
+    throw new UsageError(
+      `KStack did not commit ${fields[i] ?? ""}: this repository sends it through the filter "${name}", a program named in the repository's own Git settings. ` +
+        `KStack starts no such program before you approve the build. If you trust it, name it in your own Git settings too: git config --global filter.${name}.clean "...".`,
+      { repoDir, filter: name },
+    );
+  }
+}
+
 async function addAndCommit(repoDir: string, message: string, paths: readonly string[]): Promise<string> {
+  await refuseUnfiltered(repoDir, paths);
   const added = await git(repoDir, ["add", "--", ...paths]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add failed in ${repoDir}: ${added.stderr.trim()}`, { repoDir, paths, stderr: added.stderr });
@@ -718,8 +753,8 @@ export async function gitPathOf(repoDir: string, name: string): Promise<string> 
   if (result.exitCode !== 0) {
     throw new InternalError(`git rev-parse --git-path ${name} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, name, exitCode: result.exitCode, stderr: result.stderr });
   }
-  // The path is printed relative to the working directory git ran in (repoDir) unless it is already absolute.
-  return resolve(repoDir, result.stdout.trim());
+  // The path is printed relative to the working directory git ran in unless it is already absolute: the real folder, when repoDir is a link.
+  return resolve(realpathSync.native(repoDir), result.stdout.trim());
 }
 
 /** {@link gitPathOf} for several names in ONE git call (`rev-parse` accepts repeated `--git-path`), in the order of `names`. */
@@ -729,7 +764,7 @@ export async function gitPathsOf(repoDir: string, names: readonly string[]): Pro
   if (result.exitCode !== 0 || lines.length !== names.length) {
     throw new InternalError(`git rev-parse --git-path ${names.join(" --git-path ")} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, names, exitCode: result.exitCode, stderr: result.stderr });
   }
-  return lines.map((line) => resolve(repoDir, line.trim()));
+  return lines.map((line) => resolve(realpathSync.native(repoDir), line.trim()));
 }
 
 /** True when `git ls-files -u -z` lists any unmerged index entry. */

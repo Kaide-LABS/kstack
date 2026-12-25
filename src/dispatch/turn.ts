@@ -15,7 +15,7 @@ import { resolveNoProgressWindows } from "../domain/turn-limits.ts";
 import { defaultActivityProbes } from "./activity.ts";
 import { OSA_DIR_NAME, chatLogPath, handoffPath } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
-import { commitEmpty, isAncestor, outsideChanges, outsideState, revParse, stageAllAndCommit, workingTreeChanges } from "../verify/git.ts";
+import { commitEmpty, commitLeftovers, isAncestor, outsideChanges, outsideState, revParse, workingTreeChanges } from "../verify/git.ts";
 import { withoutOsaSecrets } from "../util/safe-env.ts";
 import { labelFailure } from "./failure-kind.ts";
 import { liveEmit, startLiveTurnFromContext } from "./live-turn.ts";
@@ -179,7 +179,7 @@ async function captureTurnLeftovers(req: TurnRequest, notes: string[], scratch: 
   if (!changes.hasAny) {
     return null;
   }
-  return stageAllAndCommit(req.repoDir, buildFallbackCommitMessage(req), LEFTOVER_SCAN_EXCLUDES);
+  return commitLeftovers(req.repoDir, buildFallbackCommitMessage(req), LEFTOVER_SCAN_EXCLUDES);
 }
 
 /**

@@ -14,8 +14,9 @@ import type { PreflightReport } from "../ports/provider-adapter.ts";
 import { InternalError } from "../domain/errors.ts";
 import { PROVIDER_IDS } from "../domain/run.ts";
 import type { AuthProbeState, ProviderId, RawInvocationResult } from "../domain/run.ts";
+import { checkClaudeSettings } from "../util/claude-settings.ts";
 import { runProcess } from "../util/exec.ts";
-import { isRefusal } from "../util/program-path.ts";
+import { isRefusal, refusalOf } from "../util/program-path.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -404,7 +405,25 @@ export async function checkProviderCli(id: ProviderId, run: typeof runProcess = 
   const probe = (timeoutMs: number): ReturnType<typeof runProcess> => run({ command: providerCommand(id), args: ["--version"], cwd: process.cwd(), timeoutMs });
   let result = await probe(CLI_PROBE_TIMEOUT_MS);
   if (result.timedOut) result = await probe(CLI_VERSION_RETRY_TIMEOUT_MS);
-  return parseProviderCliVersionResult(result);
+  const cli = parseProviderCliVersionResult(result);
+  // The tool is there, but the program it is started with (`#!/usr/bin/env node`, or `node` in a .cmd file) is not on the PATH it was given.
+  const said = result.stderr.trim().split(/\r?\n/)[0] ?? "";
+  if (result.exitCode !== 127 && !(process.platform === "win32" && !cli.found && /["'`]node["'`]/.test(said))) return cli;
+  const name = providerCommand(id);
+  return {
+    ...cli,
+    refusal: refusalOf(name, `it was found, but it needs another program that was not found: ${said || "node"}. Before you approve a build, KStack does not use programs that lie inside the project, so install node (or the program named here) outside the project and put its folder on PATH.`),
+  };
+}
+
+/** Where to ask Claude Code about the login: here, but not where the project's settings need the person's word first (a helper command, an address). */
+function folderForClaude(): string {
+  try {
+    checkClaudeSettings(process.cwd());
+    return process.cwd();
+  } catch {
+    return homedir();
+  }
 }
 
 /**
@@ -417,7 +436,7 @@ export async function checkProviderAuth(id: ProviderId): Promise<AuthProbeResult
       const result = await runProcess({
         command: PROVIDER_COMMAND[id],
         args: ["auth", "status"],
-        cwd: process.cwd(),
+        cwd: folderForClaude(),
         timeoutMs: CLI_PROBE_TIMEOUT_MS,
       });
       return parseClaudeAuthResult(result);

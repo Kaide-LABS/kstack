@@ -7,7 +7,7 @@
 // one plain sentence the person can act on.
 
 import { stat } from "node:fs/promises";
-import { gitPathsOf, gitRefusal, hasUnmergedEntries, headState, isAncestor, isInsideWorkTree, revParse } from "../verify/git.ts";
+import { gitPathsOf, gitRefusal, hasUnmergedEntries, headState, isAncestor, isInsideWorkTree, projectPrefix, revParse } from "../verify/git.ts";
 
 export interface ResumeSafetyInput {
   readonly repoDir: string;
@@ -17,9 +17,14 @@ export interface ResumeSafetyInput {
 
 export type ResumeSafety = { readonly ok: true } | { readonly ok: false; readonly reasons: readonly string[] };
 
+const MERGE = "a merge is in progress";
+/** In a subfolder the abort also drops what is staged in the folders beside it, and a commit could make a merge without the parts' files. */
+const MERGE_IN_SUBFOLDER =
+  "if it is your own, finish it or abort it first. If KStack was stopped while it merged its parts, do not commit now: copy the files you have staged in other folders of this repository to a safe place, then run `git status` and `git merge --abort`, which deletes staged work in all folders";
+
 /** git's sentinel for each operation that can be left half done, and how the person is told about it. */
 const IN_PROGRESS: readonly (readonly [string, string])[] = [
-  ["MERGE_HEAD", "a merge is in progress"],
+  ["MERGE_HEAD", MERGE],
   ["CHERRY_PICK_HEAD", "a cherry-pick is in progress"],
   ["REVERT_HEAD", "a revert is in progress"],
   ["BISECT_LOG", "a bisect is in progress"],
@@ -49,7 +54,8 @@ export async function checkResumeSafety(input: ResumeSafetyInput): Promise<Resum
   for (const [i, [, text]] of IN_PROGRESS.entries()) {
     if (await exists(paths[i] as string)) operations.add(text);
   }
-  for (const text of operations) reasons.push(`${text}; finish it or abort it first`);
+  const inSubfolder = operations.size > 0 && (await projectPrefix(repoDir)) !== "";
+  for (const text of operations) reasons.push(inSubfolder && text === MERGE ? `${text}; ${MERGE_IN_SUBFOLDER}` : `${text}; finish it or abort it first`);
 
   if (await exists(paths[IN_PROGRESS.length] as string)) {
     reasons.push(

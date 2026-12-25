@@ -71,7 +71,16 @@ harnessify "Build a command line tool that counts the words in text files and pr
 Harnessify shows a plain-language plan and asks you to confirm once; after that it runs on its own.
 
 Install your AI tools and git outside the project: one that lies only in the project's repository (`npm install --save-dev`, then `npx`) is not
-started, because a project can hold a harmful program under that name. In a subfolder of a larger repository Harnessify commits and resets only that
+started, because a project can hold a harmful program under that name. The same holds for a `node` that lies only in the project: a tool that needs it
+does not start.
+
+Until you approve a build, Harnessify switches off what the repository itself could start through git: its hooks, its file system monitor, and the
+filters and signing programs that only its own `.git/config` names (git-lfs keeps working). After the approval your commit hooks run as at a commit by
+hand. If the project's own `.claude/settings.json` or `settings.local.json` names a helper program, or sets a variable that loads code or sends the talk
+elsewhere (for example `ANTHROPIC_BASE_URL`), a run with Claude Code stops before the first AI call and names the entry. If you trust the folder, add it
+to your own `~/.osa/config.json`, never to the project's config: `{ "allowProjectSettings": ["/full/path/of/the/folder"] }`.
+
+In a subfolder of a larger repository Harnessify commits and resets only that
 folder; if a builder changed files beside it, you are told which ones.
 
 ## Use Harnessify from your AI tool (MCP)

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,9 +18,10 @@ import { setAsideScratchFiles } from "../dispatch/scratch-guard.ts";
 import { takeoverFacts } from "../dispatch/takeover-note.ts";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
 import { skipHandoffCommits } from "../osa/parallel-phase.ts";
+import { checkResumeSafety } from "../osa/resume-safety.ts";
 import { suitePassesAtHead } from "../premortem/premortem.ts";
 import {
-  blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitEmpty, commitPaths, outsideChanges, outsideState, repositoryTop, resetHard, resetSoft, revParse, stageAllAndCommit,
+  blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitEmpty, commitPaths, outsideChanges, outsideState, projectPrefix, repositoryTop, resetHard, resetSoft, revParse, stageAllAndCommit,
   uncommittedPaths, workingTreeChanges,
 } from "./git.ts";
 import { repositoryHasSubmodules } from "./worktree.ts";
@@ -320,4 +321,83 @@ test("KStack's own hand-over commits and records use the project's names in a su
   const req = { repoDir: dir, runId: "6f1c2d3e-4a5b-4c6d-8e7f-901a2b3c4d5e", phase: 1, turnIndex: 0, provider: "claude-code" } as never;
   const record = await codeTurnFor(facts, "record").record({ req, branch: "main", headBefore: start, headAfter: await revParse(dir, "HEAD"), startedAt: "2026-12-01T10:00:00.000Z", completedAt: "2026-12-01T10:00:01.000Z" });
   assert.doesNotMatch(JSON.stringify(record), /\.\.\/|mein prøjekt/, "it names the project's files only, as the project does");
+});
+
+/** Points the temporary folder of this process at one of its own until the test ends, and returns it. */
+async function ownTemp(t: TestContext): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ks-temp-"));
+  const names = ["TMPDIR", "TEMP", "TMP"];
+  const before = names.map((n) => process.env[n]);
+  for (const n of names) process.env[n] = dir;
+  t.after(async () => {
+    names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  return dir;
+}
+
+test("a merge in a subfolder that another git command keeps out of the staging area is taken back, and the next try succeeds", async (t) => {
+  const { top, dir } = await subfolder(t);
+  const mine = await personsWork(top);
+  const before = await mine.look();
+  const parts = await twoParts(t, top, mine.start, ["a.txt", "b.txt"]);
+  const input = { repoDir: dir, baseSha: mine.start, parts };
+  const lock = join(top, ".git", "index.lock");
+  const busy = await combineParts(input, { afterMerge: () => writeFile(lock, "") });
+  await rm(lock);
+  assert.equal(busy.ok, false);
+  assert.match(JSON.stringify(busy), /could not be taken into the staging area/);
+  assert.equal(existsSync(join(dir, "a.txt")) || existsSync(join(dir, "b.txt")), false, "no merged file is left behind");
+  assert.deepEqual(await mine.look(), before);
+  assert.equal((await combineParts(input)).ok, true);
+});
+
+test("a merge that deletes a file in a subfolder is taken over whole, and no temporary copy is left", async (t) => {
+  const { top, dir } = await subfolder(t);
+  await writeFile(join(dir, "old.txt"), "old\n");
+  git(top, "add", "-A");
+  git(top, "commit", "-q", "-m", "old");
+  const mine = await personsWork(top);
+  const [a, b] = await twoParts(t, top, mine.start, ["a.txt", "b.txt"]);
+  assert.ok(a !== undefined && b !== undefined);
+  git(a.worktreePath, "rm", "-q", "old.txt");
+  git(a.worktreePath, "commit", "-q", "-m", "delete");
+  const temp = await ownTemp(t);
+  const combined = await combineParts({ repoDir: dir, baseSha: mine.start, parts: [{ ...a, declaredFiles: ["a.txt", "old.txt"] }, b] });
+  assert.deepEqual(combined, { ok: true, mergedFiles: ["a.txt", "b.txt", "old.txt"] });
+  assert.equal((await commitCombine({ repoDir: dir, phase: 1, parts: ["A", "B"], mergedFiles: ["a.txt", "b.txt", "old.txt"] })).ok, true);
+  assert.equal(git(top, "status", "--porcelain", "--", PROJECT), "");
+  assert.deepEqual(await readdir(temp), []);
+});
+
+test("the parts of a subfolder that is opened through a link are combined and committed, and an unfinished merge is seen", async (t) => {
+  const { top, dir, start } = await subfolder(t);
+  const root = await mkdtemp(join(tmpdir(), "ks-link-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const opened = join(root, "short");
+  await symlink(dir, opened, "junction");
+  const parts = await twoParts(t, top, start, ["a.txt", "b.txt"]);
+  assert.deepEqual(await combineParts({ repoDir: opened, baseSha: start, parts }), { ok: true, mergedFiles: ["a.txt", "b.txt"] });
+  const safety = await checkResumeSafety({ repoDir: opened, requiredAncestors: [] });
+  assert.match(safety.ok ? "" : safety.reasons.join("; "), /a merge is in progress/);
+  assert.equal((await commitCombine({ repoDir: opened, phase: 1, parts: ["A", "B"], mergedFiles: ["a.txt", "b.txt"] })).ok, true);
+});
+
+test("an unfinished merge in a subfolder: the person is told that aborting it by hand deletes what is staged elsewhere", async (t) => {
+  const { top, dir, start } = await subfolder(t);
+  const [part] = await twoParts(t, top, start, ["a.txt", "b.txt"]);
+  git(top, "merge", "-q", "--no-ff", "--no-commit", part?.branch ?? "");
+  const inSubfolder = await checkResumeSafety({ repoDir: dir, requiredAncestors: [] });
+  assert.match(inSubfolder.ok ? "" : inSubfolder.reasons.join("; "), /copy the files you have staged in other folders.*then run `git status` and `git merge --abort`, which deletes staged work in all folders/);
+  const atTop = await checkResumeSafety({ repoDir: top, requiredAncestors: [] });
+  assert.deepEqual(atTop, { ok: false, reasons: ["a merge is in progress; finish it or abort it first"] });
+});
+
+test("the place of the project is never guessed, and uncommitted files beside it are not listed", async (t) => {
+  const { top, dir } = await subfolder(t);
+  await writeFile(join(top, "beside.txt"), "x\n");
+  await writeFile(join(dir, "mine.txt"), "x\n");
+  assert.deepEqual((await uncommittedPaths(dir)).map((p) => p.path), ["mine.txt"]);
+  await rm(join(top, ".git", "HEAD"));
+  await assert.rejects(projectPrefix(dir), /git rev-parse --show-prefix failed/);
 });

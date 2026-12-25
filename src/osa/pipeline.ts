@@ -51,7 +51,8 @@ import { parseBabyPrd, renderBabyPrd } from "./baby-prd.ts";
 import { FileEventSink, eventsPath } from "./events.ts";
 import type { EventSink } from "./events.ts";
 import { InjectionTracker } from "./untrusted.ts";
-import { runProcess } from "../util/exec.ts";
+import { checkClaudeSettings } from "../util/claude-settings.ts";
+import { beforeApproval, giveApproval, runProcess } from "../util/exec.ts";
 import { isRefusal } from "../util/program-path.ts";
 import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall } from "./tokens.ts";
 import { osaDir } from "../util/paths.ts";
@@ -411,7 +412,7 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     tokenUse: null,
   };
   try {
-    const report = await runOsaCommandInner(opts, deps, track);
+    const report = await beforeApproval(() => runOsaCommandInner(opts, deps, track));
     await closeMeasurements(track);
     const use = track.tokenUse === null ? null : await track.tokenUse();
     return use === null ? report : { ...report, tokens: use };
@@ -826,6 +827,7 @@ export async function planRunSeats(repoDir: string, config: OsaConfig, pairSet: 
   let healthy = preflight === null ? [] : healthyProviders(preflight);
   const refusals = preflight?.providers.flatMap((p) => p.problems).filter(isRefusal) ?? [];
   let skipped: { provider: ProviderId; reason: string }[] = [];
+  if (discover && healthy.includes("claude-code")) checkClaudeSettings(repoDir);
   if (!pairSet && healthy.length > 0 && discover) {
     const probe = deps.probeProvider ?? (deps.textCall === undefined ? liveProbe({ cwd: repoDir, ...(config.providers.modelOverrides !== undefined ? { modelOverrides: config.providers.modelOverrides } : {}) }) : null);
     if (probe !== null) {
@@ -1083,6 +1085,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   const seatPlan: SeatPlan = choice.seatPlan;
   let config = choice.config;
+  const usedProviders = [...config.providers.pair, ...(config.providers.pool ?? []).map((p) => p.provider), config.providers.planner?.provider, ...Object.values(choice.resolvedRoles?.seats ?? {}).map((s) => s?.provider)];
+  if (usedProviders.includes("claude-code")) checkClaudeSettings(opts.repoDir);
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
   let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
@@ -1947,6 +1951,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (processLevel === "light" && (processRecord?.declared_paths ?? []).length === 0) warnings.push(LIGHT_NO_PATHS_WARNING);
 
   // The person approved the spec, and with it the test command shown in the TL;DR. Nothing executes it before this point.
+  giveApproval();
   if (testPin !== null && testPin.argv !== null && !testPin.approved) {
     testPin = await approvePin(opts.repoDir, testPin, new Date());
     await events.emit("test_command_approved", { status: testPin.status });

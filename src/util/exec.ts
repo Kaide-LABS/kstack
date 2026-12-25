@@ -59,9 +59,14 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
+import { NO_MONITOR, switchesFor, withGitSettings, withoutDiffPrograms } from "./git-switches.ts";
+import type { GitSwitches } from "./git-switches.ts";
 import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
 // ---- cancellation ----------------------------------------------------------------------------------------------------------------
@@ -100,6 +105,31 @@ export function runWithWholeCommits<T>(fn: () => Promise<T>): Promise<T> {
 /** Whether the surrounding run asked for whole commits. */
 export function commitsAreWhole(): boolean {
   return wholeCommits.getStore() === true;
+}
+
+// ---- the approval ----------------------------------------------------------------------------------------------------------------
+// Until the person approved the build, git may start no program that the repository itself names (src/util/git-switches.ts). Outside of these scopes there
+// was no approval.
+const approval = new AsyncLocalStorage<{ given: boolean }>();
+
+/** Runs `fn` as work before the approval, until something in it calls {@link giveApproval}. */
+export function beforeApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: false }, fn);
+}
+
+/** Runs `fn`, a build the person has approved or started themselves. */
+export function afterApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: true }, fn);
+}
+
+/** The person approved the build of the surrounding {@link beforeApproval}. */
+export function giveApproval(): void {
+  const state = approval.getStore();
+  if (state !== undefined) state.given = true;
+}
+
+export function approvalGiven(): boolean {
+  return approval.getStore()?.given === true;
 }
 
 /** The cancel signal of the surrounding run, or undefined outside a cancel scope. Reads only: it changes nothing and starts nothing. */
@@ -204,6 +234,8 @@ export interface RunProcessOptions {
    * they are full paths. The program itself is still not taken from there. Everything else gets a PATH without them.
    */
   readonly keepProjectPath?: boolean;
+  /** An AI tool before the approval: the git it starts gets the settings that KStack's own git calls get then. */
+  readonly guardGit?: boolean;
   /**
    * Returns stdout byte for byte: each byte becomes one character (latin1), so a binary blob is not mangled by UTF-8 decoding. The caller turns the
    * string back into bytes with `Buffer.from(stdout, "latin1")`. Off by default: stdout is UTF-8 text.
@@ -646,8 +678,53 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   if (cancelScope.getStore()?.aborted === true) {
     return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
   }
+  if (o.command === "git") {
+    // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
+    if (approvalGiven()) return start({ ...o, env: withGitSettings(o.env ?? process.env, NO_MONITOR), keepProjectPath: true });
+    return startGuarded({ ...o, args: withoutDiffPrograms(o.args) });
+  }
+  return o.guardGit === true ? startGuarded(o) : start(o);
+}
+
+const failed = (stderr: string): RawInvocationResult => ({ exitCode: null, signal: null, stdout: "", stderr, durationMs: 0, timedOut: false });
+
+const MAX_GIT_SETTINGS_BYTES = 50_000_000;
+const knownSwitches = new Map<string, { readonly stamp: string; readonly switches: GitSwitches }>();
+
+/** What must be switched off in the repository around `cwd` before the approval, or why its settings could not be read. Reading them starts no program. */
+export async function repositorySwitches(cwd: string, env: Readonly<Record<string, string | undefined>> = process.env): Promise<GitSwitches | string> {
+  const key = JSON.stringify([cwd, Object.entries(env).filter(([k]) => /^(?:GIT_.*|HOME|USERPROFILE|XDG_CONFIG_HOME)$/i.test(k))]);
+  const stampOf = async (files: readonly string[]): Promise<string> =>
+    (await Promise.all(files.map((f) => stat(resolvePath(cwd, f)).then((s) => `${String(s.ino)} ${String(s.size)} ${String(s.mtimeMs)} ${String(s.ctimeMs)}`, () => "gone")))).join("\n");
+  const known = knownSwitches.get(key);
+  if (known !== undefined && (await stampOf(known.switches.files)) === known.stamp) return known.switches;
+  const listed = await start({
+    command: "git",
+    args: ["config", "--null", "--show-scope", "--show-origin", "--list"],
+    cwd,
+    env: withGitSettings(env, NO_MONITOR),
+    timeoutMs: 30_000,
+    maxOutputBytes: MAX_GIT_SETTINGS_BYTES,
+  });
+  if (listed.exitCode === null) return listed.stderr;
+  if (listed.stdout.length >= MAX_GIT_SETTINGS_BYTES) return "KStack did not start git: the Git settings of this repository are too large to check.";
+  const switches = switchesFor(listed.stdout);
+  // Git names the files from the top of the repository, so they can be looked at again only there.
+  if (existsSync(resolvePath(cwd, ".git"))) knownSwitches.set(key, { stamp: await stampOf(switches.files), switches });
+  return switches;
+}
+
+async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> {
+  const switches = await repositorySwitches(o.cwd, o.env);
+  return typeof switches === "string" && o.command === "git" ? failed(switches) : start({ ...o, env: withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings) });
+}
+
+function start(o: RunProcessOptions): Promise<RawInvocationResult> {
+  if (cancelScope.getStore()?.aborted === true) {
+    return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
+  }
   const plan = planStart(o);
-  if (typeof plan === "string") return Promise.resolve({ exitCode: null, signal: null, stdout: "", stderr: plan, durationMs: 0, timedOut: false });
+  if (typeof plan === "string") return Promise.resolve(failed(plan));
   const { env, ...rest } = o;
   const planned: RunProcessOptions = plan.env === undefined ? rest : { ...rest, env: plan.env };
   const fallback = o.noShellFallback !== true && !plan.viaCmdShim;

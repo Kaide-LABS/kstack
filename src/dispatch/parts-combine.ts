@@ -236,7 +236,12 @@ async function mergeInto(repoDir: string, refs: readonly string[], own: ProjectI
   const merged = await gitUninterruptible(repoDir, ["merge", "--no-ff", "--no-commit", ...refs], own?.env);
   await deps.afterMerge?.(repoDir);
   if (merged.exitCode === 0 && !currentRunCancelled()) {
-    if (own !== null) await outsideCancelScope(() => own.adopt());
+    try {
+      if (own !== null) await outsideCancelScope(() => own.adopt());
+    } catch (err) {
+      // Another git command holds the real index. The merge is only in the copy so far, so it is taken back there.
+      return { ok: false, reason: `the merge could not be taken into the staging area: ${errorLine(err)}. ${await abortMerge(repoDir, own)}` };
+    }
     return { ok: true };
   }
   if (merged.exitCode === 0) return { ok: false, reason: `The run was cancelled during the merge. ${await abortMerge(repoDir, own)}` };

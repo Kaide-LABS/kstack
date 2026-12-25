@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { chmod, copyFile, link, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import { makeTextCall } from "../dispatch/text-call.ts";
 import { runInstallStep } from "../dispatch/install-command.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import { fakeModel, samplePrd, tempGitRepo } from "../osa/fixtures.test.ts";
@@ -17,7 +18,7 @@ import { createPin } from "../osa/test-command.ts";
 import { runTestSuite } from "../osa/test-runner.ts";
 import { suitePassesAtHead } from "../premortem/premortem.ts";
 import { gitVersion } from "../verify/git.ts";
-import { runPreflight } from "../verify/preflight.ts";
+import { buildProviderPreflightReport, runPreflight } from "../verify/preflight.ts";
 import { runInteractive, runProcess, startLongLived } from "./exec.ts";
 import type { RunProcessOptions } from "./exec.ts";
 
@@ -472,4 +473,39 @@ test("the editor at the approval question gets a PATH without the project's fold
   setEnv(t, { PATH: `${inside}${delimiter}${process.env["PATH"] ?? ""}` });
   await writeFile(join(p.root, "check.cjs"), 'process.exit(process.env.PATH.includes("their project") ? 7 : 5);');
   assert.equal(await runInteractive(`"${process.execPath}" "${join(p.root, "check.cjs")}"`, p.project), 5);
+});
+
+test("a text call before the approval gets a PATH without the project's folders; the check of the finished app keeps them", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "node_modules", ".bin");
+  for (const ext of EXTENSIONS) await p.plant(inside, `node${ext}`);
+  await npmTool(join(p.root, "tools"), "copilot");
+  setEnv(t, { PATH: [inside, join(p.root, "tools"), await nodeFolder(p.root), await realGitFolder()].join(delimiter) });
+  const paths: string[] = [];
+  const adapter = {
+    id: "copilot-cli",
+    textCapabilities: { webSearch: false, execute: true },
+    buildTextInvocation: () => ({ command: "copilot", args: [], env: {}, cwd: p.project, stdin: "" }),
+    interpretTextResult: (raw: { stdout: string }) => ({ ok: raw.stdout.startsWith("tool ran"), text: raw.stdout, failure: null }),
+  };
+  const call = makeTextCall({ adapters: { "copilot-cli": adapter as never }, runProcessFn: (o) => (paths.push(String(o.keepProjectPath === true)), runProcess(o)) });
+  const ask = { prompt: "", cwd: p.project, timeoutMs: 30_000, tier: "high-volume-low-effort" as const, webSearch: false, modelOverride: null };
+  assert.equal((await call("copilot-cli", ask, "test")).outcome.ok, true);
+  assert.deepEqual(await p.ran(), []);
+  await call("copilot-cli", { ...ask, execute: true }, "test");
+  assert.deepEqual(paths, ["false", "true"]);
+});
+
+test("a tool that needs the node inside the project is not called missing: the person reads what is missing and where to install it", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "env", "bin");
+  for (const ext of EXTENSIONS) await p.plant(inside, `node${ext}`);
+  await npmTool(join(p.root, "tools"), "claude");
+  setEnv(t, { PATH: [inside, join(p.root, "tools")].join(delimiter) });
+  const home = process.cwd();
+  process.chdir(p.project);
+  const { cliFound, problems } = await buildProviderPreflightReport("claude-code").finally(() => process.chdir(home));
+  assert.equal(cliFound, false);
+  assert.match(problems.join("\n"), /^KStack did not start claude: it was found, but it needs another program that was not found: .*node.*install node .* outside the project/);
+  assert.deepEqual(await p.ran(), []);
 });

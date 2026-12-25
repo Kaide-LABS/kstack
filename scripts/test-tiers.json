@@ -1643,6 +1643,11 @@
       "seconds": 0.31,
       "reason": "measured"
     },
+    "src/util/claude-settings.test.ts": {
+      "tier": "fast",
+      "seconds": 3,
+      "reason": "measured"
+    },
     "src/util/config-file-lookup.test.ts": {
       "tier": "fast",
       "seconds": 0.31,
@@ -1696,6 +1701,11 @@
     "src/util/paths.test.ts": {
       "tier": "fast",
       "seconds": 0.12,
+      "reason": "measured"
+    },
+    "src/util/planted-git.test.ts": {
+      "tier": "slow",
+      "seconds": 9,
       "reason": "measured"
     },
     "src/util/planted-programs.test.ts": {

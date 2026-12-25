@@ -116,6 +116,8 @@ export interface FindOptions {
 /** How every refusal begins, see {@link isRefusal}. */
 const REFUSED = "KStack did not start ";
 
+export const refusalOf = (name: string, why: string): string => `${REFUSED}${name}: ${why}`;
+
 /** Whether `text` says why KStack did not start a program it found. A person must read that text, not "not found": the tool may well be on PATH. */
 export const isRefusal = (text: string): boolean => text.startsWith(REFUSED);
 
@@ -133,11 +135,14 @@ export function findProgram(name: string, o: FindOptions): FoundProgram {
         if (!isProgram(file)) continue;
         if ((WINDOWS && i === 0) || !o.trusted(folder)) {
           refusal ??=
-            `${REFUSED}${name}: it was found only at ${file}, which is inside the project or reached through a PATH entry that is not a full path. ` +
-            `A project can hold a harmful program under that name. Install ${name} outside the project and put the full path of its folder on PATH.`;
+            refusalOf(
+              name,
+              `it was found only at ${file}, which is inside the project or reached through a PATH entry that is not a full path. ` +
+                `A project can hold a harmful program under that name. Install ${name} outside the project and put the full path of its folder on PATH.`,
+            );
         } else if (WINDOWS && file.includes("%") && !/\.(?:exe|com)$/i.test(file)) {
           // cmd.exe would read `%name%` in the path as a variable, and no quoting stops that.
-          refusal ??= `${REFUSED}${name}: it was found only at ${file}, and Windows cannot safely start such a file from a folder with "%" in its name. Install ${name} in a folder without "%".`;
+          refusal ??= refusalOf(name, `it was found only at ${file}, and Windows cannot safely start such a file from a folder with "%" in its name. Install ${name} in a folder without "%".`);
         } else return { path: file };
       }
     }

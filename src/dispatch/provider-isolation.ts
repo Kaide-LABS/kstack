@@ -14,6 +14,8 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { InternalError } from "../domain/errors.ts";
 import type { ProviderId } from "../domain/run.ts";
+import { checkClaudeSettings } from "../util/claude-settings.ts";
+import { approvalGiven } from "../util/exec.ts";
 import type { Invocation } from "../ports/provider-adapter.ts";
 
 const SERVER_HEADER = /^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]\s*$/;
@@ -132,6 +134,8 @@ async function isolateClaude(inv: Invocation, env: Readonly<Record<string, strin
   // `claude -p` runs the hooks of a project's .claude/settings.json without asking (code.claude.com/docs/en/headless). A text call, which `--tools` limits,
   // is made before the person approved the build too, so it runs none. Settings given here win over the project's; CLAUDE.md and skills still load.
   const hooksOff = inv.args.includes("--tools") ? { disableAllHooks: true } : {};
+  // The run checked this once at its start (src/osa/pipeline.ts); here it covers every other way to a call before the approval.
+  if (inv.args.includes("--tools") && !approvalGiven()) checkClaudeSettings(inv.cwd);
   const json = JSON.stringify({ claudeMdExcludes: claudePersonalMemoryExcludes(env, where.home), ...hooksOff });
   const file = await writeSettingsFile(where.settingsDir, json);
   return { ...inv, args: [...inv.args, "--settings", file], env: { ...inv.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
