@@ -1,0 +1,76 @@
+name: TEMP review planted programs 2
+on:
+  push:
+    branches: [review/planted-programs-2]
+permissions:
+  contents: read
+concurrency: { group: tmp-review-planted-2, cancel-in-progress: true }
+env:
+  GIT_AUTHOR_NAME: ci
+  GIT_AUTHOR_EMAIL: ci@example.invalid
+  GIT_COMMITTER_NAME: ci
+  GIT_COMMITTER_EMAIL: ci@example.invalid
+  CODE: 8456814797433ddc6cfef90ce53d808a5c35a30f
+jobs:
+  run:
+    name: ${{ matrix.what }} ${{ matrix.os }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, what: installs }
+          - { os: macos-latest, what: installs }
+          - { os: windows-latest, what: win-installs }
+          - { os: windows-latest, what: git-checks }
+          - { os: macos-latest, what: git-checks }
+          - { os: windows-latest, what: kills, n: single }
+          - { os: windows-latest, what: kills, n: parts }
+          - { os: macos-latest, what: kills, n: parts }
+          - { os: windows-latest, what: suite, n: 1/4 }
+          - { os: windows-latest, what: suite, n: 2/4 }
+          - { os: windows-latest, what: suite, n: 3/4 }
+          - { os: windows-latest, what: suite, n: 4/4 }
+          - { os: macos-latest, what: suite, n: 1/2 }
+          - { os: macos-latest, what: suite, n: 2/2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: No real AI tool may be on PATH
+        run: |
+          for t in claude codex agy antigravity gemini opencode copilot kiro-cli kiro cursor-agent qwen; do for i in 1 2 3; do p=$(type -P $t || true); [ -z "$p" ] && break; echo "removing $p from this throwaway machine"; rm -f "$p" "$p.cmd" "$p.ps1" 2>/dev/null || sudo rm -f "$p"; hash -r; done; if type -P $t; then echo "STILL THERE: $t"; exit 1; fi; done
+      - name: Checkouts
+        run: |
+          for c in "main origin/main" "br $CODE"; do set -- $c; git worktree add -q --detach "../$1" "$2" || git worktree add -q --detach "../$1" "$(git rev-parse "$2")"; done
+          (cd ../br && npm ci --silent)
+          if [ "${{ matrix.what }}" != suite ]; then (cd ../main && npm ci --silent); fi
+          git show origin/review/planted-programs:review/planted-programs/start-probe.mjs > ../start-probe.mjs; git show origin/review/planted-programs:review/planted-programs/win-managers.ps1 > ../win-managers.ps1
+      - name: Installs
+        if: matrix.what == 'installs'
+        run: bash review/planted-programs-2/installs.sh "$PWD/../main" "$PWD/../br" "$(node -p process.execPath)"
+      - name: Windows package managers
+        if: matrix.what == 'win-installs'
+        shell: pwsh
+        run: ../win-managers.ps1
+      - name: Windows starts, main against the branch
+        if: matrix.what == 'win-installs'
+        run: |
+          for h in ordinary planted; do for c in main br; do KSP_ONLY=$h node ../start-probe.mjs ../$c > ../$h.$c.txt 2>&1 || true; done; echo "=== $h: lines $(wc -l < ../$h.br.txt); differences main / branch"; diff ../$h.main.txt ../$h.br.txt | cut -c1-260 || true; done
+          echo "=== planted, the branch alone"; cut -c1-200 ../planted.br.txt; echo "=== installed for real"; for c in main br; do echo "-- $c"; node review/planted-programs-2/probe-install.mjs ../$c node npm git winget corepack pwsh; done
+      - name: Git checks
+        if: matrix.what == 'git-checks'
+        run: |
+          S=review/planted-programs-2; git --version; node $S/layouts.mjs ../br || true; node $S/busy-index.mjs ../br || true; node $S/formatting-hook.mjs ../br || true
+          ROOT=$PWD/../main node $S/whole-runs.mjs || true; ROOT=$PWD/../br node $S/whole-runs.mjs || true
+      - name: Kills
+        if: matrix.what == 'kills'
+        run: |
+          S=review/planted-programs-2; export ROOT="$(cd ../br && (pwd -W 2>/dev/null || pwd))"; for s in 41 42; do node $S/kill-and-carry-on.mjs 7 $s ${{ matrix.n }} sub person > k$s.txt 2>&1 & done; wait; cut -c1-420 k41.txt k42.txt
+      - name: Suite
+        if: matrix.what == 'suite'
+        run: |
+          cd ../br && npm run build --silent && node --test --test-shard=${{ matrix.n }} --test-concurrency=4 "src/**/*.test.ts" "bench/**/*.test.ts" > ../suite.txt 2>&1; r=$?; grep -E "^not ok|^# (tests|pass|fail|skipped)" ../suite.txt; grep -A40 "^not ok" ../suite.txt | head -120; exit $r
