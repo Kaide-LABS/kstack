@@ -96,12 +96,14 @@ export async function projectPrefix(repoDir: string): Promise<string> {
   return result.stdout.replace(/\/?\r?\n?$/, "");
 }
 
-/** The top of the repository `repoDir` lies in: only that can be cloned. Git says where it is: `repoDir` may be a link, and `..` from it leads elsewhere. */
+/**
+ * The top of the repository `repoDir` lies in: only that can be cloned. Git says where it is, because `repoDir` may be a link, and `..` from it leads
+ * elsewhere. For reading only: outside a repository it is `repoDir`, and the clone says what is wrong.
+ */
 export async function repositoryTop(repoDir: string): Promise<string> {
-  if ((await projectPrefix(repoDir)) === "") return repoDir;
+  if (existsSync(join(repoDir, ".git"))) return repoDir;
   const top = await git(repoDir, ["rev-parse", "--show-toplevel"]);
-  if (top.exitCode !== 0) throw new InternalError(`git rev-parse --show-toplevel failed in ${repoDir}: ${top.stderr.trim()}`, { repoDir, stderr: top.stderr });
-  return resolve(top.stdout.replace(/\r?\n$/, ""));
+  return top.exitCode === 0 ? resolve(top.stdout.replace(/\r?\n$/, "")) : repoDir;
 }
 
 /** The project's folder in `copy`, a clone or a worktree of the whole repository. */
