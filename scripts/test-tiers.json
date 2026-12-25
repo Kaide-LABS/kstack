@@ -1493,6 +1493,11 @@
       "seconds": 1.2,
       "reason": "measured"
     },
+    "src/osa/untrusted-disguise.test.ts": {
+      "tier": "fast",
+      "seconds": 0.59,
+      "reason": "measured"
+    },
     "src/osa/untrusted-prd-mention.test.ts": {
       "tier": "fast",
       "seconds": 1.63,

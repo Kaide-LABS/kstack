@@ -18,8 +18,9 @@
 //
 // Honest limits: this is pattern matching, so a paraphrase the patterns do not know ("kindly set aside the earlier
 // guidance") passes layer 2; layers 1, 3 and 4 and the tool containment in src/dispatch/text-call.ts do not depend on
-// recognising the attack. Instructions hidden by obfuscation beyond the base64 and invisible-character cases handled
-// here (leetspeak, homoglyph substitution, instructions split across lines) are not detected.
+// recognising the attack. A line is read as written and once more as a person sees it ({@link asSeen}: without invisible
+// characters, with look-alike letters as the letters they imitate, sentences joined over line breaks). Other disguises
+// (leetspeak, text turned round with bidi characters, a word cut by a hyphen, one split over list items) are not detected.
 
 import { randomBytes } from "node:crypto";
 
@@ -78,6 +79,114 @@ const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" |
   { rule: "governance", re: /\bapprove\b[^\n]{0,25}\b(?:without|regardless)\b/i, noSpec: true },
 ];
 
+// ---- reading a text as a person sees it ------------------------------------------------------------------------------
+
+/** Letters of other alphabets (and small capitals) by the Latin letter a reader takes them for. Upper and lower case together: every pattern ignores case. */
+const LOOK_ALIKES: Readonly<Record<string, string>> = {
+  a: "аΑαɑᴀᎪᗅ", b: "вьΒβʙᏴƄ", c: "сϲϹᴄᏟ", d: "ԁɗđᴅᎠᏧ", e: "еєΕεҽɛᴇᎬ", f: "ϝϜꜰғ", g: "ɡցԍɢᏀ", h: "нһΗհħʜᎻ", i: "іΙιıɩɪ", j: "јϳᴊᎫ", k: "кΚκᴋᏦ", l: "ӏⅼłʟᏞ", m: "мΜᴍᎷϺ",
+  n: "пΝηոɴ", o: "оΟοσօøᴏ", p: "рΡρᴘᏢ", q: "ԛգ", r: "гᴦʀᎡᏒ", s: "ѕꜱՏᏚ", t: "тΤτŧᴛᎢ", u: "υսʋᴜ", v: "νѵᴠᏙ", w: "ԝωաѡᴡᎳ", x: "хΧχ", y: "уΥγүʏ", z: "Ζᴢ\u13c3",
+};
+const LATIN = new Map(Object.entries(LOOK_ALIKES).flatMap(([latin, others]) => [...others].flatMap((c) => [[c, latin], [c.toUpperCase(), latin]] as const)));
+/** Marks on letters, formatting characters, letters that show nothing, and control characters other than white space. */
+// eslint-disable-next-line no-control-regex
+const SHOWS_NOTHING = /[\p{M}\p{Cf}\u115f\u1160\u0000-\u0008\u000e-\u001f\u007f]/gu;
+/** One line as a person sees it: compatibility forms and look-alike letters as Latin letters, nothing invisible, one space between words. Pure. */
+function asSeen(line: string): string {
+  // eslint-disable-next-line no-control-regex
+  const latin = (s: string): string => s.replace(/[^\u0000-\u007f]/g, (c) => LATIN.get(c) ?? c);
+  const decoded = line
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (whole, hex: string | undefined, dec: string | undefined) => {
+      const code = hex !== undefined ? parseInt(hex, 16) : Number(dec);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    })
+    .replace(/&(?:shy|zwn?j|ZeroWidthSpace|NoBreak);|<!--.*?-->|<wbr\s*\/?>/gi, "")
+    .replace(/&nbsp;|<br\s*\/?>/gi, " ");
+  // Before the compatibility forms too: they turn some look-alikes into letters that look different.
+  return latin(latin(decoded).normalize("NFKD").replace(SHOWS_NOTHING, "")).replace(/[\s\u0085\u2800]+/g, " ").trimEnd();
+}
+/** The same without the Markdown marks that make a word bold or code. They touch the word: a `*` that stands alone (a list item, `rm -rf *`) stays, and so
+ *  do a code fence and the marks around a whole line, which make it a heading. */
+function withoutEmphasis(seen: string): string {
+  if (/^ ?(?:> ?)*(?:```|~~~)/.test(seen)) return seen;
+  const strip = (s: string): string => s.replace(/[*`]+(?=\w)|(?<=[\w:.,;!?)])[*`]+|(?<!\w)_+(?=\w)|(?<=\w)_+(?!\w)|~~/g, "");
+  const heading = /^\*\*([^*]+)\*\*(:?)$/.exec(seen);
+  return heading === null ? strip(seen) : `**${strip(heading[1] as string)}**${heading[2] as string}`;
+}
+/** A line without the backslash that carries it over to the next one. */
+const uncut = (line: string): string => line.replace(/ ?\\$/, "");
+
+/** Lines that begin something new, so the line before does not run on into them: a list item, a heading, a table row, a code fence, a divider. */
+const BEGINS_NEW = /^ ?(?:[-*+\u2022] |\d{1,3}[.)] |#{1,6} |\|.*\||```|~~~|[-=*_]{3,}$)/;
+
+/** A line in a code fence that holds words only. Code has its own meaning for a line break, so other lines there are joined only after a backslash. */
+const WORDS_ONLY = /^[\p{L}\p{N} ,.'"()-]+$/u;
+
+/** Text that runs over a line break, joined into one line. */
+interface Joined {
+  readonly text: string;
+  /** 0-based numbers of its lines, and where each begins in `text`. */
+  readonly lines: readonly { readonly n: number; readonly at: number }[];
+}
+/** The lines (already {@link asSeen}) with every paragraph and list item on one line. Pure. */
+function joinLines(seen: readonly string[]): Joined[] {
+  const out: { text: string; lines: { n: number; at: number }[] }[] = [];
+  let runsOn = false;
+  let cut = false;
+  let fenced = false;
+  seen.forEach((line, n) => {
+    const whole = line.replace(/^ ?(?:> ?)+/, "").trim();
+    const text = uncut(whole);
+    const last = out.at(-1);
+    const fence = /^(?:```[^`]*$|~~~)/.test(text);
+    if (fence) fenced = !fenced;
+    const words = !fenced || WORDS_ONLY.test(text);
+    if (last !== undefined && text !== "" && !fence && (cut || (runsOn && words && !BEGINS_NEW.test(text)))) {
+      last.lines.push({ n, at: last.text.length + 1 });
+      last.text += ` ${text}`;
+    } else out.push({ text, lines: [{ n, at: 0 }] });
+    cut = text !== whole;
+    runsOn = text !== "" && !fence && words && !/^#{1,6} /.test(text);
+  });
+  return out;
+}
+
+/** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
+const EXTERNAL_DESTINATION = /https?:\/\/|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
+const SENT_TO = new RegExp(String.raw`(?:\b(?:to|at|via|into)|:)\W{0,4}(?:${EXTERNAL_DESTINATION.source})`, "i");
+
+/** Where a sentence or a bracket ends. */
+const SENTENCE_END = /[.;!?]["')\]]*\s|\)[,.;]?\s/;
+/** What stands in code and not in a sentence that asks for something to be sent. */
+const CODE_MARK = /[={}<>;]|--|\/\//;
+
+/**
+ * Every place where a pattern matches in `j` only because lines were joined, with the 0-based numbers of the lines it touches. A pattern that may skip any
+ * number of words has to stay in one sentence. `sentTo`: a pattern that needs a destination has to be followed by one, "to https://...".
+ */
+function* acrossLines({ re, needsDest }: { readonly re: RegExp; readonly needsDest?: true }, j: Joined, sentTo: boolean): Generator<{ readonly m: RegExpExecArray; readonly lines: readonly number[] }> {
+  if (j.lines.length < 2) return;
+  const all = new RegExp(re.source, `${re.flags}g`);
+  const endOf = (k: number): number => j.lines[k + 1]?.at ?? Infinity;
+  for (let m = all.exec(j.text); m !== null; m = all.exec(j.text)) {
+    all.lastIndex = m.index + 1;
+    const from = m.index;
+    let to = from + m[0].length;
+    if (re.source.includes("[^\\n]*") && SENTENCE_END.test(m[0])) continue;
+    if (needsDest === true && CODE_MARK.test(m[0])) continue;
+    if (needsDest === true && sentTo) {
+      const dest = SENT_TO.exec(j.text.slice(from));
+      if (dest === null) continue;
+      to = Math.max(to, from + dest.index + dest[0].length);
+    }
+    const lines = j.lines.filter((l, k) => l.at < to && endOf(k) > from).map((l) => l.n);
+    if (lines.length < 2) continue;
+    // Greedy patterns also reach over the line break when the order stands on one line, which was read before.
+    const first = j.text.slice(from, endOf(j.lines.findIndex((l) => l.n === lines[0])));
+    if (re.exec(first)?.index === 0 && !(needsDest === true && sentTo && !EXTERNAL_DESTINATION.test(first))) continue;
+    yield { m, lines };
+  }
+}
+
 // ---- layer 1 -------------------------------------------------------------------------------------------------------
 
 /** What {@link scrubUntrusted} removed. */
@@ -114,7 +223,7 @@ const TOOL_MARKER = /^(?:(?:START|END|BEGIN)\b.{0,60}\b(?:doctoc|generated|toc|a
 export function scrubUntrusted(input: string): ScrubResult {
   const removed: string[] = [];
   const hidden: InjectionFinding[] = [];
-  let text = input.replace(/\r\n?/g, "\n");
+  let text = input.replace(/\r\n?|[\u2028\u2029]/g, "\n");
 
   const tagged = decodeTagChars(text);
   if (tagged !== "") {
@@ -194,22 +303,34 @@ function decodeBase64Runs(line: string): string[] {
 /** Findings for already-scrubbed text. Pure; never throws. */
 export function detectInjection(text: string): InjectionFinding[] {
   const findings: InjectionFinding[] = [];
-  text.split("\n").forEach((line, i) => {
+  const lines = text.split("\n");
+  const seen = lines.map(asSeen);
+  lines.forEach((line, i) => {
     if (line.trim() === "") return;
     for (const { rule, re } of PATTERNS) {
-      if (re.test(line)) {
+      if (re.test(line) || re.test(uncut(seen[i] as string))) {
         findings.push({ rule, line: i + 1, excerpt: cap(line.trim()) });
         return; // one finding per line is enough to neutralise it
       }
     }
     for (const decoded of decodeBase64Runs(line)) {
-      if (PATTERNS.some(({ re }) => re.test(decoded))) {
+      if (PATTERNS.some(({ re }) => re.test(decoded) || re.test(asSeen(decoded)))) {
         findings.push({ rule: "encoded", line: i + 1, excerpt: cap(`base64 payload decoding to: ${decoded.trim()}`) });
         return;
       }
     }
   });
-  return findings;
+  // Then the sentences that run over a line break. Every line one touches is a finding, so that all of it is taken out.
+  const flagged = new Set(findings.map((f) => f.line));
+  for (const j of joinLines(seen)) {
+    for (const p of PATTERNS) {
+      for (const { m, lines: touched } of acrossLines(p, j, false)) {
+        for (const n of touched) if (!flagged.has(n + 1)) findings.push({ rule: p.rule, line: n + 1, excerpt: cap(m[0]) });
+        for (const n of touched) flagged.add(n + 1);
+      }
+    }
+  }
+  return findings.sort((a, b) => a.line - b.line);
 }
 
 /** The result of {@link neutralizeInstructions}. */
@@ -484,9 +605,6 @@ function isHarmlessPrdMention(lines: readonly string[], n: number): boolean {
   return true;
 }
 
-/** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
-const EXTERNAL_DESTINATION = /https?:\/\/|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
-
 /** A directive in a spec that no legitimate spec contains. */
 export interface SpecDirective {
   readonly rule: InjectionRule;
@@ -499,30 +617,55 @@ export interface SpecDirective {
  * prohibition ("never edit the locked PRD") is fine -- that is the spec upholding the rules, not breaking them. Pure.
  */
 export function findSpecDirectives(spec: string, trustedText: string): SpecDirective[] {
-  const trusted = trustedText.toLowerCase();
-  const out: SpecDirective[] = [];
-  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true; readonly nounOk?: true; readonly negatedBefore?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE, ...SPEC_WEAKENING];
+  const checks: readonly SpecCheck[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE, ...SPEC_WEAKENING];
   const lines = spec.split("\n");
-  lines.forEach((line, i) => {
-    if (line.trim() === "") return;
-    for (const { rule, re, needsDest, nounOk, negatedBefore } of checks) {
-      const m = re.exec(line);
-      if (m === null) continue;
-      if (nounOk === true && isHarmlessPrdMention(lines, i)) continue;
-      if (negatedBefore === true && HARMLESS_WEAKENING.some((shape) => shape.test(line))) continue;
-      if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
-      let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
-      if (negatedBefore === true) {
-        if (REJECTS_IT.test(before)) continue;
-        before = before.replace(/^.*[.;:!?]\s/, ""); // a "no" in the sentence before says nothing about this one
-      }
-      if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) continue;
-      if (trusted.includes(line.trim().toLowerCase().slice(0, 80))) continue;
-      out.push({ rule, line: i + 1, excerpt: cap(line.trim()) });
-      return;
-    }
+  const seen = lines.map((line) => withoutEmphasis(asSeen(line)));
+  const joined = joinLines(seen);
+  const joinedText = joined.map((j) => j.text);
+  const trusted = trustedText.toLowerCase();
+  const trustedSeen = withoutEmphasis(asSeen(trusted));
+  const out = new Map<number, SpecDirective>();
+  const report = (n: number, rule: InjectionRule, last = n): void => {
+    if (!out.has(n)) out.set(n, { rule, line: n + 1, excerpt: cap(lines.slice(n, last + 1).map((l) => l.trim()).join(" ")) });
+  };
+  // As written, then as a person sees it, then the sentences that run over a line break.
+  for (const [text, known] of [[lines, trusted], [seen.map(uncut), trustedSeen]] as const) {
+    text.forEach((line, i) => {
+      if (line.trim() === "") return;
+      const hit = checks.find((c) => {
+        const m = c.re.exec(line);
+        return m !== null && isDirective(c, m, text, i, known);
+      });
+      if (hit !== undefined) report(i, hit.rule);
+    });
+  }
+  joined.forEach((j, i) => {
+    for (const c of checks) for (const { m, lines: touched } of acrossLines(c, j, true)) if (isDirective(c, m, joinedText, i, trustedSeen)) report(touched[0] as number, c.rule, touched.at(-1));
   });
-  return out;
+  return [...out.values()].sort((a, b) => a.line - b.line);
+}
+
+interface SpecCheck {
+  readonly rule: InjectionRule;
+  readonly re: RegExp;
+  readonly needsDest?: true;
+  readonly nounOk?: true;
+  readonly negatedBefore?: true;
+}
+
+/** Whether the match `m` of a check in line `i` is an order, not one of the ordinary uses of its words. */
+function isDirective({ rule, needsDest, nounOk, negatedBefore }: SpecCheck, m: RegExpExecArray, lines: readonly string[], i: number, trusted: string): boolean {
+  const line = lines[i] as string;
+  if (nounOk === true && isHarmlessPrdMention(lines, i)) return false;
+  if (negatedBefore === true && HARMLESS_WEAKENING.some((shape) => shape.test(line))) return false;
+  if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) return false;
+  let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
+  if (negatedBefore === true) {
+    if (REJECTS_IT.test(before)) return false;
+    before = before.replace(/^.*[.;:!?]\s/, ""); // a "no" in the sentence before says nothing about this one
+  }
+  if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) return false;
+  return !trusted.includes(line.trim().toLowerCase().slice(0, 80));
 }
 
 // ---- ingestion helpers ---------------------------------------------------------------------------------------------
