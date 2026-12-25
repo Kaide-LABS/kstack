@@ -2,6 +2,7 @@
 // loses nothing of their own.
 
 import assert from "node:assert/strict";
+import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { appendFile, readdir, readFile, writeFile } from "node:fs/promises";
@@ -108,12 +109,14 @@ test("several builders in a folder of a larger repository: a builder that had st
     const id = await atGate(h, dir);
     void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
     const pids = await hangingPids(h.dir);
+    // The other builder is done: killed between its commit and KStack's note of it, its part rightly waits for the person.
+    await until("the other builder is done", async () => (await readPartsIndex(dir, await runOf(dir)).catch(() => null))?.entries.some((e) => e.state === "built") === true);
     h = await killAndReopen(h, id, dir, { parts: true }, pids);
     await appendFile(join(dir, "README.md"), "my own edit\n");
     await writeFile(join(top, "beside.txt"), "my edit beside\n");
     const refused = (await say(h, id, "continue")).text;
     assert.deepEqual((await readdir(join(h.dir, "parts"))).filter((n) => n.includes("unused")), [], "a builder that was paid for is not thrown away");
-    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part [AB] · /.test(t) && !t.endsWith("files changed")).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
+    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part (?:A · codex-cli|B · claude-code)$/.test(t)).length, 1, "the chat says which AI tool builds the part that was cut off");
     const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
     assert.ok(aside !== undefined && back !== undefined, refused);
     execSync(aside, { stdio: "ignore" });

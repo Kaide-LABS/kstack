@@ -155,5 +155,5 @@ test("a hostile text is read in a second or two, however it is made", { timeout:
   const took = r.stdout.trim().split("\n").map((l) => JSON.parse(l) as [string, number, number]);
   assert.equal(took.length, cases.length, `stopped after ${JSON.stringify(took.at(-1))}: ${r.stderr}`);
   // Both kinds of reading together. A slow test machine may need longer than the limit, but it cannot change how the time grows.
-  assert.deepEqual(took.filter(([, ms, half]) => ms > SLOW_MS && ms > 3 * half), []);
+  assert.deepEqual(took.filter(([, ms, half]) => ms > SLOW_MS && ms > 2.5 * half), []);
 });
