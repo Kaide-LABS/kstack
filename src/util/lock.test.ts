@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { hostname, tmpdir, uptime } from "node:os";
 import { randomUUID } from "node:crypto";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import type { KillProbeFn } from "./lock.ts";
@@ -45,7 +45,7 @@ function killProbeFailingWith(code: string): KillProbeFn {
 /** Writes a lock file directly, bypassing acquireRunLock, so its `host`/`pid` can be chosen freely. */
 async function writeLockFile(
   dir: string,
-  info: { pid: number; runId: string; host: string; acquiredAt: string },
+  info: { pid: number; runId: string; host: string; acquiredAt: string; bootId?: string; uptime?: number },
 ): Promise<void> {
   await mkdir(osaDir(dir), { recursive: true });
   await writeFile(runLockPath(dir), JSON.stringify(info, null, 2) + "\n", "utf8");
@@ -120,6 +120,32 @@ test("a second acquire in the same directory while the holder is alive throws Lo
         return true;
       },
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("a lock from before a restart of the computer is free although another program has its process number now; without that proof it stays held", async () => {
+  const dir = await freshRepoDir();
+  try {
+    const left = { pid: process.ppid, runId: randomUUID(), host: hostname(), acquiredAt: new Date().toISOString() };
+    // An older lock, one from this start of the computer, and a restart that cannot be shown: a program that holds it may be alive.
+    for (const more of [{}, { uptime: 0 }, { uptime: uptime() - 1 }]) {
+      await writeLockFile(dir, { ...left, ...more });
+      await assert.rejects(() => acquireRunLock(dir, randomUUID()), LockHeldError, JSON.stringify(more));
+    }
+    // The computer has been running for a shorter time than when the lock was made.
+    await writeLockFile(dir, { ...left, uptime: uptime() + 3_600 });
+    const mine = await acquireRunLock(dir, randomUUID());
+    assert.equal(mine.pid, process.pid);
+    assert.ok(typeof mine.uptime === "number");
+    if (process.platform === "linux") {
+      assert.ok(typeof mine.bootId === "string");
+      await writeLockFile(dir, { ...left, bootId: mine.bootId, uptime: 0 });
+      await assert.rejects(() => acquireRunLock(dir, randomUUID()), LockHeldError);
+      await writeLockFile(dir, { ...left, bootId: "another-start", uptime: 0 });
+      assert.equal((await acquireRunLock(dir, randomUUID())).pid, process.pid);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -315,9 +341,11 @@ test("the lock file on disk matches the LockInfo shape", async () => {
     const parsed: unknown = JSON.parse(raw);
     assert.deepStrictEqual(Object.keys(parsed as Record<string, unknown>).sort(), [
       "acquiredAt",
+      ...(process.platform === "linux" ? ["bootId"] : []),
       "host",
       "pid",
       "runId",
+      "uptime",
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

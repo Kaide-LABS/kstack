@@ -10,8 +10,9 @@
 // `processLivenessVerdict` for why "the liveness probe failed" and "the lock was minted on another
 // host" are both treated as held, never as stale.
 
+import { readFileSync } from "node:fs";
 import { mkdir, open, readFile, unlink } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import { osaDir, runLockPath } from "./paths.ts";
 
@@ -21,6 +22,27 @@ export interface LockInfo {
   readonly runId: string;
   readonly host: string;
   readonly acquiredAt: string;
+  /** Which start of the computer the lock is from: Linux's own name for it, and how many seconds the computer had been running. Absent in older locks. */
+  readonly bootId?: string;
+  readonly uptime?: number;
+}
+
+/** Linux names every start of the computer; null elsewhere. */
+function currentBootId(): string | null {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when the computer was certainly restarted since the lock was made: then its holder is gone, whatever program has its process number now. No clock
+ * is used, because clocks are corrected. "Cannot tell" (an older lock, or a restart so long ago that the computer runs for longer now) is false.
+ */
+function restartedSince(info: LockInfo): boolean {
+  const boot = currentBootId();
+  return (info.bootId !== undefined && boot !== null && info.bootId !== boot) || (info.uptime !== undefined && uptime() < info.uptime);
 }
 
 function isNodeError(err: unknown): err is NodeJS.ErrnoException {
@@ -40,7 +62,7 @@ function parseLockInfo(raw: string): LockInfo | null {
       typeof d["host"] === "string" &&
       typeof d["acquiredAt"] === "string"
     ) {
-      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"] };
+      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}) };
     }
     return null;
   } catch {
@@ -86,7 +108,7 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    network filesystem -- there is nothing local to probe, and probing anyway would almost always
  *    report "not found" and steal a lock held by a live process on the other host. Refuse without
  *    probing, and name both hosts so an operator can actually diagnose it.
- * 2. **Alive.** The usual case: the holder's pid answers the probe.
+ * 2. **Alive.** The usual case: the holder's pid answers the probe. Not when the computer was restarted since: the pid then belongs to another program.
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
@@ -134,7 +156,7 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
       );
     }
 
-    const liveness = processLivenessVerdict(parsed.pid, killFn);
+    const liveness = restartedSince(parsed) ? "dead" : processLivenessVerdict(parsed.pid, killFn);
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).`,
@@ -185,11 +207,14 @@ export async function acquireRunLock(repoDir: string, runId: string): Promise<Lo
  * builder runs). Same contention and reclaim behaviour as {@link acquireRunLock}. The folder of `lockPath` must exist.
  */
 export async function acquireLockAt(lockPath: string, runId: string): Promise<LockInfo> {
+  const boot = currentBootId();
   const info: LockInfo = {
     pid: process.pid,
     runId,
     host: hostname(),
     acquiredAt: new Date().toISOString(),
+    ...(boot !== null ? { bootId: boot } : {}),
+    uptime: uptime(),
   };
 
   if ((await tryCreateLockFile(lockPath, info)) === "created") {

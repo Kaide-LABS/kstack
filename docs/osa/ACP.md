@@ -5,7 +5,7 @@ the conversation. You type what you want built, read the plan, approve the spec,
 
 The command is still called `harnessify` (`osa` is the same command). In the app, KStack introduces itself as "KStack".
 
-> **Use only one of terminal, MCP or ACP in a folder at a time.** They never work on the same *run*: whoever comes second is refused and told which process has it. But KStack does not stop two
+> **Use only one of terminal, MCP or ACP in a folder at a time.** They never work on the same *run*: whoever comes second is refused and told where the run is open, and what to do there. But KStack does not stop two
 > *different* runs, started in different ways, from getting in each other's way in one folder. For work side by side, use a separate folder (a git worktree) for each.
 
 ## Tested, and not tested
@@ -236,7 +236,7 @@ git -C "the folder" reset --keep <commit>
 A claim that a crash or a restart left behind ends by itself, after half a minute at most. If the message stays, some KStack process still runs: close T3 Code and any other app that uses KStack, wait half a
 minute, and open the chat again. If even that does not help, close them again and delete the folder `.osa/acp/folder` in your project. It holds nothing but these claims.
 
-A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. When no KStack runs any more, delete that file and reply `continue`.
+A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. After a restart of the computer it ends by itself in most cases. When the message stays and no KStack runs any more, delete that file and reply `continue`.
 
 ### What happens to a builder's folder that was not used
 
