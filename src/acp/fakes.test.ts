@@ -115,8 +115,16 @@ class FakeWorld {
     if (req === undefined) throw new Error("the fake provider got a turn it did not recognise");
     const marker = join(this.s.dir, "hung-once");
     this.turns += 1;
-    if (this.s.hang === "turn" || (this.s.hang === "turn-once" && this.turns >= (this.s.hangAt ?? 1) && (await readFile(marker, "utf8").catch(() => null)) === null)) {
-      await writeFile(marker, "x");
+    // Only one of two builders that start together hangs: whoever makes the marker file.
+    const isFirst = (): boolean => {
+      try {
+        writeFileSync(marker, "x", { flag: "wx" });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (this.s.hang === "turn" || (this.s.hang === "turn-once" && this.turns >= (this.s.hangAt ?? 1) && isFirst())) {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
