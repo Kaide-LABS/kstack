@@ -3,7 +3,7 @@
 // written: a git.exe or claude.cmd in it must not run. So a name is looked up only in PATH folders with a full path that lie outside the project,
 // and src/util/exec.ts starts the file that was found by its full path.
 
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -30,15 +30,21 @@ const entriesOf = (path: string): string[] => (WINDOWS ? (path.match(/(?:"[^"]*"
 const folderOf = (entry: string): string => (WINDOWS ? entry.replaceAll('"', "").trim() : entry);
 
 /** A full path: on Windows with a drive or a server, because `\tools` and `C:tools` depend on the current drive and folder. */
-const isFullPath = (folder: string): boolean => (WINDOWS ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder) : isAbsolute(folder));
+export const isFullPath = (folder: string): boolean => (WINDOWS ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder) : isAbsolute(folder));
 
 function isProgram(file: string): boolean {
   try {
     if (!statSync(file).isFile()) return false;
     if (!WINDOWS) accessSync(file, constants.X_OK);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // An app execution alias (tools from the Microsoft Store, winget): Windows starts it, but nobody may open it, so only lstat can look at it.
+    if (!WINDOWS || (err as NodeJS.ErrnoException).code !== "EACCES") return false;
+    try {
+      return !lstatSync(file).isDirectory();
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -55,11 +61,22 @@ function isInside(child: string, parent: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
+/** The person's home folder with its links resolved, or null for an account without one (some containers), where Node throws or gives an empty name. */
+function realHome(): string | null {
+  try {
+    const home = homedir();
+    return home === "" ? null : real(home);
+  } catch {
+    return null;
+  }
+}
+
 /** The outermost Git repository around `folder`, or null. One that holds the home folder (a person's dotfiles) is not a project. */
 function projectAround(folder: string): string | null {
+  const home = realHome();
   let found: string | null = null;
   for (let dir = resolve(folder); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git")) && !isInside(real(homedir()), real(dir))) found = dir;
+    if (existsSync(join(dir, ".git")) && (home === null || !isInside(home, real(dir)))) found = dir;
     if (dirname(dir) === dir) return found;
   }
 }
@@ -73,58 +90,69 @@ function startFolder(): string {
   }
 }
 
-/** What {@link findProgram} found: the file to start, or only one that must not be started (`refused`), or nothing. */
-export type FoundProgram = { readonly path: string; readonly refused: false } | { readonly path: string; readonly refused: true } | null;
+/**
+ * Says of a PATH folder whether a program may be taken from it: it is a full path, and it lies outside the projects around `cwd` and around the folder
+ * KStack was started in. Both are also looked at with their links resolved: a project opened through a link still belongs to its repository.
+ */
+export function trustedFolders(cwd: string): (folder: string) => boolean {
+  const starts = new Set([cwd, startFolder()].flatMap((f) => [resolve(f), real(f)]));
+  const projects = [...starts].map(projectAround).filter((p) => p !== null);
+  return (folder) => isFullPath(folder) && !projects.some((p) => isInside(resolve(folder), p) || isInside(real(folder), real(p)));
+}
+
+/** What {@link findProgram} found: the file to start, or why a file of that name is not started, or null when there is none. */
+export type FoundProgram = { readonly path: string } | { readonly refusal: string } | null;
 
 export interface FindOptions {
   /** The folder the program is started in. */
   readonly cwd: string;
   readonly env: Env;
-  /** The project's own command, which the person approved: PATH counts as it is written, also where it leads into the project (a virtual environment). */
-  readonly projectCommand: boolean;
+  /** Which PATH folders count ({@link trustedFolders}); all of them for the project's own command, which the person approved (a virtual environment). */
+  readonly trusted: (folder: string) => boolean;
   /** Windows: also find `.cmd`, `.bat` and the rest of PATHEXT, which only cmd.exe can start. */
   readonly shims: boolean;
 }
+
+/** How every refusal begins, see {@link isRefusal}. */
+const REFUSED = "KStack did not start ";
+
+/** Whether `text` says why KStack did not start a program it found. A person must read that text, not "not found": the tool may well be on PATH. */
+export const isRefusal = (text: string): boolean => text.startsWith(REFUSED);
 
 /** Looks up a bare program name. On Windows an .exe or .com anywhere on PATH comes before a `.cmd`, as it always did here. */
 export function findProgram(name: string, o: FindOptions): FoundProgram {
   const native = !WINDOWS ? [""] : [...(/\.(?:exe|com|cmd|bat)$/i.test(name) ? [""] : []), ".com", ".exe"];
   const others = WINDOWS && o.shims ? (envValue(o.env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "") : [];
   const folders = entriesOf(pathOf(o.env)).map(folderOf);
-  const projects = [o.cwd, startFolder()].map(projectAround).filter((p) => p !== null);
-  const trusted = (folder: string): boolean =>
-    o.projectCommand || (isFullPath(folder) && !projects.some((p) => isInside(resolve(folder), p) || isInside(real(folder), real(p))));
-  let refused: string | null = null;
+  let refusal: string | null = null;
   for (const extensions of [native, others]) {
     // The system would look in the working folder first on Windows, so a program there is worth a word when there is no other.
     for (const [i, folder] of [...(WINDOWS ? ["."] : []), ...folders].entries()) {
       for (const ext of extensions) {
         const file = resolve(o.cwd, folder, name + ext);
         if (!isProgram(file)) continue;
-        if ((!WINDOWS || i > 0) && trusted(folder)) return { path: file, refused: false };
-        refused ??= file;
+        if ((WINDOWS && i === 0) || !o.trusted(folder)) {
+          refusal ??=
+            `${REFUSED}${name}: it was found only at ${file}, which is inside the project or reached through a PATH entry that is not a full path. ` +
+            `A project can hold a harmful program under that name. Install ${name} outside the project and put the full path of its folder on PATH.`;
+        } else if (WINDOWS && file.includes("%") && !/\.(?:exe|com)$/i.test(file)) {
+          // cmd.exe would read `%name%` in the path as a variable, and no quoting stops that.
+          refusal ??= `${REFUSED}${name}: it was found only at ${file}, and Windows cannot safely start such a file from a folder with "%" in its name. Install ${name} in a folder without "%".`;
+        } else return { path: file };
       }
     }
   }
-  return refused === null ? null : { path: refused, refused: true };
-}
-
-/** The message for a tool that was found only where it must not be started. */
-export function refusedMessage(name: string, file: string): string {
-  return (
-    `KStack did not start ${name}: it was found only at ${file}, which is inside the project or reached through a PATH entry that is not a full path. ` +
-    `A project can hold a harmful program under that name. Install ${name} outside the project and put the full path of its folder on PATH.`
-  );
+  return refusal === null ? null : { refusal };
 }
 
 /**
- * The environment of a child: PATH without the entries that depend on the working folder, and on Windows the setting that keeps the child (cmd.exe, a
- * provider CLI that starts git) from looking in the working folder. Undefined means "inherit", as for spawn.
+ * The environment of a child: PATH with only the entries that `keep` accepts, and on Windows the setting that keeps the child (cmd.exe, a provider CLI
+ * that starts git) from looking in the working folder. Undefined means "inherit", as for spawn.
  */
-export function withoutWorkingFolderLookup(env: Readonly<Record<string, string>> | undefined): Readonly<Record<string, string>> | undefined {
+export function childEnvironment(env: Readonly<Record<string, string>> | undefined, keep: (folder: string) => boolean): Readonly<Record<string, string>> | undefined {
   const from: Env = env ?? process.env;
   const path = pathOf(from);
-  const kept = entriesOf(path).filter((e) => isFullPath(folderOf(e))).join(delimiter) || DEFAULT_PATH;
+  const kept = entriesOf(path).filter((e) => keep(folderOf(e))).join(delimiter) || DEFAULT_PATH;
   if (!WINDOWS && kept === path) return env;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(from)) if (v !== undefined && !(WINDOWS && k.toUpperCase() === "PATH")) out[k] = v;

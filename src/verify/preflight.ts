@@ -15,10 +15,11 @@ import { InternalError } from "../domain/errors.ts";
 import { PROVIDER_IDS } from "../domain/run.ts";
 import type { AuthProbeState, ProviderId, RawInvocationResult } from "../domain/run.ts";
 import { runProcess } from "../util/exec.ts";
+import { isRefusal } from "../util/program-path.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { gitVersion } from "./git.ts";
+import { gitRefusal, gitVersion } from "./git.ts";
 import { resolveKiroCliPath } from "./kiro-cli-path.ts";
 
 const CLI_PROBE_TIMEOUT_MS = 15_000;
@@ -146,6 +147,13 @@ function providerCommand(id: ProviderId): string {
  */
 export const MIN_HEALTHY_PROVIDERS = 1;
 
+/** What `<cli> --version` said. `refusal`: a tool of that name is there, but KStack does not start it (src/util/program-path.ts), and why. */
+export interface ProviderCliCheck {
+  readonly found: boolean;
+  readonly version: string | null;
+  readonly refusal?: string;
+}
+
 /**
  * Pure interpretation of a `<cli> --version` invocation's raw result. Exported (alongside the
  * other `parse*` functions below) so `checkProviderCli`/`checkProviderAuth` -- whose signatures
@@ -154,9 +162,9 @@ export const MIN_HEALTHY_PROVIDERS = 1;
  * {@link RawInvocationResult}, i.e. "injected fake process results" (PHASE_1_SPEC.md §1.6), with
  * no process spawned and no module-mocking machinery required.
  */
-export function parseProviderCliVersionResult(result: RawInvocationResult): { found: boolean; version: string | null } {
+export function parseProviderCliVersionResult(result: RawInvocationResult): ProviderCliCheck {
   if (result.exitCode !== 0) {
-    return { found: false, version: null };
+    return { found: false, version: null, ...(result.exitCode === null && isRefusal(result.stderr) ? { refusal: result.stderr } : {}) };
   }
   return { found: true, version: result.stdout.trim() };
 }
@@ -392,7 +400,7 @@ async function observeCopilotAuth(env: Readonly<Record<string, string | undefine
  * every provider's probe at once) was reported as "not found on PATH". A CLI that is really absent fails at once, so it never pays the second wait.
  * `run` is injectable for tests; the signature stays `(id)` for every existing caller.
  */
-export async function checkProviderCli(id: ProviderId, run: typeof runProcess = runProcess): Promise<{ found: boolean; version: string | null }> {
+export async function checkProviderCli(id: ProviderId, run: typeof runProcess = runProcess): Promise<ProviderCliCheck> {
   const probe = (timeoutMs: number): ReturnType<typeof runProcess> => run({ command: providerCommand(id), args: ["--version"], cwd: process.cwd(), timeoutMs });
   let result = await probe(CLI_PROBE_TIMEOUT_MS);
   if (result.timedOut) result = await probe(CLI_VERSION_RETRY_TIMEOUT_MS);
@@ -515,7 +523,7 @@ export async function buildProviderPreflightReport(id: ProviderId): Promise<Pref
 
   const reportProblems: string[] = [];
   if (!cli.found) {
-    reportProblems.push(NOT_FOUND_REMEDIATIONS[id]);
+    reportProblems.push(cli.refusal ?? NOT_FOUND_REMEDIATIONS[id]);
   } else if (!versionInRange) {
     reportProblems.push(
       `${id}: version ${cli.version ?? "unknown"} is outside the required range [${range.min}, ${range.maxExclusive}).`,
@@ -558,7 +566,7 @@ export async function runPreflight(repoDir: string): Promise<PreflightSummary> {
     problems.push(
       git.found
         ? `git ${git.version ?? "unknown"} is outside the required range [${TOOL_VERSION_RANGES.git.min}, ${TOOL_VERSION_RANGES.git.maxExclusive}). Install git >=2.40.0.`
-        : "git was not found. Install git >=2.40.0.",
+        : ((await gitRefusal(repoDir)) ?? "git was not found. Install git >=2.40.0."),
     );
   }
 
@@ -571,7 +579,7 @@ export async function runPreflight(repoDir: string): Promise<PreflightSummary> {
   // that is signed out is worth a line); until then every provider's remediation is a problem, because there is nothing to run on.
   const warnings: string[] = [];
   if (healthyCount >= MIN_HEALTHY_PROVIDERS) {
-    for (const report of providers) if (report.cliFound && report.problems.length > 0) warnings.push(...report.problems);
+    for (const report of providers) if (report.problems.length > 0 && (report.cliFound || report.problems.some(isRefusal))) warnings.push(...report.problems);
   } else {
     for (const report of providers) problems.push(...report.problems);
   }

@@ -7,7 +7,7 @@
 // one plain sentence the person can act on.
 
 import { stat } from "node:fs/promises";
-import { gitPathsOf, hasUnmergedEntries, headState, isAncestor, isInsideWorkTree, revParse } from "../verify/git.ts";
+import { gitPathsOf, gitRefusal, hasUnmergedEntries, headState, isAncestor, isInsideWorkTree, revParse } from "../verify/git.ts";
 
 export interface ResumeSafetyInput {
   readonly repoDir: string;
@@ -40,7 +40,7 @@ async function exists(path: string): Promise<boolean> {
 export async function checkResumeSafety(input: ResumeSafetyInput): Promise<ResumeSafety> {
   const { repoDir } = input;
   if (!(await isInsideWorkTree(repoDir))) {
-    return { ok: false, reasons: [`the working tree ${repoDir} is missing or is not a git working tree`] };
+    return { ok: false, reasons: [(await gitRefusal(repoDir)) ?? `the working tree ${repoDir} is missing or is not a git working tree`] };
   }
   const reasons: string[] = [];
 

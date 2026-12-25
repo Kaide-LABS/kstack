@@ -62,7 +62,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
-import { findProgram, refusedMessage, windowsProgram, withoutWorkingFolderLookup } from "./program-path.ts";
+import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
 // ---- cancellation ----------------------------------------------------------------------------------------------------------------
 // A run is cancelled from outside the pipeline (osa_cancel), and the pipeline has no signal parameter threaded through its dozens of call
@@ -199,6 +199,11 @@ export interface RunProcessOptions {
    * left as they are. The working folder itself is still not searched for a bare name.
    */
   readonly projectCommand?: boolean;
+  /**
+   * A turn after the person approved the build: the child keeps the PATH entries that lead into the project (an active virtual environment), as long as
+   * they are full paths. The program itself is still not taken from there. Everything else gets a PATH without them.
+   */
+  readonly keepProjectPath?: boolean;
   /**
    * Returns stdout byte for byte: each byte becomes one character (latin1), so a binary blob is not mangled by UTF-8 decoding. The caller turns the
    * string back into bytes with `Buffer.from(stdout, "latin1")`. Off by default: stdout is UTF-8 text.
@@ -441,15 +446,16 @@ interface StartPlan {
  * The one place that decides which file a bare program name starts (see src/util/program-path.ts), and with which environment. A string is the reason
  * why nothing is started. A command given as a path is left alone.
  */
-function planStart(o: Pick<RunProcessOptions, "command" | "args" | "cwd" | "env" | "noShellFallback" | "projectCommand">): StartPlan | string {
+function planStart(o: Pick<RunProcessOptions, "command" | "args" | "cwd" | "env" | "noShellFallback" | "projectCommand" | "keepProjectPath">): StartPlan | string {
   const windows = process.platform === "win32";
-  const projectCommand = o.projectCommand === true;
-  const plan: StartPlan = { command: o.command, args: o.args, env: projectCommand ? o.env : withoutWorkingFolderLookup(o.env), viaCmdShim: false };
+  const trusted = o.projectCommand === true ? () => true : trustedFolders(o.cwd);
+  const env = o.projectCommand === true ? o.env : childEnvironment(o.env, o.keepProjectPath === true ? isFullPath : trusted);
+  const plan: StartPlan = { command: o.command, args: o.args, env, viaCmdShim: false };
   if (windows && /^cmd(?:\.exe)?$/i.test(o.command)) return { ...plan, command: windowsProgram("cmd.exe") };
   if (o.command.includes("/") || (windows && o.command.includes("\\"))) return plan;
-  const found = findProgram(o.command, { cwd: o.cwd, env: o.env ?? process.env, projectCommand, shims: o.noShellFallback !== true });
+  const found = findProgram(o.command, { cwd: o.cwd, env: o.env ?? process.env, trusted, shims: o.noShellFallback !== true });
   if (found === null) return `spawn ${o.command} ENOENT`;
-  if (found.refused) return refusedMessage(o.command, found.path);
+  if ("refusal" in found) return found.refusal;
   if (!windows || o.noShellFallback === true || /\.(?:exe|com)$/i.test(found.path)) return { ...plan, command: found.path };
   const line = buildWindowsCmdRelaunch(found.path, o.args);
   return line === null ? `spawn ${o.command} ENOENT` : { ...plan, command: windowsProgram("cmd.exe"), args: line, viaCmdShim: true };
@@ -1089,7 +1095,7 @@ function spawnMonitored(
  */
 export function runInteractive(commandLine: string, cwd: string): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = spawn(commandLine, { cwd, env: withoutWorkingFolderLookup(undefined), stdio: "inherit", shell: process.platform === "win32" ? windowsProgram("cmd.exe") : true });
+    const child = spawn(commandLine, { cwd, env: childEnvironment(undefined, trustedFolders(cwd)), stdio: "inherit", shell: process.platform === "win32" ? windowsProgram("cmd.exe") : true });
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code));
   });

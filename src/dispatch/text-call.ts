@@ -84,6 +84,8 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
         args: invocation.args,
         cwd: invocation.cwd,
         env: { ...baseEnv, ...invocation.env },
+        // Only the checks of the finished work may run commands, and they come after the approval.
+        ...(req.execute === true ? { keepProjectPath: true } : {}),
         stdin: invocation.stdin,
         timeoutMs: req.timeoutMs,
       });

@@ -70,6 +70,10 @@ harnessify "Build a command line tool that counts the words in text files and pr
 
 Harnessify shows a plain-language plan and asks you to confirm once; after that it runs on its own.
 
+Install your AI tools and git for your account or your computer, not inside the project. Harnessify does not start a tool that lies only in the
+project's repository (for example after `npm install --save-dev` and `npx`), because a project can hold a harmful program under that name.
+In a subfolder of a larger repository it commits and resets only that folder. If a builder changed files beside it, you are told which ones.
+
 ## Use Harnessify from your AI tool (MCP)
 
 Harnessify is also a local MCP server, so you can build from inside Claude Code, Cursor, VS Code or any MCP client instead of the terminal.

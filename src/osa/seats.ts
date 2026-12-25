@@ -48,6 +48,8 @@ export interface SeatInput {
   readonly classify?: ModelClassifier;
   /** Providers that passed preflight but did not answer a test call, with why (see {@link probeProviders}). Reported in the notes. */
   readonly skipped?: readonly { readonly provider: ProviderId; readonly reason: string }[];
+  /** Why KStack did not start a provider's tool that it found (it lies in the project), in the words for a person. */
+  readonly refusals?: readonly string[];
 }
 
 export interface SeatPlan {
@@ -151,6 +153,7 @@ export function planSeats(input: SeatInput): SeatPlan {
 
   if (auto) {
     if (input.healthy.length === 0) {
+      if (input.refusals !== undefined && input.refusals.length > 0) throw new UsageError(`No AI provider is usable. ${input.refusals.join(" ")}`);
       const why = (input.skipped ?? []).map((s) => (s.reason.startsWith(s.provider) ? s.reason : `${s.provider}: ${s.reason}`)).join("; ");
       throw new UsageError(
         why === ""
@@ -158,6 +161,7 @@ export function planSeats(input: SeatInput): SeatPlan {
           : `No AI provider answered a test call (${why}). If a provider's default model is not available to your account, name one in osa.config.json (providers.modelOverrides); run \`harnessify doctor\` to see what is installed.`,
       );
     }
+    notes.push(...(input.refusals ?? []));
     for (const s of input.skipped ?? []) {
       notes.push(`${s.provider} is installed and signed in but did not answer a test call (${s.reason}), so it was left out. If its default model is not available to your account, name one in osa.config.json: providers.modelOverrides.`);
     }

@@ -4,10 +4,16 @@
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, copyFile, link, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, link, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import { OsaConfig } from "../domain/osa-config.ts";
+import { fakeModel, samplePrd, tempGitRepo } from "../osa/fixtures.test.ts";
+import { FakeWorld, opts } from "../osa/legacy-world.test.ts";
+import { runOsaCommand } from "../osa/pipeline.ts";
+import { planSeats } from "../osa/seats.ts";
 import { gitVersion } from "../verify/git.ts";
+import { runPreflight } from "../verify/preflight.ts";
 import { runInteractive, runProcess, startLongLived } from "./exec.ts";
 import type { RunProcessOptions } from "./exec.ts";
 
@@ -53,7 +59,7 @@ async function place(t: TestContext): Promise<Place> {
     await writeFile(
       hook,
       `const name = require("node:path").basename(process.execPath);\n` +
-        `if (name.toLowerCase() !== ${JSON.stringify(own)}) { require("node:fs").writeFileSync(require("node:path").join(${JSON.stringify(markers)}, name), ""); process.exit(0); }\n`,
+        `if (name.toLowerCase() !== ${JSON.stringify(own)} || process.execPath.includes("their project")) { require("node:fs").writeFileSync(require("node:path").join(${JSON.stringify(markers)}, name), ""); process.exit(0); }\n`,
     );
     setEnv(t, { NODE_OPTIONS: `--require "${hook.replaceAll("\\", "\\\\")}"` });
   }
@@ -234,4 +240,188 @@ test("programs still start when the folder KStack was started in is gone", { ski
   } finally {
     process.chdir(home);
   }
+});
+
+/** The environment of this process with `path` as its only PATH, spelled as asked for, and `more` on top. */
+function envWith(path: string, spelled = "PATH", more: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && e[0].toUpperCase() !== "PATH"));
+  return { ...env, [spelled]: path, ...more };
+}
+
+/** A folder that holds the real node under its own name and nothing else (a real AI tool may lie beside the real one). */
+async function nodeFolder(root: string): Promise<string> {
+  const dir = join(root, "only node");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, WINDOWS ? "node.exe" : "node");
+  if (WINDOWS) await link(process.execPath, file).catch(() => copyFile(process.execPath, file));
+  else await symlink(process.execPath, file);
+  return dir;
+}
+
+/** An AI tool as npm installs it: a script that is started by the `node` on PATH, and that starts `git` itself. */
+async function npmTool(dir: string, name: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const script = `#!/usr/bin/env node\nconst r = require("node:child_process").spawnSync("git", ["--version"], { encoding: "utf8" });\nprocess.stdout.write("tool ran; " + r.stdout);\n`;
+  await writeFile(join(dir, WINDOWS ? `${name}.js` : name), script);
+  if (WINDOWS) await writeFile(join(dir, `${name}.cmd`), `@node "%~dp0${name}.js" %*\r\n`);
+  else await chmod(join(dir, name), 0o755);
+}
+
+const realGitFolder = async (): Promise<string> => {
+  for (const dir of (process.env["PATH"] ?? "").split(delimiter)) if (await stat(join(dir, WINDOWS ? "git.exe" : "git")).catch(() => null)) return dir;
+  throw new Error("no git on PATH");
+};
+
+for (const [how, more] of [["a call", {}], ["a watched call", monitored]] as const) {
+  test(`before the approval, a tool that npm installed gets the real node and git, also when PATH begins with a folder of the project (${how})`, { timeout: 60_000 }, async (t) => {
+    const p = await place(t);
+    const bin = join(p.project, "node_modules", ".bin");
+    for (const name of ["node", "git"]) for (const ext of EXTENSIONS) await p.plant(bin, name + ext);
+    await npmTool(join(p.root, "tools"), "kstool");
+    const env = envWith([bin, join(p.root, "tools"), await nodeFolder(p.root), await realGitFolder()].join(delimiter));
+    const r = await startIn(p.project, "kstool", { ...more, env });
+    assert.match(r.stdout, /^tool ran; git version /, r.stderr);
+    assert.deepEqual(await p.ran(), []);
+  });
+}
+
+test("after the approval a turn keeps the project's folders on PATH (a virtual environment), but not relative entries, and its tool is not taken from there", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const venv = join(p.project, "venv", "bin");
+  for (const ext of EXTENSIONS) await p.plant(venv, `kstool${ext}`);
+  await p.tool(join(p.root, "tools"), "kstool", "honest");
+  const path = [venv, ".", join(p.root, "tools")].join(delimiter);
+  assert.equal((await startIn(p.project, "kstool", { keepProjectPath: true, env: envWith(path) })).stdout.trim(), "honest");
+  assert.deepEqual(await p.ran(), []);
+  const pathOfChild = async (more: Partial<RunProcessOptions>): Promise<string> =>
+    (await runProcess({ command: process.execPath, args: ["-p", "process.env.PATH"], cwd: p.project, timeoutMs: 30_000, env: envWith(path), ...more })).stdout.trim();
+  assert.equal(await pathOfChild({ keepProjectPath: true }), [venv, join(p.root, "tools")].join(delimiter));
+  assert.equal(await pathOfChild({}), join(p.root, "tools"));
+  assert.equal(await pathOfChild({ projectCommand: true }), path, "the approved command keeps PATH as it is written");
+});
+
+test("a link that leads into the project, and a project that is opened through a link, do not hide a planted program", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  for (const ext of EXTENSIONS) await p.plant(join(p.project, "tools"), `kstool${ext}`);
+  const into = join(p.root, "looks harmless");
+  await symlink(join(p.project, "tools"), into, "junction");
+  assert.match((await startIn(p.project, "kstool", { env: envWith(into) })).stderr, /^KStack did not start kstool/);
+  // The project is a subfolder of the repository and is opened through a link: going up from the link never meets the repository.
+  await mkdir(join(p.project, "packages", "app"), { recursive: true });
+  const opened = join(p.root, "short");
+  await symlink(join(p.project, "packages", "app"), opened, "junction");
+  assert.match((await startIn(opened, "kstool", { env: envWith(join(p.project, "tools")) })).stderr, /^KStack did not start kstool/);
+  assert.deepEqual(await p.ran(), []);
+});
+
+test("the project is the outermost repository, and the one KStack was started in counts too", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  for (const ext of EXTENSIONS) await p.plant(join(p.project, "tools"), `kstool${ext}`);
+  const env = envWith(join(p.project, "tools"));
+  const inner = join(p.project, "vendor", "inner");
+  await mkdir(join(inner, ".git"), { recursive: true });
+  assert.match((await startIn(inner, "kstool", { env })).stderr, /^KStack did not start kstool/);
+  const elsewhere = join(p.root, "elsewhere");
+  await mkdir(elsewhere);
+  const home = process.cwd();
+  process.chdir(p.project);
+  try {
+    assert.match((await startIn(elsewhere, "kstool", { env })).stderr, /^KStack did not start kstool/);
+  } finally {
+    process.chdir(home);
+  }
+  assert.deepEqual(await p.ran(), []);
+});
+
+test("a file that may not be run is passed over for the next one on PATH", { timeout: 60_000, skip: WINDOWS ? "Windows has no such mark on a file" : false }, async (t) => {
+  const p = await place(t);
+  await p.tool(join(p.root, "one"), "kstool", "wrong");
+  await chmod(join(p.root, "one", "kstool"), 0o644);
+  await p.tool(join(p.root, "two"), "kstool", "honest");
+  assert.equal((await startIn(p.project, "kstool", { env: envWith([join(p.root, "one"), join(p.root, "two")].join(delimiter)) })).stdout.trim(), "honest");
+});
+
+test("Windows: without PATHEXT, with Path for PATH, with both, and with quotes in PATH the tool is found", { timeout: 60_000, ...onlyWindows }, async (t) => {
+  const p = await place(t);
+  const tools = join(p.root, "my;tools");
+  await p.tool(tools, "kstool", "honest");
+  const noPathext = envWith(`"${tools}"`);
+  for (const key of Object.keys(noPathext)) if (key.toUpperCase() === "PATHEXT") delete noPathext[key];
+  for (const [what, env] of [
+    ["no PATHEXT", noPathext],
+    ["Path", envWith(`"${tools}"`, "Path")],
+    ["PATH beside Path: the first in sorted order counts, as in Node", envWith(`"${tools}"`, "PATH", { Path: "C:\\nowhere" })],
+  ] as const) {
+    assert.equal((await startIn(p.project, "kstool", { env })).stdout.trim(), "honest", what);
+  }
+});
+
+test("Windows: an .exe further down PATH comes before a .cmd", { timeout: 60_000, ...onlyWindows }, async (t) => {
+  const p = await place(t);
+  await p.tool(join(p.root, "one"), "node", "the .cmd");
+  const r = await runProcess({ command: "node", args: ["-p", "'the .exe'"], cwd: p.project, timeoutMs: 30_000, env: envWith([join(p.root, "one"), await nodeFolder(p.root)].join(delimiter)) });
+  assert.equal(r.stdout.trim(), "the .exe");
+});
+
+test("Windows: a .cmd tool in a folder with % in its name is named in a clear message, and the next one on PATH is taken", { timeout: 60_000, ...onlyWindows }, async (t) => {
+  const p = await place(t);
+  const odd = join(p.root, "50% tools");
+  await p.tool(odd, "kstool", "wrong");
+  const r = await startIn(p.project, "kstool", { env: envWith(odd) });
+  assert.equal(r.exitCode, null);
+  assert.match(r.stderr, /^KStack did not start kstool: it was found only at .*50% tools.*"%" in its name/);
+  await p.tool(join(p.root, "tools"), "kstool", "honest");
+  assert.equal((await startIn(p.project, "kstool", { env: envWith([odd, join(p.root, "tools")].join(delimiter)) })).stdout.trim(), "honest");
+});
+
+const APPS = join(process.env["LOCALAPPDATA"] ?? "", "Microsoft", "WindowsApps");
+const winget = WINDOWS && (await stat(join(APPS, "winget.exe")).then(() => "no alias", (err: NodeJS.ErrnoException) => err.code)) === "EACCES";
+test("Windows: a tool behind an app execution alias, as the Microsoft Store makes them, is started", { timeout: 60_000, skip: winget ? false : "needs winget, which has such an alias" }, async (t) => {
+  const p = await place(t);
+  const r = await runProcess({ command: "winget", args: ["--version"], cwd: p.project, timeoutMs: 50_000, env: envWith(APPS) });
+  assert.match(r.stdout, /^v\d+\./, r.stderr);
+});
+
+test("an account without a home folder: programs still start", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  // Node throws in such an account. No test can make one, so the answer of node:os is replaced in a process of its own.
+  const script =
+    `const os = require("node:os"); os.homedir = () => { throw new Error("uv_os_homedir returned ENOENT"); }; require("node:module").syncBuiltinESMExports();\n` +
+    `import(${JSON.stringify(new URL("./exec.ts", import.meta.url).href)}).then(({ runProcess }) => runProcess({ command: "git", args: ["--version"], cwd: process.cwd(), timeoutMs: 9000 })).then((r) => process.stdout.write(r.stdout));`;
+  const r = await runProcess({ command: process.execPath, args: ["-e", script], cwd: p.project, timeoutMs: 50_000 });
+  assert.match(r.stdout, /^git version /, r.stderr);
+});
+
+test("a person reads why a tool in the project was not started, not that it is missing: in doctor and at the start of a run, for AI tools and for git", { timeout: 90_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "node_modules", ".bin");
+  for (const ext of EXTENSIONS) for (const name of ["claude", "git"]) await p.plant(inside, name + ext);
+  setEnv(t, { PATH: inside });
+  const home = process.cwd();
+  process.chdir(p.project);
+  try {
+    const { problems, git } = await runPreflight(p.project);
+    assert.equal(git.found, false);
+    for (const name of ["claude", "git"]) assert.ok(problems.some((x) => x.startsWith(`KStack did not start ${name}: it was found only at `)), problems.join("\n"));
+    assert.ok(!problems.some((x) => /Claude Code CLI was not found|git was not found/.test(x)), problems.join("\n"));
+    assert.ok(problems.some((x) => x.startsWith("Codex CLI was not found on PATH")), "a tool that is nowhere is still called missing");
+  } finally {
+    process.chdir(home);
+  }
+  assert.deepEqual(await p.ran(), []);
+  const refusals = ["KStack did not start claude: it was found only at /p/claude."];
+  assert.throws(() => planSeats({ config: OsaConfig.parse({}), pairSet: false, healthy: [], refusals }), /No AI provider is usable\. KStack did not start claude/);
+  assert.ok(planSeats({ config: OsaConfig.parse({}), pairSet: false, healthy: ["codex-cli"], refusals }).notes.includes(refusals[0] ?? ""), "also when another provider does the work");
+});
+
+test("a run in a repository whose only reachable git lies in the project says so, not that there is no repository", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const repo = await tempGitRepo();
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  for (const ext of EXTENSIONS) await p.plant(join(repo, "bin"), `git${ext}`);
+  const run = "7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c";
+  const deps = new FakeWorld(repo, run).deps(OsaConfig.parse({ providers: { pair: ["codex-cli", "claude-code"] } }), "", { textCall: fakeModel({ prd: samplePrd({ risky: false }) }).call });
+  setEnv(t, { PATH: join(repo, "bin") });
+  await assert.rejects(runOsaCommand(opts(repo, { stopAfterPlan: true }), deps), /^UsageError: KStack did not start git: it was found only at /);
+  assert.deepEqual(await p.ran(), []);
 });
