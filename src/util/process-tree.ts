@@ -141,6 +141,7 @@ export async function beganAt(pid: number, start: string): Promise<boolean | nul
   }).catch(() => null);
   const text = asked?.exitCode === 0 ? asked.stdout.trim() : "";
   const began = text === "" ? NaN : win ? Number(text) : Date.parse(`${text} UTC`);
-  // Both are the clock at the start of the process, read a moment apart.
-  return Number.isNaN(began) ? null : Math.abs(began - Number(start)) < 10_000;
+  // Both are the clock at the start of the process. The system reads it first, on a busy machine some seconds earlier; a later process began after it.
+  const later = began - Number(start);
+  return Number.isNaN(began) ? null : later > -10_000 && later < 500;
 }
