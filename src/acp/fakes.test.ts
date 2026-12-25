@@ -117,7 +117,8 @@ class FakeWorld {
     const req = this.byPrompt.get(String(o.stdin ?? ""));
     if (req === undefined) throw new Error("the fake provider got a turn it did not recognise");
     const marker = join(this.s.dir, "hung-once");
-    this.turns += 1;
+    // Read before anything is awaited: a builder that starts beside this one counts too.
+    const turn = (this.turns += 1);
     // Only one of two builders that start together hangs: whoever makes the marker file.
     const isFirst = (): boolean => {
       try {
@@ -131,7 +132,7 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
-    return this.turn(req);
+    return this.turn(req, turn);
   };
 
   private async commit(dir: string, rel: string, content: string): Promise<FileRef> {
@@ -152,13 +153,13 @@ class FakeWorld {
     by(top, "commit", "-qm", "the person's commit", "--", "beside.txt");
   }
 
-  private async turn(req: TurnRequest): Promise<RawInvocationResult> {
+  private async turn(req: TurnRequest, turn: number): Promise<RawInvocationResult> {
     const dir = req.repoDir;
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
-    const meanwhile = this.s.personCommits?.turn === this.turns;
+    const meanwhile = this.s.personCommits?.turn === turn;
     if (meanwhile) this.personCommits(dir);
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
     for (const rel of ["a-p1.txt", "b-p1.txt"]) {
