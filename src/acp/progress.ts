@@ -15,7 +15,7 @@ import type { TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { osaDir } from "../util/paths.ts";
 import { inline, quoteList } from "./quote.ts";
-import { blobContentAt, changedPathsNoRenames, isOsaPath } from "../verify/git.ts";
+import { blobContentAt, changedPathsNoRenames, isOsaPath, projectIn } from "../verify/git.ts";
 
 /** Sends one update; false when the client could not be reached. */
 export type SendUpdate = (update: SessionUpdate) => Promise<boolean>;
@@ -291,7 +291,7 @@ export class RunFollower {
     if (parts.length > 0) {
       const worktrees = (await readWorktreeRegistry(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
       for (const w of worktrees) {
-        const own = await readTurnLedger(w.path, this.runId).catch(() => null);
+        const own = await projectIn(w.path, this.repoDir).then((dir) => readTurnLedger(dir, this.runId)).catch(() => null);
         if (own !== null) this.partTurns.set(w.part, own.entries);
       }
     }

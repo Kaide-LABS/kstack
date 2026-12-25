@@ -159,6 +159,7 @@ export const SETTING_RULES: Readonly<Record<string, SettingRule>> = {
   roles: ai,
   "monitor.stallSeconds": free,
   notify: free,
+  allowProjectSettings: own("a permission for the project's own Claude Code settings"),
 };
 
 /** The name in the table that covers `key`, or null. */

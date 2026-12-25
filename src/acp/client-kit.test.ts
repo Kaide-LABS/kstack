@@ -160,6 +160,18 @@ export async function repo(): Promise<string> {
   return realpath(await tempGitRepo("kstack-acp-repo-"));
 }
 
+/** A project in the folder `pkg` of a larger repository, with a file `beside.txt` next to it. */
+export async function repoInFolder(): Promise<{ readonly top: string; readonly dir: string }> {
+  const top = await repo();
+  const dir = join(top, "pkg");
+  await mkdir(dir);
+  await writeFile(join(dir, "README.md"), "a package\n");
+  await writeFile(join(top, "beside.txt"), "first\n");
+  git(top, "add", "-A");
+  git(top, "commit", "-qm", "a larger repository");
+  return { top, dir };
+}
+
 /** Every line of stdout is one JSON-RPC 2.0 message, and nothing else is there. */
 export function assertProtocolOnly(stdout: string): void {
   assert.ok(stdout.endsWith("\n"), "the last message is complete");

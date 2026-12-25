@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
+import { projectPrefix } from "../verify/git.ts";
 import { codeBlock } from "./quote.ts";
 
 /** What exists only for an MCP client or in a terminal. */
@@ -123,11 +124,11 @@ async function takeOffLines(t: TakeOff): Promise<readonly string[] | string> {
   ];
 }
 
-/** Everything that keeps the builders' work out of the project, and nothing of KStack's own. `os[a]` because git refuses a line that names an ignored folder. */
-async function stashPaths(repoDir: string): Promise<string> {
-  const inSubfolder = (await askGit(repoDir, "rev-parse", "--show-prefix")) !== "";
-  return `":(top)" ":(exclude,top,glob).os[a]/**"${inSubfolder ? ' ":(exclude,glob).os[a]/**"' : ""}`;
-}
+/**
+ * Everything that keeps the builders' work out of the project, and nothing of KStack's own: the project's folder, as in src/verify/git.ts. In a subfolder of a
+ * repository the files beside it are not in the way and stay as they are. `os[a]` because git refuses a line that names an ignored folder.
+ */
+const STASH_PATHS = '"." ":(exclude,glob).os[a]/**"';
 
 /** Whether the merge that is open in the project is KStack's own: of nothing but the tips of this run's builders. */
 async function isOwnMerge(repoDir: string, runId: string): Promise<boolean> {
@@ -144,16 +145,19 @@ export async function wayOutOf(repoDir: string, runId: string, why: string): Pro
   const git = `git -C ${shellWord(repoDir)} stash`;
   const shell = WHICH_SHELL([repoDir]);
   if (/The main repository has [^\n]*? outside \.osa\. Nothing was merged/.test(why)) {
+    // Of the whole repository: one such file anywhere makes git refuse.
     const soon = await askGit(repoDir, "diff", "--name-only", "--diff-filter=A");
+    const inSubfolder = (await projectPrefix(repoDir)) !== "";
     return [
       "**The builders' work cannot be put together yet:** your project has changes that are not committed, and KStack does not mix them with its own.",
       ...(soon !== null && soon !== "" ? ["You marked a new file with `git add -N`, and git cannot put that aside. Run `git add` for it first."] : []),
-      `To put them aside, run this in a terminal${shell}:\n${codeBlock(`${git} push --include-untracked -- ${await stashPaths(repoDir)}`)}`,
+      `To put them aside, run this in a terminal${shell}:\n${codeBlock(`${git} push --include-untracked -- ${STASH_PATHS}`)}`,
       `Then reply \`continue\`. When the build has finished, this brings them back:\n${codeBlock(`${git} pop --index`)}`,
       "If git cannot bring them back because the build changed the same files, it keeps them put aside: run the last line without `--index` then, and git marks the places to decide. If it says that a file already exists, the build made a file you had too: everything else is back, and `git show \"stash@{0}^3:<the file>\"` shows yours. If a merge or rebase of yours is not finished, finish it first: git cannot put that aside.",
+      ...(inSubfolder ? ["Your project is a folder of a larger repository: changes in the folders beside it are not in the way and stay where they are. If some of them are staged, git may answer the last line with \"conflicts in index\": run it without `--index` then."] : []),
     ].join("\n\n");
   }
-  if (/A merge is already in progress in the main repository|a merge is in progress; finish it/.test(why)) {
+  if (/A merge is already in progress in the main repository|a merge is in progress; (?:finish it|if it is your own)/.test(why)) {
     if (!(await isOwnMerge(repoDir, runId))) return "A merge of yours is not finished in your project. Finish it, or stop it, and commit or copy what you want to keep. Then reply `continue`.";
     return [
       "**`continue` alone cannot go on yet:** KStack was cut off while it put the builders' work together, and its merge is still open in your project. The builders' work itself is safe on their own branches.",

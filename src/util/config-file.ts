@@ -38,7 +38,7 @@ export interface LoadedOsaConfig {
 /** The env var that names the user-level defaults file (an absolute path). */
 export const USER_CONFIG_ENV = "OSA_USER_CONFIG";
 
-/** Folders whose own Claude Code settings the person allows (src/util/claude-settings.ts). Only the user-level file may hold it. */
+/** Folders whose own Claude Code settings the person allows (src/util/claude-settings.ts). Only the user-level file may hold it: its rule in SETTING_RULES says so. */
 export const ALLOWED_SETTINGS_KEY = "allowProjectSettings";
 
 /** Options of {@link loadOsaConfig}; both exist so tests never touch the real environment or home folder. */
@@ -230,9 +230,6 @@ export async function loadOsaConfig(repoDir: string, options: LoadOptions = {}):
   const userText = userPath === null ? null : await readIfExists(userPath);
 
   const repo = primary === null ? null : { path: primaryPath, json: parseJsonFile(primary, primaryPath) };
-  if (repo !== null && isPlainObject(repo.json) && Object.hasOwn(repo.json, ALLOWED_SETTINGS_KEY)) {
-    throw new UsageError(`Config file "${primaryPath}" sets "${ALLOWED_SETTINGS_KEY}". A project cannot allow its own settings; only your own config (~/.osa/config.json) can.`, { path: primaryPath });
-  }
   if (repo !== null) refuseHomeOnly(repo, userPath);
   const user = userPath === null || userText === null ? null : { path: userPath, json: parseJsonFile(userText, userPath) };
   const combined = repo === null ? null : combineSettings(repo.json, user?.json, resolved.name, userPath ?? "~/.osa/config.json");

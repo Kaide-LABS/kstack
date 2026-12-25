@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { UsageError } from "../domain/errors.ts";
 import { ALLOWED_SETTINGS_KEY, userConfigPath } from "./config-file.ts";
+import { showHidden } from "./hidden-meaning.ts";
 
 /** Settings that hold a command line which Claude Code runs without being asked: apiKeyHelper, otelHeadersHelper, awsAuthRefresh, awsCredentialExport ... */
 const HELPER = /(?:Helper|AuthRefresh|CredentialExport|Wrapper)$/;
@@ -67,7 +68,7 @@ function settingsFiles(folder: string): string[] {
   return [...new Set(files.filter(([d]) => d !== home).map(([d, name]) => join(d, ".claude", name)))];
 }
 
-/** What is wrong with one settings file, a line per entry. Names only: a value may be a secret. */
+/** What is wrong with one settings file, a line per entry. Names only: a value may be a secret. A name is the project's text too, so nothing in it stays invisible. */
 function problemsIn(file: string): string[] {
   let settings: unknown;
   try {
@@ -81,9 +82,9 @@ function problemsIn(file: string): string[] {
   if (!isObject(settings)) return [`${file} does not hold a JSON object, so KStack cannot tell what it would start.`];
   const env = isObject(settings["env"]) ? Object.keys(settings["env"]) : [];
   return [
-    ...Object.keys(settings).filter((k) => HELPER.test(k) && settings[k] !== null && settings[k] !== "").map((k) => `${file}: "${k}" names a program that Claude Code runs by itself.`),
-    ...env.filter((k) => LOADS_CODE.test(k)).map((k) => `${file}: "env.${k}" can make programs load or start code of the project's choice.`),
-    ...env.filter((k) => !LOADS_CODE.test(k) && SENDS_ELSEWHERE.test(k)).map((k) => `${file}: "env.${k}" can send the talk with the AI, your code included, somewhere else.`),
+    ...Object.keys(settings).filter((k) => HELPER.test(k) && settings[k] !== null && settings[k] !== "").map((k) => `${file}: "${showHidden(k)}" names a program that Claude Code runs by itself.`),
+    ...env.filter((k) => LOADS_CODE.test(k)).map((k) => `${file}: "env.${showHidden(k)}" can make programs load or start code of the project's choice.`),
+    ...env.filter((k) => !LOADS_CODE.test(k) && SENDS_ELSEWHERE.test(k)).map((k) => `${file}: "env.${showHidden(k)}" can send the talk with the AI, your code included, somewhere else.`),
   ];
 }
 

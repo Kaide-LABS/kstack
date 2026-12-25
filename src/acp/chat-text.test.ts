@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { checkResumeSafety } from "../osa/resume-safety.ts";
 import { workingTreeChanges } from "../verify/git.ts";
 import { endOfRun, forChat, shellWord, wayOutOf } from "./chat-text.ts";
 
@@ -148,6 +149,11 @@ test("without a branch, and in a merge that is not finished", async () => {
   const merge = (await wayOutOf(dir, RUN, "A merge is already in progress in the main repository, so nothing was merged; that merge was left as it is.")) as string;
   assert.match(merge, /A merge of yours is not finished/);
   assert.deepEqual(blocks(merge), []);
+  // In a subfolder KStack says it in other words.
+  const project = join(dir, "pkg");
+  await mkdir(project);
+  const safety = await checkResumeSafety({ repoDir: project, requiredAncestors: [] });
+  assert.match((await wayOutOf(project, RUN, safety.ok ? "" : safety.reasons.join("; "))) as string, /A merge of yours is not finished/);
 });
 
 test("putting aside a file marked with `git add -N`, and getting back one that the build made too: the chat says what helps", async () => {
@@ -200,23 +206,58 @@ for (const [where, sub] of [["at the top", ""], ["a subfolder of a larger reposi
     const { dir: top } = await cutOff();
     const project = join(top, sub);
     await mkdir(join(project, ".osa"), { recursive: true });
-    await mkdir(join(top, "other"));
     if (ignored) await writeFile(join(top, ".gitignore"), ".osa/\nlocal.cfg\n");
     git(top, "commit", "-qam", "ignore", "--allow-empty");
     await writeFile(join(project, ".osa", "state"), "KStack's\n");
-    await writeFile(join(top, "b.txt"), "staged\n");
-    git(top, "add", "b.txt");
-    await writeFile(join(top, "b.txt"), "later\n");
-    await writeFile(join(top, "other", "new.txt"), "new\n");
+    if (sub !== "") {
+      await writeFile(join(project, "b.txt"), "first\n");
+      git(top, "add", "pkg/b.txt");
+      git(top, "commit", "-qm", "the project's own b.txt");
+      // Beside the project: not in the way, so nothing of it is put aside.
+      await writeFile(join(top, "a.txt"), "beside\n");
+      await writeFile(join(top, "new.txt"), "beside, new\n");
+    }
+    const beside = sub === "" ? "" : git(top, "status", "--porcelain", "--", "a.txt", "new.txt");
+    await writeFile(join(project, "b.txt"), "staged\n");
+    git(project, "add", "b.txt");
+    await writeFile(join(project, "b.txt"), "later\n");
+    await mkdir(join(project, "other"));
+    await writeFile(join(project, "other", "new.txt"), "new\n");
     assert.ok((await workingTreeChanges(project, [".osa"])).hasAny);
     const [aside, back] = blocks((await wayOutOf(project, RUN, "The main repository has 1 untracked file outside .osa. Nothing was merged.")) as string).flat() as [string, string];
     assert.equal(run(aside, shell), null, aside);
     assert.ok(!(await workingTreeChanges(project, [".osa"])).hasAny, "KStack finds nothing in the way now");
     assert.equal(await text(project, ".osa", "state"), "KStack's\n");
+    if (sub !== "") {
+      assert.equal(git(top, "status", "--porcelain", "--", "a.txt", "new.txt"), beside, "what is beside the project stays where it is");
+      assert.deepEqual([await text(top, "a.txt"), await text(top, "new.txt")], ["beside\n", "beside, new\n"]);
+    }
     assert.equal(run(back, shell), null, back);
-    assert.deepEqual([git(top, "show", ":b.txt"), await text(top, "b.txt"), await text(top, "other", "new.txt")], ["staged", "later\n", "new\n"]);
+    assert.deepEqual([git(project, "show", ":./b.txt"), await text(project, "b.txt"), await text(project, "other", "new.txt")], ["staged", "later\n", "new\n"]);
   });
 }
+
+test("something staged beside the project: the line that brings the changes back needs the word the chat gives, and nothing is lost", async () => {
+  const { dir: top } = await cutOff();
+  const project = join(top, "pkg");
+  await mkdir(project);
+  await writeFile(join(project, "own.txt"), "first\n");
+  git(top, "add", "pkg");
+  git(top, "commit", "-qm", "project");
+  await writeFile(join(project, "own.txt"), "mine\n");
+  await writeFile(join(top, "a.txt"), "staged beside\n");
+  git(top, "add", "a.txt", "pkg");
+  await writeFile(join(top, "a.txt"), "later beside\n");
+  const out = (await wayOutOf(project, RUN, "The main repository has 1 modified file outside .osa. Nothing was merged.")) as string;
+  assert.match(out, /folder of a larger repository[\s\S]*"conflicts in index": run it without `--index` then/);
+  const [aside, back] = blocks(out).flat() as [string, string];
+  assert.equal(run(aside), null);
+  assert.deepEqual([git(top, "show", ":a.txt"), await text(top, "a.txt"), await text(project, "own.txt")], ["staged beside", "later beside\n", "first\n"]);
+  assert.match(run(back) as string, /conflicts in index/i);
+  assert.equal(run(back.replace(" --index", "")), null);
+  assert.deepEqual([git(top, "show", ":a.txt"), await text(top, "a.txt"), await text(project, "own.txt")], ["staged beside", "later beside\n", "mine\n"]);
+  assert.doesNotMatch((await wayOutOf(top, RUN, "The main repository has 1 modified file outside .osa. Nothing was merged.")) as string, /larger repository/);
+});
 
 test("ACP.md tells nobody to throw their changes away", async () => {
   assert.doesNotMatch(await readFile(new URL("../../docs/osa/ACP.md", import.meta.url), "utf8"), /--hard|checkout -f|clean -f/);

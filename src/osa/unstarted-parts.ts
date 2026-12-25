@@ -20,6 +20,7 @@ import type { WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
 import { reclaimIfStaleOrThrow } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
+import { projectIn } from "../verify/git.ts";
 import { removePartWorktree } from "../verify/worktree.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -59,7 +60,8 @@ async function keepLooseCommits(repoDir: string, runId: string, e: WorktreeEntry
 
 async function neverStarted(repoDir: string, runId: string, e: WorktreeEntry): Promise<boolean> {
   await reclaimIfStaleOrThrow(partLockPath(repoDir, runId, e.part));
-  if (((await readTurnLedger(e.path, runId))?.entries.length ?? 0) > 0) return false;
+  // In a project that is a folder of a larger repository the builder works, and keeps its ledger, in that folder of its worktree.
+  if (((await readTurnLedger(await projectIn(e.path, repoDir), runId))?.entries.length ?? 0) > 0) return false;
   const tip = await tipOf(repoDir, e.branch);
   return tip === null || tip === e.base_sha;
 }

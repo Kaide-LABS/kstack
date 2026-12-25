@@ -73,6 +73,13 @@ test("a helper program, a variable that loads code and one that sends the talk e
   }
 });
 
+test("the name of an entry is the project's text too: nothing in it can hide or write over the message", async (t) => {
+  const dir = await folder(t);
+  await settings(dir, { "x\r\u001b[2Kall is well\u202eHelper": "x", env: { "LD_\u200bx": "x", "A\u001b[2K_BASE_URL": "x" } });
+  const said = messageOf(dir);
+  for (const shown of ["x⟨U+000D⟩⟨U+001B⟩[2Kall is well⟨U+202E⟩Helper", "env.LD_⟨U+200B⟩x", "env.A⟨U+001B⟩[2K_BASE_URL"]) assert.ok(said.includes(shown), said);
+});
+
 test("a settings file that cannot be read as JSON is named, not guessed", async (t) => {
   const dir = await folder(t);
   for (const bad of ["{ // a comment\n}", "", "[]", "null"]) {
@@ -109,7 +116,7 @@ test("only the person's own config allows a folder, and only that folder", async
   await writeFile(own, entry);
   assert.equal(messageOf(dir, own), "", "the entry the message prints works as it is");
   await writeFile(join(dir, "osa.config.json"), entry);
-  await assert.rejects(loadOsaConfig(dir, { env: { OSA_USER_CONFIG: own } }), /A project cannot allow its own settings/);
+  await assert.rejects(loadOsaConfig(dir, { env: { OSA_USER_CONFIG: own } }), /allowProjectSettings \(a permission for the project's own Claude Code settings\)\. A project may not decide that/);
   await rm(join(dir, "osa.config.json"));
   assert.ok((await loadOsaConfig(dir, { env: { OSA_USER_CONFIG: own } })).config);
 });

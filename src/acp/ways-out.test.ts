@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
-import { approve, atGate, cancel, codeOf, git, hangingPids, killAndReopen, repo, runOf, say, startAgent, takeOff, until } from "./client-kit.test.ts";
+import { approve, atGate, cancel, codeOf, git, hangingPids, killAndReopen, repo, repoInFolder, runOf, say, startAgent, takeOff, until } from "./client-kit.test.ts";
 
 const TEST_MS = 480_000;
 const NOT_IN_A_CHAT = /\bosa_(?:plan|spec|build|cancel|status)\b|harnessify (?:resume|run)|accept_cut_off_head/;
@@ -101,10 +101,37 @@ test("several builders and changes of the person's own, in a project that ignore
   }
 });
 
-test("killed between the merge of the builders' work and its commit: the chat shows the line that clears KStack's own merge", { timeout: TEST_MS }, async () => {
+test("several builders in a folder of a larger repository: a builder that had started is carried on, and only the project's own changes are put aside", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ parts: true, hang: "turn-once" });
+  try {
+    const { top, dir } = await repoInFolder();
+    const id = await atGate(h, dir);
+    void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
+    const pids = await hangingPids(h.dir);
+    h = await killAndReopen(h, id, dir, { parts: true }, pids);
+    await appendFile(join(dir, "README.md"), "my own edit\n");
+    await writeFile(join(top, "beside.txt"), "my edit beside\n");
+    const refused = (await say(h, id, "continue")).text;
+    assert.deepEqual((await readdir(join(h.dir, "parts"))).filter((n) => n.includes("unused")), [], "a builder that was paid for is not thrown away");
+    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part [AB] · /.test(t) && !t.endsWith("files changed")).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
+    const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
+    assert.ok(aside !== undefined && back !== undefined, refused);
+    execSync(aside, { stdio: "ignore" });
+    assert.equal(await text(join(top, "beside.txt")), "my edit beside\n");
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    execSync(back, { stdio: "ignore" });
+    assert.ok(built(dir));
+    assert.equal(await text(join(dir, "README.md")), "a package\nmy own edit\n");
+    assert.equal(git(top, "status", "--porcelain", "beside.txt"), " M beside.txt\n");
+  } finally {
+    await h.stop();
+  }
+});
+
+for (const sub of [false, true]) test(`killed between the merge of the builders' work and its commit: the chat shows the line that clears KStack's own merge (${sub ? "a folder of a larger repository" : "a whole repository"})`, { timeout: TEST_MS }, async () => {
   let h = await startAgent({ parts: true, stepAt: "commit .*combine the parts" });
   try {
-    const dir = await repo();
+    const { top, dir } = sub ? await repoInFolder() : await repo().then((r) => ({ top: r, dir: r }));
     await writeFile(join(dir, "mine.md"), "first\n");
     git(dir, "add", "mine.md");
     git(dir, "commit", "-qm", "mine");
@@ -113,7 +140,7 @@ test("killed between the merge of the builders' work and its commit: the chat sh
     void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
     await until("the step", () => existsSync(join(h.dir, "at-step")));
     h = await killAndReopen(h, id, dir, { parts: true });
-    assert.ok(existsSync(join(dir, ".git", "MERGE_HEAD")));
+    assert.ok(existsSync(join(top, ".git", "MERGE_HEAD")));
     await appendFile(join(dir, "mine.md"), "my own edit\n");
     const refused = (await say(h, id, "continue")).text;
     assert.match(refused, /its merge is still open in your project/);

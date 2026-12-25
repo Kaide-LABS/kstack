@@ -134,7 +134,8 @@ class FakeWorld {
 
   private async turn(req: TurnRequest): Promise<RawInvocationResult> {
     const dir = req.repoDir;
-    const main = !/p1-[ab]$/.test(dir);
+    // In a project that is a folder of a larger repository a part works in that folder of its copy.
+    const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
@@ -152,7 +153,7 @@ class FakeWorld {
       }
       written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
     } else {
-      const letter = main ? (req.provider === "codex-cli" ? "a" : "b") : dir.slice(-1);
+      const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
       written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
     }
     const after = await git(dir, "rev-parse", "HEAD");
