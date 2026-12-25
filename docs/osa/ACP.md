@@ -203,7 +203,8 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   commits: where the project is now, and the merge. The chat then shows the lines that take the reviewer's own commits off the project ([see below](#when-commits-stand-in-the-way)). Run them and reply
   `continue`, and the review is done again. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
   phase after it, are missing, and only a new request goes on from there.
-- **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`.
+- **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`. The same holds
+  for another file ending in `.lock` inside `.git` that git names; a stop at an unlucky moment can leave one too.
 - **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its builders and reviewers may keep running: nothing is left to stop
   them. On Mac and Linux the AI calls of the plan, the research and the spec end with it.
   `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused, and the chat shows the lines that take them off
