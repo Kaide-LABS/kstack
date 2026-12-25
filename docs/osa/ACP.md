@@ -5,8 +5,8 @@ the conversation. You type what you want built, read the plan, approve the spec,
 
 The command is still called `harnessify` (`osa` is the same command). In the app, KStack introduces itself as "KStack".
 
-> **Use only one of terminal, MCP or ACP in a folder at a time.** KStack does not yet stop them from getting in each other's way: a run started one way can be taken over, built twice or
-> marked as failed by another. Finish or reject a run where you started it. For work side by side, use a separate folder (a git worktree) for each.
+> **Use only one of terminal, MCP or ACP in a folder at a time.** They never work on the same *run*: whoever comes second is refused and told which process has it. But KStack does not stop two
+> *different* runs, started in different ways, from getting in each other's way in one folder. For work side by side, use a separate folder (a git worktree) for each.
 
 ## Tested, and not tested
 
@@ -49,7 +49,7 @@ If a command is not found, or Node.js is older than 22.18, install it, then **cl
 There is no npm package of KStack yet, so install it from the source. Run these lines one at a time:
 
 ```
-git clone -b feat/acp https://github.com/Kaide-LABS/kstack
+git clone https://github.com/Kaide-LABS/kstack
 cd kstack
 npm ci
 npm run build
@@ -57,7 +57,6 @@ npm link
 harnessify doctor
 ```
 
-- Leave out `-b feat/acp` once this branch is merged.
 - `npm ci` ends with a list of known security problems ("vulnerabilities") in packages KStack uses. That is expected and does not stop the installation. Do not run `npm audit fix`: it changes the
   versions KStack was tested with.
 - `harnessify doctor` lists the AI tools KStack can use; at least one must be signed in.
@@ -135,6 +134,7 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 |---|---|
 | Your request, in your own words | About a minute later you see a plan: summary, assumptions, cost notes, sometimes questions |
 | `1: my answer` (one line per question), or a change in your own words | A new plan |
+| `ok`, `thanks`, `looks good` and the like, after a plan | Nothing. KStack repeats what to type |
 | `go 4c1e`, with **the code shown under the plan** | Research and the spec, usually 15 to 20 minutes |
 | `approve 7f3a`, with **the code shown under the spec** | The build starts, usually 30 to 60 minutes |
 | `approve 7f3a with risks`, or `accept 1`, `correct 2: ...` and `approve 7f3a` on lines of their own | The same, when the spec has risky assumptions |
@@ -165,11 +165,12 @@ With a button, a build could therefore start with nobody having read the plan. S
 
 - Only a chat message counts, and only when the **whole** message is one of the phrases above. "Looks good", "yes", or "approve 7f3a, but rename it", starts nothing.
 - Text the app adds is removed first. T3 Code wraps the first message in its own instructions and adds a block about itself; neither can count as an approval or end up in your request.
-- The summary is shown complete. Nothing is left out of it, except secrets such as passwords. If taking those out would hide more than a secret (text can be dressed up as a key), there is no code, and KStack
-  says that this spec cannot be approved.
+- The summary is shown complete. Nothing is left out of it, except secrets such as passwords. When anything at all was taken out of the summary, a risk or
+  an assumption, there is no code, because a risk can be dressed up as a password. KStack then says so and what to do: `reject`, and send the request again without the password or key. A spec that only
+  speaks of passwords or tokens is not affected; in rare cases an ordinary value like `password: abc123` in it is.
 - **The quote bar.** What comes from the plan, the spec or an AI tool is shown behind a quote bar, or as a code block, with its links, pictures and formatting switched off, because it can contain text from web pages.
   KStack itself speaks only outside the bar. If text *inside* a bar tells you to approve something, do not trust it.
-- If the spec files change while they wait, they cannot be approved. KStack says so. Undo the change and reply `continue`, or reply `reject`; `continue` then writes the spec again.
+- If the spec files change while they wait, or before the first builder starts, nothing is built from them. KStack says so. Undo the change and reply `continue`, or reply `reject`; `continue` then writes the spec again.
 - `reject` always works, whatever state the files are in.
 - Every risky assumption needs a decision. `approve 7f3a` alone is refused while one is open.
 - The checks of the spec and its risks are the ones the MCP tools already make; ACP calls the same functions.
@@ -188,7 +189,8 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
   approval, it shows the same spec and asks for its code once more. A build with risky assumptions asks for `continue with risks`.
 - Closing the app during a build: the AI processes are stopped and the run is kept. Open the thread again and reply `continue`.
-- A spec waiting for approval survives a restart.
+- A spec waiting for approval survives a restart, also of the computer. In rare cases (another program got the process number KStack had) the first reply then takes up to a minute longer.
+- A build that finished just as KStack was closed or killed: its result is shown with your next message.
 - Several chats at once in separate folders. One folder takes one run at a time, also between chats.
 
 ## What does not work
@@ -196,20 +198,50 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
 - **Steering a running build.** A message during a build either waits (*Queue*) or stops the build (*Steer*, see step 4). It never changes what is being built.
 - **A message that interrupts the first plan replaces it.** In that first minute there is no run to keep yet, so the new message is taken as the request.
 - **Several builders (`build.parallel`, off by default), and a stop just after the last reviewer has saved its result.** KStack does not let a second reviewer check a project the first one has changed, so `continue` is refused and names two
-  commits: where the project is now, and the merge. To have the review done again, look at the newer commits with `git log`, run `git reset --hard` with the merge's number, and reply `continue`. This takes
-  the reviewer's own commits off the project. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
+  commits: where the project is now, and the merge. The chat then shows the lines that take the reviewer's own commits off the project ([see below](#when-commits-stand-in-the-way)). Run them and reply
+  `continue`, and the review is done again. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
   phase after it, are missing, and only a new request goes on from there.
 - **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`.
 - **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its AI processes may keep running. Nothing is left to stop them.
-  `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused and lists them. The chat cannot accept such commits. Take them
-  off the project (`git reset --hard HEAD~1` for one commit) and reply `continue`; that turn is then done again.
+  `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused, and the chat shows the lines that take them off
+  ([see below](#when-commits-stand-in-the-way)). That turn is then done again.
 - **Attached files** must be inside the project folder. Pictures, sound and web links are refused. T3 Code writes the location of its own attachments into the text; KStack does not open those.
 - **No model picker.** Set models in `osa.config.json`; its seats and roles do not fit a single "model" choice.
 - **Token usage** appears only when every AI call in the run reported its own numbers, which today means Claude Code and Codex only. Otherwise it is left out. KStack's own estimates are never sent.
 - **Old messages are not replayed.** An app that can only `load` sessions, not `resume` them, cannot reopen one.
 - MCP servers offered by the app are ignored.
-- The one-run-per-folder rule covers ACP chats only. It does not see a run started in a terminal or through MCP: use only one of the three in a folder at a time.
-- Changing the process level (light or full) at the approval, and pausing after a phase, are not available in the chat.
+- The one-run-per-folder rule covers ACP chats only. A terminal or an MCP client cannot take over the run of a chat, but they can start another run in the same folder: use only one of the three there at a time.
+- Changing the process level (light or full) at the approval, and accepting single files after a light build stopped at a risky one (`continue` goes on with the full process instead), and pausing after a phase, are not available in the chat.
+
+### When commits stand in the way
+
+The chat shows three lines to run in a terminal, with the right folder and commit filled in. With several builders it is a builder's own folder, not your project, and there can be a second builder to do the
+same for after the next `continue`. They look like this:
+
+```
+git -C "the folder" status
+git -C "the folder" branch kept-1a2b3c4d
+git -C "the folder" reset --keep <commit>
+```
+
+- The first shows changes that are not committed. The second keeps the commits on a branch, also one of your own if you made one since. The third takes them off the current branch.
+- **`--keep` never overwrites a change of yours that is not committed.** When one is in a file these commits changed too, git stops with a message such as "not uptodate" and does nothing. Keep a copy of your
+  version somewhere else, undo your change in that file, and run the lines again.
+- With several builders KStack puts their work together in your project, and refuses while there are changes of yours that are not committed. The chat then shows the line that puts them aside (`git stash`)
+  and the one that brings them back after the build.
+- Do not use another form of `git reset` for this: some delete changes without asking.
+
+### When the chat says that another KStack chat works in the folder, and there is none
+
+A claim that a crash or a restart left behind ends by itself, after half a minute at most. If the message stays, some KStack process still runs: close T3 Code and any other app that uses KStack, wait half a
+minute, and open the chat again. If even that does not help, close them again and delete the folder `.osa/acp/folder` in your project. It holds nothing but these claims.
+
+A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. When no KStack runs any more, delete that file and reply `continue`.
+
+### What happens to a builder's folder that was not used
+
+With several builders, a stop can come before a builder has started. Its folder is then made again. The old one is deleted only when nothing but the project's own files is in it. Otherwise, also for files git
+ignores, it is moved aside and stays there as `<folder>.unused-...`. A commit somebody made in it that is on no branch gets one, `kstack-unused/...`.
 
 ## Protocol features used
 
@@ -223,7 +255,7 @@ The code is in `src/acp/`. The new dependency is `@agentclientprotocol/sdk` 2.15
 
 ## Test results
 
-The results of the last code change are in [ACP_FIXES_3.md](ACP_FIXES_3.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
+The results of the last code change are in [ACP_AFTER_REVIEW.md](ACP_AFTER_REVIEW.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
 skipped on Windows, which has no such signal.
 
 The tests start the real process:
@@ -232,6 +264,8 @@ The tests start the real process:
   changed file; and a check that stdout holds only protocol messages.
 - `src/acp/approval.test.ts`: replies sent before the spec was shown; codes of another spec; the complete summary; planted Markdown; changed or broken spec files; files sent with a reply.
 - `src/acp/server-stop.test.ts`: cancel during planning, the spec and a build; a message typed during a build; an app that stops reading; malformed messages; the app disconnecting and coming back; SIGTERM.
+- `src/acp/ways-out.test.ts`: a kill just after a builder saved its work, with the lines the chat shows run as they are; a build that finished unseen; a process number used again after a restart; a
+  terminal and an MCP client that want the run of a chat.
 - `src/acp/carry-on.test.ts`: stops and kills at chosen steps between the approval and the first builder, then `continue`; messages that waited during a build. With `KSTACK_ACP_EVERY_STEP=1` it does this at
   every single step.
 

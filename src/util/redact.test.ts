@@ -159,6 +159,11 @@ test("a number after a counting word is not a credential: a percentage, a decima
   }
 });
 
+test("a requirement about passwords or tokens is not a credential; a password that starts like one still is", () => {
+  for (const t of ["Passwords: stored as hashes, never in plain text.", "Password: minimum 8 characters.", "Token: expires after 15 minutes.", "credentials: stored in the OS keychain", "secret: required"]) assert.equal(redactText(t), t);
+  for (const t of ["password: stored-in-my-head", "password=Minimum8!", "token: expires2026", "secret: swordfish", "password: required1"]) assert.match(redactText(t), /^\[redacted:/, t);
+});
+
 test("a number after a real secret word is still redacted, in every spelling", () => {
   for (const text of [
     "password=123456",

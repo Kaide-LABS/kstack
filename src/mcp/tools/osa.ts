@@ -1008,6 +1008,18 @@ async function pausedResumableBuild(repoDir: string, runId: string): Promise<{ r
  */
 export async function releaseUnstartedBuild(repoDir: string, runId: string): Promise<void> {
   if (pendingGates.has(runId) || jobs.has(runId)) return;
+  // Nothing of a run another process works on is touched: startOsaBuild then says who has it.
+  const look = await lookAtRun(runDir(repoDir, runId));
+  const owner = look.heldBy !== null ? null : await takeRun(runDir(repoDir, runId), look);
+  if (owner === null) return;
+  try {
+    await releaseOwnedBuild(repoDir, runId);
+  } finally {
+    await owner.release();
+  }
+}
+
+async function releaseOwnedBuild(repoDir: string, runId: string): Promise<void> {
   await clearUnstartedParts(repoDir, runId);
   const events = await readEventNames(repoDir, runId);
   if (!events.includes("prd_locked") || !events.includes("build_started") || (await buildWorkEvidence(repoDir, runId, events)) !== null) return;

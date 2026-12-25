@@ -18,7 +18,7 @@ import type { FileRef, HandoffRecord } from "../domain/relay.ts";
 import { writeHandoffRecord } from "../domain/relay.ts";
 import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../domain/run.ts";
 import type { OsaToolDeps } from "../mcp/tools/osa.ts";
-import { FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
+import { FAKE_LIGHT_SPEC_REPLY, FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
 import { writeParallelGate } from "../osa/parallel-gate.ts";
 import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -34,6 +34,8 @@ export interface FakeScenario {
   readonly risky?: boolean;
   readonly broad?: boolean;
   readonly parts?: boolean;
+  /** A light run whose last reviewer changes a file in a risky area. */
+  readonly light?: boolean;
   /** The step that starts a real, silent child process (with a child of its own) and never ends by itself. `turn-once`: only while the marker file is new. */
   readonly hang?: "intake" | "spec" | "turn" | "turn-once";
   /** With `hang: "turn-once"`: hang at this turn (1 = the first), so the turns before it finish. */
@@ -167,7 +169,7 @@ class FakeWorld {
 
 export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const world = new FakeWorld(s);
-  const base = s.parts === true ? PARTS_SPEC : ONE_PHASE;
+  const base = s.parts === true ? PARTS_SPEC : s.light === true ? FAKE_LIGHT_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n") : ONE_PHASE;
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
   writeFileSync(suite, "process.exit(0);\n");
   if (s.parts === true) {
@@ -202,6 +204,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       config: OsaConfig.parse({
         providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
         memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+        ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
       }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
       textCall,

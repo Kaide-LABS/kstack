@@ -97,6 +97,15 @@ const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
 const GO_CODE = new RegExp(`^(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 
+/** What people say to be polite, or to say that they have read something. It decides nothing, so it is never taken as a change that pays for a new plan. */
+const REMARK = new RegExp(`^(?:(?:${["(?:that |this |it )?(?:all )?(?:looks?|sounds?|seems?) (?:very |really |all )?(?:good|great|fine|nice|right|ok|okay)(?: to me)?", "(?:many )?(?:thanks|thank you|thx|ty)(?: (?:a lot|so much|very much))?", "ok|okay|k|kk|okey|alright|all right|all good|very good|good|great|nice|perfect|excellent|awesome|fine|cool|super|lovely|wonderful|sure|yep|yeah|yup|lgtm|agreed|agree|understood|got it|i see|noted|right|correct|hm+", "(?:that |this )?works(?: for me)?|do it|please do|please|go ahead|yes|no problem|no thanks|well done|good job|hi|hello"].join("|")})(?: |$))+$`);
+
+/** Whether a whole message is only such words (or only signs, like a thumbs-up). Pure. */
+export function isRemark(text: string): boolean {
+  const words = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").trim().replace(/\s+/g, " ");
+  return words === "" || REMARK.test(words);
+}
+
 /** What stands for the person's own words in the printed example of a correction. */
 export const EXAMPLE_CORRECTION = "<your own words: what should hold instead>";
 /** The example sent as it is, or with only its brackets gone: nobody decided anything. */
@@ -149,7 +158,7 @@ export function parseContinue(text: string): { readonly acceptRisks: boolean } |
 
 /** Whether a whole message is one of the short replies, and so never a request of its own. Pure. */
 export function isReplyWord(text: string): boolean {
-  return parsePlanReply(text, []).kind !== "change";
+  return !["change", "remark"].includes(parsePlanReply(text, []).kind);
 }
 
 export type PlanReply =
@@ -158,6 +167,8 @@ export type PlanReply =
   /** An approval, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
+  /** "ok", "thanks", "looks good": see {@link isRemark}. */
+  | { readonly kind: "remark" }
   | { readonly kind: "answers"; readonly answers: Readonly<Record<string, string>> }
   | { readonly kind: "change"; readonly text: string };
 
@@ -172,6 +183,7 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   if (REJECT.has(k)) return { kind: "cancel" };
   const gate = parseGateReply(text).kind;
   if (gate === "approve" || gate === "example" || parseContinue(text) !== null) return { kind: "too_early" };
+  if (isRemark(text)) return { kind: "remark" };
   const answers: Record<string, string> = {};
   let current: string | null = null;
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {

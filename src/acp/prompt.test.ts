@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EXAMPLE_CORRECTION, fileInSession, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
+import { EXAMPLE_CORRECTION, fileInSession, isRemark, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
 import { usageOf } from "./progress.ts";
-import { forChat } from "./session.ts";
+import { forChat } from "./chat-text.ts";
 
 test("only a whole message that says so, with the code of the spec, is an approval", () => {
   for (const t of ["approve 7f3a", "Approve 7F3A.", " approved 7f3a! ", "approve and build 7f3a"]) assert.deepEqual(parseGateReply(t), { kind: "approve", code: "7f3a", acceptRisks: false, accepted: [], corrections: [] }, t);
@@ -47,6 +47,16 @@ test("replies to a plan: start, drop, answers by number, a single answer, a chan
   assert.deepEqual(parsePlanReply("make it faster", q), { kind: "change", text: "make it faster" });
   for (const t of ["approve", "approve 7f3a", "approve with risks"]) assert.equal(parsePlanReply(t, q.slice(0, 1)).kind, "too_early", t);
   assert.equal(parsePlanReply("7: what", q).kind, "change", "an unknown number is not dropped silently");
+});
+
+test("polite words are neither a change nor an answer; words that say something are", () => {
+  const q = ["Words or lines?"];
+  for (const t of ["ok", "OK!", "okay, thanks", "thanks a lot", "looks good", "Looks good to me.", "sounds great, thank you!", "yes please", "do it", "go ahead, thanks", "perfect", "lgtm", "?", "\u{1F44D}", "ok :)"]) {
+    assert.ok(isRemark(t), t);
+    for (const questions of [[], q]) assert.equal(parsePlanReply(t, questions).kind, "remark", t);
+  }
+  for (const t of ["ok, but use SQLite", "good, add tests", "not good", "looks good but slow", "make it nice", "lines", "no database", "thanks, now in Rust", "\u597d\u7684"]) assert.ok(!isRemark(t), t);
+  assert.deepEqual(parsePlanReply("1: ok", q), { kind: "answers", answers: { [q[0] as string]: "ok" } }, "with its number it is an answer");
 });
 
 test("text a client adds around the person's words is removed", () => {

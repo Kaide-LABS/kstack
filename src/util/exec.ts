@@ -144,7 +144,13 @@ function killProcessTree(child: ChildProcess): void {
     child.kill("SIGKILL");
     return;
   }
-  void outsideCancelScope(listProcessTable)
+  // A process list that does not answer must not keep the child alive: then only the child itself is stopped, as nothing says what it started.
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ readonly error: string }>((resolve) => {
+    timer = setTimeout(() => resolve({ error: "the process list did not answer in time" }), KILL_LIST_WAIT_MS);
+  });
+  void Promise.race([outsideCancelScope(listProcessTable), late])
+    .finally(() => clearTimeout(timer))
     .then((table) => ("rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []))
     .catch((): number[] => [])
     .then((pids) => {
@@ -292,6 +298,8 @@ const MAX_PROBE_ERRORS = 3;
 const MAX_PROBE_NOTES = 3;
 const MAX_NO_PROGRESS_PIDS = 10;
 const SIGKILL_GRACE_MS = 5000;
+/** How long stopping a child waits for the list of processes (normally some milliseconds). */
+const KILL_LIST_WAIT_MS = 1500;
 
 interface AccumState {
   readonly bytes: number;

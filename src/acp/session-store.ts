@@ -28,11 +28,13 @@ export const SessionRecord = z.strictObject({
   approved_spec_sha256: z.string().nullable().default(null),
   /** The person rejected the spec, so their next message may be a new request. A run that was only stopped is never left without asking. */
   rejected: z.boolean().default(false),
+  /** Whether the chat was told how the run it last started ended. False after a kill in between: then the next message is answered with it first. */
+  end_told: z.boolean().default(true),
 });
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
 export function newSessionRecord(sessionId: string): SessionRecord {
-  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, plan_code: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false };
+  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, plan_code: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true };
 }
 
 const pathOf = (dir: string, sessionId: string): string => `${osaDir(dir)}/acp/${sessionId}.json`;

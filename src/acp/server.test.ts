@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { methods, RequestError } from "@agentclientprotocol/sdk";
 import type { FakeScenario } from "./fakes.test.ts";
-import { TEST_MS, approve, assertProtocolOnly, codeOf, go, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { approve, assertProtocolOnly, codeOf, folderIsFree, go, repo, say, startAgent, TEST_MS, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 
 const files = (dir: string): string[] => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").filter((f) => f !== "" && !f.startsWith("runs/"));
@@ -161,7 +161,7 @@ test("two agent processes in one folder, as a client that starts one per chat ha
       assert.match((await go(first, a)).text, /reply `approve [0-9a-f]{4}`/);
       assert.match((await go(second, b)).text, /Another KStack chat is working in this folder/);
       assert.match((await say(first, a, "reject")).text, /Rejected/);
-      await until("the folder is free", () => !existsSync(join(dir, ".osa", "acp", "folder.lock")));
+      await until("the folder is free", () => folderIsFree(dir));
       assert.match((await go(second, b)).text, /reply `approve [0-9a-f]{4}`/);
     });
   });

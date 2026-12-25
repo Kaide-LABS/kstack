@@ -127,20 +127,15 @@ export function quoteSummary(summary: readonly string[]): string {
   return bar(rows);
 }
 
-const wordsIn = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
-/** A name, a scheme and a key (`Authorization: Bearer abc`): more than that is not a secret but a text dressed up as one. */
-const WORDS_OF_A_SECRET = 3;
+/** What stands where something was taken out (src/util/redact.ts), here or earlier: KStack's own files are written without secrets too. */
+const TAKEN_OUT = /\[(?:redacted|withheld):/;
 
 /**
- * Whether taking secrets out hides more of these texts than a secret: a key block reaches from its first marker to its last (or to the end), and a quoted
- * "password" can hold a whole sentence. A person must not approve what they were not shown, so there is no approval code then. Pure.
+ * Whether anything is taken out of these texts because it looks like a secret. One long "password" can be a whole sentence written without spaces, so it does
+ * not matter how little it is: a person must not approve what they were not shown, and there is no approval code then. Pure.
  */
 export function hidesText(texts: readonly string[]): boolean {
-  const block = "[redacted:a private key block]";
-  return withoutSecrets(texts.join("\n")).includes(block) || texts.flatMap((t) => t.split(NEW_LINE)).some((t) => {
-    const left = withoutSecrets(t);
-    return left.includes(block) || wordsIn(t) - wordsIn(left.replace(/\[redacted:[^\]]*\]/g, " ")) > WORDS_OF_A_SECRET;
-  });
+  return [texts.join("\n"), ...texts, ...texts.flatMap((t) => t.split(NEW_LINE))].some((t) => TAKEN_OUT.test(withoutSecrets(t)));
 }
 
 /** A text as a code block it cannot end by itself. */

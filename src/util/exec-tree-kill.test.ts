@@ -3,10 +3,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { runProcess } from "./exec.ts";
+import { runCancelScope, runProcess } from "./exec.ts";
 import { isPidAlive } from "./process-tree.ts";
 import { processTreeProbe } from "../dispatch/activity.ts";
 import { fakeEnv, grandchildForever, writeScript } from "../dispatch/fake-provider-kit.test.ts";
@@ -123,5 +123,25 @@ test("killTree is off by default: the child stays in the caller's process group,
     assert.equal(byDefault.stdout, own, "the default spawn does not start a new process group");
     assert.equal(off.stdout, own, "killTree: false is the default");
     assert.notEqual(on.stdout, own, "killTree: true makes the child lead its own group");
+  });
+});
+
+test("a stop does not wait for a process list that hangs", { timeout: 60_000, skip: process.platform === "win32" ? "Windows does not read the list for a stop" : false }, async () => {
+  await withTmp(async (dir) => {
+    const ps = await writeScript(dir, "ps", "#!/bin/sh\nexec sleep 30\n");
+    await chmod(ps, 0o755);
+    const path = process.env["PATH"];
+    process.env["PATH"] = `${dir}:${path ?? ""}`;
+    try {
+      const abort = new AbortController();
+      const run = runCancelScope(abort.signal, () => runProcess({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: dir, timeoutMs: 50_000 }));
+      await new Promise((r) => setTimeout(r, 300));
+      const from = Date.now();
+      abort.abort();
+      assert.notEqual((await run).exitCode, 0);
+      assert.ok(Date.now() - from < 10_000, `stopped after ${String(Date.now() - from)} ms; the list itself is given 15 s`);
+    } finally {
+      process.env["PATH"] = path;
+    }
   });
 });
