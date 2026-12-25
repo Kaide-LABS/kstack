@@ -33,10 +33,14 @@ function exe(dir, name = "kstool") {
 }
 const project = (name = "proj") => { const p = join(T, name); mkdirSync(join(p, ".git"), { recursive: true }); return p; };
 const P = project();
-const go = (path, o = {}) => runProcess({ command: "kstool", args: ["one", "two words"], cwd: P, timeoutMs: 60000, env: { ...base, PATH: path }, ...o });
-const S = delimiter;
+const go = (path, o = {}) => runProcess({ command: "kstool", args: ["one", "two words"], cwd: P, timeoutMs: 15000, env: { ...base, PATH: path }, ...o });
+const S = delimiter, npm = join(T, "npm");
+const ONLY = process.env.KSP_ONLY ?? ""; // "ordinary" or "planted": one half only, so that two machines can share the work
 
+const tryLink = (from, to, type) => { try { symlinkSync(from, to, type); return true; } catch (e) { out(`link ${basename(to)}`, `could not be made: ${e.code}`); return false; } };
 // ---- ordinary installations
+if (ONLY !== "planted") await ordinary();
+async function ordinary() {
 shim(join(T, "npm"));
 out("plain shim", await go(`${join(T, "npm")}${S}${PATH0}`));
 for (const odd of ["with space", "50%", "100%PATH%", "(x86) [b]", "a&b", "a^b", "it's", "zähler 数 é", "a;b", "a=b,c", "bang!x!", "tail.d"]) {
@@ -49,7 +53,6 @@ for (const odd of ["with space", "50%", "100%PATH%", "(x86) [b]", "a&b", "a^b", 
   const e2 = WIN && odd.includes(";") ? `"${join(d, "x")}"` : join(d, "x");
   out(`exe in folder ${odd}`, await go(`${e2}${S}${PATH0}`, { command: "ksexe", args: [echo, "one", "two words"] }));
 }
-const npm = join(T, "npm");
 for (const a of ["", "a b", "&whoami", "a|b", "<x>", "^", "a^b", "(1)", "[2]", "it's", 'say "hi"', "back\\", 'q\\"q', "zähler 数", "!x!", "50%", "*", "~", "$HOME", "`x`", "a\tb", "line\nbreak"]) out(`shim argument ${JSON.stringify(a)}`, await go(`${npm}${S}${PATH0}`, { args: ["x", a, "z"] }));
 for (const n of [6000, 7500, 7900, 8000, 8060, 8100, 8150, 30000]) out(`shim with ${n} characters`, await go(`${npm}${S}${PATH0}`, { args: ["a".repeat(n)] }).then((r) => (r.exitCode === 0 ? `ok ${r.stdout.length}` : r)));
 exe(join(T, "exe"));
@@ -78,7 +81,6 @@ if (WIN) {
   out("cmd first, exe later on PATH", await go(`${join(T, "first")};${join(T, "second")};${PATH0}`, { args: [echo, "x"] }));
 }
 // links
-const tryLink = (from, to, type) => { try { symlinkSync(from, to, type); return true; } catch (e) { out(`link ${basename(to)}`, `could not be made: ${e.code}`); return false; } };
 if (tryLink(npm, join(T, "npm-link"), "junction")) out("folder is a link (nvm for Windows)", await go(`${join(T, "npm-link")}${S}${PATH0}`));
 mkdirSync(join(T, "links"));
 if (tryLink(join(T, "exe", WIN ? "kstool.exe" : "kstool"), join(T, "links", WIN ? "kstool.exe" : "kstool"), "file")) out("file is a link (winget)", await go(`${join(T, "links")}${S}${PATH0}`, { args: [echo, "x"] }));
@@ -103,6 +105,8 @@ shim(join(P, "node_modules", ".bin"), "ksdev");
 out("AI tool installed in the project's node_modules, as npx sets PATH", await go(`${join(P, "node_modules", ".bin")}${S}${PATH0}`, { command: "ksdev" }));
 out("the same as an approved command", await go(`${join(P, "node_modules", ".bin")}${S}${PATH0}`, { command: "ksdev", projectCommand: true }));
 
+}
+
 // ---- planted programs
 const seen = () => readdirSync(markers).sort().join(" ");
 const reset = () => { for (const f of readdirSync(markers)) rmSync(join(markers, f)); };
@@ -122,11 +126,13 @@ function plant(dir, name, ext) {
   else { writeFileSync(f, `#!/bin/sh\n: > '${m}'\n`); chmodSync(f, 0o755); }
 }
 async function planted(label, cwd, path, o = {}) {
-  for (const more of [{}, { noShellFallback: true }, { activity: { stallMs: 30000, pollMs: 5000, probes: [] } }]) await runProcess({ command: "kstool", args: ["now"], cwd, timeoutMs: 30000, env: { ...PBASE, PATH: path }, ...more, ...o });
+  for (const more of [{}, { noShellFallback: true }, { activity: { stallMs: 8000, pollMs: 2000, probes: [] } }]) await runProcess({ command: "kstool", args: ["now"], cwd, timeoutMs: 8000, killTree: true, env: { ...PBASE, PATH: path }, ...more, ...o });
   if (WIN) await new Promise((r) => setTimeout(r, 300));
   out(`PLANTED ${label}`, seen() === "" ? "closed" : `STARTED ${seen()}`); reset();
 }
+if (ONLY === "ordinary") EXTS.length = 0;
 for (const ext of EXTS) { const p = project(`planted-${ext.slice(1)}`); plant(p, "kstool", ext); mkdirSync(join(p, "sub"), { recursive: true }); await planted(`${ext} in the project`, p, PATH0); await planted(`${ext} in a parent folder, PATH "."`, join(p, "sub"), `.${S}..${S}${PATH0}`); }
+if (ONLY === "ordinary") { process.chdir(tmpdir()); rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(0); }
 const PL = project("planted long folder name");
 for (const e of WIN ? [".exe", ".cmd"] : [""]) plant(join(PL, "bin"), "kstool", e);
 const inBin = join(PL, "bin");
