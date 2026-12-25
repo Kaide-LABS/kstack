@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EXAMPLE_CORRECTION, fileInSession, isRemark, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
+import { EXAMPLE_CORRECTION, fileInSession, isRemark, isReplyWord, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
 import { usageOf } from "./progress.ts";
 import { forChat } from "./chat-text.ts";
 
@@ -46,6 +46,7 @@ test("replies to a plan: start, drop, answers by number, a single answer, a chan
   assert.deepEqual(parsePlanReply("lines please", q.slice(0, 1)), { kind: "answers", answers: { [q[0] as string]: "lines please" } });
   assert.deepEqual(parsePlanReply("make it faster", q), { kind: "change", text: "make it faster" });
   for (const t of ["approve", "approve 7f3a", "approve with risks"]) assert.equal(parsePlanReply(t, q.slice(0, 1)).kind, "too_early", t);
+  assert.ok(isReplyWord("Rewrite.") && !isReplyWord("rewrite the parser"));
   assert.equal(parsePlanReply("7: what", q).kind, "change", "an unknown number is not dropped silently");
 });
 

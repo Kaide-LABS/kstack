@@ -182,7 +182,7 @@ export function parseContinue(text: string): { readonly acceptRisks: boolean } |
 
 /** Whether a whole message is one of the short replies, and so never a request of its own. Pure. */
 export function isReplyWord(text: string): boolean {
-  return !["change", "remark"].includes(parsePlanReply(text, []).kind);
+  return isRewrite(text) || !["change", "remark"].includes(parsePlanReply(text, []).kind);
 }
 
 export type PlanReply =
