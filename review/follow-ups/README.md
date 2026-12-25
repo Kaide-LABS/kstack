@@ -12,6 +12,7 @@ Run `npm ci` in each checkout first. Linux. `.ts` scripts take the code to test 
 | `odd-files.ts` | 2: damaged, planted and many owner files, wrong clocks, a failing touch, full and read-only disk, two containers with one host name (needs root) |
 | `kills.ts` | 2, 3: kill -9 before and after every step on an owner file or run record. `PART=0/2`, `ONLY=osa_build/lost` |
 | `busy.ts` | 2: how late the touch is on an overloaded machine |
+| `first-run.ts` | 1: the first run in a terminal owns its run, gives it back and stops when it loses it |
 | `server-exit.ts` | 3: does the MCP server end when its AI tool is closed |
 | `sub-status.ts` | 3: what every command says about a run another process works on |
 | `guard.mjs <branch> <main>`, `guard-real.ts` | 4: orders, disguised orders, ordinary lines, all text in the repository |

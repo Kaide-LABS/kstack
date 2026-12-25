@@ -1,0 +1,7 @@
+// Question 1: the first run in a terminal (runForeground, what `harnessify run` uses) owns its run while it works, gives it back, and stops when it loses it. ROOT=<checkout>
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs"; import { hostname, tmpdir } from "node:os"; import { join } from "node:path"; import { ROOT, check, done } from "./kit.ts"; import { control, pause } from "./kit2.ts";
+const own = await import(join(ROOT, "src/osa/run-owner.ts")); const runsDir = mkdtempSync(join(tmpdir(), "first-")); const base = { runsDir, pid: process.pid, host: hostname(), pollIntervalMs: 200, err: { write: () => true }, now: () => new Date() };
+const during = await control.runForeground({ ...base, runId: "a", run: async () => (await own.lookAtRun(join(runsDir, "a"))).heldBy }); check("owned while it works", during === "this process", String(during));
+check("given back at the end", /"released":true/.test(await import("node:fs").then((f) => f.readFileSync(join(runsDir, "a", "owner.1.json"), "utf8"))));
+let aborted = false; const lost = await control.runForeground({ ...base, runId: "b", run: async (abort: AbortController) => { writeFileSync(join(runsDir, "b", "owner.2.json"), "{}"); for (let i = 0; i < 100 && !abort.signal.aborted; i++) await pause(50); aborted = abort.signal.aborted; return {}; } }).then(() => "ended", (e: any) => String(e.message));
+check("stopped when another process took the run, and no result written", aborted && /taken over/.test(lost) && !readdirSync(join(runsDir, "b")).includes("cli-result.json"), lost); done();
