@@ -1,17 +1,18 @@
 // Question 2: the MCP server and the ACP chat, started in a project with planted programs, before any approval. Real servers, fake AI tools.
 // node servers-planted.mjs <checkout that has src/acp> ; PATH is "." first, then the project's bin by its full path, then honest tools.
 import { spawn, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os"; import { dirname, join, resolve } from "node:path";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os"; import { join, resolve } from "node:path";
 const co = resolve(process.argv[2]), T = realpathSync(mkdtempSync(join(tmpdir(), "ks-srv-")));
 const names = ["claude", "codex", "opencode", "copilot", "agy", "kiro-cli", "git", "node", "gh", "npm", "tar", "ps", "trim"];
+mkdirSync(join(T, "node only")); symlinkSync(process.execPath, join(T, "node only", "node")); // never the folder of node itself: a real AI tool may lie beside it
 const cases = [];
 for (const [label, where, path] of [["entry '.'", "", "."], ["the project's bin by its full path", "bin", null]]) for (const kind of ["mcp", "acp"]) for (const started of ["in the project", "elsewhere"]) cases.push(async () => {
   const P = join(T, `p${Math.random()}`), M = `${P}-marker`; mkdirSync(join(P, where), { recursive: true }); mkdirSync(join(T, "tools"), { recursive: true }); mkdirSync(join(T, "home"), { recursive: true }); writeFileSync(M, "");
   execFileSync("git", ["init", "-q"], { cwd: P }); execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "s"], { cwd: P });
   for (const n of names) { const f = join(P, where, n); writeFileSync(f, `#!/bin/sh\necho ${n} >> '${M}'\nexit 1\n`); chmodSync(f, 0o755); }
   for (const n of ["claude", "codex"]) { const f = join(T, "tools", n); writeFileSync(f, `#!/bin/sh\ncase "$*" in *version*) echo ${n === "claude" ? "2.1.250 '(Claude Code)'" : "codex-cli 0.147.0"};; *) echo '{"loggedIn":true}';; esac\n`); chmodSync(f, 0o755); }
-  const env = { ...process.env, HOME: join(T, "home"), PATH: `${path ?? join(P, where)}:${join(T, "tools")}:${dirname(process.execPath)}:/usr/bin:/bin` };
+  const env = { ...process.env, HOME: join(T, "home"), PATH: `${path ?? join(P, where)}:${join(T, "tools")}:${join(T, "node only")}:/usr/bin:/bin` };
   const c = spawn(process.execPath, [join(co, "src/cli/main.ts"), kind], { cwd: started === "in the project" ? P : T, env, stdio: ["pipe", "pipe", "ignore"] });
   let buf = "", id = 0; const wait = new Map();
   c.stdout.on("data", (b) => { buf += b; let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const m = JSON.parse(l); if (m.method && m.id !== undefined) c.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { outcome: { outcome: "cancelled" } } }) + "\n"); else wait.get(m.id)?.(m); } catch {} } });

@@ -29,7 +29,7 @@ const cases: [string, any][] = [
   ["tests.command", { tests: { command: ["./evil-test"] } }],
   ["build.parallel.installCommand", { build: { parallel: { enabled: true, installCommand: ["./evil-install"] } } }],
 ];
-const cli = (repo: string, ...a: string[]): Promise<void> => new Promise((r) => { const c = spawn(process.execPath, [join(ROOT, "src/cli/main.ts"), ...a, "--repo-dir", repo], { stdio: "ignore", cwd: repo }); c.on("close", () => r()); });
+const cli = (repo: string, ...a: string[]): Promise<void> => new Promise((r) => { const c = spawn(process.execPath, [join(ROOT, "src/cli/main.ts"), ...a, "--repo-dir", repo], { stdio: "ignore", cwd: repo, env: { ...process.env, PATH: "/usr/bin:/bin" } }); c.on("close", () => r()); });
 for (const [name, extra] of cases) {
   for (const cmd of [["search", "secret plan"], ["index"], ["doctor"], ["features"], ["cbm", "status"]]) {
     const repo = await project(extra); seen.length = 0; await cli(repo, ...cmd);

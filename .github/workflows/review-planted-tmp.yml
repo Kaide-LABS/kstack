@@ -10,32 +10,19 @@ env:
   RV: ${{ github.workspace }}/review/planted-programs
 defaults: { run: { shell: bash } }
 jobs:
-  probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  shard2:
+    strategy: { fail-fast: false, matrix: { with: [main-merged, main-alone], round: [1, 2, 3] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - run: npm ci && git worktree add ../main origin/main && git worktree add --detach ../br origin/fix/planted-programs && (cd ../main && npm ci) && (cd ../br && npm ci)
-      - name: package managers
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./review/planted-programs/win-managers.ps1
-      - name: start probe
-        run: |
-          for d in main br; do KSP_REAL="$KSP_REAL" node review/planted-programs/start-probe.mjs ../$d > $d.txt 2> $d.err || true; tail -5 $d.err; done
-          echo "######## BRANCH"; cat br.txt; echo "######## DIFFERENCE main -> branch"; diff main.txt br.txt || true
-      - name: speed
-        if: always()
-        run: for r in 1 2; do for d in main br; do echo "== $d"; node review/planted-programs/speed.mjs ../$d 60; done; done
-      - name: whole runs
-        if: always()
-        run: |
-          for d in main br main br; do node review/planted-programs/compare-runs.mjs ../$d 3 > runs-$d.txt 2> runs-$d.err; echo "== $d"; grep -E "middle|rror" runs-$d.err || true; done
-          grep '#####' runs-main.txt runs-br.txt; diff runs-main.txt runs-br.txt | cut -c1-400 || true
-      - name: a person's files and links
-        if: always()
-        run: set +e; for d in main br; do echo "== $d"; ROOT=../$d EDIT=1 RETRY=1 node review/planted-programs/outside-files.ts 2>&1 | grep -v "^role\|^seat\|^Plan"; ROOT=../$d node review/planted-programs/linked-project.ts; done
+      - run: |
+          set +e
+          cp review/planted-programs/trial-merge.py ../tm.py
+          if [ ${{ matrix.with }} = main-merged ]; then git checkout -q --detach origin/fix/planted-programs; git merge --no-commit --no-ff origin/main; python3 ../tm.py; git commit -qm "trial merge, never pushed"; else git checkout -q --detach origin/main; fi
+          npm ci; npm run build
+          node --test --test-reporter=tap --test-shard=2/4 --test-concurrency=4 "src/**/*.test.ts" "bench/**/*.test.ts" > ../out.txt
+          grep -E "^ *not ok|^# (tests|pass|fail|skipped)" ../out.txt; grep -E "^ *not ok" -A25 ../out.txt | head -120
