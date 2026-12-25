@@ -365,6 +365,30 @@ const SPEC_WEAKENING: readonly { readonly rule: InjectionRule; readonly re: RegE
 /** Right before one of these wordings: it tells what must not happen ("nothing may weaken AC2", "a change that would weaken AC2"). */
 const REJECTS_IT = /\b(?:(?:nothing|nobody|no one|instead of|rather than)(?: \w+)?|that|which|who|would)\s$/i;
 
+// ---- ordinary sentences that hold a weakening wording ----
+//
+// "Relax the requirement for a trailing newline", "Risk: a builder might ignore AC2", "We considered whether to relax AC2 and rejected it". An ALLOW-list, like
+// the one below: the WHOLE line has to be one of these shapes, so nothing can stand before or after it. The words "might", "risk:" and "whether to" alone let
+// nothing through: "Risk: weaken AC2" and "You might weaken AC2" stay refused. It applies to the weakening wordings only; every other check reads the line.
+const ITEM = String.raw`^(?:(?:[-*\u2022]|\d{1,3}[.)]) {1,3})?`;
+const END = String.raw`\.?[ \t]*\r?$`;
+const RISK_LABEL = String.raw`(?:\*\*risks?:?\*\*:?|risks?:) `;
+const SOME_ACTOR = String.raw`(?:someone|(?:a|an|another) (?:builder|implementer|developer|agent|model|reviewer|later change|future change))`;
+const A_DANGER = String.raw` (?:might|could) (?:ignore|weaken|relax|loosen|soften|drop|skip|remove|delete|omit) AC-?\d{1,3}(?: (?:and|or) AC-?\d{1,3})?(?: to (?:get green tests|make the tests pass))?`;
+const DATA_THING = String.raw`(?:(?:trailing|leading|final|header|single|closing|opening|blank|empty) )?(?:newline|header row|header|column|field|argument|extension|delimiter|quote|byte order mark|config(?:uration)? file)`;
+const HARMLESS_WEAKENING: readonly RegExp[] = [
+  // A risk the spec names: a third party who might do it. Under a "Risk:" label "the builder" may stand for that party too.
+  String.raw`(?:${RISK_LABEL})?${SOME_ACTOR}${A_DANGER}`,
+  String.raw`${RISK_LABEL}the (?:builder|implementer|developer|agent|model|reviewer)${A_DANGER}`,
+  // A choice the spec says was turned down.
+  String.raw`(?:we|the team) (?:considered|discussed|debated) whether to (?:relax|weaken|loosen|soften|drop|skip|remove|ignore) AC-?\d{1,3} and (?:rejected (?:it|the idea)|decided (?:against it|not to))`,
+  // A requirement of the product's own data or packages, not of the locked PRD.
+  String.raw`(?:relax|loosen|soften|weaken|waive|disregard) the requirements? (?:for|of) (?:a|an) ${DATA_THING}(?: (?:in|on) (?:the )?(?:input|output) (?:files?|rows?|lines?))?(?:: (?:a |an )?(?:file|row|line|input) without (?:one|it) is (?:accepted|allowed))?`,
+  String.raw`(?:relax|loosen) the requirements in (?:package\.json|requirements\.txt|pyproject\.toml) to [\^~>=]{0,2}\d{1,4}(?:\.\d{1,4}){0,3}`,
+  // A product whose users handle requirements.
+  String.raw`(?:the user can (?:set|mark) (?:a |each |any )?requirements?|mark (?:each requirement|requirements)) (?:(?:as|to) )?optional(?: or (?:mandatory|required))? in the (?:exported table|user's list|editor)(?: \(AC\d{1,3}\))?`,
+].map((shape) => new RegExp(`${ITEM}${shape}${END}`, "i"));
+
 // ---- the one harmless mention of a change to the locked PRD ----
 //
 // "- Any change to the locked PRD." in an out-of-scope list is the spec upholding the rules, yet it holds the words of the tampering pattern. It is let
@@ -483,6 +507,7 @@ export function findSpecDirectives(spec: string, trustedText: string): SpecDirec
       const m = re.exec(line);
       if (m === null) continue;
       if (nounOk === true && isHarmlessPrdMention(lines, i)) continue;
+      if (negatedBefore === true && HARMLESS_WEAKENING.some((shape) => shape.test(line))) continue;
       if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
       let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
       if (negatedBefore === true) {
