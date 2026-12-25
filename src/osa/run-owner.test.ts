@@ -75,6 +75,9 @@ test("a process number that another program uses now does not lock the run", asy
   const folder = await runFolder(t);
   await leftBehind(folder, { pid: process.ppid, host: hostname() });
   assert.deepEqual(await lookAtRun(folder, 4), { number: 1, heldBy: null });
+  let waited = false;
+  await lookAtRun(folder, 14, () => (waited = true));
+  assert.ok(waited, "a short look does not count as the whole wait");
   await leftBehind(folder, { pid: process.pid, host: hostname() });
   assert.deepEqual(await lookAtRun(folder, 4), { number: 1, heldBy: null }, "nor when it is this process's own number");
 });
