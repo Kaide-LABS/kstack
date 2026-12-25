@@ -541,6 +541,11 @@ const SpecDiscussionConfig = z.strictObject({
   seats: z.array(RoleRefSchema).min(1).max(4).optional(),
   /** The writer's seat. Absent = the planner's seat, as for the one-agent spec. */
   writer: RoleRefSchema.optional(),
+  /**
+   * The ambition push (docs/osa/spec-discussion-v2.md section 5): every debater's brainstorm prompt, and no other prompt, asks for a less obvious design.
+   * Off unless written as true; no default, so a config that does not set it parses as it did before. Without `enabled` it does nothing but a warning.
+   */
+  push: z.boolean().optional(),
   /** Debaters on one provider are not independent. False (default): a discussion whose debaters all sit on one provider is not run, and the one-agent spec is written instead. */
   allowSingleProvider: z.boolean().default(false),
   /** Token budget of the discussion itself (all debater calls and the writer), kept by the discussion between its steps. The run's own `providers.maxRunTokens` is separate and also counts these calls. */
