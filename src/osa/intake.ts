@@ -186,11 +186,13 @@ const KEY_IN_AN_OBJECT = /\S["'\u201c\u201d]\s{0,20}:\s{0,20}(?:[[{](?!\s{0,200}
  * A broken object runs to the brace that closes it by plain counting, else to the end of its fenced block or stretch of prose. Nothing inside it is a
  * value of its own: a complete object inside a broken one is a fragment.
  */
-function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: ReplyPiece[] } {
+function findJsonValues(text: string): { readonly found: FoundValue[]; readonly broken: ReplyPiece[]; readonly blockSpans: BlockSpan[] } {
   const scan = new JsonScanner(text);
   const closes = braceExtents(text);
   const found: FoundValue[] = [];
   const broken: ReplyPiece[] = [];
+  /** The closed fenced blocks, by block number. */
+  const blockSpans: BlockSpan[] = [];
   let block: number | null = null;
   let blocks = 0;
   let blockAt = 0;
@@ -216,6 +218,7 @@ function findJsonValues(text: string): { readonly found: FoundValue[]; readonly 
     if (text.startsWith("```", i)) {
       endGap(i);
       if (block !== null && !blockStarted && broken.at(-1)?.block !== block && /^json\b\s*[^\s`]/i.test(text.slice(blockAt, i))) broken.push({ start: blockAt, length: i - blockAt, block });
+      if (block !== null) blockSpans[block] = { start: blockAt, end: i };
       block = block === null ? blocks++ : null;
       blockStarted = false;
       i += 3;
@@ -274,7 +277,44 @@ function findJsonValues(text: string): { readonly found: FoundValue[]; readonly 
     i++;
   }
   endGap(text.length);
-  return { found, broken };
+  return { found, broken, blockSpans };
+}
+
+/** Where the inside of a fenced block stands: from after its opening backticks to its closing ones. */
+interface BlockSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Every line of a diff: added, removed, context, or one of its headers. */
+const DIFF_LINE = /^(?:[ +\-\\]|@@|diff |index |$)/;
+/** A line only the output of a test run has (TAP, or node's test reporter). */
+const TEST_OUTPUT_LINE = /^(?:(?:not )?ok \d+\b|# (?:tests|pass|fail) \d+|\u2139 (?:tests|pass|fail) \d+)/m;
+
+/** True when the block is a diff, or the printed output of a test run: neither is a way to write an answer. */
+function isDiffOrTestOutput(body: string): boolean {
+  const newline = body.indexOf("\n");
+  if (newline === -1) return false;
+  const tag = body.slice(0, newline).trim().toLowerCase();
+  const lines = body.slice(newline + 1).split("\n").map((line) => line.replace(/\r$/, ""));
+  if (tag === "diff" || tag === "patch") return lines.every((line) => DIFF_LINE.test(line)) && lines.some((line) => /^[+-]/.test(line));
+  // A quoted key is how an answer is written and not how a test run prints, so a block with one is not taken for test output.
+  const printed = lines.join("\n");
+  return ["", "text", "console", "tap", "log"].includes(tag) && TEST_OUTPUT_LINE.test(printed) && !QUOTED_KEY.test(printed);
+}
+
+/**
+ * True when what looks broken in `piece` is only a quotation of a diff or of test output: it stands in such a block, which starts no object and names none
+ * of the answer's keys, at any depth. A block that does either may hold the real answer, so it still counts.
+ */
+function isQuotedOutput(text: string, span: BlockSpan, answer: FoundValue): boolean {
+  if (typeof answer.value !== "object" || answer.value === null) return false;
+  const body = text.slice(span.start, span.end);
+  // Not one opening brace: an object started in the block, however little of it is left, counts.
+  if (body.includes("{") || !isDiffOrTestOutput(body)) return false;
+  const keys = [...Object.keys(answer.value), ...(text.slice(answer.start, answer.start + answer.length).match(ANY_KEY) ?? []).map((key) => key.slice(0, -1))];
+  const words = new Set(body.toLowerCase().match(/[\w$-]+/g));
+  return !keys.some((key) => words.has(key.toLowerCase()));
 }
 
 /** Equal JSON values, whatever the order of the keys. Values nested too deeply to compare count as different. */
@@ -315,10 +355,11 @@ function isSideNote(text: string, piece: ReplyPiece, answer: FoundValue): boolea
  * answer. The reply is refused, so that the model is asked again, when it also holds
  * - a DIFFERENT answer: another object, or an array of objects;
  * - a BROKEN object: the model may have quoted an example and then made a typing error in its answer.
+ * A diff or test output quoted in its own block is not a broken answer ({@link isQuotedOutput}).
  * Next to a fenced answer, an object in the prose that is plainly a side note ({@link isSideNote}) is left out of this. The same object twice is one answer.
  */
 export function extractJsonObject(text: string): unknown {
-  const { found, broken } = findJsonValues(text);
+  const { found, broken, blockSpans } = findJsonValues(text);
   const answers = found.filter((v) => holdsAnswer(v.value));
   const answer = answers.find((v) => v.block !== null) ?? answers[0] ?? found.find((v) => !Array.isArray(v.value));
   if (answer !== undefined) {
@@ -326,7 +367,15 @@ export function extractJsonObject(text: string): unknown {
     if (Array.isArray(answer.value) || answers.some((v) => v !== answer && !sameJson(v.value, answer.value) && (v.block !== null || mayBeTheAnswer(v)))) {
       throw new IntakeError("The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.");
     }
-    if (broken.some(mayBeTheAnswer)) {
+    const judged = new Map<number, boolean>(); // block -> isQuotedOutput, worked out once however many broken pieces the block holds
+    const inQuotedOutput = ({ block }: ReplyPiece): boolean => {
+      const span = block === null || block === answer.block ? undefined : blockSpans[block];
+      if (block === null || span === undefined) return false;
+      const known = judged.get(block) ?? isQuotedOutput(text, span, answer);
+      judged.set(block, known);
+      return known;
+    };
+    if (broken.some((p) => mayBeTheAnswer(p) && !inQuotedOutput(p))) {
       throw new IntakeError("The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object.");
     }
     return answer.value;

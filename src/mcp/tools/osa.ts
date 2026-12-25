@@ -19,8 +19,9 @@ import { ExitCode, OsaError, UsageError } from "../../domain/errors.ts";
 import { parseBabyPrd } from "../../osa/baby-prd.ts";
 import type { GateIO } from "../../osa/lock.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "../../osa/pipeline.ts";
-import { capRefusal, readSavedTotals } from "../../osa/token-totals.ts";
-import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
+import { capRefusal, readSavedTotals, savedReplyTokens } from "../../osa/token-totals.ts";
+import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-store.ts";
+import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { SAVED_SEATS_UNREADABLE, planRunSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
 import { sameBuildSeats } from "../../osa/seats.ts";
@@ -780,15 +781,15 @@ const ANOTHER_CALL_CARRYING_ON = "Nothing was changed by this call: another call
 
 /**
  * Moves the result of a stopped run aside as `mcp-result.<kind>.json` (`.<n>.json` from the second on, so an earlier record is never replaced) because
- * the run is live again. False when the result is already gone: another call took it.
+ * the run is live again. The new path of the record, or null when the result is already gone: another call took it.
  */
-export async function archiveResult(repoDir: string, runId: string, kind: "cancelled" | "errored" | "paused" | "capped"): Promise<boolean> {
+export async function archiveResult(repoDir: string, runId: string, kind: "cancelled" | "errored" | "paused" | "capped"): Promise<string | null> {
   const dir = runDir(repoDir, runId);
   const claimed = `${dir}/mcp-result.claim-${randomUUID()}.json`;
   try {
     await rename(`${dir}/mcp-result.json`, claimed);
   } catch (err) {
-    if ((err as { code?: unknown }).code === "ENOENT") return false;
+    if ((err as { code?: unknown }).code === "ENOENT") return null;
     throw err;
   }
   for (let n = 1; ; n++) {
@@ -798,7 +799,7 @@ export async function archiveResult(repoDir: string, runId: string, kind: "cance
     } catch (err) {
       if ((err as { code?: unknown }).code !== "ENOENT") throw err;
       await rename(claimed, target);
-      return true;
+      return target;
     }
   }
 }
@@ -807,7 +808,7 @@ export async function archiveResult(repoDir: string, runId: string, kind: "cance
  * Starts the pipeline for a run as a background job of this process and records its result when it ends. With `resume`, the pipeline skips intake,
  * research and spec and carries on from the post-spec gate using the state saved there (see osa/resume-state.ts).
  */
-function launchRunJob(a: { readonly repoDir: string; readonly runId: string; readonly request: PlanRequest; readonly resume: boolean; readonly resumeBuild?: boolean; readonly acceptedAssumptions?: readonly string[]; readonly assumptionCorrections?: readonly { readonly assumption: string; readonly correction: string }[]; readonly stopAfterPhase?: number; readonly resumeSessionId?: string; readonly resumeAcceptHead?: string; readonly approvedSpecSha256?: string; readonly level?: "full"; readonly acceptLightRisk?: boolean; readonly late?: LateBuildOptions; readonly gateIo: GateIO; readonly deps: OsaToolDeps }): void {
+function launchRunJob(a: { readonly repoDir: string; readonly runId: string; readonly request: PlanRequest; readonly resume: boolean; readonly resumeBuild?: boolean; readonly acceptedAssumptions?: readonly string[]; readonly assumptionCorrections?: readonly { readonly assumption: string; readonly correction: string }[]; readonly stopAfterPhase?: number; readonly resumeSessionId?: string; readonly resumeAcceptHead?: string; readonly approvedSpecSha256?: string; readonly level?: "full"; readonly acceptLightRisk?: boolean; readonly late?: LateBuildOptions; readonly gateIo: GateIO; readonly deps: OsaToolDeps; readonly afterCapStop?: boolean }): void {
   const run = a.deps.run ?? runOsaCommand;
   const startedAt = new Date().toISOString();
   const resultPath = `${runDir(a.repoDir, a.runId)}/mcp-result.json`;
@@ -820,6 +821,7 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
     let report: OsaRunReport | null = null;
     let error: string | null = null;
     let thrown: unknown;
+    const repliesBefore = a.afterCapStop === true ? await savedReplyTokens(a.repoDir, a.runId) : null;
     try {
       const baseOpts: OsaCommandOptions = {
         prompt: a.request.prompt,
@@ -866,7 +868,12 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
     try {
       // A cancel wins over whatever the pipeline reported as it unwound (usually a RunCancelledError or a killed turn).
       const cancelled = abort.signal.aborted;
-      await writeFile(resultPath, JSON.stringify(redactJson({ finished_at: new Date().toISOString(), report: cancelled ? null : report, error: cancelled ? null : error, cancelled, ...(!cancelled && stoppedByCapBeforeBuild(report, thrown) ? { cap_stopped: true } : {}) }), null, 2) + "\n", "utf8");
+      // A carry-on of a cap stop that ended before any model answered must not use up the chance: the new record keeps the reason and stays a cap stop.
+      const capStop = !cancelled && stoppedByCapBeforeBuild(report, thrown);
+      const unused = a.afterCapStop === true && !capStop && endedBeforeAnyModelAnswer({ report, error, cancelled, buildStarted: (await readEventNames(a.repoDir, a.runId)).includes("build_started"), repliesBefore, repliesAfter: await savedReplyTokens(a.repoDir, a.runId) });
+      const stillOpen = `No AI model answered, so the run can still be carried on: correct the problem, then call osa_spec again with run_id ${a.runId} and the same plan_sha256, or run \`harnessify resume ${a.runId}\` in a terminal.`;
+      const kept = !unused ? { report, error } : error !== null ? { report, error: `${error} ${stillOpen}` } : { report: report === null ? null : { ...report, problems: [...report.problems, stillOpen] }, error };
+      await writeFile(resultPath, JSON.stringify(redactJson({ finished_at: new Date().toISOString(), report: cancelled ? null : kept.report, error: cancelled ? null : kept.error, cancelled, ...(capStop || unused ? { cap_stopped: true } : {}) }), null, 2) + "\n", "utf8");
     } finally {
       jobs.delete(a.runId);
       // The pipeline has ended: nothing can be waiting on this gate any more (a still-pending one means it threw before the decision).
@@ -956,6 +963,12 @@ export async function tokenCapRefusal(repoDir: string, runId: string, deps: OsaT
   return cap === null ? null : capRefusal(repoDir, runId, await readSavedTotals(repoDir, runId), cap);
 }
 
+/** Why the config cannot be read, naming the file, or null when it can. */
+export async function unreadableConfig(repoDir: string, deps: OsaToolDeps): Promise<string | null> {
+  if (deps.pipeline?.config !== undefined) return null;
+  return loadOsaConfig(repoDir).then(() => null, (err: unknown) => (err instanceof Error ? err.message : String(err)));
+}
+
 /** The token cap osa.config.json gives now (`cap: null` = none), or null when the config cannot be read. */
 async function configuredCap(repoDir: string, deps: OsaToolDeps): Promise<{ readonly cap: number | null } | null> {
   const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
@@ -1003,6 +1016,12 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   const busy = [...jobs.values()].find((j) => normRepo(j.repoDir) === normRepo(input.repo_dir));
   if (busy !== undefined) return { refusal: `Run ${busy.runId} is still working in this repository (started ${busy.startedAt}). Wait for it to end (osa_status) before starting another.` };
 
+  // A run the cap stopped, whether this server or a terminal recorded the stop. A config that cannot be read is refused here: the job could only fail on it.
+  const capCarryOn = afterCap || (result === null && stoppedByCapState(await readFinalState(runDir(input.repo_dir, input.run_id))));
+  if (capCarryOn) {
+    const why = await unreadableConfig(input.repo_dir, deps);
+    if (why !== null) return { refusal: `${why}\nNothing was changed. Correct the file, then call osa_spec again.` };
+  }
   const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
   if (overCap !== null) return { refusal: overCap };
 
@@ -1018,7 +1037,7 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   // `specReused` above is only what is reported. The pipeline makes the same reuse test itself and emits spec_reused; launching it in carry-on mode
   // (resume: true) would skip that branch, so the run would reuse the spec without recording that it did.
   const late: LateBuildOptions = {};
-  launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: false, late, gateIo: makeWaitingGate(input.repo_dir, input.run_id, late), deps });
+  launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: false, late, gateIo: makeWaitingGate(input.repo_dir, input.run_id, late), deps, afterCapStop: capCarryOn });
   return {
     run_id: input.run_id,
     status: "started",
@@ -1102,6 +1121,7 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   }
   // The cap, unlike the seats, can be applied to the waiting job: the one configured now is checked here and handed to the build.
   const capNow = gate === undefined ? null : await configuredCap(input.repo_dir, deps);
+  const capUnread = gate !== undefined && capNow === null ? await unreadableConfig(input.repo_dir, deps) : null;
   if (capNow !== null) {
     const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
     if (overCap !== null) return { refusal: overCap };
@@ -1199,7 +1219,8 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
       seatsNote = ` ${autoSeatsLine(saved)}`;
     }
   }
-  return { run_id: input.run_id, status: "started", message: message + sessionNote + acceptNote + seatsNote, seats };
+  const capNote = capUnread === null ? "" : ` Note: the config could not be read, so a change to providers.maxRunTokens was not applied; the token cap (or none) from when this run was started stays in force. ${capUnread}`;
+  return { run_id: input.run_id, status: "started", message: message + sessionNote + acceptNote + seatsNote + capNote, seats };
 }
 
 // ---- osa_cancel ------------------------------------------------------------------------------------------------------------------

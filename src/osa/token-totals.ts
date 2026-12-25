@@ -58,6 +58,12 @@ export async function readSavedTotals(repoDir: string, runId: string): Promise<S
   }
 }
 
+/** The tokens of model replies this run has saved (0 = no model has answered yet), or null when the totals cannot be read. */
+export async function savedReplyTokens(repoDir: string, runId: string): Promise<number | null> {
+  const saved = await readSavedTotals(repoDir, runId);
+  return saved.kind === "ok" ? saved.sessions.reduce((n, s) => n + s.categories.model_output, 0) : null;
+}
+
 /** The tokens all these sessions used. */
 export function totalOf(sessions: TokenTotals["sessions"]): number {
   return sessions.reduce((n, s) => n + TOKEN_CATEGORIES.reduce((m, c) => m + s.categories[c], 0), 0);

@@ -5,13 +5,14 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { isValidRunId } from "./route.ts";
-import { CANCEL_REQUEST, CLI_FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
+import { CANCEL_REQUEST, CLI_FINAL_STATE, FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
 import type { NotifyMessage } from "./notify.ts";
 import { recordRunLocation } from "./run-index.ts";
 import type { OsaToolDeps } from "../../mcp/tools/osa.ts";
 import { PlanRequestFile, backfillPlanRequest, planRequestPath } from "../../osa/plan-request.ts";
-import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
+import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
+import { savedReplyTokens } from "../../osa/token-totals.ts";
 import { runCancelScope, runProcess } from "../../util/exec.ts";
 import type { OsaRunReport } from "../../osa/pipeline.ts";
 import { redactJson } from "../../util/redact.ts";
@@ -341,7 +342,15 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
     return 1;
   }
   const folder = runFolder(runsDir, runId);
-  if (!(await hasEvent(folder, "build_started")) && stoppedByCapState(await readFinalState(folder))) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps);
+  const final = await readFinalState(folder);
+  if (!(await hasEvent(folder, "build_started"))) {
+    if (stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps);
+    // The record of the stop was taken between the caller's look and this one: another process is carrying the run on.
+    if (final === null && (await hasEvent(folder, "prd_locked")) && (await stat(join(folder, "mcp-result.capped.json")).then(() => true, () => false))) {
+      err.write(`error: run ${runId} is already being carried on. Nothing was changed.\n`);
+      return 1;
+    }
+  }
   const filled = await backfillPlanRequest(repoDir, runId);
   if (!filled.ok) {
     err.write(filled.message + "\n");
@@ -371,13 +380,20 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   return snap?.status === "completed" ? 0 : 1;
 }
 
-/** Moves the terminal's result of a stopped run aside (never over an earlier one); false when there is none. */
-async function archiveCliResult(folder: string): Promise<boolean> {
+/** Moves the terminal's result of a run aside (never over an earlier one). The new path, or null when there is none. */
+async function archiveCliResult(folder: string, kind: "capped" | "failed" = "capped"): Promise<string | null> {
   for (let n = 1; ; n++) {
-    const target = join(folder, `cli-result.capped${n === 1 ? "" : `.${String(n)}`}.json`);
+    const target = join(folder, `cli-result.${kind}${n === 1 ? "" : `.${String(n)}`}.json`);
     if (await stat(target).then(() => true, () => false)) continue;
-    return rename(join(folder, CLI_FINAL_STATE), target).then(() => true, () => false);
+    return rename(join(folder, CLI_FINAL_STATE), target).then(() => target, () => null);
   }
+}
+
+/** Puts the records of the cap stop back after a carry-on that did nothing; the failed attempt's own result is kept beside them. */
+async function putBackCapStop(folder: string, cli: string | null, mcpRecord: string | null): Promise<void> {
+  await archiveCliResult(folder, "failed");
+  if (cli !== null) await rename(cli, join(folder, CLI_FINAL_STATE));
+  if (mcpRecord !== null) await rename(mcpRecord, join(folder, FINAL_STATE));
 }
 
 /**
@@ -399,12 +415,28 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
     return refuse(`carrying run ${runId} on reaches the approval gate, which asks you. Run \`harnessify resume ${runId}\` in an interactive terminal, or call osa_spec again for it from your AI tool. Nothing was changed.`);
   }
   const mcp = await import("../../mcp/tools/osa.ts");
+  const badConfig = await mcp.unreadableConfig(repoDir, toolDeps);
+  if (badConfig !== null) return refuse(`${badConfig}\nNothing was changed. Correct the file, then run \`harnessify resume ${runId}\` again.`);
   const overCap = await mcp.tokenCapRefusal(repoDir, runId, toolDeps);
   if (overCap !== null) return refuse(overCap);
-  // The record of the stop is kept under another name; taking it is what stops a second resume of the same run.
+  // The record of the stop is kept under another name; taking it is what stops a second carry-on of the same run. A run stopped over MCP is decided by
+  // its MCP record (osa_spec takes that one too), taken after the terminal's so that exactly one process wins.
+  const folder = runFolder(runsDir, runId);
   const fromMcp = await mcp.stoppedByCap(repoDir, runId);
-  if (fromMcp) await mcp.archiveResult(repoDir, runId, "capped");
-  if (!(await archiveCliResult(runFolder(runsDir, runId))) && !fromMcp) return refuse(`run ${runId} is already being carried on. Nothing was changed.`);
+  const cliRecord = await archiveCliResult(folder);
+  const mcpRecord = fromMcp ? await mcp.archiveResult(repoDir, runId, "capped") : null;
+  if (fromMcp ? mcpRecord === null : cliRecord === null) {
+    if (!(await hasEvent(folder, "prd_locked"))) return refuse(`the event log of run ${runId} (.osa/runs/${runId}/events.jsonl) is missing or damaged, so it cannot be shown that the run may be carried on. Nothing was changed.`);
+    return refuse(`run ${runId} is already being carried on. Nothing was started.`);
+  }
+  const repliesBefore = await savedReplyTokens(repoDir, runId);
+  const keepChance = async (report: { ok?: boolean; exit_code?: number } | null, error: string | null): Promise<void> => {
+    const final = await readFinalState(folder);
+    if (final?.["cap_stopped"] === true || final?.["cancelled"] === true) return;
+    if (!endedBeforeAnyModelAnswer({ report, error, cancelled: false, buildStarted: await hasEvent(folder, "build_started"), repliesBefore, repliesAfter: await savedReplyTokens(repoDir, runId) })) return;
+    await putBackCapStop(folder, cliRecord, mcpRecord);
+    err.write(`No AI model answered, so the run can still be carried on: correct the problem, then run \`harnessify resume ${runId}\` again.\n`);
+  };
   if (opts.acceptRisky) err.write("--accept-risky is not used here: you are asked at the approval gate.\n");
 
   const { runOsaCommand, renderOsaRunReport } = await import("../../osa/pipeline.ts");
@@ -426,8 +458,11 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
         ),
     });
     err.write(renderOsaRunReport(report) + "\n");
+    await keepChance(report, null);
     return report.ok ? 0 : 1;
   } catch (e) {
-    return refuse(e instanceof Error ? e.message : String(e));
+    const code = refuse(e instanceof Error ? e.message : String(e));
+    await keepChance(null, e instanceof Error ? e.message : String(e));
+    return code;
   }
 }
