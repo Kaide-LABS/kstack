@@ -42,7 +42,7 @@ function deps(repoDir: string): OsaToolDeps {
 /** Another process that has the run until it is told to end. */
 async function openIn(t: TestContext, place: "terminal" | "mcp" | "chat", folder: string): Promise<(() => Promise<void>) & { readonly pause: () => unknown; readonly wake: () => unknown }> {
   const code = `const o = await import(${JSON.stringify(OWNER)}); o.runsAreOpenIn?.(${JSON.stringify(place)}); const f = ${JSON.stringify(folder)}; await o.takeRun(f, await o.lookAtRun(f)); console.log("ready"); setInterval(() => {}, 1000);`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"], detached: process.platform !== "win32" });
   t.after(() => child.kill("SIGKILL"));
   await once(child.stdout, "data");
   const close = async (): Promise<void> => {

@@ -21,7 +21,8 @@ async function runFolder(t: TestContext): Promise<string> {
 /** A process that runs `body` with the module's functions and `folder` in scope, once it has said "ready". */
 async function other(t: TestContext, folder: string, body: string): Promise<{ readonly child: ChildProcess; readonly said: () => string }> {
   const code = `const { lookAtRun, takeRun } = await import(${JSON.stringify(MODULE)}); const folder = ${JSON.stringify(folder)}; ${body}`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"] });
+  // In a group of its own: a stopped process is ended by the system when the group it shares with the tests has lost its terminal.
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"], detached: process.platform !== "win32" });
   t.after(() => child.kill("SIGKILL"));
   let text = "";
   child.stdout?.on("data", (d: Buffer) => (text += d.toString()));

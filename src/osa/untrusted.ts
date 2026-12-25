@@ -175,8 +175,8 @@ interface Joined {
   readonly text: string;
   /** 0-based numbers of its lines, and where each begins in `text`. */
   readonly lines: readonly { readonly n: number; readonly at: number }[];
-  /** A piece of a long paragraph: `sentence` = a whole long sentence, read only for the patterns that may skip any number of words. */
-  readonly piece?: "window" | "sentence";
+  /** A piece of a long paragraph. `sentence` (a whole long one) and `whole` (all of it) are read only for the patterns that may skip any number of words. */
+  readonly piece?: "window" | "sentence" | "whole";
   /** An address that something can be sent to stands further on in the paragraph. */
   readonly sentToLater?: boolean;
 }
@@ -205,7 +205,7 @@ function joinLines(seen: readonly string[]): Joined[] {
 
 /** What two windows on a paragraph share. No pattern without a gap is as long as this. */
 const SHARED = 600;
-/** A long paragraph in pieces, so that the time does not grow with its square: windows that overlap, and every sentence that is longer than the overlap. Pure. */
+/** A long paragraph in pieces, so that the time does not grow with its square: windows that overlap, every sentence that is longer than the overlap, and all of it once. Pure. */
 function* inPieces(j: Joined): Generator<Joined> {
   if (j.text.length <= LONG) return yield j;
   let first = 0;
@@ -226,6 +226,7 @@ function* inPieces(j: Joined): Generator<Joined> {
     from = Math.max(from + 1, j.text.lastIndexOf(" ", to - SHARED) + 1, to - 2 * SHARED);
   }
   first = 0;
+  yield { ...j, piece: "whole" };
   let from = 0;
   for (const end of [...[...j.text.matchAll(new RegExp(SENTENCE_END.source, "g"))].map((m) => m.index + m[0].length), j.text.length]) {
     if (end - from > SHARED) yield cut(from, end, { piece: "sentence" });
@@ -248,8 +249,9 @@ const CODE_MARK = /[={}<>;]|--|\/\//;
  */
 function* acrossLines({ re, needsDest, oneLine }: { readonly re: RegExp; readonly needsDest?: true; readonly oneLine?: true }, j: Joined, sentTo: boolean): Generator<{ readonly m: RegExpExecArray; readonly lines: readonly number[] }> {
   if (j.lines.length < 2 || oneLine === true) return;
-  if (j.piece === "sentence") {
-    const parts = PARTS.get(re);
+  if (j.piece === "sentence" || j.piece === "whole") {
+    // Only a pipe ends the search of the others: they are not kept in one sentence below either.
+    const parts = re.source.includes("[^\\n]*") === (j.piece === "sentence") ? PARTS.get(re) : undefined;
     const m = parts === undefined ? null : inOrder(parts, j.text);
     const lines = m === null ? [] : j.lines.filter((l, k) => l.at < m.index + m[0].length && (j.lines[k + 1]?.at ?? Infinity) > m.index).map((l) => l.n);
     if (m !== null && lines.length > 1) yield { m, lines };
