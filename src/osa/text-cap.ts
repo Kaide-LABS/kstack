@@ -30,7 +30,7 @@ export function textCapMessage(cap: number, what: string): string {
 
 /** What a run the cap stopped after its plan was locked and before its build says: the two ways that carry the same run on. */
 export function carryOnAfterCap(runId: string): string {
-  return `The run stopped before the build. To carry this run on, raise or remove providers.maxRunTokens in osa.config.json, then run \`harnessify resume ${runId}\` in a terminal, or call osa_spec again with run_id ${runId} and the same plan_sha256. The plan and the research items already finished are kept, and the tokens already used still count.`;
+  return `The run stopped before the build. To carry this run on, raise or remove providers.maxRunTokens in every config that sets it (yours, ~/.osa/config.json, and the project's: the lower one counts), then run \`harnessify resume ${runId}\` in a terminal, or call osa_spec again with run_id ${runId} and the same plan_sha256. The plan and the research items already finished are kept, and the tokens already used still count.`;
 }
 
 /**

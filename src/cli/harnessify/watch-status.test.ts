@@ -1,7 +1,11 @@
 ﻿import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { lookAtRun, takeRun } from "../../osa/run-owner.ts";
 import { runHarnessify } from "./index.ts";
 import { capturingDeps, makeFakeRun } from "./fixtures.ts";
 
@@ -161,4 +165,54 @@ test("status never says 'tests: passed' for an unverified, flaky or failed suite
   const d = capturingDeps(run.runsDir);
   assert.equal(await runHarnessify(["status", run.runId], d), 0);
   assert.match(d.outText(), /^tests: flaky$/m);
+});
+
+/** Another process that owned the run and was killed. */
+async function ownedByTheDead(folder: string, n = 1): Promise<void> {
+  const child = spawn(process.execPath, ["-e", ""]);
+  await once(child, "exit");
+  await writeFile(join(folder, `owner.${String(n)}.json`), JSON.stringify({ pid: child.pid, host: hostname(), process: `gone-${String(n)}`, since: new Date().toISOString(), place: "terminal" }), "utf8");
+}
+
+test("watch ends with exit 1 and says how to carry on when nobody works on the run, in text and in --json", { timeout: 60_000 }, async (t) => {
+  const run = await makeFakeRun();
+  t.after(() => run.cleanup());
+  await run.appendEvent("build_started");
+  await ownedByTheDead(run.folder);
+  const d = capturingDeps(run.runsDir, 20);
+  assert.equal(await runHarnessify(["watch", run.runId], d), 1);
+  assert.match(d.outText(), / build_started /);
+  assert.match(lastLine(d.outText()), new RegExp(`^Nobody works on this run now.*harnessify resume ${run.runId}`));
+  const j = capturingDeps(run.runsDir, 20);
+  assert.equal(await runHarnessify(["watch", run.runId, "--json"], j), 1);
+  const said = JSON.parse(j.outText()) as Record<string, unknown>;
+  assert.equal(said["status"], "running");
+  assert.match(String(said["note"]), /Nobody works on this run now/);
+});
+
+test("watch stays while a run changes hands, and gives up a run without an owner only after hours of silence", { timeout: 60_000 }, async (t) => {
+  const run = await makeFakeRun();
+  t.after(() => run.cleanup());
+  await run.appendEvent("run_started");
+  await ownedByTheDead(run.folder);
+  let done = false;
+  const d = capturingDeps(run.runsDir, 60);
+  const watching = runHarnessify(["watch", run.runId], d).then((c) => ((done = true), c));
+  await new Promise((r) => setTimeout(r, 400));
+  const owner = await takeRun(run.folder, await lookAtRun(run.folder));
+  assert.ok(owner !== null);
+  await new Promise((r) => setTimeout(r, 3000));
+  assert.equal(done, false, "somebody took it over in time");
+  await run.finish({ ok: true });
+  await owner.release();
+  assert.equal(await watching, 0);
+
+  const old = await makeFakeRun("run-old");
+  t.after(() => old.cleanup());
+  await old.appendEvent("run_started");
+  const longAgo = new Date(Date.now() - 4 * 3_600_000);
+  await utimes(join(old.folder, "events.jsonl"), longAgo, longAgo);
+  const o = capturingDeps(old.runsDir, 20);
+  assert.equal(await runHarnessify(["watch", old.runId], o), 1);
+  assert.match(lastLine(o.outText()), /^Nothing has happened in this run for more than three hours/);
 });

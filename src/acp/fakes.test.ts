@@ -51,6 +51,8 @@ export interface FakeScenario {
   readonly fileText?: string;
   /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
   readonly stepAt?: number | string;
+  /** The config is read from files, as in real life: the project's, and this as the person's own. */
+  readonly ownConfig?: unknown;
 }
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
@@ -198,14 +200,18 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       sessionIdFn: world.sessionIdFn,
       monitorOverride: { stallMs: 60_000, pollMs: 200, ceilingMs: 120_000 },
     });
+  if (s.ownConfig !== undefined) {
+    process.env["OSA_USER_CONFIG"] = join(s.dir, "own-config.json");
+    writeFileSync(process.env["OSA_USER_CONFIG"], JSON.stringify(s.ownConfig));
+  }
   return {
     buildWarning: () => null,
     pipeline: {
-      config: OsaConfig.parse({
+      ...(s.ownConfig !== undefined ? {} : { config: OsaConfig.parse({
         providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
         memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
         ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
-      }),
+      }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
       textCall,
       research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },

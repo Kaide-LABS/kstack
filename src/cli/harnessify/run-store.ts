@@ -37,7 +37,7 @@ export interface RunSnapshot {
   tokens?: { used: number | null; cap: number };
   /** Present only while the run is running and some turn is live: the running turns (see live-view.ts). */
   liveTurns?: LiveTurnView[];
-  /** Present only on a status of a run without a recorded end: where it is open and what to do there, or that nobody works on it. */
+  /** Present only on a status, or at the end of a watch, of a run without a recorded end: where it is open and what to do there, or that nobody works on it. */
   note?: string;
 }
 
