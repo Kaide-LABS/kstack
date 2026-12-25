@@ -3,8 +3,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ROOT, git, tempGitRepo } from "./kit.ts";
-const load = (p: string): Promise<any> => import(join(ROOT, "src", p));
+const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, "src", p)).href);
 const snap = await load("dispatch/resume-snapshot.ts");
 const { createSandbox } = await load("agents/application.ts");
 const { changedPaths, resetHard, revParse } = await load("verify/git.ts");

@@ -3,7 +3,7 @@ $ErrorActionPreference = "Continue"
 $t = Join-Path $env:RUNNER_TEMP "kstool"; New-Item -ItemType Directory -Force $t | Out-Null
 Set-Content "$t\package.json" '{"name":"kstool","version":"1.0.0","bin":{"kstool":"k.js"}}'
 Set-Content "$t\k.js" "#!/usr/bin/env node`nprocess.stdout.write(JSON.stringify(process.argv.slice(2)))"
-$tgz = Join-Path $t (cd $t; npm pack --silent); cd $env:GITHUB_WORKSPACE
+Push-Location $t; $tgz = Join-Path $t (npm pack --silent); Pop-Location
 $dirs = @()
 function Add($n, $d) { $d = "$d".Trim(); Write-Host "$n -> $d"; if ($d) { Get-ChildItem $d -Filter "kstool*" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "   $($_.Name) $($_.LinkType)" } ; $script:dirs += "$n=$d" } }
 npm i -g $tgz | Out-Null; $npmDir = (npm prefix -g); Add "npm" $npmDir

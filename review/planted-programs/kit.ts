@@ -3,9 +3,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const ROOT = resolve(process.env["ROOT"] ?? join(import.meta.dirname, "..", ".."));
-const load = (p: string): Promise<any> => import(join(ROOT, "src", p));
+const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, "src", p)).href);
 export const { OsaConfig } = await load("domain/osa-config.ts");
 export const { FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRepo, researchFetch } = await load("osa/fixtures.test.ts");
 export const { FakeWorld, fakeSuite, gate, opts } = await load("osa/legacy-world.test.ts");

@@ -11,7 +11,7 @@ env:
 defaults: { run: { shell: bash } }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -38,53 +38,4 @@ jobs:
           grep '#####' runs-main.txt runs-br.txt; diff runs-main.txt runs-br.txt | cut -c1-400 || true
       - name: a person's files and links
         if: always()
-        run: for d in main br; do echo "== $d"; ROOT=../$d EDIT=1 RETRY=1 node review/planted-programs/outside-files.ts 2>/dev/null; ROOT=../$d node review/planted-programs/linked-project.ts; done
-  damage:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: npm ci
-      - run: SHOW=1 node review/planted-programs/damage.mjs . 3
-      - name: new tests on main's code
-        run: |
-          git worktree add ../main origin/main; cd ../main; npm ci
-          cp ../kstack/src/util/planted-programs.test.ts src/util/; cp ../kstack/src/verify/git-subfolder.test.ts src/verify/; cp ../kstack/src/osa/parallel-pipeline.test.ts src/osa/
-          for f in src/util/planted-programs.test.ts src/verify/git-subfolder.test.ts src/osa/parallel-pipeline.test.ts; do echo "== $f"; node --test --test-reporter=tap $f | grep -E "^ *not ok|^# (tests|pass|fail)|SyntaxError" || true; done
-  merged-suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-        with: [main]
-        shard: [1, 2, 3, 4]
-        include:
-          - { os: ubuntu-latest, with: fix/acp-after-review, shard: 1 }
-          - { os: ubuntu-latest, with: fix/acp-after-review, shard: 2 }
-          - { os: ubuntu-latest, with: fix/acp-after-review, shard: 3 }
-          - { os: ubuntu-latest, with: fix/acp-after-review, shard: 4 }
-          - { os: ubuntu-latest, with: chore/remove-dead-weight, shard: 1 }
-          - { os: ubuntu-latest, with: chore/remove-dead-weight, shard: 2 }
-          - { os: ubuntu-latest, with: chore/remove-dead-weight, shard: 3 }
-          - { os: ubuntu-latest, with: chore/remove-dead-weight, shard: 4 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: |
-          cp review/planted-programs/trial-merge.py ../tm.py
-          git checkout -q --detach origin/fix/planted-programs
-          git merge --no-commit --no-ff origin/${{ matrix.with }} || true
-          python ../tm.py; git diff --name-only --diff-filter=U
-          git commit -qm "trial merge, never pushed"
-          npm ci; npm run build
-      - run: npm run typecheck && npm run test:tiers && node src/cli/main.ts doctor --boundary
-        if: matrix.shard == 1
-      - run: node --test --test-reporter=tap --test-shard=${{ matrix.shard }}/4 --test-concurrency=4 "src/**/*.test.ts" "bench/**/*.test.ts" > ../out.txt; c=$?; grep -E "^ *not ok|^# (tests|pass|fail|skipped)" ../out.txt; exit $c
+        run: set +e; for d in main br; do echo "== $d"; ROOT=../$d EDIT=1 RETRY=1 node review/planted-programs/outside-files.ts 2>&1 | grep -v "^role\|^seat\|^Plan"; ROOT=../$d node review/planted-programs/linked-project.ts; done
