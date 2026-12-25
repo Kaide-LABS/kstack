@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           cd review/status-and-settings
-          for s in "17-uptime.ts ../.." ; done
+          node 17-uptime.ts ../..
           echo "=== waiting elsewhere"; node 14-elsewhere.ts || true
           for x in "osa_spec gate mcp" "osa_spec turn terminal" "resume turn terminal"; do node 11-stages.ts $x || echo "FAILED $x"; done
       - if: matrix.part == 'tests'
