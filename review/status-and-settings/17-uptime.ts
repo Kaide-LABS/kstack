@@ -1,0 +1,6 @@
+// What the lock knows about a start of this computer, and whether two builds in a row see it the same way.   node 17-uptime.ts <repo>
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"; import { tmpdir, uptime } from "node:os"; import { join } from "node:path"; import { pathToFileURL } from "node:url";
+const L = await import(pathToFileURL(`${process.argv[2] ?? "."}/src/util/lock.ts`).href); const d = mkdtempSync(join(tmpdir(), "up-"));
+await L.acquireRunLock(d, "one"); console.log(process.platform, readFileSync(join(d, ".osa", "run.lock"), "utf8").replace(/\s+/g, " ")); let lower = 0, prev = uptime(); for (let i = 0; i < 200_000; i++) { const u = uptime(); if (u < prev) lower++; prev = u; }
+console.log("running time went back", lower, "times in 200000 looks"); let taken = 0; for (let i = 0; i < 300; i++) await L.acquireRunLock(d, "two").then(() => taken++, () => undefined); console.log("a living lock was taken", taken, "times of 300");
+const f = join(d, ".osa", "run.lock"); const j = JSON.parse(readFileSync(f, "utf8")); writeFileSync(f, JSON.stringify({ ...j, uptime: uptime() + 1e5 })); console.log("after a restart that can be shown:", await L.acquireRunLock(d, "two").then(() => "free", () => "held"));

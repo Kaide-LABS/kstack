@@ -1,0 +1,35 @@
+name: review status-and-settings (temporary)
+on:
+  push:
+    branches: [review/status-and-settings]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [scripts, tests]
+    env: { GIT_AUTHOR_NAME: ci, GIT_AUTHOR_EMAIL: ci@example.invalid, GIT_COMMITTER_NAME: ci, GIT_COMMITTER_EMAIL: ci@example.invalid }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - name: no real AI tool
+        shell: bash
+        run: for t in claude codex gemini agy kiro-cli opencode copilot cursor-agent; do if command -v $t; then echo "found $t"; exit 1; fi; done
+      - if: matrix.part == 'scripts'
+        shell: bash
+        run: |
+          cd review/status-and-settings
+          for s in "07-settings.ts ../.." "08-cbm-write-config.ts ../.." "17-uptime.ts ../.." "06-ordinary-specs.ts ../.. ../.." ; do echo "=== $s"; node $s || true; done
+          echo "=== waiting elsewhere"; node 14-elsewhere.ts 2>/dev/null || true
+          for x in "osa_spec gate mcp" "osa_spec turn terminal" "resume turn terminal"; do node 11-stages.ts $x 2>/dev/null || echo "FAILED $x"; done
+      - if: matrix.part == 'tests'
+        shell: bash
+        run: |
+          npm run build
+          node --test --test-reporter=spec --test-concurrency=4 src/util/lock.test.ts src/util/project-settings.test.ts src/util/config-file-lookup.test.ts src/osa/run-owner.test.ts src/osa/run-owner-lost.test.ts src/osa/untrusted*.test.ts src/mcp/tools/osa-elsewhere.test.ts src/code-index/cbm/install.test.ts src/osa/modular-features.test.ts src/dispatch/activity.test.ts src/cli/harnessify/*.test.ts src/acp/one-run.test.ts src/acp/carry-on.test.ts
