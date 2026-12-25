@@ -1,0 +1,22 @@
+# Temporary, for the branch fix/planted-programs only: removed again before the branch is finished.
+name: planted programs on macOS (temporary)
+on:
+  push:
+    branches: [fix/planted-programs]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --test src/util/*.test.ts src/verify/git*.test.ts
