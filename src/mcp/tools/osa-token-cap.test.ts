@@ -12,6 +12,7 @@ import { tokenTotalsPath } from "../../osa/token-totals.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
 import { NoopTrimmer } from "../../trim/trimmer.ts";
 import type { TextCall } from "../../ports/text-provider.ts";
+import { lookAtRun, takeRun } from "../../osa/run-owner.ts";
 import { forgetJobsAsIfRestarted, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForJobs } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
 
@@ -364,6 +365,73 @@ for (const first of ["resume", "osa_spec"] as const) {
     assert.equal(lost.length, 1, JSON.stringify([a, b]));
   });
 }
+
+/** A terminal carry-on whose first model call waits: `working` resolves when that call is made, `goOn` lets it (and the later ones) continue. */
+function slowResume(r: { repoDir: string; runId: string }, d: OsaToolDeps): { ended: ReturnType<typeof resumeInTerminal>; working: Promise<void>; goOn: () => void } {
+  let goOn = (): void => undefined;
+  const held = new Promise<void>((resolve) => (goOn = resolve));
+  let started = (): void => undefined;
+  const working = new Promise<void>((resolve) => (started = resolve));
+  const inner = d.pipeline?.textCall as TextCall;
+  const textCall: TextCall = async (provider, req, purpose) => {
+    started();
+    await held;
+    return inner(provider, req, purpose);
+  };
+  return { ended: resumeInTerminal(r.repoDir, r.runId, { pipeline: { ...d.pipeline, textCall } }), working, goOn };
+}
+
+for (const terminal of [false, true]) {
+  const stoppedIn = terminal ? "a terminal" : "the MCP server";
+  test(`osa_spec started while a terminal already works on the run is refused, and may carry on once that one has failed (stopped in ${stoppedIn})`, { timeout: 360_000 }, async () => {
+    const r = await raisedAfterStop(terminal);
+    const d = deps(r.repoDir);
+    const first = slowResume(r, noTool(d));
+    await first.working;
+    const during = await r.records();
+    const late = await startOsaSpec(r.go, d);
+    assert.ok("refusal" in late, "osa_spec must not work beside the terminal");
+    assert.match(late.refusal, /already being carried on.*Nothing was changed/s);
+    const lateToo = await resumeInTerminal(r.repoDir, r.runId, d);
+    assert.equal(lateToo.code, 1);
+    assert.equal(await r.records(), during);
+    first.goOn();
+    assert.match((await first.ended).text, /can still be carried on/);
+    unwrap(await startOsaSpec(r.go, d));
+    await reachesGate(r.repoDir, r.runId, d);
+  });
+}
+
+test("a terminal carry-on that fails after another process took the run over does not put the old record back", { timeout: 360_000 }, async () => {
+  const r = await raisedAfterStop();
+  const first = slowResume(r, noTool(deps(r.repoDir)));
+  await first.working;
+  const dir = `${r.repoDir}/.osa/runs/${r.runId}`;
+  const highest = Math.max(...(await readdir(dir)).map((n) => Number(/^owner\.(\d+)\.json$/.exec(n)?.[1] ?? 0)));
+  await writeFile(`${dir}/owner.${String(highest + 1)}.json`, JSON.stringify({ pid: 1, host: "elsewhere", process: "another", since: "now" }), "utf8");
+  const before = await r.records();
+  first.goOn();
+  const ended = await first.ended;
+  assert.equal(ended.code, 1);
+  assert.match(ended.text, /taken over by another process/);
+  assert.equal(await r.records(), before, "neither the old record nor a result of its own");
+});
+
+test("osa_build does not carry a run on that another process owns, and does once that one is gone", { timeout: 360_000 }, async () => {
+  const g = await atLiveGate(5_000_000);
+  forgetJobsAsIfRestarted();
+  const dir = `${g.repoDir}/.osa/runs/${g.runId}`;
+  const look = await lookAtRun(dir);
+  assert.equal(look.heldBy, null);
+  const other = await takeRun(dir, look);
+  assert.ok(other !== null);
+  const refused = await startOsaBuild(g.build, g.d);
+  assert.ok("refusal" in refused, JSON.stringify(refused));
+  assert.match(refused.refusal, /already being carried on/);
+  await other.release();
+  const r = await built(g);
+  assert.equal(r.state, "finished", r.message);
+});
 
 test("a damaged event log is given as the reason a resume is refused", { timeout: 360_000 }, async () => {
   const r = await raisedAfterStop();

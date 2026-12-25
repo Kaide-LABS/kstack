@@ -36,6 +36,8 @@ import { findCommitByMessage } from "../../verify/git.ts";
 import { readResumeState } from "../../osa/resume-state.ts";
 import type { ResumeState } from "../../osa/resume-state.ts";
 import { PlanRequestFile } from "../../osa/plan-request.ts";
+import { forgetOwnedRuns, lookAtRun, takeRun } from "../../osa/run-owner.ts";
+import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { SpecGateRecord, buildSpecManifest, changedApprovedSpecFiles, specGateRecordPath } from "../../osa/spec-gate.ts";
 import { sha256File, sha256String } from "../../util/hash.ts";
 import { isReusableSpec } from "../../osa/progress.ts";
@@ -484,6 +486,8 @@ interface Job {
   readonly promise: Promise<void>;
   /** Aborting it stops the run's child processes (see runCancelScope in util/exec.ts). */
   readonly abort: AbortController;
+  /** Keeps other processes from working on the run (see osa/run-owner.ts). */
+  readonly owner: RunOwner;
 }
 const jobs = new Map<string, Job>();
 const normRepo = (d: string): string => d.split(String.fromCharCode(92)).join("/").replace(/\/+$/, "").toLowerCase();
@@ -551,6 +555,7 @@ export function isInterruptedRunEnding(repoDir: string): boolean {
 
 /** Forgets every job and pending gate of this process, as if the server had been restarted (tests). The run's files on disk are untouched. */
 export function forgetJobsAsIfRestarted(): void {
+  forgetOwnedRuns();
   jobs.clear();
   pendingGates.clear();
   abandonedJobs.clear();
@@ -820,6 +825,8 @@ async function cancelledCarryOn(repoDir: string, runId: string): Promise<CarryOn
 /** Calls that are carrying a run on right now in this process, so a second call for the same run is refused instead of racing the first. */
 const carryingOnNow = new Set<string>();
 const ANOTHER_CALL_CARRYING_ON = "Nothing was changed by this call: another call is already carrying this run on. Use osa_status to follow it.";
+/** Refusal of a call for a run that another process works on. */
+export const ownedElsewhere = (runId: string, by: string): string => `Run ${runId} is already being carried on by ${by}. Nothing was changed. Wait for it to end or stop it there; if that process is stopped, the run can be carried on from here.`;
 
 /**
  * Moves the result of a stopped run aside as `mcp-result.<kind>.json` (`.<n>.json` from the second on, so an earlier record is never replaced) because
@@ -846,11 +853,24 @@ export async function archiveResult(repoDir: string, runId: string, kind: "cance
   }
 }
 
+/** Takes the run for this process and moves the result of its stop aside (`kind` null = there is none). Null, with nothing changed, when another call was first. */
+async function takeAndArchive(repoDir: string, runId: string, look: RunLook, kind: Parameters<typeof archiveResult>[2] | null): Promise<RunOwner | null> {
+  const owner = await takeRun(runDir(repoDir, runId), look);
+  if (owner === null || kind === null) return owner;
+  const archived = await archiveResult(repoDir, runId, kind).catch(async (err: unknown) => {
+    await owner.release();
+    throw err;
+  });
+  if (archived !== null) return owner;
+  await owner.release();
+  return null;
+}
+
 /**
  * Starts the pipeline for a run as a background job of this process and records its result when it ends. With `resume`, the pipeline skips intake,
  * research and spec and carries on from the post-spec gate using the state saved there (see osa/resume-state.ts).
  */
-function launchRunJob(a: { readonly repoDir: string; readonly runId: string; readonly request: PlanRequest; readonly resume: boolean; readonly resumeBuild?: boolean; readonly acceptedAssumptions?: readonly string[]; readonly assumptionCorrections?: readonly { readonly assumption: string; readonly correction: string }[]; readonly stopAfterPhase?: number; readonly resumeSessionId?: string; readonly resumeAcceptHead?: string; readonly approvedSpecSha256?: string; readonly level?: "full"; readonly acceptLightRisk?: boolean; readonly late?: LateBuildOptions; readonly gateIo: GateIO; readonly deps: OsaToolDeps; readonly afterCapStop?: boolean }): void {
+function launchRunJob(a: { readonly repoDir: string; readonly runId: string; readonly request: PlanRequest; readonly resume: boolean; readonly resumeBuild?: boolean; readonly acceptedAssumptions?: readonly string[]; readonly assumptionCorrections?: readonly { readonly assumption: string; readonly correction: string }[]; readonly stopAfterPhase?: number; readonly resumeSessionId?: string; readonly resumeAcceptHead?: string; readonly approvedSpecSha256?: string; readonly level?: "full"; readonly acceptLightRisk?: boolean; readonly late?: LateBuildOptions; readonly gateIo: GateIO; readonly deps: OsaToolDeps; readonly afterCapStop?: boolean; readonly owner: RunOwner }): void {
   const run = a.deps.run ?? runOsaCommand;
   const startedAt = new Date().toISOString();
   const resultPath = `${runDir(a.repoDir, a.runId)}/mcp-result.json`;
@@ -907,8 +927,10 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
     }
     // A job that osa_cancel gave up on (see abandonJob) is no longer the live job of this run: a run may have been carried on since, so this late
     // finish must not write its result, drop its entry or answer its gate.
-    if (job !== undefined && jobs.get(a.runId) !== job) return;
+    if (job !== undefined && jobs.get(a.runId) !== job) return a.owner.release();
     try {
+      // Another process took the run over while this one was paused: what the run came to is that process's to record.
+      if (!a.owner.stillOwns()) return;
       // A cancel wins over whatever the pipeline reported as it unwound (usually a RunCancelledError or a killed turn).
       const cancelled = abort.signal.aborted;
       // A carry-on of a cap stop that ended before any model answered must not use up the chance: the new record keeps the reason and stays a cap stop.
@@ -918,6 +940,7 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
       const kept = !unused ? { report, error } : error !== null ? { report, error: `${error} ${stillOpen}` } : { report: report === null ? null : { ...report, problems: [...report.problems, stillOpen] }, error };
       await writeFile(resultPath, JSON.stringify(redactJson({ finished_at: new Date().toISOString(), report: cancelled ? null : kept.report, error: cancelled ? null : kept.error, cancelled, ...(capStop || unused ? { cap_stopped: true } : {}) }), null, 2) + "\n", "utf8");
     } finally {
+      await a.owner.release();
       jobs.delete(a.runId);
       // The pipeline has ended: nothing can be waiting on this gate any more (a still-pending one means it threw before the decision).
       pendingGates.get(a.runId)?.resolve(false);
@@ -925,8 +948,12 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
     }
   })();
 
-  job = { runId: a.runId, repoDir: a.repoDir, startedAt, promise, abort };
+  job = { runId: a.runId, repoDir: a.repoDir, startedAt, promise, abort, owner: a.owner };
   jobs.set(a.runId, job);
+  a.owner.lost.addEventListener("abort", () => {
+    abort.abort();
+    if (jobs.get(a.runId) === job) pendingGates.get(a.runId)?.resolve(false);
+  }, { once: true });
 }
 
 /**
@@ -1068,6 +1095,9 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   if (pendingGates.has(input.run_id) || [...jobs.values()].some((j) => j.runId === input.run_id)) {
     return { refusal: `Run ${input.run_id} is already waiting for a decision or is running. Use osa_status to see it, or osa_plan for a new plan.` };
   }
+  // Looked at before anything about the run is read: if another process takes it after this, takeRun below refuses.
+  const look = await lookAtRun(runDir(input.repo_dir, input.run_id));
+  if (look.heldBy !== null) return { refusal: ownedElsewhere(input.run_id, look.heldBy) };
   const result = await readJson(`${runDir(input.repo_dir, input.run_id)}/mcp-result.json`, ResultFile);
   // A run that osa_cancel stopped before its build began is not final: "go" carries it on (see stoppedRun).
   const stopped = result !== null && input.decision === "go" ? await stoppedRun(input.repo_dir, input.run_id, result, await readEventNames(input.repo_dir, input.run_id)) : null;
@@ -1095,10 +1125,9 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
   if (overCap !== null) return { refusal: overCap };
 
-  if (carryingOn || afterCap) {
-    // Keep the record of the stop beside the run; the run is live again.
-    if (!(await archiveResult(input.repo_dir, input.run_id, afterCap ? "capped" : "cancelled"))) return { refusal: ANOTHER_CALL_CARRYING_ON };
-  }
+  // Keep the record of the stop beside the run; the run is live again.
+  const owner = await takeAndArchive(input.repo_dir, input.run_id, look, afterCap ? "capped" : carryingOn ? "cancelled" : null);
+  if (owner === null) return { refusal: ANOTHER_CALL_CARRYING_ON };
   let specReused = false;
   try {
     const lock = PrdLockRecord.parse(JSON.parse(await readFile(prdLockRecordPath(input.repo_dir, input.run_id), "utf8")));
@@ -1107,7 +1136,7 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   // `specReused` above is only what is reported. The pipeline makes the same reuse test itself and emits spec_reused; launching it in carry-on mode
   // (resume: true) would skip that branch, so the run would reuse the spec without recording that it did.
   const late: LateBuildOptions = {};
-  launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: false, late, gateIo: makeWaitingGate(input.repo_dir, input.run_id, late), deps, afterCapStop: capCarryOn });
+  launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: false, late, gateIo: makeWaitingGate(input.repo_dir, input.run_id, late), deps, afterCapStop: capCarryOn, owner });
   return {
     run_id: input.run_id,
     status: "started",
@@ -1141,6 +1170,10 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   if (gate !== undefined && input.accept_light_risk === true && input.level !== "light") {
     return { refusal: "accept_light_risk applies only to a switch to light at the approval gate (level \"light\"). Nothing was built." };
   }
+  if (gate !== undefined && jobs.get(input.run_id)?.owner.stillOwns() === false) return { refusal: ownedElsewhere(input.run_id, "another process") };
+  // Looked at before anything about the run is read, as in startOsaSpecUnlocked. A run this process works on is answered by the checks below.
+  const look: RunLook = gate !== undefined || jobs.has(input.run_id) ? { number: 0, heldBy: null } : await lookAtRun(runDir(input.repo_dir, input.run_id));
+  if (look.heldBy !== null) return { refusal: ownedElsewhere(input.run_id, look.heldBy) };
   // No gate in memory: the run may have been lost to a server restart while it waited, with its spec and saved state on disk. It is then carried on
   // from the gate, in a new job, instead of being redone.
   const lostAtGate = gate === undefined ? await resumableState(input.repo_dir, input.run_id) : null;
@@ -1245,9 +1278,13 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
     if (overCap !== null) return { refusal: overCap };
     // The person's yes is this call (spec hash and risky assumptions checked above), so the carried-on run's gate approves at once.
     const archiveAs = afterCancel !== null ? "cancelled" : erroredBuild !== null ? "errored" : pausedBuild !== null ? "paused" : null;
-    if (archiveAs !== null && !(await archiveResult(input.repo_dir, input.run_id, archiveAs))) return { refusal: ANOTHER_CALL_CARRYING_ON };
-    await writeStoredCorrections(input.repo_dir, input.run_id, corrections);
-    launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: true, ...(resumed !== null && specRisky.sha256 !== null ? { approvedSpecSha256: specRisky.sha256 } : {}), resumeBuild: resumedBuild !== null || erroredBuild !== null || pausedBuild !== null, ...(input.session_id !== undefined && (resumedBuild !== null || erroredBuild !== null || pausedBuild !== null) ? { resumeSessionId: input.session_id } : {}), ...(input.accept_cut_off_head !== undefined && (resumedBuild !== null || erroredBuild !== null || pausedBuild !== null) ? { resumeAcceptHead: input.accept_cut_off_head } : {}), acceptedAssumptions: resolved.acceptedTexts, assumptionCorrections: corrections, ...(input.stop_after_phase !== undefined ? { stopAfterPhase: input.stop_after_phase } : {}), ...(input.level === "full" ? { level: "full" as const } : {}), ...(input.accept_light_risk === true ? { acceptLightRisk: true } : {}), gateIo: { show: (): void => undefined, confirm: () => Promise.resolve(true) }, deps });
+    const owner = await takeAndArchive(input.repo_dir, input.run_id, look, archiveAs);
+    if (owner === null) return { refusal: ANOTHER_CALL_CARRYING_ON };
+    await writeStoredCorrections(input.repo_dir, input.run_id, corrections).catch(async (err: unknown) => {
+      await owner.release();
+      throw err;
+    });
+    launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: true, ...(resumed !== null && specRisky.sha256 !== null ? { approvedSpecSha256: specRisky.sha256 } : {}), resumeBuild: resumedBuild !== null || erroredBuild !== null || pausedBuild !== null, ...(input.session_id !== undefined && (resumedBuild !== null || erroredBuild !== null || pausedBuild !== null) ? { resumeSessionId: input.session_id } : {}), ...(input.accept_cut_off_head !== undefined && (resumedBuild !== null || erroredBuild !== null || pausedBuild !== null) ? { resumeAcceptHead: input.accept_cut_off_head } : {}), acceptedAssumptions: resolved.acceptedTexts, assumptionCorrections: corrections, ...(input.stop_after_phase !== undefined ? { stopAfterPhase: input.stop_after_phase } : {}), ...(input.level === "full" ? { level: "full" as const } : {}), ...(input.accept_light_risk === true ? { acceptLightRisk: true } : {}), gateIo: { show: (): void => undefined, confirm: () => Promise.resolve(true) }, deps, owner });
   }
   const finishedBefore = resumedBuild !== null ? await lastFinishedPhase(input.repo_dir, input.run_id) : (erroredBuild?.lastFinished ?? pausedBuild?.lastFinished ?? 0);
   const buildCarriedOn = resumedBuild !== null || erroredBuild !== null || pausedBuild !== null;
@@ -1307,6 +1344,7 @@ async function abandonJob(job: Job, repoDir: string): Promise<void> {
   };
   void job.promise.then(settled, settled);
   await writeFile(`${runDir(repoDir, job.runId)}/mcp-result.json`, JSON.stringify({ finished_at: new Date().toISOString(), report: null, error: null, cancelled: true, abandoned: true }, null, 2) + "\n", "utf8");
+  await job.owner.release();
   jobs.delete(job.runId);
   pendingGates.get(job.runId)?.resolve(false);
   pendingGates.delete(job.runId);

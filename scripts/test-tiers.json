@@ -1238,6 +1238,11 @@
       "seconds": 0.38,
       "reason": "measured"
     },
+    "src/osa/run-owner.test.ts": {
+      "tier": "slow",
+      "seconds": 10.78,
+      "reason": "measured"
+    },
     "src/osa/run-report-render.test.ts": {
       "tier": "fast",
       "seconds": 0.44,

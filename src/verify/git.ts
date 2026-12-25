@@ -220,7 +220,8 @@ export async function diffText(repoDir: string, fromOid: string, toOid: string):
 /**
  * Builds the pathspec list every working-tree primitive below passes after `--`: one positive
  * `:(top)` (the whole repository, resolved from its root rather than from the process cwd) followed
- * by one `:(exclude,top)` entry per caller-supplied path.
+ * by two exclusions per caller-supplied path: from the top, and from `repoDir`. They differ when the project is a subfolder of a larger repository, where
+ * its `.osa/` lies in that subfolder (a part's worktree has it at the top).
  *
  * `:(top)` is mandatory as the positive element. An `:(exclude)` pathspec only ever *subtracts*
  * from the set some positive pathspec already selected, so an exclude-only list matches nothing at
@@ -231,7 +232,7 @@ export async function diffText(repoDir: string, fromOid: string, toOid: string):
  * `:(top)` on both sides excludes correctly.]
  */
 function treePathspecs(excludeDirs: readonly string[]): readonly string[] {
-  return [":(top)", ...excludeDirs.map((d) => `:(exclude,top)${d}`)];
+  return [":(top)", ...excludeDirs.flatMap((d) => [`:(exclude,top)${d}`, `:(exclude)${d}`])];
 }
 
 /**
@@ -286,7 +287,7 @@ export interface WorkingTreeChanges {
  * the untracked probe honour `.gitignore`/`.git/info/exclude`, so a repo's own ignored build output
  * never counts as "the agent left work behind".
  *
- * `excludeDirs` holds repo-root-relative directories to leave out of all three probes.
+ * `excludeDirs` holds directories to leave out of all three probes, at the top of the repository and in `repoDir`.
  */
 export async function workingTreeChanges(
   repoDir: string,
@@ -322,9 +323,12 @@ export async function workingTreeChanges(
  * Keeps `git add -A` from even opening the files under `.osa/`. They are rewritten and renamed while OSA runs (the live turn record is written in the
  * background), and an `add` that reads one mid-write fails as a whole ("short read while indexing", "unable to stat"). Unstaging them afterwards is
  * too late for that. The `[a]` is on purpose: a plain `:(exclude,top).osa` names the directory, which makes `git add` exit 1 when the repository
- * ignores it; a wildcard names nothing.
+ * ignores it; a wildcard names nothing. One for the top of the repository and one for the folder git runs in, see {@link treePathspecs}.
  */
-const SKIP_OSA_PATHSPEC = ":(exclude,top,glob).os[a]/**";
+const SKIP_OSA_PATHSPECS: readonly string[] = [":(exclude,top,glob).os[a]/**", ":(exclude,glob).os[a]/**"];
+
+/** The directories to unstage, at the top of the repository and in the folder git runs in (see {@link treePathspecs}). */
+const unstagePathspecs = (dirs: readonly string[]): readonly string[] => dirs.flatMap((d) => [`:(top)${d}`, `:(literal)${d}`]);
 
 /**
  * [DET] `git add -A` (skipping `.osa/`, then undoing `excludeDirs` and always `.osa/` again with `git reset`) followed by
@@ -340,7 +344,7 @@ const SKIP_OSA_PATHSPEC = ":(exclude,top,glob).os[a]/**";
  * -- the excluded directory was never added -- but the non-zero exit made this wrapper throw, which
  * killed a real end-to-end run whose target repo sensibly gitignored `.osa/`. Neither
  * `-c advice.addIgnoredFile=false` nor `--ignore-errors` changes the exit code; both only suppress
- * the text.] `.osa/` alone is also skipped by the `add`, through {@link SKIP_OSA_PATHSPEC}, which does not trip that check.
+ * the text.] `.osa/` alone is also skipped by the `add`, through {@link SKIP_OSA_PATHSPECS}, which does not trip that check.
  *
  * `git reset -q -- <dir>` has exactly the right semantics for undoing the over-broad `add` in both
  * possible states, and was verified against both: when the directory is absent from `HEAD` its
@@ -372,7 +376,7 @@ function wholeWhenAsked<T>(commit: () => Promise<T>): Promise<T> {
 }
 
 async function addAllAndCommit(repoDir: string, message: string, excludeDirs: readonly string[]): Promise<string> {
-  const added = await git(repoDir, ["add", "-A", "--", ":(top)", SKIP_OSA_PATHSPEC]);
+  const added = await git(repoDir, ["add", "-A", "--", ":(top)", ...SKIP_OSA_PATHSPECS]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add -A failed in ${repoDir}: ${added.stderr.trim()}`, {
       repoDir,
@@ -382,7 +386,7 @@ async function addAllAndCommit(repoDir: string, message: string, excludeDirs: re
   }
 
   const excluded = [...new Set([OSA_DIR_NAME, ...excludeDirs])];
-  const reset = await git(repoDir, ["reset", "--quiet", "--", ...excluded.map((d) => `:(top)${d}`)]);
+  const reset = await git(repoDir, ["reset", "--quiet", "--", ...unstagePathspecs(excluded)]);
   if (reset.exitCode !== 0) {
     throw new InternalError(`git reset of excluded paths failed in ${repoDir}: ${reset.stderr.trim()}`, {
       repoDir,
@@ -533,9 +537,9 @@ export async function uncommittedPaths(repoDir: string, excludeDirs: readonly st
     } catch {
       await step(["read-tree", base]);
     }
-    await step(["add", "-A", "--", ":(top)", ...(excludeDirs.includes(OSA_DIR_NAME) ? [SKIP_OSA_PATHSPEC] : [])]);
+    await step(["add", "-A", "--", ":(top)", ...(excludeDirs.includes(OSA_DIR_NAME) ? SKIP_OSA_PATHSPECS : [])]);
     if (excludeDirs.length > 0) {
-      await step(["reset", "--quiet", "--", ...excludeDirs.map((d) => `:(top)${d}`)]);
+      await step(["reset", "--quiet", "--", ...unstagePathspecs(excludeDirs)]);
     }
     // `--raw -z`: ":<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0" per path.
     const fields = (await step(["diff-index", "--cached", "--raw", "--no-renames", "-z", base])).split("\0");
