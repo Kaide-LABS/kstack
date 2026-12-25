@@ -28,9 +28,19 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/lib/tightlycoupled.test.ts": {
+      "tier": "slow",
+      "seconds": 5.6,
+      "reason": "measured"
+    },
     "src/acp/approval.test.ts": {
       "tier": "slow",
       "seconds": 20.01,
+      "reason": "measured"
+    },
+    "src/acp/carry-on.test.ts": {
+      "tier": "slow",
+      "seconds": 90.0,
       "reason": "measured"
     },
     "src/acp/client-kit.test.ts": {
@@ -61,11 +71,6 @@
     "src/acp/server.test.ts": {
       "tier": "slow",
       "seconds": 21.1,
-      "reason": "measured"
-    },
-    "bench/lib/tightlycoupled.test.ts": {
-      "tier": "slow",
-      "seconds": 5.6,
       "reason": "measured"
     },
     "src/adapters/antigravity-cli.test.ts": {
@@ -1446,6 +1451,11 @@
     "src/osa/turn-resume-e2e.test.ts": {
       "tier": "slow",
       "seconds": 10.02,
+      "reason": "measured"
+    },
+    "src/osa/unstarted-parts.test.ts": {
+      "tier": "fast",
+      "seconds": 1.2,
       "reason": "measured"
     },
     "src/osa/untrusted-prd-mention.test.ts": {

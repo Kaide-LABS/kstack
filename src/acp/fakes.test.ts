@@ -5,7 +5,8 @@
 // Nothing here can reach a model or a network.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
@@ -46,6 +47,8 @@ export interface FakeScenario {
   readonly dir: string;
   /** Text the first builder writes into its file. */
   readonly fileText?: string;
+  /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
+  readonly stepAt?: number | string;
 }
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
@@ -173,6 +176,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const prd = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const model = fakeModel({ spec, prd: { ...prd, tldr: [s.goal ?? (prd.tldr[0] as string), ...prd.tldr.slice(1)] } }).call;
   const textCall: TextCall = async (provider, req, purpose) => {
+    appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === s.hang) await world.hang();
     return model(provider, req, purpose);
@@ -206,5 +210,43 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   };
 }
 
+/**
+ * Lets a test stop or kill KStack at every single step, not after a number of milliseconds: from the moment the file `armed` exists, every process KStack
+ * starts and every file it writes is a step, named in `steps.txt`. Before step `at` (its number, or a pattern its name matches first) the file `at-step` is written and the whole process stands still for a
+ * moment, so a Stop sent then is the first thing it sees afterwards, and a kill sent then comes before the step has happened.
+ */
+export function standStillAt(dir: string, at: number | string): void {
+  const fsNow = { existsSync, appendFileSync, writeFileSync };
+  const wanted = typeof at === "string" ? new RegExp(at) : null;
+  let n = 0;
+  let stood = false;
+  const step = (what: string): void => {
+    if (!fsNow.existsSync(join(dir, "armed"))) return;
+    n += 1;
+    fsNow.appendFileSync(join(dir, "steps.txt"), `${what.replaceAll("\n", " ").slice(0, 160)}\n`);
+    if (stood || (wanted === null ? n !== at : !wanted.test(what.replaceAll("\\", "/")))) return;
+    stood = true;
+    fsNow.writeFileSync(join(dir, "at-step"), what);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  };
+  const wrap = (owner: Record<string, unknown>, names: readonly string[], name: (args: readonly unknown[]) => string): void => {
+    for (const k of names) {
+      const real = owner[k] as (...args: unknown[]) => unknown;
+      owner[k] = (...args: unknown[]): unknown => {
+        step(`${k} ${name(args)}`);
+        return real.apply(owner, args);
+      };
+    }
+  };
+  const require = createRequire(import.meta.url);
+  wrap(require("node:child_process") as Record<string, unknown>, ["spawn"], (a) => [a[0], ...(Array.isArray(a[1]) ? (a[1] as unknown[]) : [])].join(" "));
+  wrap((require("node:fs") as { promises: Record<string, unknown> }).promises, ["writeFile", "appendFile", "rename", "rm", "open", "copyFile"], (a) => String(a[0]));
+  syncBuiltinESMExports();
+}
+
 const scenario = process.env["KSTACK_ACP_FAKE"];
-if (scenario !== undefined) setAcpToolDepsForTests(await fakeToolDeps(JSON.parse(scenario) as FakeScenario));
+if (scenario !== undefined) {
+  const s = JSON.parse(scenario) as FakeScenario;
+  if (s.stepAt !== undefined) standStillAt(s.dir, s.stepAt);
+  setAcpToolDepsForTests(await fakeToolDeps(s));
+}

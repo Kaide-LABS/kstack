@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import type { FakeScenario } from "./fakes.test.ts";
-import { TEST_MS, approve, codeOf, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { TEST_MS, approve, codeOf, go, goOf, repo, say, startAgent, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 
 const files = (dir: string): string[] => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").filter((f) => f !== "" && !f.startsWith("runs/"));
@@ -29,7 +29,7 @@ async function withAgent(scenario: Omit<FakeScenario, "dir">, body: (h: Harness)
 async function atGate(h: Harness, dir: string): Promise<{ id: string; gate: string }> {
   const id = await h.open(dir);
   await say(h, id, "make me a word counter");
-  return { id, gate: (await say(h, id, "go")).text };
+  return { id, gate: (await go(h, id)).text };
 }
 
 async function specFiles(dir: string): Promise<{ run: string; spec: string }> {
@@ -45,8 +45,9 @@ for (const risky of [false, true]) {
         const dir = await repo();
         const id = await h.open(dir);
         await say(h, id, "make me a word counter");
-        const go = h.send(id, plan);
-        const reply = await go.then(() => say(h, id, early));
+        if (plan === "yes") assert.match((await say(h, id, plan)).text, /Nothing was started: that reply has no code/, "typed before the plan was shown");
+        const research = h.send(id, goOf(h, id));
+        const reply = await research.then(() => say(h, id, early));
         assert.match(reply.text, /not taken as an approval, and nothing was started/, early);
         nothingBuilt(dir, early);
         if (early === "approve") assert.match((await approve(h, id, risky ? " with risks" : "")).text, /FINISHED OK/, "the same person can approve after reading");
@@ -139,7 +140,7 @@ test("reject and `new:` work whatever the run's files look like, also after a re
     const dir = await repo();
     const { id } = await atGate(h, dir);
     assert.match((await say(h, id, "new: count lines instead")).text, /## The plan/);
-    assert.match((await say(h, id, "go")).text, /Ready to build\?/);
+    assert.match((await go(h, id)).text, /Ready to build\?/);
   });
 
   const dir = await repo();
@@ -164,10 +165,10 @@ test("a file sent with a reply that starts work is named, and nothing starts", {
     await writeFile(join(dir, "notes.md"), "Rename the command.\n");
     const withFile = (text: string) => [{ type: "text" as const, text }, { type: "resource_link" as const, name: "notes.md", uri: pathToFileURL(join(dir, "notes.md")).href }];
     await say(h, id, "make me a word counter");
-    const go = (await say(h, id, withFile("go"))).text;
-    assert.match(go, /Nothing was started[\s\S]*notes\.md/);
-    assert.ok(!go.includes("Research has started"));
-    await say(h, id, "go");
+    const refused = (await say(h, id, withFile(goOf(h, id)))).text;
+    assert.match(refused, /Nothing was started[\s\S]*notes\.md/);
+    assert.ok(!refused.includes("Research has started"));
+    await go(h, id);
     assert.match((await say(h, id, withFile(`approve ${codeOf(h, id)}`))).text, /Nothing was started[\s\S]*notes\.md/);
     nothingBuilt(dir, "a file came with the approval");
     assert.match((await say(h, id, withFile("reject"))).text, /Rejected[\s\S]*notes\.md/);
@@ -178,7 +179,39 @@ test("an approval at the plan pays for nothing", { timeout: TEST_MS }, async () 
   await withAgent({}, async (h) => {
     const id = await h.open(await repo());
     await say(h, id, "make me a word counter");
-    for (const m of ["approve", "approve 7f3a", "approve with risks"]) assert.match((await say(h, id, m)).text, /only the plan[\s\S]*nothing was started[\s\S]*`go`/, m);
+    for (const m of ["approve", "approve 7f3a", "approve with risks"]) assert.match((await say(h, id, m)).text, /only the plan[\s\S]*nothing was started[\s\S]*`go [0-9a-f]{4}`/, m);
     assert.equal(await plans(h), 1);
+  });
+});
+
+test("a fake secret cannot hide risks: the spec then has no approval code, whatever the white space", { timeout: TEST_MS }, async () => {
+  await Promise.all([" ", "\t", "\u00a0"].map((space) => withAgent({ risky: true, goal: `A counter. -----BEGIN${space}PRIVATE KEY-----`, risk: `Fine. -----END${space}PRIVATE KEY-----` }, async (h) => {
+    const dir = await repo();
+    const id = await h.open(dir);
+    const plan = (await say(h, id, "make me a word counter")).text;
+    // The plan holds only the first piece, and is not started either: what follows the piece is hidden.
+    assert.match(plan, /This plan cannot be started/);
+    assert.match((await say(h, id, "go")).text, /Nothing was started: this plan was not shown whole/);
+    assert.ok(!/`go [0-9a-f]{4}`/.test(h.seen(id).text()));
+    nothingBuilt(dir, JSON.stringify(space));
+  })));
+  await Promise.all([" ", "\t", "\u2003"].map((space) => withAgent({ risky: true, risk: `Fine. -----BEGIN${space}PRIVATE KEY----- Deletes all customer data.` }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /This spec cannot be approved, and nothing was built[\s\S]*`reject`/);
+    for (const m of ["approve", "approve 0000", "approve 0000 with risks", "continue"]) assert.ok(!/approve [0-9a-f]{4}(?: with risks)?`/.test((await say(h, id, m)).text), m);
+    nothingBuilt(dir, JSON.stringify(space));
+    assert.match((await say(h, id, "reject")).text, /Rejected\. Nothing was built/);
+  })));
+});
+
+test("the printed example of single decisions, sent as it is, builds nothing", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    const example = /```\n(accept 1[\s\S]*?)\n```/.exec(gate)?.[1] as string;
+    assert.match((await say(h, id, example)).text, /Nothing was started: that is the example/);
+    nothingBuilt(dir, example);
+    assert.match((await say(h, id, example.replace(/<.*>/, "use a local list"))).text, /FINISHED OK/, "filled in, it is a decision");
   });
 });

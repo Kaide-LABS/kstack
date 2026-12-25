@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { fileInSession, parseContinue, parseGateReply, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
+import { EXAMPLE_CORRECTION, fileInSession, parseContinue, parseGateReply, parseNewCode, parsePlanReply, parsePrompt, personText, PromptProblem } from "./prompt.ts";
 import { usageOf } from "./progress.ts";
 import { forChat } from "./session.ts";
 
@@ -25,9 +25,21 @@ test("risks are accepted only when named: all of them, or one by one", () => {
   assert.equal(parseContinue("continue the story"), null);
 });
 
+test("the printed example of a correction decides nothing until it is filled in", () => {
+  const copy = (words: string): string => `accept 1\ncorrect 2: ${words}\napprove 7f3a`;
+  for (const w of [EXAMPLE_CORRECTION, EXAMPLE_CORRECTION.slice(1, -1), "what should hold instead", "What should hold instead.", "<use SQLite>"]) assert.equal(parseGateReply(copy(w)).kind, "example", w);
+  assert.equal(parseGateReply(copy("use SQLite, a < b > c")).kind, "approve");
+});
+
+test("a message is planned after a build only with its code", () => {
+  assert.equal(parseNewCode("New 4C1E."), "4c1e");
+  for (const t of ["new", "new: 4c1e", "new 4c1", "new 4c1e please", "new\n4c1e x"]) assert.equal(parseNewCode(t), null, t);
+});
+
 test("replies to a plan: start, drop, answers by number, a single answer, a change", () => {
   const q = ["Words or lines?", "Which language?"];
-  assert.equal(parsePlanReply("go", q).kind, "go");
+  for (const t of ["go 4c1e", "Go 4C1E.", "start 4c1e"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: "4c1e" }, t);
+  for (const t of ["go", "yes", "y", "continue", "start", "Go ahead!"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: null }, `${t}: recognised, but without a code`);
   assert.equal(parsePlanReply("cancel", q).kind, "cancel");
   assert.deepEqual(parsePlanReply("1: lines\n2) TypeScript,\nstrict", q), { kind: "answers", answers: { [q[0] as string]: "lines", [q[1] as string]: "TypeScript,\nstrict" } });
   assert.deepEqual(parsePlanReply("2. Rust", q), { kind: "answers", answers: { [q[1] as string]: "Rust" } });

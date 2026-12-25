@@ -119,11 +119,23 @@ export function codeOf(h: Harness, sessionId: string): string {
   return code;
 }
 
+/** `go` with the code of the plan the session was last shown; fails when none was shown. */
+export function goOf(h: Harness, sessionId: string): string {
+  const code = [...h.seen(sessionId).text().matchAll(/Reply `(go [0-9a-f]{4})` to start research/g)].at(-1)?.[1];
+  assert.ok(code !== undefined, "a plan was shown with its code");
+  return code;
+}
+
 /** Sends a message; returns its reply and only the text it brought. */
 export async function say(h: Harness, id: string, prompt: string | ContentBlock[]): Promise<{ stop: string; text: string; usage: unknown }> {
   const from = h.seen(id).updates.length;
   const r = await h.send(id, prompt);
   return { stop: r.stopReason, text: h.seen(id).text(from), usage: (r as { usage?: unknown }).usage };
+}
+
+/** Starts research for the plan the session was last shown, as the person is told to. */
+export function go(h: Harness, id: string): Promise<{ stop: string; text: string; usage: unknown }> {
+  return say(h, id, goOf(h, id));
 }
 
 /** Approves the spec the session was last shown, as the person is told to. */

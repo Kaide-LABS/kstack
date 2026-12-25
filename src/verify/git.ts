@@ -9,7 +9,7 @@ import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ContinuityError, InternalError } from "../domain/errors.ts";
-import { runProcess } from "../util/exec.ts";
+import { commitsAreWhole, currentRunCancelled, outsideCancelScope, runProcess } from "../util/exec.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
 import { recordOwnCommit } from "./own-commits.ts";
@@ -604,6 +604,11 @@ export async function commitPaths(repoDir: string, message: string, paths: reado
   if (osaPath !== undefined) {
     throw new InternalError(`refusing to commit "${osaPath}": files under ${OSA_DIR_NAME}/ are Harnessify's own and are never committed`, { repoDir, path: osaPath });
   }
+  const commit = (): Promise<string> => addAndCommit(repoDir, message, paths);
+  return commitsAreWhole() && !currentRunCancelled() ? outsideCancelScope(commit) : commit();
+}
+
+async function addAndCommit(repoDir: string, message: string, paths: readonly string[]): Promise<string> {
   const added = await git(repoDir, ["add", "--", ...paths]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add failed in ${repoDir}: ${added.stderr.trim()}`, { repoDir, paths, stderr: added.stderr });

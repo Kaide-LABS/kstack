@@ -5,7 +5,8 @@
 // coding agent. It is not the person's request and must never be read as their decision, so it is removed here.
 //
 // A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval. An approval must also repeat the
-// code shown with the spec, so words typed before the spec existed (an app may queue messages) can never approve it.
+// code shown with the spec, so words typed before the spec existed (an app may queue messages) can never approve it. `go` for a plan, and a new plan in a
+// chat that has had a build, need a code for the same reason.
 
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -93,11 +94,25 @@ const RISKS = "(?:with|and accept)(?: all| the)? risks";
 const APPROVE = new RegExp(`^approved?(?: and build)?(?: (${RISKS}))?(?: ([0-9a-f]{${String(CODE_LENGTH)}}))?(?: (${RISKS}))?$`);
 const CONTINUE_RISKS = new RegExp(`^continue ${RISKS}$`);
 const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
+const GO_CODE = new RegExp(`^(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
+const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
+
+/** What stands for the person's own words in the printed example of a correction. */
+export const EXAMPLE_CORRECTION = "<your own words: what should hold instead>";
+/** The example sent as it is, or with only its brackets gone: nobody decided anything. */
+const isExample = (correction: string): boolean => /^<.*>$/.test(correction) || /^(?:your own words: )?what should hold instead$/i.test(correction.replace(/[<>.]/g, "").trim());
+
+/** The code in `new 7f3a`, which makes a plan of a message KStack did not plan unasked, or null. Pure. */
+export function parseNewCode(text: string): string | null {
+  return NEW_CODE.exec(keyword(text))?.[1] ?? null;
+}
 
 export type GateReply =
   /** `code` is null when the message says approve without one: that is not an approval. */
   | { readonly kind: "approve"; readonly code: string | null; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }
   | { readonly kind: "reject" }
+  /** The printed example, with a correction nobody filled in. */
+  | { readonly kind: "example" }
   | { readonly kind: "unclear" };
 
 /**
@@ -121,6 +136,7 @@ export function parseGateReply(text: string): GateReply {
     else if (correct !== null) corrections.push({ target: Number(correct[1]), correction: (correct[2] as string).trim() });
     else return { kind: "unclear" };
   }
+  if (corrections.some((c) => isExample(c.correction))) return { kind: "example" };
   return approval !== null ? { kind: "approve", ...approval, accepted, corrections } : { kind: "unclear" };
 }
 
@@ -137,7 +153,8 @@ export function isReplyWord(text: string): boolean {
 }
 
 export type PlanReply =
-  | { readonly kind: "go" }
+  /** `code` is null for a bare `go` or `yes`: an app may have held it back since before the plan existed, so it starts nothing. */
+  | { readonly kind: "go"; readonly code: string | null }
   /** An approval, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
@@ -150,9 +167,11 @@ export type PlanReply =
  */
 export function parsePlanReply(text: string, questions: readonly string[]): PlanReply {
   const k = keyword(text);
-  if (GO.has(k)) return { kind: "go" };
+  const go = GO_CODE.exec(k);
+  if (go !== null || GO.has(k)) return { kind: "go", code: go?.[1] ?? null };
   if (REJECT.has(k)) return { kind: "cancel" };
-  if (parseGateReply(text).kind === "approve" || parseContinue(text) !== null) return { kind: "too_early" };
+  const gate = parseGateReply(text).kind;
+  if (gate === "approve" || gate === "example" || parseContinue(text) !== null) return { kind: "too_early" };
   const answers: Record<string, string> = {};
   let current: string | null = null;
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {

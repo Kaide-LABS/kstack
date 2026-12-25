@@ -27,8 +27,11 @@ import { sameBuildSeats } from "../../osa/seats.ts";
 import type { BuildSeats } from "../../osa/seats.ts";
 import type { OsaConfig } from "../../domain/osa-config.ts";
 import type { Seat } from "../../domain/independence.ts";
-import { readTurnLedger } from "../../dispatch/turn-ledger.ts";
-import { lastFinishedPhase } from "../../osa/build-resume.ts";
+import { readTurnLedger, writeDurably } from "../../dispatch/turn-ledger.ts";
+import { lastFinishedPhase, phaseBoundaryMessage } from "../../osa/build-resume.ts";
+import { readPartsIndex } from "../../dispatch/parts-index.ts";
+import { clearUnstartedParts } from "../../osa/unstarted-parts.ts";
+import { findCommitByMessage } from "../../verify/git.ts";
 import { readResumeState } from "../../osa/resume-state.ts";
 import type { ResumeState } from "../../osa/resume-state.ts";
 import { PlanRequestFile } from "../../osa/plan-request.ts";
@@ -43,7 +46,7 @@ import { readProcessLevel, switchLevelAtGate } from "../../osa/process-level.ts"
 import type { ProcessLevel } from "../../osa/process-level.ts";
 import { loadOsaConfig } from "../../util/config-file.ts";
 import { buildFreshnessWarning } from "../../verify/build-stamp.ts";
-import { runCancelScope } from "../../util/exec.ts";
+import { runCancelScope, runWithWholeCommits } from "../../util/exec.ts";
 import { osaDir } from "../../util/paths.ts";
 import { redactJson, redactText } from "../../util/redact.ts";
 
@@ -889,12 +892,13 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
         gateLevel: { enumerable: true, get: () => late.gateLevel },
         gateTokenCap: { enumerable: true, get: () => late.gateTokenCap },
       });
-      report = await runCancelScope(abort.signal, () =>
+      const whole = a.deps.pipeline?.stoppedAnywhere === true ? runWithWholeCommits : <T>(fn: () => Promise<T>): Promise<T> => fn();
+      report = await runCancelScope(abort.signal, () => whole(() =>
         run(
           opts,
           { runId: a.runId, interactive: true, io: { ...NO_TERMINAL, choose: () => Promise.resolve("lock" as const) }, gateIo, ...(a.deps.pipeline ?? {}) },
         ),
-      );
+      ));
     } catch (err) {
       thrown = err;
       error = err instanceof OsaError ? err.message : err instanceof Error ? err.message : String(err);
@@ -957,6 +961,33 @@ async function pausedResumableBuild(repoDir: string, runId: string): Promise<{ r
   const record = await readJson(specGateRecordPath(repoDir, runId), SpecGateRecord);
   if (record === null || (await readResumeState(repoDir, runId)) === null) return null;
   return { record, specSha256: record.spec_gate_sha256, lastFinished: await lastFinishedPhase(repoDir, runId) };
+}
+
+/**
+ * For the ACP agent, where typing a message can stop a build the moment it was approved. Call it before a build is carried on: it clears what a stop during
+ * the setup left, when it is proven that nothing was built from it.
+ *
+ * A build that was interrupted (or failed) after `build_started` but before the commit that closes its setup has done nothing yet, and there is nothing to
+ * carry it on from: it is recorded as stopped before any work, exactly like one cancelled at that moment, so osa_build builds it from its saved, approved
+ * spec with every check it makes for that. A part that was set up but never started is made again (see unstarted-parts.ts). Any sign of build work, and
+ * anything that cannot be read, leaves the run as it is.
+ */
+export async function releaseUnstartedBuild(repoDir: string, runId: string): Promise<void> {
+  if (pendingGates.has(runId) || jobs.has(runId)) return;
+  await clearUnstartedParts(repoDir, runId);
+  const events = await readEventNames(repoDir, runId);
+  if (!events.includes("prd_locked") || !events.includes("build_started") || (await buildWorkEvidence(repoDir, runId, events)) !== null) return;
+  const path = `${runDir(repoDir, runId)}/mcp-result.json`;
+  const result = await readJson(path, ResultFile);
+  if (result !== null && (result.cancelled || result.report !== null || result.error === null)) return;
+  try {
+    if (((await readPartsIndex(repoDir, runId))?.entries ?? []).length > 0) return;
+    if ((await findCommitByMessage(repoDir, phaseBoundaryMessage(runId, 0))) !== null) return;
+  } catch {
+    return;
+  }
+  if (result !== null && !(await archiveResult(repoDir, runId, "errored"))) return;
+  await writeDurably(path, JSON.stringify({ finished_at: new Date().toISOString(), report: null, error: null, cancelled: true }, null, 2) + "\n");
 }
 
 async function savedRunState(repoDir: string, runId: string, buildBegun: boolean): Promise<ResumeState | null> {

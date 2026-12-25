@@ -14,6 +14,8 @@ export const SessionRecord = z.strictObject({
   /** The run this chat is about, or null after one was dropped. */
   run_id: z.uuid().nullable(),
   plan_sha256: z.string().nullable(),
+  /** The code `go` needs for this plan, or null when the plan was not shown whole. */
+  plan_code: z.string().nullable().default(null),
   /** The request the plan was made from, so a change can be added to it. */
   request: z.string(),
   files: z.array(z.string()),
@@ -22,13 +24,15 @@ export const SessionRecord = z.strictObject({
   answers: z.record(z.string(), z.string()),
   /** The fingerprint of what the person was last shown for approval in this chat (the spec, its summary and its risks): an approval counts for exactly this. */
   shown_spec_sha256: z.string().nullable(),
+  /** The spec whose build this chat approved, or null. From then on only this spec is carried on here, and a new plan needs its own code. */
+  approved_spec_sha256: z.string().nullable().default(null),
   /** The person rejected the spec, so their next message may be a new request. A run that was only stopped is never left without asking. */
   rejected: z.boolean().default(false),
 });
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
 export function newSessionRecord(sessionId: string): SessionRecord {
-  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, rejected: false };
+  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, plan_code: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false };
 }
 
 const pathOf = (dir: string, sessionId: string): string => `${osaDir(dir)}/acp/${sessionId}.json`;

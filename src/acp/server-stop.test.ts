@@ -2,11 +2,11 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { methods } from "@agentclientprotocol/sdk";
-import { TEST_MS, alive, assertProtocolOnly, codeOf, hangingPids, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { TEST_MS, alive, assertProtocolOnly, codeOf, go, goOf, hangingPids, repo, say, startAgent, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 import type { FakeScenario } from "./fakes.test.ts";
 
@@ -14,9 +14,9 @@ const gone = (pids: readonly number[]): Promise<void> => until("every AI process
 
 /** Brings a session to a step that hangs, with real child processes running. */
 async function hangAt(h: Harness, id: string, messages: readonly string[]): Promise<{ reply: Promise<{ stopReason: string }>; pids: number[] }> {
-  for (const m of messages.slice(0, -1)) await h.send(id, m);
-  const last = messages.at(-1) as string;
-  const reply = h.send(id, last === "approve" ? `approve ${codeOf(h, id)}` : last);
+  const typed = (m: string): string => (m === "approve" ? `approve ${codeOf(h, id)}` : m === "go" ? goOf(h, id) : m);
+  for (const m of messages.slice(0, -1)) await h.send(id, typed(m));
+  const reply = h.send(id, typed(messages.at(-1) as string));
   reply.catch(() => undefined);
   return { reply, pids: await hangingPids(h.dir) };
 }
@@ -37,7 +37,9 @@ test("cancel in the middle of a build stops every process, answers cancelled, an
     await gone(pids);
     assert.match(h.seen(id).text(), /Cancelled\. The AI tools were stopped/);
     assert.ok(h.seen(id).tools().every((t) => t.status === "completed" || t.status === "failed"), "nothing is left in progress");
-    assert.match((await say(h, id, "new: make something else")).text, /## The plan/);
+    const other = (await say(h, id, "new: make something else")).text;
+    assert.match(other, /Nothing was started[\s\S]*reply `new [0-9a-f]{4}`/, "it may have waited since before the stop");
+    assert.match((await say(h, id, /`(new [0-9a-f]{4})`/.exec(other)?.[1] as string)).text, /## The plan/);
   } finally {
     await h.stop();
   }
@@ -59,7 +61,7 @@ for (const [name, scenario] of CUT_OFF) {
       const dir = await repo();
       const id = await h.open(dir);
       await say(h, id, "make me a word counter");
-      await say(h, id, "go");
+      await go(h, id);
       const build = h.send(id, `approve ${codeOf(h, id)}${scenario.risky === true ? " with risks" : ""}`);
       const pids = await hangingPids(h.dir);
       await h.connection.agent.notify(methods.agent.session.cancel, { sessionId: id });
@@ -100,21 +102,28 @@ test("Stop works when the client no longer reads what KStack writes", { timeout:
   };
   try {
     send({ id: 1, method: "initialize", params: { protocolVersion: 1 } });
-    send({ id: 2, method: "session/new", params: { cwd: await repo(), mcpServers: [] } });
+    const dir = await repo();
+    send({ id: 2, method: "session/new", params: { cwd: dir, mcpServers: [] } });
     const { sessionId } = await reply(2);
     const prompt = async (id: number, text: string): Promise<void> => send({ id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } });
     await prompt(3, "make me a word counter");
     await reply(3);
-    await prompt(4, "go");
+    await prompt(4, /Reply `(go [0-9a-f]{4})`/.exec(h.stdout())?.[1] ?? "?");
     await reply(4);
     await prompt(5, `approve ${/reply `approve ([0-9a-f]{4})/.exec(h.stdout())?.[1] ?? "?"}`);
     const pids = await hangingPids(h.dir);
+    const [run] = await readdir(join(dir, "runs"));
+    const events = join(dir, ".osa", "runs", run as string, "events.jsonl");
     h.child.stdout.removeAllListeners("data");
     h.child.stdout.pause();
     // Answers nobody reads fill the pipe, so KStack's next write waits for ever.
     for (let i = 0; i < 6000; i++) send({ id: 10_000 + i, method: `no/such/method/${"x".repeat(200)}` });
     await until("the pipe is full", () => h.child.stdin.writableLength === 0);
-    await new Promise((r) => setTimeout(r, 1500));
+    // The build then has something to say itself. KStack waits in that write when the Stop comes: that is the moment this test is about.
+    for (let i = 0; i < 5; i++) {
+      await appendFile(events, `${JSON.stringify({ at: new Date().toISOString(), event: "turn_retried", data: { role: "builder", reason: `reason ${String(i)}` } })}\n`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
     send({ method: "session/cancel", params: { sessionId } });
     const t0 = Date.now();
     const state = (): string => `after ${String(Date.now() - t0)} ms: ${String(pids.filter(alive).length)} of ${String(pids.length)} AI processes alive; KStack exit ${String(h.child.exitCode)} ${String(h.child.signalCode)}; not yet read by KStack ${String(h.child.stdin.writableLength)}, closed ${String(h.child.stdin.destroyed)}; not read from KStack ${String(h.child.stdout.readableLength)}; stderr: ${h.stderr().slice(-1500)}`;
@@ -127,6 +136,25 @@ test("Stop works when the client no longer reads what KStack writes", { timeout:
     h.child.stdin.end();
     h.child.stdout.destroy();
     await until("KStack has ended", () => h.child.exitCode !== null, 15_000);
+  } finally {
+    h.child.kill("SIGKILL");
+    await h.exited;
+  }
+});
+
+test("KStack ends when the client closes its side but keeps the output open without reading it", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({}, { raw: true });
+  const send = (m: object): void => void h.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
+  try {
+    send({ id: 1, method: "initialize", params: { protocolVersion: 1 } });
+    await until("the first answer", () => h.stdout().includes("\n"));
+    h.child.stdout.removeAllListeners("data");
+    h.child.stdout.pause();
+    for (let i = 0; i < 6000; i++) send({ id: 10 + i, method: `no/such/method/${"x".repeat(200)}` });
+    await until("KStack has read them", () => h.child.stdin.writableLength === 0);
+    await new Promise((r) => setTimeout(r, 1000));
+    h.child.stdin.end();
+    await until("KStack has ended", () => h.child.exitCode !== null || h.child.signalCode !== null, 20_000);
   } finally {
     h.child.kill("SIGKILL");
     await h.exited;
@@ -199,7 +227,7 @@ test("closing a session stops its work and not another session's", { timeout: TE
     await h.connection.agent.request(methods.agent.session.close, { sessionId: id });
     await gone(pids);
     await assert.rejects(h.send(id, "hello"));
-    await h.send(waiting, "go");
+    await go(h, waiting);
     assert.match(h.seen(waiting).text(), /reply `approve [0-9a-f]{4}`/);
   } finally {
     await h.stop();
