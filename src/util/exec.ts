@@ -163,6 +163,20 @@ function endGroupWithKStack(child: ChildProcess): () => void {
   };
 }
 
+/**
+ * Kills the group of an AI call also when KStack is killed by force and can do nothing itself: a shell waits for the end of a pipe only KStack holds. Without
+ * a group the call died with KStack when an app or a shell killed both at once, and that must stay so. Returns what sends the shell away.
+ */
+function guardGroup(child: ChildProcess): () => void {
+  if (child.pid === undefined) return () => undefined;
+  const guard = spawn("/bin/sh", ["-c", 'read -r _; kill -9 -"$1"', "kstack-guard", String(child.pid)], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+  guard.on("error", () => undefined);
+  guard.stdin.on("error", () => undefined);
+  guard.unref();
+  (guard.stdin as unknown as { unref(): void }).unref();
+  return () => void guard.kill("SIGKILL");
+}
+
 let doubtfulStops = 0;
 /**
  * How many children that had to be stopped may have left something running: they have not ended yet, or nothing could tell what they had started outside their
@@ -541,7 +555,7 @@ function spawnOnce(
       return;
     }
 
-    const forgetGroup = group ? endGroupWithKStack(child) : (): void => undefined;
+    const ends = group ? [guardGroup(child), endGroupWithKStack(child)] : [];
     let settled = false;
     let timedOut = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
@@ -621,7 +635,7 @@ function spawnOnce(
       }
       settled = true;
       if (aborted && sure) doubtfulStops -= 1;
-      forgetGroup();
+      for (const end of ends) end();
       clearTimeout(killTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       if (sigkillTimer !== null) {

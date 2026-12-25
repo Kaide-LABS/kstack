@@ -226,12 +226,12 @@ test("a stopped builder leaves nothing in its group, also what ignores the first
   });
 });
 
-test("an AI call ends with KStack: at Ctrl+C, a closed terminal and a polite kill; and a call nobody else can stop stays in the terminal's group", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+test("an AI call ends with KStack: at Ctrl+C, a closed terminal, a polite kill and a kill by force; and a call nobody else can stop stays in the terminal's group", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
   const code = (script: string, scope: boolean): string => `import { runCancelScope, runProcess } from ${JSON.stringify(new URL("./exec.ts", import.meta.url).href)};
     const call = () => runProcess({ command: process.execPath, args: [${JSON.stringify(script)}], cwd: "/", timeoutMs: 50_000, ownGroup: true });
     await (${String(scope)} ? runCancelScope(new AbortController().signal, call) : call());`;
   const group = async (pid: number): Promise<string> => (await runProcess({ command: "ps", args: ["-o", "pgid=", "-p", String(pid)], cwd: "/", timeoutMs: 10_000 })).stdout.trim();
-  for (const [signal, scope] of [["SIGINT", true], ["SIGHUP", true], ["SIGTERM", true], ["SIGINT", false]] as const) await withTmp(async (dir) => {
+  for (const [signal, scope] of [["SIGINT", true], ["SIGHUP", true], ["SIGTERM", true], ["SIGKILL", true], ["SIGINT", false]] as const) await withTmp(async (dir) => {
     const l = await launcher(dir);
     // `detached`: the shell of a terminal gives each command a group of its own, and Ctrl+C goes to that group.
     const kstack = spawn(process.execPath, ["--input-type=module", "-e", code(l.script, scope)], { detached: true, stdio: "ignore" });
