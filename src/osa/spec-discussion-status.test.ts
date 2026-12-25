@@ -11,7 +11,7 @@ const RUN = "55555555-5555-4555-8555-555555555555";
 
 test("every spec_discussion event is shown by osa_status as the spec stage", async () => {
   const names = OSA_EVENT_NAMES.filter((n) => n.startsWith("spec_discussion_"));
-  assert.equal(names.length, 8);
+  assert.equal(names.length, 10);
   for (const name of names) {
     const repoDir = await tempGitRepo();
     const path = eventsPath(repoDir, RUN);
