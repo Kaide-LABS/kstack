@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { loadOsaConfig } from "../../util/config-file.ts";
+import { lookAtRun } from "../../osa/run-owner.ts";
 import { readSavedTotals, totalOf } from "../../osa/token-totals.ts";
 import { isVerb, parseVerb } from "./route.ts";
 import { eventLogPath, hasEvent, readFinalState, stoppedByCapState, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
@@ -49,19 +50,33 @@ function unknown(runId: string, json: boolean, deps: HarnessifyDeps): number {
   return 1;
 }
 
+const repoOf = (snap: RunSnapshot): string => resolve(snap.folder, "..", "..", "..");
+
 /** With a token cap configured for the run's repository, what the run has used of it. Without one, or with an unreadable config, nothing is added. */
 async function addTokenUse(snap: RunSnapshot): Promise<void> {
-  const repoDir = resolve(snap.folder, "..", "..", "..");
+  const repoDir = repoOf(snap);
   const cap = await loadOsaConfig(repoDir).then((l) => l.config.providers.maxRunTokens, () => undefined);
   if (cap === undefined) return;
   const saved = await readSavedTotals(repoDir, snap.runId);
   snap.tokens = { used: saved.kind === "ok" ? totalOf(saved.sessions) : null, cap };
 }
 
+/** Whether a run without a recorded end is really worked on, and where. `stopped`: nobody works on it, so a build that had begun can be carried on. */
+async function whoWorks(snap: RunSnapshot): Promise<{ readonly stopped: boolean; readonly note: string | null }> {
+  const look = await lookAtRun(snap.folder);
+  if (look.heldBy !== null) return { stopped: false, note: await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoOf(snap), snap.runId, look) };
+  // Runs from before owner files existed do not tell.
+  if (look.number === 0) return { stopped: false, note: null };
+  const how = (await hasEvent(snap.folder, "build_started")) ? `Carry it on with \`harnessify resume ${snap.runId}\`.` : "Its build had not begun. Ask your AI tool for the osa_status of this run: that says how to carry it on.";
+  return { stopped: true, note: `Nobody works on this run now: its window or program was closed, or the computer was restarted, before it ended. ${how}` };
+}
+
 async function status(runId: string, json: boolean, deps: HarnessifyDeps): Promise<number> {
   const snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, json, deps);
   await addTokenUse(snap);
+  const note = snap.status === "running" ? (await whoWorks(snap)).note : null;
+  if (note !== null) snap.note = note;
   deps.out.write(json ? renderSnapshotJson(snap) : renderStatus(snap, deps.now()));
   return 0;
 }
@@ -119,7 +134,12 @@ export async function runHarnessify(argv: string[], deps: HarnessifyDeps): Promi
 async function resume(runId: string, acceptRisky: boolean, deps: HarnessifyDeps): Promise<number> {
   const snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, false, deps);
-  if (snap.status !== "failed" && snap.status !== "cancelled") {
+  const working = snap.status === "running" ? await whoWorks(snap) : null;
+  if (working?.stopped === false && working.note !== null) {
+    deps.err.write(`error: ${working.note}\n`);
+    return 1;
+  }
+  if (snap.status !== "failed" && snap.status !== "cancelled" && working?.stopped !== true) {
     deps.err.write(`error: run ${runId} is ${snap.status}; only a failed or cancelled build can be resumed.\n`);
     return 1;
   }

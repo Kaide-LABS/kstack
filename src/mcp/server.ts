@@ -17,6 +17,7 @@ import { registerCodeSearchTool } from "./tools/code-search.ts";
 import { registerMemoryTools } from "./tools/memory.ts";
 import { registerGlobalMemoryTools } from "./tools/memory-global.ts";
 import { registerOsaTools } from "./tools/osa.ts";
+import { runsAreOpenIn } from "../osa/run-owner.ts";
 
 /**
  * Constructs an `McpServer` and registers all of Harnessify's tools on it (the one-shot flow osa_plan / osa_build / osa_status, and run, drive, doctor, evidence, code_search, memory_read, memory_append). Pure construction --
@@ -53,6 +54,7 @@ export function buildMcpServer(): McpServer {
  * function in this project already follows. Implements PHASE_8_SPEC.md §4.1/§4.2/§6.1.
  */
 export async function runMcpServer(): Promise<void> {
+  runsAreOpenIn("mcp");
   const server = buildMcpServer();
   const transport = new StdioServerTransport();
   // A held codebase-memory-mcp session must not keep the process alive after the client goes away.

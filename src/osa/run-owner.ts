@@ -31,6 +31,8 @@ export interface RunLook {
   readonly number: number;
   /** The process that works on the run now, in words, or null when the run is free. */
   readonly heldBy: string | null;
+  /** Where the person finds that process: "a terminal window on this computer". Absent when the run is free or this process has it. */
+  readonly openIn?: string;
 }
 
 export interface RunOwner {
@@ -40,6 +42,21 @@ export interface RunOwner {
   readonly lost: AbortSignal;
   /** Gives the run free. A second call does nothing. */
   release(): Promise<void>;
+}
+
+/** What a person sees of a process that works on a run. */
+const PLACES = {
+  terminal: "a terminal window",
+  mcp: "an AI tool that uses Harnessify (such as Claude Code or Codex)",
+  chat: "a chat with KStack (in T3 Code or a similar app)",
+} as const;
+type Place = keyof typeof PLACES;
+/** Said when the owner file does not tell. */
+export const SOMEWHERE = "another window, terminal or AI tool";
+let thisPlace: Place = "terminal";
+/** Says once, at the start of a server, that this process is not a terminal command. */
+export function runsAreOpenIn(place: Place): void {
+  thisPlace = place;
 }
 
 /** This process, told apart from any other that has or had the same number. */
@@ -59,12 +76,12 @@ async function highestNumber(folder: string): Promise<number> {
 }
 
 /** The owner a file names, "released", or null when the file cannot be read as one (its writer was killed, or is writing it now). */
-async function readOwner(path: string): Promise<{ readonly pid: number; readonly host: string; readonly process: string; readonly since: string } | "released" | null> {
+async function readOwner(path: string): Promise<{ readonly pid: number; readonly host: string; readonly process: string; readonly since: string; readonly place: string } | "released" | null> {
   try {
     const v = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown> | null;
     if (v?.["released"] === true) return "released";
-    const { pid, host, process: token, since } = v ?? {};
-    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && typeof host === "string" && typeof token === "string" && typeof since === "string" ? { pid, host, process: token, since } : null;
+    const { pid, host, process: token, since, place } = v ?? {};
+    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && typeof host === "string" && typeof token === "string" && typeof since === "string" ? { pid, host, process: token, since, place: typeof place === "string" && Object.hasOwn(PLACES, place) ? PLACES[place as Place] : SOMEWHERE } : null;
   } catch {
     return null;
   }
@@ -86,7 +103,10 @@ export async function lookAtRun(folder: string, silentLooks = OWNER_SILENT_LOOKS
     if (owner !== null && owner.host === hostname() && processLivenessVerdict(owner.pid) === "dead") return { number, heldBy: null };
     const touched = await stat(path).then((s) => s.mtimeMs, () => null);
     first ??= touched;
-    if (touched !== first && (await readOwner(path)) !== "released") return { number, heldBy: owner === null ? "another process" : `process ${String(owner.pid)} on ${owner.host}, since ${owner.since}` };
+    if (touched !== first && (await readOwner(path)) !== "released") {
+      if (owner === null) return { number, heldBy: "another process", openIn: SOMEWHERE };
+      return { number, heldBy: `process ${String(owner.pid)} on ${owner.host}, since ${owner.since}`, openIn: `${owner.place} on ${owner.host === hostname() ? "this computer" : `the computer "${owner.host}"`}` };
+    }
     await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
   }
   return { number, heldBy: null };
@@ -97,7 +117,7 @@ export async function takeRun(folder: string, look: RunLook): Promise<RunOwner |
   const path = ownerPath(folder, look.number + 1);
   const next = ownerPath(folder, look.number + 2);
   try {
-    await writeFile(path, JSON.stringify({ pid: process.pid, host: hostname(), process: THIS_PROCESS, since: new Date().toISOString() }) + "\n", { encoding: "utf8", flag: "wx" });
+    await writeFile(path, JSON.stringify({ pid: process.pid, host: hostname(), process: THIS_PROCESS, since: new Date().toISOString(), place: thisPlace }) + "\n", { encoding: "utf8", flag: "wx" });
   } catch (err) {
     if (codeOf(err) === "EEXIST") return null;
     throw err;

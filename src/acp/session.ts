@@ -176,6 +176,14 @@ export class AcpSession {
     if ("refusal" in status) return this.newRequest(turn, p, this.record.approved_spec_sha256 !== null);
     if (status.state === "awaiting_confirmation") return status.stage === "plan" ? this.planReply(turn, p) : this.gateReply(turn, status, p);
 
+    // This process has no job for the run (see above), so it is open somewhere else.
+    if (status.state === "running") {
+      const code = parseNewCode(p.text);
+      if (code !== null) return this.newByCode(turn, code, p.files);
+      if (NEW.test(p.text)) return this.newRequest(turn, { ...p, text: p.text.replace(NEW, "") }, this.record.approved_spec_sha256 !== null);
+      return this.note(`Nothing was started.\n\n${quote(forChat(status.message))}\n\nOnce it is answered or closed there, write here again. To leave this run and ask for something else, start your message with \`new:\`.`);
+    }
+
     // KStack was killed after the run had ended and before this chat was told, or the run was ended somewhere else.
     if (!this.record.end_told && !this.record.rejected && !canCarryOn(status)) {
       await this.sayEnd(status);

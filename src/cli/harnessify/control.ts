@@ -373,7 +373,7 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   // by startOsaBuild.
   const look = await lookAtRun(folder);
   if (look.heldBy !== null) {
-    err.write(`error: ${(await import("../../mcp/tools/osa.ts")).ownedElsewhere(runId, look.heldBy)}\n`);
+    err.write(`error: ${await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoDir, runId, look)}\n`);
     return 1;
   }
   const final = await readFinalState(folder);

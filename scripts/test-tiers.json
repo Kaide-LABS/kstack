@@ -868,6 +868,11 @@
       "seconds": 12.51,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-elsewhere.test.ts": {
+      "tier": "slow",
+      "seconds": 24.02,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa-gate-level.test.ts": {
       "tier": "fast",
       "seconds": 4.84,
@@ -1773,14 +1778,14 @@
       "seconds": 1.56,
       "reason": "measured"
     },
-    "src/verify/git-whole-commits.test.ts": {
-      "tier": "fast",
-      "seconds": 2.6,
-      "reason": "measured"
-    },
     "src/verify/git-subfolder.test.ts": {
       "tier": "fast",
       "seconds": 1.05,
+      "reason": "measured"
+    },
+    "src/verify/git-whole-commits.test.ts": {
+      "tier": "fast",
+      "seconds": 2.6,
       "reason": "measured"
     },
     "src/verify/git.test.ts": {
