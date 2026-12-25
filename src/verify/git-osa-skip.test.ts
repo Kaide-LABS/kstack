@@ -77,10 +77,13 @@ test("names that only look like .osa are committed like any other file, at the t
       await mkdir(join(repo, name, ".."), { recursive: true });
       await writeFile(join(repo, name), "mine\n", "utf8");
     }
-    const expected = [...lookAlikes, "pkg/work.txt"].sort();
-    assert.deepEqual((await uncommittedPaths(join(repo, "pkg"), [".osa"])).map((p) => p.path).sort(), expected);
+    const inPkg = [...lookAlikes.filter((name) => name.startsWith("pkg/")), "pkg/work.txt"].sort();
+    assert.deepEqual((await uncommittedPaths(join(repo, "pkg"), [".osa"])).map((p) => `pkg/${p.path}`).sort(), inPkg, "names count from the project's folder");
     await stageAllAndCommit(join(repo, "pkg"), "the work");
-    assert.deepEqual(committed(repo), expected);
+    assert.deepEqual(committed(repo), inPkg);
+    await rm(join(repo, "pkg", ".osa"), { recursive: true });
+    await stageAllAndCommit(repo, "the rest");
+    assert.deepEqual(committed(repo), lookAlikes.filter((name) => !name.startsWith("pkg/")).sort());
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
@@ -106,10 +109,10 @@ for (const ignore of [null, ".osa/"]) {
       const before = await workingTreeFingerprint(dir, [".osa"]);
       await writeFile(join(dir, ".osa", "runs", "r", "live-turns.json"), '{"later":1}\n', "utf8");
       assert.equal(await workingTreeFingerprint(dir, [".osa"]), before, "Harnessify's own writes are not a change");
-      assert.deepEqual((await uncommittedPaths(dir, [".osa"])).map((p) => p.path), ["pkg/work.txt"]);
+      assert.deepEqual((await uncommittedPaths(dir, [".osa"])).map((p) => p.path), ["work.txt"]);
       await writeFile(join(repo, "outside.txt"), "beside the project\n", "utf8");
       await stageAllAndCommit(dir, "the work");
-      assert.deepEqual(committed(repo), ["outside.txt", "pkg/work.txt"]);
+      assert.deepEqual(committed(repo), ["pkg/work.txt"], "the file beside the project is the person's");
       assert.equal((await workingTreeChanges(dir, [".osa"])).hasAny, false);
     } finally {
       await rm(repo, { recursive: true, force: true });

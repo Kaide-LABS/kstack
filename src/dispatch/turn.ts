@@ -15,7 +15,7 @@ import { resolveNoProgressWindows } from "../domain/turn-limits.ts";
 import { defaultActivityProbes } from "./activity.ts";
 import { OSA_DIR_NAME, chatLogPath, handoffPath } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
-import { commitEmpty, isAncestor, revParse, stageAllAndCommit, workingTreeChanges } from "../verify/git.ts";
+import { commitEmpty, isAncestor, outsideChanges, outsideState, revParse, stageAllAndCommit, workingTreeChanges } from "../verify/git.ts";
 import { withoutOsaSecrets } from "../util/safe-env.ts";
 import { labelFailure } from "./failure-kind.ts";
 import { liveEmit, startLiveTurnFromContext } from "./live-turn.ts";
@@ -244,6 +244,26 @@ function isFileNotFound(err: unknown): boolean {
  * Implements PHASE_3_SPEC.md §6.4, PHASE_4_SPEC.md §6.3, PHASE_10_SPEC.md §6.4.
  */
 export async function runTurn(req: TurnRequest, deps: RunTurnDeps): Promise<RunTurnResult> {
+  const outside = await outsideState(req.repoDir);
+  if (outside === null) return runTurnInProject(req, deps);
+  const result = await runTurnInProject({ ...req, prompt: `${req.prompt}\n\n${SUBFOLDER_NOTE}` }, deps);
+  const { files, committed } = await outsideChanges(req.repoDir, { ...outside, head: req.reconcileFrom ?? outside.head });
+  const notes = [
+    ...(files.length > 0 ? [`While ${req.provider} worked on turn ${String(req.turnIndex)}, files outside the project's folder changed: ${someOf(files)}. KStack did not commit or undo them. If you did not change them yourself, look at them.`] : []),
+    ...(committed.length > 0 ? [`The commits ${req.provider} made in turn ${String(req.turnIndex)} hold files outside the project's folder: ${someOf(committed)}. KStack did not take them out. Look at them before you push.`] : []),
+  ];
+  return { ...result, chatLogWarnings: [...result.chatLogWarnings, ...notes] };
+}
+
+/** What every turn is told when the project is a subfolder of a larger repository. */
+const SUBFOLDER_NOTE =
+  "The project's folder, your working directory, is a subfolder of a larger git repository. The files beside it belong to a person: never change, stage, " +
+  'commit, reset, stash or delete anything outside your working directory. A plain "git add -A" or "git commit" would take them in, so stage with ' +
+  '"git add -A -- ." and commit with "git commit -m <message> -- .", both run in your working directory.';
+
+const someOf = (files: readonly string[]): string => `${files.slice(0, 20).join(", ")}${files.length > 20 ? ` and ${String(files.length - 20)} more` : ""}`;
+
+async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<RunTurnResult> {
   const chatLogWarnings: string[] = [];
   const logPath = chatLogPath(req.repoDir, req.chatLogId);
 
@@ -291,6 +311,7 @@ export async function runTurn(req: TurnRequest, deps: RunTurnDeps): Promise<RunT
       args: invocation.args,
       cwd: invocation.cwd,
       env,
+      keepProjectPath: true,
       stdin: invocation.stdin,
       timeoutMs: req.timeoutMs,
       // A build turn is stopped on a stall or at the hard ceiling (`timeoutMs`), not at a fixed time. A stopped turn returns early below

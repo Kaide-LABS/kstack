@@ -30,7 +30,7 @@ import { runProcess } from "../util/exec.ts";
 import { sha256Bytes, sha256File } from "../util/hash.ts";
 import { combineHashPath, combinePath, handoffPath, partCopyDir } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
-import { commitsBetween, currentBranch, isAncestor, isOsaPath, projectNames } from "../verify/git.ts";
+import { commitsBetween, currentBranch, isAncestor, isOsaPath, projectIndex, projectNames } from "../verify/git.ts";
 import { gitUninterruptible } from "./parts-combine.ts";
 import { partName, type PartLetter } from "./parts-index.ts";
 
@@ -140,8 +140,8 @@ function refuse(reason: string): { readonly ok: false; readonly reason: string }
   return { ok: false, reason };
 }
 
-async function git(cwd: string, args: readonly string[]) {
-  return runProcess({ command: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS });
+async function git(cwd: string, args: readonly string[], env?: Readonly<Record<string, string>>) {
+  return runProcess({ command: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS, ...(env !== undefined ? { env } : {}) });
 }
 
 function firstLine(text: string): string {
@@ -248,9 +248,19 @@ export function combineCommitMessage(phase: number, parts: readonly PartLetter[]
  * the tree that was checked, or that fails the neutral-commit check, is reported with its id and left as it is.
  */
 export async function commitCombine(input: CommitCombineInput): Promise<CommitCombineResult> {
+  if (!(await mergeInProgress(input.repoDir))) return refuse("No merge is in progress in the main repository, so nothing was committed.");
+  // The commit of a merge takes the whole index, so in a subfolder it is made from one without what the person has staged elsewhere.
+  const own = await projectIndex(input.repoDir);
+  try {
+    return await commitMergeIn(input, own?.env);
+  } finally {
+    await own?.remove();
+  }
+}
+
+async function commitMergeIn(input: CommitCombineInput, env: Readonly<Record<string, string>> | undefined): Promise<CommitCombineResult> {
   const { repoDir } = input;
-  if (!(await mergeInProgress(repoDir))) return refuse("No merge is in progress in the main repository, so nothing was committed.");
-  const staged = await git(repoDir, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD"]);
+  const staged = await git(repoDir, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD"], env);
   if (staged.exitCode !== 0) return refuse(`The staged files could not be read: ${firstLine(staged.stderr)}. Nothing was committed and the merge is still in progress.`);
   const stagedFiles = new Set(nulSeparated(staged.stdout).map(await projectNames(repoDir)));
   const merged = new Set(input.mergedFiles);
@@ -260,12 +270,12 @@ export async function commitCombine(input: CommitCombineInput): Promise<CommitCo
   }
   const unstaged = [...merged].filter((p) => !stagedFiles.has(p)).sort();
   if (unstaged.length > 0) return refuse(`Merged files that are not staged: ${unstaged.join(", ")}. Nothing was committed and the merge is still in progress.`);
-  const tree = await git(repoDir, ["write-tree"]);
+  const tree = await git(repoDir, ["write-tree"], env);
   if (tree.exitCode !== 0) return refuse(`The merged index could not be written as a tree: ${firstLine(tree.stderr)}. Nothing was committed and the merge is still in progress.`);
   const expectedTree = tree.stdout.trim();
   const before = (await git(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
   // Never interrupted by the run's cancel, as the merge is not: a git commit killed part-way can leave index.lock and MERGE_HEAD behind.
-  const committed = await gitUninterruptible(repoDir, ["commit", "--quiet", "-m", combineCommitMessage(input.phase, input.parts)]);
+  const committed = await gitUninterruptible(repoDir, ["commit", "--quiet", "-m", combineCommitMessage(input.phase, input.parts)], env);
   const after = await git(repoDir, ["rev-parse", "HEAD"]);
   const commit = after.stdout.trim();
   if (committed.exitCode !== 0) {

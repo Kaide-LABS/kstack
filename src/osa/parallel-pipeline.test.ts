@@ -154,6 +154,10 @@ class FakeBuild {
   haltPart: "a" | "b" | null = null;
   files = { a: "a-p1.txt", b: "b-p1.txt" };
   strayFile: string | null = null;
+  /** Each builder also writes this file, counted from its working folder: one beside a project in a subfolder. */
+  besideFile: string | null = null;
+  /** The builders commit without naming their files, against what they are told in a subfolder. */
+  commitsEverything = false;
   /** The first builder turn in this part's worktree ends "blocked", with nothing committed. */
   blockPart: "a" | "b" | null = null;
   /** When set, each part's first turn waits until both have started; the times they started are kept. */
@@ -206,6 +210,7 @@ class FakeBuild {
       return ok();
     }
     if (inWorktree && this.strayFile !== null) await writeFile(join(this.repo, this.strayFile), "stray\n", "utf8");
+    if (this.besideFile !== null) await writeFile(join(dir, this.besideFile), "by a builder\n", "utf8");
     if (inWorktree && this.barrier && !this.partStarts.has(letter)) {
       this.partStarts.set(letter, Date.now());
       if (this.partStarts.size === 2) this.bothStarted();
@@ -258,7 +263,8 @@ class FakeBuild {
     await mkdir(join(dir, rel, ".."), { recursive: true });
     await writeFile(join(dir, rel), content, "utf8");
     git(dir, "add", "--", rel);
-    git(dir, "commit", "-q", "-m", message);
+    // As a turn is told to: in a subfolder a commit without the path would take in what the person has staged elsewhere.
+    git(dir, "commit", "-q", "-m", message, ...(this.commitsEverything ? [] : ["--", rel]));
     return { path: rel, sha256: await sha256File(join(dir, rel)) };
   }
 
@@ -361,7 +367,12 @@ async function buildWith(spec: string, enabled: boolean, gateRecord: ParallelGat
     await mkdir(repo);
     await writeFile(join(repo, "README.md"), "# the project\n", "utf8");
     git(top, "add", "-A");
+    await mkdir(join(top, "other"));
+    for (const name of ["changed", "staged"]) await writeFile(join(top, "other", name), "committed\n", "utf8");
+    git(top, "add", "-A");
     git(top, "commit", "-q", "-m", "a project in a subfolder");
+    for (const name of ["changed", "staged", "private"]) await writeFile(join(top, "other", name), `the person's ${name} work\n`, "utf8");
+    git(top, "add", "other/staged");
   }
   const suite = await fakeSuite();
   const world = new FakeBuild();
@@ -512,12 +523,29 @@ for (const parts of [false, true]) {
     const handoff = await readFile(join(built.repo, "runs", RUN_ID, "step14", "phase-1-handoff.md"), "utf8");
     for (const name of [files.a, files.b]) assert.ok(handoff.includes(`\n- ${name}\n`), `step 14 names ${name} as the project does:\n${handoff}`);
     const names = git(built.repo, "ls-files", "-z", "--full-name", ":(top)").split("\0").filter((f) => f !== "" && !f.startsWith("mein prøjekt/runs/"));
-    assert.deepEqual(names.sort(), ["README.md", "mein prøjekt/README.md", ...["BUILD_COMPLETE.md", files.a, files.b].map((f) => `mein prøjekt/${f}`)].sort(), "everything is in the project's folder, and nothing of .osa/");
+    assert.deepEqual(names.sort(), ["README.md", "other/changed", "other/staged", "mein prøjekt/README.md", ...["BUILD_COMPLETE.md", files.a, files.b].map((f) => `mein prøjekt/${f}`)].sort(), "everything is in the project's folder, and nothing of .osa/");
+    assert.equal(git(built.repo, "log", "--format=", "--name-only", "--diff-filter=M", "--", "../other"), "", "no commit holds the person's work beside the project");
+    assert.deepEqual(git(built.repo, "status", "--porcelain", "--", "../other").split("\n").map((l) => l.trim()).sort(), ["?? other/private", "M  other/staged", "M other/changed"], "and it is as the person left it");
+    assert.ok(!built.report.warnings.some((w) => w.includes("outside the project")), JSON.stringify(built.report.warnings));
     if (parts) assert.ok(built.world.calls.some((c) => c.repoDir !== built.repo), "the parts ran in their worktrees");
     assert.equal(built.report.agents?.application?.passed, true);
     assert.match(built.model.log.find((l) => l.purpose === "application")?.req.cwd ?? "", /mein prøjekt$/, "the application check worked in the project's folder of its copy");
   });
 }
+
+test("a builder that changes a file beside a project in a subfolder: the file is named to the person, and neither committed nor undone", { timeout: E2E_TEST_MS }, async () => {
+  const built = await buildWith(TWO_PARTS_ONE_PHASE, false, null, null, { subfolder: "app", setup: (world) => (world.besideFile = "../other/by builder.txt") });
+  assert.equal(built.report.ok, true, JSON.stringify(built.report.problems));
+  assert.ok(built.report.warnings.some((w) => /files outside the project's folder changed: \.\.\/other\/by builder\.txt\. KStack did not commit or undo them/.test(w)), JSON.stringify(built.report.warnings));
+  assert.equal(await readFile(join(built.repo, "../other/by builder.txt"), "utf8"), "by a builder\n");
+  assert.equal(git(built.repo, "log", "--format=", "--name-only", "--", "../other/by builder.txt"), "");
+  assert.ok(built.world.calls.every((c) => c.prompt.includes('commit with "git commit -m <message> -- ."')), "every turn is told to keep to its folder");
+});
+
+test("a builder whose own commit takes in what the person has staged beside the project: the person is told which files", { timeout: E2E_TEST_MS }, async () => {
+  const built = await buildWith(TWO_PARTS_ONE_PHASE, false, null, null, { subfolder: "app", setup: (world) => (world.commitsEverything = true) });
+  assert.ok(built.report.warnings.some((w) => /hold files outside the project's folder: \.\.\/other\/staged\./.test(w)), JSON.stringify(built.report.warnings));
+});
 
 test(
   "the pre-mortem on a phase built in parts: it runs once, after the parts were combined and reviewed, and its findings are carried to the run summary",
