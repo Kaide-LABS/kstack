@@ -858,7 +858,18 @@ export function openElsewhere(runId: string, look: RunLook, waits: boolean): str
   const there = waits
     ? "It waits there for your answer: may this spec be built? Give the answer there."
     : "It is being worked on there, or asks you something there. Look there, and let it finish.";
+  if (look.silent !== undefined) return silentElsewhere(runId, look.openIn ?? SOMEWHERE, look.silent);
   return `Run ${runId} is open in ${look.openIn ?? SOMEWHERE}. ${there} Nothing here can carry it on while it is open there. To go on from here instead, close that window or program completely first. (It is already being carried on by ${look.heldBy ?? "another process"}.)`;
+}
+
+/** The same for a process that exists but gives no sign of life: Ctrl+Z pauses one, and on Windows text marked in its console. */
+function silentElsewhere(runId: string, openIn: string, { pid, file }: NonNullable<RunLook["silent"]>): string {
+  const win = process.platform === "win32";
+  const wake = openIn.startsWith("a terminal") ? (win ? "Go back to that window and press Esc: text that is marked there pauses the program." : "Go back to that window and type `fg`.") : "Go back to it, so that it can go on.";
+  const end = file === undefined
+    ? `If you cannot find it, end process ${String(pid)} by its number: \`${win ? `taskkill /PID ${String(pid)} /T /F` : `kill -9 ${String(pid)}`}\`.`
+    : `If it is closed already, another program may have its number ${String(pid)} now, and this computer does not tell. Then delete the file ${file} and try again.`;
+  return `Run ${runId} is open in ${openIn}, but its process ${String(pid)} has given no sign of life for half a minute. It may be paused. ${wake} Then the run goes on, and nothing is lost. To go on from here instead, close that window or program completely first. ${end}`;
 }
 
 /** Refusal of a call for a run that another process, or a job of this one that is still ending, has. */

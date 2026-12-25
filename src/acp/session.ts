@@ -520,7 +520,7 @@ export class AcpSession {
         void asked.then((c) => c?.release(), () => undefined);
         return null;
       }
-      return got ?? "Another KStack chat is working in this folder, or is waiting there for its approval, so nothing was started. Finish or reject that one first, or use a separate folder (a git worktree). Then send the same reply again.";
+      return got ?? "Another KStack chat is working in this folder, or is waiting there for its approval, so nothing was started. Finish or reject that one first, or use a separate folder (a git worktree). A KStack that is paused counts too: go back to it, or close it. Then send the same reply again.";
     } finally {
       clearTimeout(slow);
     }

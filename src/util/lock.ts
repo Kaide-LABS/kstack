@@ -28,7 +28,7 @@ export interface LockInfo {
 }
 
 /** Linux names every start of the computer; null elsewhere. */
-function currentBootId(): string | null {
+export function currentBootId(): string | null {
   try {
     return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   } catch {

@@ -259,8 +259,10 @@ switched off.
 
 ### When KStack is paused
 
-If the KStack process of a chat is paused for more than 30 seconds while the rest of the computer runs on, another chat can take its folder. The builders of the paused chat work on beside it until that chat
-wakes up; it then stops them within a few seconds. A laptop that sleeps pauses both, and nothing is lost.
+A paused KStack (Ctrl+Z in a terminal, or text marked in a Windows console) keeps its run and its folder. Everybody else is told that it may be paused, and that you should go back to it (`fg`, or Esc on
+Windows) or close it. When it wakes up, it goes on. A laptop that sleeps pauses everything, and nothing is lost.
+
+Another computer that shares the folder cannot ask whether a process here is only paused. After 30 seconds without a sign of life it can take the run over; the paused one stops when it wakes up.
 
 ## Protocol features used
 

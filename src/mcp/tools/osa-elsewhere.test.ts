@@ -15,7 +15,7 @@ import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "../../osa/fixt
 import { runOsaCommand } from "../../osa/pipeline.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
 import { NoopTrimmer } from "../../trim/trimmer.ts";
-import { forgetJobsAsIfRestarted, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec } from "./osa.ts";
+import { forgetJobsAsIfRestarted, openElsewhere, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
 
 const RUN = "4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d";
@@ -40,15 +40,16 @@ function deps(repoDir: string): OsaToolDeps {
 }
 
 /** Another process that has the run until it is told to end. */
-async function openIn(t: TestContext, place: "terminal" | "mcp" | "chat", folder: string): Promise<() => Promise<void>> {
+async function openIn(t: TestContext, place: "terminal" | "mcp" | "chat", folder: string): Promise<(() => Promise<void>) & { readonly pause: () => unknown; readonly wake: () => unknown }> {
   const code = `const o = await import(${JSON.stringify(OWNER)}); o.runsAreOpenIn?.(${JSON.stringify(place)}); const f = ${JSON.stringify(folder)}; await o.takeRun(f, await o.lookAtRun(f)); console.log("ready"); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => child.kill("SIGKILL"));
   await once(child.stdout, "data");
-  return async () => {
+  const close = async (): Promise<void> => {
     child.kill("SIGKILL");
     await once(child, "exit");
   };
+  return Object.assign(close, { pause: () => child.kill("SIGSTOP"), wake: () => child.kill("SIGCONT") });
 }
 
 async function harnessify(repoDir: string, verb: "status" | "resume", runId: string): Promise<string> {
@@ -103,11 +104,29 @@ test("a run open somewhere else: every answer says where, and what to do there, 
     assert.doesNotMatch(said, noCall);
   }
   await closeTool();
+  if (process.platform !== "win32") {
+    const paused = await openIn(t, "terminal", folder);
+    paused.pause();
+    for (const said of await everyAnswer()) {
+      assert.match(said, /open in a terminal window on this computer, but its process \d+ has given no sign of life.*may be paused.*Go back to that window and type `fg`.*close that window.*`kill -9 \d+`/s);
+      assert.doesNotMatch(said, noCall);
+      assert.doesNotMatch(said, /Nobody works on this run/);
+    }
+    paused.wake();
+    for (const said of await everyAnswer()) assert.match(said, /is being worked on there/, "it still has its run, and goes on");
+    await paused();
+  }
   const after = await status();
   assert.equal(after.state, "interrupted");
   assert.match(after.message, /call osa_build/);
   assert.match(await harnessify(repo, "status", plan.run_id), new RegExp(`Nobody works on this run now.*harnessify resume ${plan.run_id}`, "s"));
   assert.match(await harnessify(repo, "resume", plan.run_id), /build is carried on/, "and the command it names is taken");
+});
+
+test("a silent process that may be another program by now: the person is told which file ends the wait", () => {
+  const said = openElsewhere(RUN, { number: 3, heldBy: "process 7", openIn: "a terminal window on this computer", silent: { pid: 7, file: "/p/owner.3.json" } }, false);
+  assert.match(said, /another program may have its number 7 now.*delete the file \/p\/owner\.3\.json and try again/);
+  assert.doesNotMatch(said, /kill/, "it could be a stranger's");
 });
 
 test("a run that a terminal finished is shown as finished, and neither built, planned nor dropped again", { timeout: 360_000 }, async (t) => {
