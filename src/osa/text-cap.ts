@@ -42,6 +42,17 @@ export function stoppedByCapBeforeBuild(report: { readonly stage?: string | unde
   return report?.stage === "spec" && report.exit_code === ExitCode.RUN_HALTED;
 }
 
+/**
+ * Whether a carry-on of a cap-stopped run ended without doing anything, so the run must stay able to be carried on: it failed (not by a cancel, a "no" at
+ * the gate or the cap again), its build had not begun, and no model answered in it (`repliesBefore` / `repliesAfter`: savedReplyTokens).
+ */
+export function endedBeforeAnyModelAnswer(end: { readonly report: { readonly ok?: boolean; readonly exit_code?: number } | null; readonly error: string | null; readonly cancelled: boolean; readonly buildStarted: boolean; readonly repliesBefore: number | null; readonly repliesAfter: number | null }): boolean {
+  if (end.cancelled || end.buildStarted || end.repliesBefore === null || end.repliesAfter !== end.repliesBefore) return false;
+  if (end.error !== null) return true;
+  const declined: readonly (number | undefined)[] = [ExitCode.LOCK_CANCELLED, ExitCode.PRD_LOCK_REFUSED];
+  return end.report !== null && end.report.ok !== true && !declined.includes(end.report.exit_code);
+}
+
 /** Whether a result carries a call that ran: a refusal made before anything was sent (no time spent, not ok) sent no prompt, so it counts nothing. */
 function ran(r: TextCallResult): boolean {
   return r.outcome.ok || r.durationMs > 0;
