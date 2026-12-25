@@ -1062,6 +1062,8 @@ function spawnMonitored(
       // When this round began. A probe reads its evidence at some moment inside the round and may then take a long time to answer (a git process on a
       // loaded machine), so the evidence is no fresher than the round's start: the silence that is proven is measured to here, not to the answer's arrival.
       const roundStartedAt = now();
+      // This whole process stood still (Ctrl+Z, a computer asleep), and the provider with it: that was no silence of the provider's.
+      if (roundStartedAt - dueAt >= a.stallMs) lastActivityAt = lastHardAt = lastChildChurnAt = roundStartedAt;
       const ctx: ProbeContext = { pid: child.pid, viaCmdShim, startedAt };
       const results = await Promise.all(
         a.probes.map((p) =>
@@ -1123,7 +1125,9 @@ function spawnMonitored(
       }
       schedule();
     };
+    let dueAt = 0;
     const schedule = (): void => {
+      dueAt = now() + a.pollMs;
       pollTimer = setTimeout(() => void round(), a.pollMs);
     };
     if (!terminating) schedule();

@@ -109,8 +109,10 @@ test("a silent owner counts as gone after half a minute, not sooner and not much
   const again = Date.now();
   assert.equal((await lookAtRun(folder)).heldBy, null);
   assert.ok(Date.now() - again < 5_000, "the same silence is not waited for twice");
-  setTimeout(() => void utimes(join(folder, "owner.1.json"), new Date(0), new Date(0)), 0);
-  await new Promise((r) => setTimeout(r, 300));
+  await utimes(join(folder, "owner.1.json"), new Date(0), new Date(0));
+  let waited = false;
+  await lookAtRun(folder, 14, () => (waited = true));
+  assert.ok(waited, "one that was touched since is waited for anew");
   const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()), 300);
   t.after(() => clearInterval(touches));
   assert.notEqual((await lookAtRun(folder)).heldBy, null, "a sign of life counts again");
