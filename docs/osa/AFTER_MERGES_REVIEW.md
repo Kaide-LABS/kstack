@@ -158,7 +158,7 @@ As strong as before. It reads 47 files and 6,942 lines, as the old one did. 46 a
 | `chore/remove-dead-weight` (`5eb15d5`) | `scripts/test-tiers.json` (keep both), `src/dispatch/parts-limits.test.ts` and four files under `runs/` (take the deletions). All six also conflict between that branch and `main` alone. | clean, 349 test files | 3,788 tests, 3,749 passed, 38 skipped, 1 failed (the same test). The guard test passes without `runs/`. |
 | all three together | the same six | clean, 359 test files | not run in full; the 54 test files changed since the branch started: 666 tests, 664 passed, 2 skipped, 0 failed |
 
-`feat/acp` moved during this review; the head tested is the newest. The conflict in `scripts/test-tiers.json` that the author reports for it is gone.
+`feat/acp` moved again at the end of this review, to `e4d7835`, which takes in today's `main`. Merged with that head: no conflicts, all checks clean (359 test files), and all its ACP tests plus this branch's three changed test files pass (128 of 128). The full suite was not run again on that head. The conflict in `scripts/test-tiers.json` that the author reports for it is gone.
 
 ## Not checked
 
