@@ -22,7 +22,7 @@ import { buildLightRiskCheck, guardedRiskCheck, recordedRiskStop } from "./light
 import type { PhaseRiskCheck } from "../dispatch/risk-check-types.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
-import { commitPaths, commitSummaries, gitVersion, isAncestor, revParse } from "../verify/git.ts";
+import { blobContentAt, commitPaths, commitSummaries, gitVersion, isAncestor, revParse } from "../verify/git.ts";
 import { packageRoot, type BuildStamp } from "../verify/build-stamp.ts";
 import { cpus } from "node:os";
 import { loadOsaConfig } from "../util/config-file.ts";
@@ -219,6 +219,11 @@ export interface OsaCommandOptions {
 
 /** Collaborators; every field defaults to the real thing. */
 export interface OsaDeps {
+  /**
+   * Set by the ACP agent, where any message can stop a run at any moment: the run must be left in a state it can be carried on from. KStack's own commits are
+   * finished once begun, and a completion marker that the cut-off turn itself wrote does not stop the build that carries that turn on. Absent = as before.
+   */
+  readonly stoppedAnywhere?: boolean;
   /**
    * Test seam: the build stamp the parallel-parts gate compares with (default: the running build's `dist/build-stamp.json`, see `runningBuildStamp`).
    * Null = no stamp, so the gate refuses.
@@ -2214,7 +2219,14 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // A finished build's completion marker, already committed, would stop the driver before phase 1: before the first phase is dispatched (a new build, or one
   // carried on with no phase finished) it is moved aside and kept in docs/previous-builds. Once any phase has finished, a marker is not a leftover.
   // A turn-level resume already started this phase (the marker was dealt with then), and a marker its cut-off turn wrote must not be moved.
-  if (buildResume === null || (buildResume.kind === "drive" && buildResume.lastFinishedPhase === 0 && turnResume === undefined)) {
+  // Nor has a marker that is there once builders of the phase had been started in parts: they are only started when there was none.
+  const ownMarker =
+    deps.stoppedAnywhere === true && buildResume?.kind === "drive"
+      ? turnResume !== undefined
+        ? (await blobContentAt(opts.repoDir, turnResume.cutOff?.base ?? "HEAD", "BUILD_COMPLETE.md")) === null
+        : ((await readPartsIndex(opts.repoDir, runId))?.entries ?? []).some((e) => e.phase === buildResume.startingPhase)
+      : false;
+  if (!ownMarker && (buildResume === null || (buildResume.kind === "drive" && buildResume.lastFinishedPhase === 0 && turnResume === undefined))) {
     try {
       const marker = await archiveStaleBuildMarker({ repoDir: opts.repoDir, markerRel: "BUILD_COMPLETE.md", runId });
       if (marker.kind === "archived") {
@@ -2462,7 +2474,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
             testScopeFor,
             reviewDuringSuiteFor,
             onReviewDuringSuite: (event, data) => events.emit(event, data),
-            ...(turnResume !== undefined && turnResume.unfinished === null ? { startMarkerIsOwn: true } : {}),
+            ...(ownMarker || (turnResume !== undefined && turnResume.unfinished === null) ? { startMarkerIsOwn: true } : {}),
           });
   } finally {
     // The semantic index (when index.engine is "cbm") holds a child process; it never outlives the build.

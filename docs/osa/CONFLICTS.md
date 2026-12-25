@@ -643,3 +643,24 @@ let a restarted server resume from disk, is still a stub. Tests replaced because
 `spec_only`, one build per repository) and the tool-list pins in `src/code-index/surfaces.test.ts` and `src/mcp/server.test.ts` (now include `osa_spec`), plus the `osa_plan` next-step
 assertion about `accept_risky_assumptions` (that flag now belongs to `osa_build`). Breaking for any client that called the old two-step flow: published 0.4.x clients must move to
 plan/spec/build. *(risky -- changes the public MCP tool contract; the next release should be 0.5.0)*
+
+### Added with the ACP agent (branch feat/acp, `harnessify acp`)
+
+- **A third runtime dependency, `@agentclientprotocol/sdk` 2.15.0 (pinned).** Boundary rule B2 closed the list at `zod` and the MCP SDK. The ACP SDK is the protocol's own official
+  library (Apache-2.0); it checks every message against the protocol's schema and handles framing, errors and request cancellation, which would otherwise be a hand-written copy to keep in
+  step with the protocol. It brings no package that was not already installed (its only required peer is `zod`). It is loaded only by the `acp` command. 2.15.0 rather than the newest
+  release, because 2.16.x was published in the two days before this was written. *(risky -- widens a hard boundary rule; the rule, its test and CONTRIBUTING.md are changed to match)*
+- **Approval is a typed message, not an ACP permission request.** ACP has `session/request_permission` for this, but a client may answer it without asking anyone (T3 Code does in Auto and
+  Full access). See `docs/osa/ACP.md`. *(safe)*
+- **The typed approval must repeat a code made from the spec that was shown.** An app may hold messages back and send them the moment a turn ends, so a bare `approve` could have been typed before the
+  spec existed. MCP has the same rule with the whole `spec_sha256`. *(safe)*
+- **A cancel during a build in ACP is an interruption, not `osa_cancel`.** T3 Code cancels by default whenever the person types a message, so the run must stay one that `continue` can carry on. The
+  terminal and MCP keep their final cancel. *(safe)*
+- **The plan also waits for a `go`.** The terminal starts research at once after the plan; the MCP tools need an explicit yes first. The ACP agent follows the MCP rule, because any follow-up
+  message in a chat would otherwise start a paid run. *(safe)*
+- **A lost connection is not a cancel.** `interruptOsaRun` stops a run's processes without recording a result, so it reads "interrupted" as after a crash and can be carried on. `osa_cancel` keeps its
+  meaning. *(safe)*
+- **Stopping a planning or research call now also stops its descendants on macOS and Linux** (`src/util/exec.ts`). Only the direct child was killed, and npm's `codex` is a launcher whose child
+  does the work. This applies to `osa_cancel` and `harnessify cancel` too. *(safe)*
+- **Claude Code's reported usage is counted once per message.** Its transcript repeats a message's usage on every line of that message, so `reported` in `token_breakdown` was too high. The
+  estimates and every cap are unchanged: they never used it. *(safe)*

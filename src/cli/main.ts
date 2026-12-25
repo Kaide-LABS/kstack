@@ -109,6 +109,8 @@ Commands:
   harnessify mcp                             Start a local, stdio-only Model Context Protocol server
                                             exposing osa_plan / osa_spec / osa_build / osa_status (one-shot
                                             flow) and run/drive/doctor/evidence/code_search/memory.
+  harnessify acp                             Run as an agent for apps that speak the Agent Client Protocol (ACP)
+                                            over stdin/stdout, such as T3 Code. The app starts it; see docs/osa/ACP.md.
   harnessify setup [--json]                  Register Harnessify's own MCP server into your Claude Code
                                             configuration, at user scope.
   harnessify mcp-config                      Print the MCP server entry (JSON, plus the Claude Code
@@ -144,6 +146,7 @@ type Command =
   | ({ readonly kind: "evidence" } & EvidenceCommandOptions)
   | ({ readonly kind: "drive" } & DriveCommandOptions)
   | { readonly kind: "mcp" }
+  | { readonly kind: "acp" }
   | ({ readonly kind: "osa" } & OsaCommandOptions)
   | ({ readonly kind: "index" } & IndexCommandOptions)
   | ({ readonly kind: "search" } & SearchCommandOptions)
@@ -676,6 +679,10 @@ export function parseArgs(argv: readonly string[]): Command {
   if (first === "mcp") {
     return parseMcpArgs(args.slice(1));
   }
+  if (first === "acp") {
+    if (args.length > 1) throw new UsageError(`Unknown flag for acp: ${String(args[1])}`, { flag: args[1] ?? null });
+    return { kind: "acp" };
+  }
   if (first === "setup") {
     return parseSetupArgs(args.slice(1));
   }
@@ -959,6 +966,11 @@ export async function main(argv: readonly string[]): Promise<number> {
       case "mcp": {
         await runMcpServer();
         return ExitCode.OK;
+      }
+      case "acp": {
+        // Loaded only here, so no other command pays for the protocol library.
+        const { runAcpServer } = await import("../acp/server.ts");
+        return await runAcpServer();
       }
       case "index": {
         const r = await runIndexCommand(command);

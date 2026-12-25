@@ -138,10 +138,25 @@ async function upsertNow(repoDir: string, osaRunId: string, entry: PartsIndexEnt
 }
 
 /** Inserts or replaces the entry with the same name, then writes durably. Refuses (and writes nothing) when the index is corrupt or the result would break the schema. */
-export async function upsertPart(repoDir: string, osaRunId: string, entry: PartsIndexEntry): Promise<void> {
+export function upsertPart(repoDir: string, osaRunId: string, entry: PartsIndexEntry): Promise<void> {
+  return inOrder(repoDir, osaRunId, () => upsertNow(repoDir, osaRunId, entry));
+}
+
+/** Takes one part out of the index, for a part that never started and is made again (`src/osa/unstarted-parts.ts`). A built part is never taken out. */
+export function forgetPart(repoDir: string, osaRunId: string, name: string): Promise<void> {
+  return inOrder(repoDir, osaRunId, async () => {
+    const index = await readPartsIndex(repoDir, osaRunId);
+    const entry = index?.entries.find((e) => e.name === name);
+    if (index === null || entry === undefined) return;
+    if (entry.state === "built") throw new InternalError(`Part ${name} is built, so it stays in the parts index.`, { name });
+    await writeDurably(partsIndexPath(repoDir, osaRunId), `${JSON.stringify({ ...index, entries: index.entries.filter((e) => e !== entry) }, null, 2)}\n`);
+  });
+}
+
+async function inOrder(repoDir: string, osaRunId: string, write: () => Promise<void>): Promise<void> {
   const key = resolve(partsIndexPath(repoDir, osaRunId));
   const previous = writeChains.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => upsertNow(repoDir, osaRunId, entry));
+  const next = previous.catch(() => undefined).then(write);
   writeChains.set(key, next);
   try {
     await next;

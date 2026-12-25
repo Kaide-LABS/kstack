@@ -18,7 +18,7 @@ For quicker feedback, `npm run test:fast` and `npm run test:affected` run the ti
 ## Ground rules
 
 - Node 22.18+ and 24 run the TypeScript directly (type stripping), which is how the tests run: no enums, no parameter properties, `.ts`
-  import extensions. The only runtime dependencies are `zod` and `@modelcontextprotocol/sdk`.
+  import extensions. The only runtime dependencies are `zod`, `@modelcontextprotocol/sdk` and `@agentclientprotocol/sdk` (for `harnessify acp`).
 - `child_process` is used in exactly one file (`src/util/exec.ts`); the boundary scan enforces this and
   the other rules listed in `src/verify/boundary-rules.ts`.
 - A new optional feature gets one switch in `osa.config.json`, defaults to the safe setting, and runs none

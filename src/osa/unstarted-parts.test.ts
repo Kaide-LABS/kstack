@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { forgetPart, readPartsIndex, upsertPart } from "../dispatch/parts-index.ts";
+import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
+import { acquireLockAt } from "../util/lock.ts";
+import { partLockPath } from "../util/paths.ts";
+import { createPartWorktree } from "../verify/worktree.ts";
+import { tempGitRepo } from "./fixtures.test.ts";
+import { clearUnstartedParts } from "./unstarted-parts.ts";
+
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" }).trim();
+
+/** A run with one part, set up as far as `running`, whose builder has not started. */
+async function setUp(state: "none" | "pending" | "running" | "built" = "running"): Promise<{ repoDir: string; runId: string; path: string; branch: string; root: string }> {
+  const repoDir = await realpath(await tempGitRepo());
+  const root = await realpath(await mkdtemp(join(tmpdir(), "kstack-unstarted-")));
+  const runId = randomUUID();
+  const made = await createPartWorktree({ repoDir, root, runId, part: "p1-a", baseSha: git(repoDir, "rev-parse", "HEAD") });
+  if (!made.created) throw new Error(made.reason);
+  const entry = { phase: 1, part: "A" as const, name: "p1-a", phase_run_id: randomUUID(), updated_at: "2026-12-01T10:00:00.000Z" };
+  const order = ["pending", "running", "built"] as const;
+  if (state !== "none") for (const s of order.slice(0, order.indexOf(state) + 1)) await upsertPart(repoDir, runId, { ...entry, state: s });
+  return { repoDir, runId, path: made.path, branch: made.branch, root };
+}
+const branches = (repoDir: string): string => git(repoDir, "branch", "--list", "osa/*");
+
+for (const state of ["none", "pending", "running"] as const) {
+  test(`a part that never started (${state} in the index) is cleared, so it can be made again`, async () => {
+    const r = await setUp(state);
+    assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId), ["p1-a"]);
+    assert.ok(!existsSync(r.path));
+    assert.equal(branches(r.repoDir), "");
+    assert.deepEqual((await readPartsIndex(r.repoDir, r.runId))?.entries ?? [], []);
+    assert.equal((await readWorktreeRegistry(r.repoDir, r.runId))?.entries[0]?.state, "removed");
+    assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId), [], "and only once");
+    assert.equal((await createPartWorktree({ repoDir: r.repoDir, root: r.root, runId: r.runId, part: "p1-a", baseSha: git(r.repoDir, "rev-parse", "HEAD") })).created, true);
+  });
+}
+
+test("a half made worktree and files left in one are moved aside, never deleted", async () => {
+  const r = await setUp("pending");
+  await writeFile(join(r.path, "from-the-install.txt"), "keep me\n");
+  git(r.repoDir, "worktree", "lock", r.path);
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId), ["p1-a"]);
+  const [aside] = (await readdir(r.root)).filter((n) => n.startsWith("p1-a.unused-"));
+  assert.equal(await readFile(join(r.root, aside as string, "from-the-install.txt"), "utf8"), "keep me\n");
+  assert.equal((await createPartWorktree({ repoDir: r.repoDir, root: r.root, runId: r.runId, part: "p1-a", baseSha: git(r.repoDir, "rev-parse", "HEAD") })).created, true);
+});
+
+test("a part with any sign of work, a live lock, or a record that cannot be read stays as it is", async () => {
+  const signs: Record<string, (r: Awaited<ReturnType<typeof setUp>>) => Promise<void> | void> = {
+    "a commit on its branch": (r) => void git(r.path, "commit", "--allow-empty", "-m", "work"),
+    "a ledger that cannot be read": async (r) => {
+      const path = join(r.path, ".osa", "runs", r.runId, "build-turns.json");
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "{");
+    },
+    "a live lock": async (r) => {
+      const path = partLockPath(r.repoDir, r.runId, "p1-a");
+      await mkdir(dirname(path), { recursive: true });
+      await acquireLockAt(path, r.runId);
+    },
+  };
+  for (const [name, sign] of Object.entries(signs)) {
+    const r = await setUp();
+    await sign(r);
+    assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId), [], name);
+    assert.ok(existsSync(r.path), name);
+    assert.notEqual(branches(r.repoDir), "", name);
+    assert.equal((await readPartsIndex(r.repoDir, r.runId))?.entries.length, 1, name);
+  }
+  const built = await setUp("built");
+  assert.deepEqual(await clearUnstartedParts(built.repoDir, built.runId), []);
+  await assert.rejects(forgetPart(built.repoDir, built.runId, "p1-a"), /is built/);
+});
