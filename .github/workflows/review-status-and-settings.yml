@@ -5,31 +5,24 @@ on:
 permissions:
   contents: read
 jobs:
+  # One test failed once on Windows: does it also fail on the code before this branch?
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [scripts]
+        ref: [e563c4b, 3220ad7]
+        round: [1, 2, 3]
     env: { GIT_AUTHOR_NAME: ci, GIT_AUTHOR_EMAIL: ci@example.invalid, GIT_COMMITTER_NAME: ci, GIT_COMMITTER_EMAIL: ci@example.invalid }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
+      - run: git checkout -q ${{ matrix.ref }}
       - run: npm ci
-      - name: no real AI tool
-        shell: bash
-        run: for t in claude codex gemini agy kiro-cli opencode copilot cursor-agent; do if command -v $t; then echo "found $t"; exit 1; fi; done
-      - if: matrix.part == 'scripts'
-        shell: bash
+      - shell: bash
         run: |
-          cd review/status-and-settings
-          node 17-uptime.ts ../..
-          echo "=== waiting elsewhere"; node 14-elsewhere.ts || true
-          for x in "osa_spec gate mcp" "osa_spec turn terminal" "resume turn terminal"; do node 11-stages.ts $x || echo "FAILED $x"; done
-      - if: matrix.part == 'tests'
-        shell: bash
-        run: |
-          npm run build
-          node --test --test-reporter=spec --test-concurrency=4 src/util/lock.test.ts src/util/project-settings.test.ts src/util/config-file-lookup.test.ts src/osa/run-owner.test.ts src/osa/run-owner-lost.test.ts src/osa/untrusted*.test.ts src/mcp/tools/osa-elsewhere.test.ts src/code-index/cbm/install.test.ts src/osa/modular-features.test.ts src/dispatch/activity.test.ts src/cli/harnessify/*.test.ts src/acp/one-run.test.ts src/acp/carry-on.test.ts
+          for t in claude codex gemini agy kiro-cli opencode copilot cursor-agent; do if command -v $t; then exit 1; fi; done
+          bad=0; for i in 1 2; do node --test --test-reporter=spec --test-concurrency=2 src/acp/carry-on.test.ts src/acp/one-run.test.ts || bad=1; done; exit $bad
