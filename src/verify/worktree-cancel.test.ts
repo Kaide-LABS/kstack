@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
-import { runCancelScope, runProcess } from "../util/exec.ts";
+import { afterApproval, runCancelScope, runProcess } from "../util/exec.ts";
 import { createPartWorktree } from "./worktree.ts";
 
 const RUN = "11111111-2222-4333-8444-555555555555";
@@ -50,7 +50,8 @@ test("a stop while git writes the branch of a part lets git finish: no .lock fil
     await writeFile(join(repoDir, ".git", "hooks", "reference-transaction"), `#!/bin/sh\ncat > /dev/null\nif [ "$1" = prepared ] && [ ! -e "${marker}" ]; then echo x > "${marker}"; sleep 1; fi\n`);
     await chmod(join(repoDir, ".git", "hooks", "reference-transaction"), 0o755);
     const ac = new AbortController();
-    const making = runCancelScope(ac.signal, () => createPartWorktree({ repoDir, root, runId: RUN, part: "p1-a", baseSha })).then((r) => r.created, () => false);
+    // Parts are made after the approval; before it git would not run the repository's hook.
+    const making = afterApproval(() => runCancelScope(ac.signal, () => createPartWorktree({ repoDir, root, runId: RUN, part: "p1-a", baseSha }))).then((r) => r.created, () => false);
     while (!existsSync(marker)) await new Promise((r) => setTimeout(r, 20));
     ac.abort();
     await making;
