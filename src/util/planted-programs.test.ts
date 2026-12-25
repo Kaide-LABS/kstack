@@ -221,3 +221,17 @@ test("the home folder as a Git repository (dotfiles) does not make the tools in 
   setEnv(t, { PATH: `${join(p.root, ".local", "bin")}${delimiter}${process.env["PATH"] ?? ""}` });
   assert.equal((await startIn(p.project, "kstool")).stdout.trim(), "honest");
 });
+
+test("programs still start when the folder KStack was started in is gone", { skip: WINDOWS ? "Windows does not let that folder be deleted" : false }, async (t) => {
+  const p = await place(t);
+  const home = process.cwd();
+  const gone = join(p.root, "gone");
+  await mkdir(gone);
+  process.chdir(gone);
+  try {
+    await rm(gone, { recursive: true });
+    assert.match((await gitVersion(p.project)) ?? "", /^git version /);
+  } finally {
+    process.chdir(home);
+  }
+});

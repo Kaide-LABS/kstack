@@ -64,6 +64,15 @@ function projectAround(folder: string): string | null {
   }
 }
 
+/** The folder KStack was started in, or `/` when it is gone: a server may outlive it. */
+function startFolder(): string {
+  try {
+    return process.cwd();
+  } catch {
+    return "/";
+  }
+}
+
 /** What {@link findProgram} found: the file to start, or only one that must not be started (`refused`), or nothing. */
 export type FoundProgram = { readonly path: string; readonly refused: false } | { readonly path: string; readonly refused: true } | null;
 
@@ -82,7 +91,7 @@ export function findProgram(name: string, o: FindOptions): FoundProgram {
   const native = !WINDOWS ? [""] : [...(/\.(?:exe|com|cmd|bat)$/i.test(name) ? [""] : []), ".com", ".exe"];
   const others = WINDOWS && o.shims ? (envValue(o.env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "") : [];
   const folders = entriesOf(pathOf(o.env)).map(folderOf);
-  const projects = [o.cwd, process.cwd()].map(projectAround).filter((p) => p !== null);
+  const projects = [o.cwd, startFolder()].map(projectAround).filter((p) => p !== null);
   const trusted = (folder: string): boolean =>
     o.projectCommand || (isFullPath(folder) && !projects.some((p) => isInside(resolve(folder), p) || isInside(real(folder), real(p))));
   let refused: string | null = null;
