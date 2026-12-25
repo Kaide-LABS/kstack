@@ -245,3 +245,33 @@ test("N4: opened objects before a string with raw line breaks are read in one pa
   }
   assert.ok(performance.now() - t < 4000, `took ${String(Math.round(performance.now() - t))} ms`);
 });
+
+// ---- the third review of fix/swarm-finish, P1: a quoted diff or test output beside a good answer ----
+
+const P1_ANSWER = { findings: [{ kind: "missing", detail: "no header" }] };
+const P1_FENCED = `\`\`\`json\n${JSON.stringify(P1_ANSWER)}\n\`\`\``;
+const P1_DIFF = '```diff\n-  "version": "1.0.0",\n+  "version": "1.1.0",\n```';
+const P1_TAP = "```\nnot ok 1 - x\n  ---\n  expected: 1\n  }\n```";
+
+test("a good answer with a diff block or a test-output block beside it is read", () => {
+  for (const reply of [`${P1_DIFF}\n${P1_FENCED}`, `${P1_FENCED}\n${P1_DIFF}`, `${JSON.stringify(P1_ANSWER)}\n${P1_DIFF}`, `${P1_TAP}\n${P1_FENCED}`]) {
+    assert.deepEqual(extractJsonObject(reply), P1_ANSWER, reply);
+  }
+});
+
+test("a diff or test-output block that may hold the real answer still has the reply refused", () => {
+  const quoted = 'A clean one looks like this, e.g. {"findings":[]}';
+  for (const held of [
+    '```diff\n+ {"findings": [{"kind": "missing" "detail": "no header"}]}\n```',
+    "```diff\n+ {\n```",
+    "```diff\n+ findings:\n+ - kind: missing }\n```",
+    '```diff\n+ "findings": "kind": "missing"\n```',
+    '```\nnot ok 1 - x\n"detail": "no header"\n}\n```',
+    "```\nnot ok 1 - x\n{\n```",
+    '```\n-  "version": "1.0.0",\n```', // neither tagged diff nor test output
+    '```diff\nfix: "version": "1.1.0"\n```', // tagged diff, but not one
+    '```diff\n+  "version": "1.1.0",', // never closed
+  ]) {
+    assert.throws(() => extractJsonObject(`${quoted}\n\n${held}`), Error, held);
+  }
+});
