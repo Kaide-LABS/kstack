@@ -24,6 +24,10 @@ export const OWNER_BEAT_MS = 2_000;
 /** Looks at a silent owner before it counts as gone: 30 s, many beats, so a busy machine does not lose a run that is being worked on. */
 export const OWNER_SILENT_LOOKS = 120;
 const LOOK_EVERY_MS = 250;
+/** After so many looks (3 s) the person is told that something is being waited for. */
+const SLOW_LOOKS = 12;
+/** Numbers are used one after another. One much higher than the last was not made by this program: it is not counted, so it cannot use the numbers up. */
+const BIGGEST_GAP = 1_000;
 
 /** What a process sees before it decides to carry a run on. */
 export interface RunLook {
@@ -72,8 +76,12 @@ async function highestNumber(folder: string): Promise<number> {
     if (codeOf(err) === "ENOENT") return [];
     throw err;
   });
-  return Math.max(0, ...names.map((name) => Number(/^owner\.(\d{1,9})\.json$/.exec(name)?.[1] ?? 0)));
+  const numbers = names.map((name) => Number(/^owner\.([1-9]\d{0,14})\.json$/.exec(name)?.[1] ?? 0)).sort((a, b) => a - b);
+  return numbers.reduce((highest, n) => (n - highest <= BIGGEST_GAP ? n : highest), 0);
 }
+
+/** The files found silent for the whole wait, with the time of their last touch: as long as that is the same, nobody has to wait again. */
+const foundSilent = new Map<string, number | null>();
 
 /** The owner a file names, "released", or null when the file cannot be read as one (its writer was killed, or is writing it now). */
 async function readOwner(path: string): Promise<{ readonly pid: number; readonly host: string; readonly process: string; readonly since: string; readonly place: string } | "released" | null> {
@@ -89,9 +97,9 @@ async function readOwner(path: string): Promise<{ readonly pid: number; readonly
 
 /**
  * Whether another process works on the run in `folder`. Changes nothing. Answers at once for a free run and for an owner whose process is gone, within a beat
- * for a living one, and after the silence above for one that cannot be asked. `silentLooks` is for tests.
+ * for a living one, and after the silence above for one that cannot be asked. `silentLooks` is for tests; `onSlow` is called once when the answer takes long.
  */
-export async function lookAtRun(folder: string, silentLooks = OWNER_SILENT_LOOKS): Promise<RunLook> {
+export async function lookAtRun(folder: string, silentLooks = OWNER_SILENT_LOOKS, onSlow?: () => void): Promise<RunLook> {
   const number = await highestNumber(folder);
   if (number === 0) return { number, heldBy: null };
   const path = ownerPath(folder, number);
@@ -103,12 +111,15 @@ export async function lookAtRun(folder: string, silentLooks = OWNER_SILENT_LOOKS
     if (owner !== null && owner.host === hostname() && processLivenessVerdict(owner.pid) === "dead") return { number, heldBy: null };
     const touched = await stat(path).then((s) => s.mtimeMs, () => null);
     first ??= touched;
+    if (foundSilent.has(path) && foundSilent.get(path) === touched) return { number, heldBy: null };
+    if (look === SLOW_LOOKS) onSlow?.();
     if (touched !== first && (await readOwner(path)) !== "released") {
       if (owner === null) return { number, heldBy: "another process", openIn: SOMEWHERE };
       return { number, heldBy: `process ${String(owner.pid)} on ${owner.host}, since ${owner.since}`, openIn: `${owner.place} on ${owner.host === hostname() ? "this computer" : `the computer "${owner.host}"`}` };
     }
     await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
   }
+  if (silentLooks >= OWNER_SILENT_LOOKS) foundSilent.set(path, first);
   return { number, heldBy: null };
 }
 
@@ -122,6 +133,8 @@ export async function takeRun(folder: string, look: RunLook): Promise<RunOwner |
     if (codeOf(err) === "EEXIST") return null;
     throw err;
   }
+  // A number just below a planted one: that one counts from now on, so this one would not be the highest.
+  if ((await highestNumber(folder)) !== look.number + 1) return null;
   held.add(path);
   const lost = new AbortController();
   const stillOwns = (): boolean => {
@@ -154,4 +167,5 @@ export async function takeRun(folder: string, look: RunLook): Promise<RunOwner |
 /** Forgets what this process owns, as if it had been restarted (tests). The files stay as a killed process leaves them. */
 export function forgetOwnedRuns(): void {
   held.clear();
+  foundSilent.clear();
 }

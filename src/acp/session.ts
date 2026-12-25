@@ -77,7 +77,8 @@ const NEXT_AFTER_STOP = "Reply `continue` to carry this run on, or start your me
 /** The refusals of startOsaBuild that a decision about the risks answers. */
 const RISKS_OPEN = /risky assumption\(s\) that remain unaccepted|^Some of the assumption decisions cannot be applied/;
 /** How long the look for another process in the folder may take before the person is told. */
-const SLOW_LOOK_MS = 4_000;
+const SLOW_LOOK_MS = 3_000;
+const SLOW_LOOK = "Checking whether another KStack process still works here. This can take up to a minute.";
 const STILL_ENDING = "The run that was stopped in this folder is still ending, so nothing was started. Send the same reply again in a moment.";
 
 const seatName = (s: { readonly provider: string; readonly model: string | null }): string => (s.model === null ? `${inline(s.provider)} (its default model)` : `${inline(s.provider)} (${inline(s.model)})`);
@@ -105,7 +106,7 @@ export class AcpSession {
     this.record = input.record;
     this.send = input.send;
     // A person can stop a run here at any moment, only by typing, and must be able to carry it on from there.
-    this.deps = { ...input.deps, pipeline: { ...input.deps.pipeline, stoppedAnywhere: true } };
+    this.deps = { ...input.deps, onSlowLook: () => void this.say(SLOW_LOOK), pipeline: { ...input.deps.pipeline, stoppedAnywhere: true } };
   }
 
   /** Answers one prompt. Null when another prompt of this session is still being answered. */
@@ -478,7 +479,7 @@ export class AcpSession {
     if (isInterruptedRunEnding(this.cwd)) return STILL_ENDING;
     const signal = turn.abort.signal;
     const asked = claimFolder(this.cwd);
-    const slow = setTimeout(() => void this.say("Checking whether another KStack process still works here. This can take up to a minute."), SLOW_LOOK_MS);
+    const slow = setTimeout(() => void this.say(SLOW_LOOK), SLOW_LOOK_MS);
     const stopped = new Promise<"stopped">((resolve) => {
       if (signal.aborted) resolve("stopped");
       signal.addEventListener("abort", () => resolve("stopped"), { once: true });

@@ -1263,6 +1263,11 @@
       "seconds": 0.38,
       "reason": "measured"
     },
+    "src/osa/run-owner-lost.test.ts": {
+      "tier": "slow",
+      "seconds": 35.95,
+      "reason": "measured"
+    },
     "src/osa/run-owner.test.ts": {
       "tier": "slow",
       "seconds": 10.78,

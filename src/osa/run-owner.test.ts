@@ -87,6 +87,54 @@ test("an owner on another machine: gone when it is silent, working when it gives
   assert.match((await looking).heldBy ?? "", /a-machine-that-was-stopped/, "any touch counts, whatever the clock of that machine says");
 });
 
+test("a process number of another machine says nothing here: its run is not free because no such process is on this one", async (t) => {
+  const folder = await runFolder(t);
+  await leftBehind(folder, { pid: 2_147_483_647, host: "another-machine" });
+  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()), 300);
+  t.after(() => clearInterval(touches));
+  assert.match((await lookAtRun(folder)).heldBy ?? "", /another-machine/);
+});
+
+test("a silent owner counts as gone after half a minute, not sooner and not much later; the person is told once that it takes time; a second look does not wait", { timeout: 120_000 }, async (t) => {
+  const folder = await runFolder(t);
+  await leftBehind(folder, { pid: process.ppid, host: hostname() });
+  const started = Date.now();
+  const told: number[] = [];
+  assert.equal((await lookAtRun(folder, undefined, () => told.push(Date.now() - started))).heldBy, null);
+  const took = Date.now() - started;
+  assert.ok(took >= 28_000 && took < 90_000, String(took));
+  assert.equal(told.length, 1);
+  assert.ok((told[0] as number) >= 2_500 && (told[0] as number) < 15_000, String(told[0]));
+  const again = Date.now();
+  assert.equal((await lookAtRun(folder)).heldBy, null);
+  assert.ok(Date.now() - again < 5_000, "the same silence is not waited for twice");
+  setTimeout(() => void utimes(join(folder, "owner.1.json"), new Date(0), new Date(0)), 0);
+  await new Promise((r) => setTimeout(r, 300));
+  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()), 300);
+  t.after(() => clearInterval(touches));
+  assert.notEqual((await lookAtRun(folder)).heldBy, null, "a sign of life counts again");
+});
+
+test("planted owner files with huge or odd numbers lock nothing, however often the run is used", async (t) => {
+  for (const planted of [["owner.999999999.json"], ["owner.999999999999999.json"], ["owner.99999999999999999999.json"], ["owner.1000.json"], ["owner.0.json", "owner.0000003.json", "owner.-1.json", "owner.1e9.json"], ["owner.2.json", "owner.1001.json"]]) {
+    const folder = await runFolder(t);
+    for (const name of planted) await writeFile(join(folder, name), JSON.stringify({ pid: process.ppid, host: hostname(), process: "another", since: "x" }), "utf8");
+    let refused = 0;
+    for (let use = 0; use < 6; use++) {
+      const look = await lookAtRun(folder, 2);
+      assert.equal(look.heldBy, null, planted.join());
+      const owner = await takeRun(folder, look);
+      if (owner === null) refused++;
+      else {
+        assert.equal((await lookAtRun(folder, 2)).heldBy, "this process", planted.join());
+        assert.ok(owner.stillOwns());
+      }
+      await owner?.release();
+    }
+    assert.ok(refused <= 1, `${planted.join()}: ${String(refused)} refusals`);
+  }
+});
+
 test("a file that its killed writer left empty does not lock the run", async (t) => {
   const folder = await runFolder(t);
   await writeFile(join(folder, "owner.1.json"), "", "utf8");

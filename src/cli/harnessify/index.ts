@@ -4,7 +4,7 @@ import { lookAtRun } from "../../osa/run-owner.ts";
 import { readSavedTotals, totalOf } from "../../osa/token-totals.ts";
 import { isVerb, parseVerb } from "./route.ts";
 import { eventLogPath, hasEvent, readFinalState, stoppedByCapState, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
-import { removeCancelRequest, writeCancelRequest } from "./control.ts";
+import { SLOW_LOOK, removeCancelRequest, writeCancelRequest } from "./control.ts";
 import type { RunSnapshot } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
 import type { NotifyMessage } from "./notify.ts";
@@ -62,8 +62,8 @@ async function addTokenUse(snap: RunSnapshot): Promise<void> {
 }
 
 /** Whether a run without a recorded end is really worked on, and where. `stopped`: nobody works on it, so a build that had begun can be carried on. */
-async function whoWorks(snap: RunSnapshot): Promise<{ readonly stopped: boolean; readonly note: string | null }> {
-  const look = await lookAtRun(snap.folder);
+async function whoWorks(snap: RunSnapshot, deps: HarnessifyDeps): Promise<{ readonly stopped: boolean; readonly note: string | null }> {
+  const look = await lookAtRun(snap.folder, undefined, () => deps.err.write(SLOW_LOOK));
   if (look.heldBy !== null) return { stopped: false, note: await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoOf(snap), snap.runId, look) };
   // Runs from before owner files existed do not tell.
   if (look.number === 0) return { stopped: false, note: null };
@@ -75,7 +75,7 @@ async function status(runId: string, json: boolean, deps: HarnessifyDeps): Promi
   const snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, json, deps);
   await addTokenUse(snap);
-  const note = snap.status === "running" ? (await whoWorks(snap)).note : null;
+  const note = snap.status === "running" ? (await whoWorks(snap, deps)).note : null;
   if (note !== null) snap.note = note;
   deps.out.write(json ? renderSnapshotJson(snap) : renderStatus(snap, deps.now()));
   return 0;
@@ -134,7 +134,7 @@ export async function runHarnessify(argv: string[], deps: HarnessifyDeps): Promi
 async function resume(runId: string, acceptRisky: boolean, deps: HarnessifyDeps): Promise<number> {
   const snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, false, deps);
-  const working = snap.status === "running" ? await whoWorks(snap) : null;
+  const working = snap.status === "running" ? await whoWorks(snap, deps) : null;
   if (working?.stopped === false && working.note !== null) {
     deps.err.write(`error: ${working.note}\n`);
     return 1;

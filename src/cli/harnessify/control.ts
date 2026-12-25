@@ -357,6 +357,9 @@ export async function defaultCancel(runId: string, pid: number, deps: CancelDeps
 
 // ---- default resume ------------------------------------------------------------------------------------------------------------
 
+/** Said when a command waits to find out whether another process still works on a run. */
+export const SLOW_LOOK = "Checking whether another window or program still works on this run. This can take half a minute.\n";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -371,7 +374,7 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   const folder = runFolder(runsDir, runId);
   // Looked at before anything about the run is read: if another process takes it after this, takeRun in resumeAfterCap refuses. A build is looked at again
   // by startOsaBuild.
-  const look = await lookAtRun(folder);
+  const look = await lookAtRun(folder, undefined, () => err.write(SLOW_LOOK));
   if (look.heldBy !== null) {
     err.write(`error: ${await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoDir, runId, look)}\n`);
     return 1;

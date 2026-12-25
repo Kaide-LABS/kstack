@@ -581,6 +581,8 @@ export interface OsaToolDeps {
   readonly pipeline?: Partial<OsaDeps>;
   /** Replaces the check that this server's compiled code is not behind the source (tests). */
   readonly buildWarning?: () => string | null;
+  /** Called once when it takes long to find out whether another process still works on a run (up to half a minute, see osa/run-owner.ts). */
+  readonly onSlowLook?: () => void;
 }
 
 const NO_TERMINAL = { show: (): void => undefined, edit: (): Promise<void> => Promise.resolve() };
@@ -1134,7 +1136,7 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
     return { refusal: `Run ${input.run_id} is already waiting for a decision or is running. Use osa_status to see it, or osa_plan for a new plan.` };
   }
   // Looked at before anything about the run is read: if another process takes it after this, takeRun below refuses.
-  const look = await lookAtRun(runDir(input.repo_dir, input.run_id));
+  const look = await lookAtRun(runDir(input.repo_dir, input.run_id), undefined, deps.onSlowLook);
   if (look.heldBy !== null) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, look) };
   if ((await finishedInTerminal(input.repo_dir, input.run_id)) !== null) return { refusal: alreadyFinished(input.run_id) };
   const result = await readJson(`${runDir(input.repo_dir, input.run_id)}/mcp-result.json`, ResultFile);
@@ -1211,7 +1213,7 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   }
   if (gate !== undefined && jobs.get(input.run_id)?.owner.stillOwns() === false) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, { number: 0, heldBy: "another process", openIn: SOMEWHERE }) };
   // Looked at before anything about the run is read, as in startOsaSpecUnlocked. A run this process works on is answered by the checks below.
-  const look: RunLook = gate !== undefined || jobs.has(input.run_id) ? { number: 0, heldBy: null } : await lookAtRun(runDir(input.repo_dir, input.run_id));
+  const look: RunLook = gate !== undefined || jobs.has(input.run_id) ? { number: 0, heldBy: null } : await lookAtRun(runDir(input.repo_dir, input.run_id), undefined, deps.onSlowLook);
   if (look.heldBy !== null) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, look) };
   if (gate === undefined && (await finishedInTerminal(input.repo_dir, input.run_id)) !== null) return { refusal: alreadyFinished(input.run_id) };
   // No gate in memory: the run may have been lost to a server restart while it waited, with its spec and saved state on disk. It is then carried on
@@ -1491,7 +1493,7 @@ async function latestRunId(repoDir: string): Promise<string | null> {
 
 /** The state of one run, from its own files plus this process's job table. */
 export async function osaRunStatus(input: StatusInput, deps: OsaToolDeps = {}): Promise<StatusOutput | { readonly refusal: string }> {
-  const status = await runStatusWithoutSeats(input);
+  const status = await runStatusWithoutSeats(input, deps);
   if ("refusal" in status) return status;
   const saved = await readResolvedSeats(input.repo_dir, status.run_id);
   if (status.state !== "awaiting_confirmation" || status.stage !== "spec") return { ...status, seats: saved };
@@ -1516,12 +1518,12 @@ async function gateSeatsStatus(repoDir: string, status: Omit<StatusOutput, "seat
   return { ...status, message: `${status.message}\n\n${changed}${held}${listing}`, seats: now.seats };
 }
 
-async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOutput, "seats"> | { readonly refusal: string }> {
+async function runStatusWithoutSeats(input: StatusInput, deps: OsaToolDeps): Promise<Omit<StatusOutput, "seats"> | { readonly refusal: string }> {
   const runId = input.run_id ?? (await latestRunId(input.repo_dir));
   if (runId === null) return { refusal: `No Harnessify run found in ${input.repo_dir}.` };
   const dir = runDir(input.repo_dir, runId);
   // Looked at before the files are read, so a run that ends meanwhile is described by what it wrote. A run this process has is known without looking.
-  const look: RunLook = jobs.get(runId)?.owner.stillOwns() === true ? { number: 0, heldBy: null } : await lookAtRun(dir);
+  const look: RunLook = jobs.get(runId)?.owner.stillOwns() === true ? { number: 0, heldBy: null } : await lookAtRun(dir, undefined, deps.onSlowLook);
   let lines: string[] = [];
   try {
     lines = (await readFile(`${dir}/events.jsonl`, "utf8")).split("\n").filter((l) => l !== "");
