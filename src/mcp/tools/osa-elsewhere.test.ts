@@ -52,10 +52,10 @@ async function openIn(t: TestContext, place: "terminal" | "mcp" | "chat", folder
   return Object.assign(close, { pause: () => child.kill("SIGSTOP"), wake: () => child.kill("SIGCONT") });
 }
 
-async function harnessify(repoDir: string, verb: "status" | "resume", runId: string): Promise<string> {
+async function harnessify(repoDir: string, verb: "status" | "resume", runId: string, d = deps(repoDir)): Promise<string> {
   let said = "";
   const to = { write: (s: string) => void (said += s) };
-  await runHarnessify([verb, runId], { runsDir: `${repoDir}/.osa/runs`, pollIntervalMs: 10, now: () => Date.now(), out: to, err: to, runFlow: () => Promise.resolve(0), resume: (id, opts) => defaultResume(repoDir, `${repoDir}/.osa/runs`, id, opts, to, deps(repoDir)), cancel: () => Promise.resolve(1), hostName: hostname, notify: () => Promise.resolve(), notifyConfig: false });
+  await runHarnessify([verb, runId], { runsDir: `${repoDir}/.osa/runs`, pollIntervalMs: 10, now: () => Date.now(), out: to, err: to, runFlow: () => Promise.resolve(0), resume: (id, opts) => defaultResume(repoDir, `${repoDir}/.osa/runs`, id, opts, to, d), cancel: () => Promise.resolve(1), hostName: hostname, notify: () => Promise.resolve(), notifyConfig: false });
   return said;
 }
 
@@ -123,6 +123,47 @@ test("a run open somewhere else: every answer says where, and what to do there, 
   assert.match(await harnessify(repo, "resume", plan.run_id), /build is carried on/, "and the command it names is taken");
 });
 
+test("a terminal run whose window was closed at the approval: `status` names a command that works in a terminal, and it asks before it builds", { timeout: 360_000 }, async (t) => {
+  const repo = await tempGitRepo();
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const d = deps(repo);
+  const model = fakeModel({ prd: samplePrd({ risky: false }) });
+  const shown: string[] = [];
+  const first: OsaToolDeps = { pipeline: { ...d.pipeline, textCall: model.call } };
+  const terminal: OsaToolDeps = { pipeline: { ...first.pipeline, interactive: true, gateIo: { show: (text) => void shown.push(text), confirm: () => Promise.resolve(true) } } };
+  const plan = await planOsaRun({ repo_dir: repo, prompt: "make a word counter", files: [], answers: {} }, first);
+  // The approval is never answered: the window is closed there.
+  assert.ok(!("refusal" in (await startOsaSpec({ repo_dir: repo, run_id: plan.run_id, plan_sha256: plan.plan_sha256, decision: "go" }, first))));
+  for (;;) {
+    const s = await osaRunStatus({ repo_dir: repo, run_id: plan.run_id }, first);
+    assert.ok(!("refusal" in s) && (s.state === "running" || s.state === "awaiting_confirmation"), JSON.stringify(s));
+    if (s.state === "awaiting_confirmation") break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  forgetJobsAsIfRestarted();
+  assert.match(await harnessify(repo, "status", plan.run_id), new RegExp(`Its build had not begun\\. Carry it on with \`harnessify resume ${plan.run_id}\`.*asked before anything is built`));
+  const paid = model.log.map((c) => c.purpose);
+  const said = await harnessify(repo, "resume", plan.run_id, terminal);
+  assert.match(said, /FINISHED OK/);
+  assert.match(shown.join("\n"), /Ready to build\?/);
+  assert.deepEqual(model.log.slice(paid.length).map((c) => c.purpose).filter((p) => paid.includes(p)), [], "nothing is paid for twice");
+  assert.match(await harnessify(repo, "status", plan.run_id), /status: completed/);
+});
+
+test("a server and a chat say that they are no terminal", { timeout: 60_000 }, async (t) => {
+  for (const [module, start, place] of [["../server.ts", "runMcpServer", "mcp"], ["../../acp/server.ts", "runAcpServer", "chat"]] as const) {
+    const folder = await tempGitRepo();
+    t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    const code = `const o = await import(${JSON.stringify(OWNER)}); const s = await import(${JSON.stringify(new URL(module, import.meta.url).href)}); void s.${start}(); await o.takeRun(${JSON.stringify(folder)}, { number: 0, heldBy: null }); process.stderr.write("taken");`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "ignore", "pipe"] });
+    t.after(() => child.kill("SIGKILL"));
+    let said = "";
+    child.stderr.on("data", (c: Buffer) => (said += c.toString()));
+    while (!said.includes("taken")) await Promise.race([once(child.stderr, "data"), once(child, "exit").then(() => assert.fail(said))]);
+    assert.equal((JSON.parse(await readFile(`${folder}/owner.1.json`, "utf8")) as { place: string }).place, place);
+  }
+});
+
 test("a silent process that may be another program by now: the person is told which file ends the wait", () => {
   const said = openElsewhere(RUN, { number: 3, heldBy: "process 7", openIn: "a terminal window on this computer", silent: { pid: 7, file: "/p/owner.3.json" } }, false);
   assert.match(said, /another program may have its number 7 now.*delete the file \/p\/owner\.3\.json and try again/);
@@ -146,7 +187,14 @@ test("a run that a terminal finished is shown as finished, and neither built, pl
     assert.ok("refusal" in r);
     assert.match(r.refusal, /is finished\. Nothing was started/);
   }
-  const b = await startOsaBuild({ repo_dir: repo, run_id: RUN, spec_sha256: gate.spec_gate_sha256, decision: "lock" }, d);
+  const build = { repo_dir: repo, run_id: RUN, spec_sha256: gate.spec_gate_sha256, decision: "lock" as const };
+  const b = await startOsaBuild(build, d);
   assert.ok("refusal" in b);
   assert.match(b.refusal, /is finished\. Nothing was started/);
+  // A terminal that ended without a mistake, but before the build (a spec only, or a plan that was cancelled), has not finished the run.
+  const file = `${repo}/.osa/runs/${RUN}/cli-result.json`;
+  const result = JSON.parse(await readFile(file, "utf8")) as { report: { stage: string } };
+  await writeFile(file, JSON.stringify({ ...result, report: { ...result.report, stage: "spec" } }));
+  const early = await osaRunStatus({ repo_dir: repo, run_id: RUN }, d);
+  assert.ok(!("refusal" in early) && early.state !== "finished", JSON.stringify(early).slice(0, 300));
 });

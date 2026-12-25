@@ -5,16 +5,11 @@
 //
 // Nothing is removed or reworded here: a Markdown client shows every character of the text. (Secrets are the one exception, as everywhere in KStack.) Pure.
 
-import { hidesMeaning, spaced } from "../util/hidden-meaning.ts";
+import { hidesMeaning, showHidden, spaced } from "../util/hidden-meaning.ts";
 import { redactText } from "../util/redact.ts";
 
 /** Addresses go into a code span: many clients turn a bare address into a link even when its punctuation is escaped. */
 const ADDRESS = /(?:(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/|www\.)[^\s`<>\\]+|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
-/**
- * What a person cannot see: control characters, marks that change the reading direction, joiners, soft hyphens, "tag" letters and the like. They can make a
- * text read differently from what it says, so they are shown by name. Only the mark that asks for the coloured form of the emoji before it is left alone.
- */
-const HIDDEN = /(?<!\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?![\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const NEW_LINE = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
 /** Written as character references. A backslash before a bracket starts a formula in chats that show TeX (T3 Code with "Render math"), and hides what follows a `%` in it. */
@@ -29,7 +24,7 @@ const escaped = (s: string): string =>
 const withoutSecrets = (text: string): string => redactText(spaced(text));
 
 function inertLine(line: string): string {
-  const text = spaced(line).replace(HIDDEN, (c) => `⟨U+${(c.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}⟩`).trim();
+  const text = showHidden(spaced(line)).trim();
   let out = "";
   let at = 0;
   for (const m of text.matchAll(ADDRESS)) {

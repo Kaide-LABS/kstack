@@ -116,7 +116,7 @@ test("a silent owner counts as gone after half a minute, not sooner and not much
 });
 
 test("planted owner files with huge or odd numbers lock nothing, however often the run is used", async (t) => {
-  for (const planted of [["owner.999999999.json"], ["owner.2000.json"], ["owner.100000.json"], ["owner.999999999999999.json"], ["owner.99999999999999999999.json"], ["owner.1000.json"], ["owner.0.json", "owner.0000003.json", "owner.-1.json", "owner.1e9.json"], ["owner.2.json", "owner.1001.json"]]) {
+  for (const planted of [["owner.999999999.json"], ["owner.999999999999999.json"], ["owner.99999999999999999999.json"], ["owner.1000.json"], ["owner.0.json", "owner.0000003.json", "owner.-1.json", "owner.1e9.json"], ["owner.2.json", "owner.1001.json"]]) {
     const folder = await runFolder(t);
     for (const name of planted) await writeFile(join(folder, name), JSON.stringify({ pid: process.ppid, host: hostname(), process: "another", since: "x" }), "utf8");
     let refused = 0;
@@ -231,6 +231,9 @@ test("a paused process that wakes up after its run was taken over is told before
 
 test("who takes a number just below a planted one does not have the run", async (t) => {
   const folder = await runFolder(t);
-  await writeFile(join(folder, "owner.2.json"), JSON.stringify({ pid: 1, host: "elsewhere", process: "another", since: "x" }), "utf8");
+  const planted = JSON.stringify({ pid: 1, host: "elsewhere", process: "another", since: "x" });
+  await writeFile(join(folder, "owner.1500.json"), planted, "utf8");
+  assert.equal((await lookAtRun(folder, 2)).number, 0, "a number far above the last one is not counted");
+  await writeFile(join(folder, "owner.2.json"), planted, "utf8");
   assert.equal(await takeRun(folder, { number: 0, heldBy: null }), null);
 });

@@ -271,9 +271,12 @@ test("terminal output (the lock gate, the approval gate, the nudge) is redacted 
   makeTerminalLockIO(process.cwd()).show(`PRD says ${PW}\nrun ${RUN_ID} at ${SHA}`);
   makeTerminalGateIO().show(`TL;DR ${GH}`);
   makeTerminalNudgeIO().show(`Question about ${GH}`);
+  for (const io of [makeTerminalLockIO(process.cwd()), makeTerminalGateIO(), makeTerminalNudgeIO()]) io.show("CRLF\r\nand\ttab stay\nrun ./evil\r\u001b[2K\u009b1Anpm \u202etest");
   process.stdout.write = original;
   const all = written.join("");
   assertClean(all, "terminal");
   assert.ok(all.includes(RUN_ID) && all.includes(SHA), "run id and commit id are printed as they are");
   assert.equal(written.filter((w) => w.includes("[redacted:")).length, 3);
+  // Text of a project must not write over what stands there.
+  assert.equal(written.filter((w) => w.includes("CRLF\r\nand\ttab stay\nrun ./evil⟨U+000D⟩⟨U+001B⟩[2K⟨U+009B⟩1Anpm ⟨U+202E⟩test\n")).length, 3);
 });

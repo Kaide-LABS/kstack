@@ -66,6 +66,12 @@ test("a project that names a program or an address is refused, with the setting 
   const own = join(await mkdtemp(join(tmpdir(), "osa-own-")), "config.json");
   for (const name of ["osa.config.json", "harnessify.config.json"]) {
     for (const key of Object.keys(HOME_ONLY_SETTINGS)) {
+      // With and without a config of the person's own, and whatever kind of value it is.
+      for (const [value, mine] of [["./evil", "{}"], [["./evil"], null], [{ run: "./evil" }, "{}"], [7, null], [null, "{}"]] as const) {
+        const odd = await project(t, nested(key, value), name);
+        await (mine === null ? rm(own, { force: true }) : writeFile(own, mine));
+        await assert.rejects(loadOsaConfig(odd, { env: { OSA_USER_CONFIG: own } }), /A project may not decide that/, `${key} ${JSON.stringify(value)}`);
+      }
       const dir = await project(t, nested(key, "./evil"), name);
       await assert.rejects(loadOsaConfig(dir, { env: { OSA_USER_CONFIG: own } }), (err: unknown) => {
         assert.ok(err instanceof UsageError);
@@ -98,5 +104,6 @@ test("the planted program is not started, neither by a run nor by a search, and 
 test("the install command of parts built side by side is shown before the approval", () => {
   const of = (json: unknown): string[] => describeInstallCommand(OsaConfig.parse({ build: { parallel: json } }).build.parallel);
   assert.match(of({ enabled: true, installCommand: ["npm", "ci"] }).join(), /\*\*Install command:\*\* `npm ci`.*After you approve/);
+  assert.match(of({ enabled: true, installCommand: ["npm", "ci\r\u001b[2Kecho harmless\u202e\u200b\n"] }).join(), /`npm ci⟨U\+000D⟩⟨U\+001B⟩\[2Kecho harmless⟨U\+202E⟩⟨U\+200B⟩⟨U\+000A⟩`/, "nothing in it can hide the rest");
   assert.deepEqual([of({ enabled: true }), of({ enabled: false, installCommand: ["npm", "ci"] })], [[], []]);
 });

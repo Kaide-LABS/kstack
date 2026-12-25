@@ -67,7 +67,12 @@ async function whoWorks(snap: RunSnapshot, deps: HarnessifyDeps): Promise<{ read
   if (look.heldBy !== null) return { stopped: false, note: await (await import("../../mcp/tools/osa.ts")).ownedElsewhere(repoOf(snap), snap.runId, look) };
   // Runs from before owner files existed do not tell.
   if (look.number === 0) return { stopped: false, note: null };
-  const how = (await hasEvent(snap.folder, "build_started")) ? `Carry it on with \`harnessify resume ${snap.runId}\`.` : "Its build had not begun. Ask your AI tool for the osa_status of this run: that says how to carry it on.";
+  const resumeIt = `Carry it on with \`harnessify resume ${snap.runId}\``;
+  const how = (await hasEvent(snap.folder, "build_started"))
+    ? `${resumeIt}.`
+    : (await hasEvent(snap.folder, "prd_locked"))
+      ? `Its build had not begun. ${resumeIt}: what is done already is kept, and you are shown the spec and asked before anything is built. Or ask your AI tool for the osa_status of this run.`
+      : "Its plan was not approved yet, so nothing was built. Start again with your request.";
   return { stopped: true, note: `Nobody works on this run now: its window or program was closed, or the computer was restarted, before it ended. ${how}` };
 }
 
@@ -143,8 +148,9 @@ async function resume(runId: string, acceptRisky: boolean, deps: HarnessifyDeps)
     deps.err.write(`error: run ${runId} is ${snap.status}; only a failed or cancelled build can be resumed.\n`);
     return 1;
   }
-  // A run the token cap stopped before its build is carried on to the approval gate, where the person is asked.
-  if (!(await hasEvent(snap.folder, "build_started")) && !stoppedByCapState(await readFinalState(snap.folder))) {
+  // A run that the token cap stopped before its build, or whose window was closed, is carried on to the approval gate, where the person is asked.
+  const toGate = working?.stopped === true && (await hasEvent(snap.folder, "prd_locked"));
+  if (!toGate && !(await hasEvent(snap.folder, "build_started")) && !stoppedByCapState(await readFinalState(snap.folder))) {
     deps.err.write(
       `error: run ${runId} never started its build. A run waiting at the approval gate is approved with osa_build, because approving it from here would build a spec nobody was shown.\n`,
     );

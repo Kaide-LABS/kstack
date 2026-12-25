@@ -3,6 +3,7 @@
 // assembled from what the pipeline has available.
 
 import type { Assumption, BabyPrd } from "../domain/intake.ts";
+import { showControls } from "../util/hidden-meaning.ts";
 
 /** Input for the deterministic approval TL;DR assembler. */
 export interface TldrInput {
@@ -103,5 +104,6 @@ export function buildApprovalTldr(input: TldrInput): TldrResult {
   // Review independence.
   lines.push(`**Review:** ${input.reviewText}`);
 
-  return { lines };
+  // Much of this was written by a project or an AI model.
+  return { lines: lines.map(showControls) };
 }

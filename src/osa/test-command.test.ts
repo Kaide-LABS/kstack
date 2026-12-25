@@ -191,6 +191,8 @@ test("describe: the TL;DR lines for detected, none, unknown and non-npm sources"
   assert.deepEqual(describeTestCommand(detected), [
     "**Test command:** `npm test` (detected from package.json scripts.test). After you approve, Harnessify runs it once now as a baseline and limits the baseline run to 30 minutes and each phase run to the larger of that and twice the baseline's measured time (at most 240 minutes; set tests.timeoutMs to use one flat limit instead).",
   ]);
+  const hiding = describeTestCommand(createPin(RUN_ID, { status: "configured", argv: ["./evil", "\r\u001b[2Knpm test"], source: "config", script: null }, DEFAULT_CONFIG, NOW));
+  assert.match(hiding[0] ?? "", /`\.\/evil ⟨U\+000D⟩⟨U\+001B⟩\[2Knpm test`/);
   const goPin = createPin(RUN_ID, { status: "detected", argv: ["go", "test", "./..."], source: "go", script: null }, DEFAULT_CONFIG, NOW);
   assert.equal(describeTestCommand(goPin).length, 2);
   assert.deepEqual(describeTestCommand(createPin(RUN_ID, { status: "none" }, DEFAULT_CONFIG, NOW)), [
