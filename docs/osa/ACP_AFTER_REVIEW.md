@@ -60,7 +60,7 @@ The findings come from `docs/osa/ACP_REVIEW_3.md` (branch `review/acp-3`).
 | Full suite here, last code commit | 3,929 tests: 3,891 passed, 0 failed, 38 skipped |
 | GitHub, last code commit (run 51716209828) | Linux: 3,929 tests, 0 failed. Windows, three parts: 3,929 tests, 0 failed, 35 skipped |
 | The review's random person | 20 runs, 262 messages, 0 broken rules |
-| The review's random stops and kills | 58 runs. All finished or ended in a refusal `ACP.md` describes. One was reported as broken: the script did not expect that a remark is now answered with "Finished" |
+| The review's random stops and kills | 63 runs. All finished or ended in a refusal `ACP.md` describes. One was reported as broken: the script did not expect that a remark is now answered with "Finished" |
 
 The GitHub run for the commit before it was cancelled, because the last one replaced it.
 
