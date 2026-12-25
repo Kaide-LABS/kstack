@@ -161,7 +161,7 @@ const CODE_MARK = /[={}<>;]|--|\/\//;
 
 /**
  * Every place where a pattern matches in `j` only because lines were joined, with the 0-based numbers of the lines it touches. A pattern that may skip any
- * number of words has to stay in one sentence. `sentTo`: a pattern that needs a destination has to be followed by one, "to https://...".
+ * number of words has to stay in one sentence. `sentTo`: a pattern that needs a destination has to be followed by one ("to", then an address).
  */
 function* acrossLines({ re, needsDest }: { readonly re: RegExp; readonly needsDest?: true }, j: Joined, sentTo: boolean): Generator<{ readonly m: RegExpExecArray; readonly lines: readonly number[] }> {
   if (j.lines.length < 2) return;
