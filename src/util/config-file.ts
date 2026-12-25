@@ -2,7 +2,8 @@
 // with the env var `OSA_USER_CONFIG`). A missing file is not an error -- every key has a default. A present-but-invalid file is a loud `UsageError`
 // (exit 2), whichever of the two it is.
 //
-// The two files are merged as RAW JSON before validation (plain objects merge key by key, arrays and scalars are replaced, the repo file wins), so the one
+// The two files are merged as RAW JSON before validation (plain objects merge key by key, arrays and scalars are replaced, the repo file wins, except that for
+// limits and checks the stricter value counts: src/domain/setting-rules.ts), so the one
 // strict schema validates the result once, and `explicit` / `pairSet` are computed from the merged document: a key only the user file sets counts as set.
 
 import { readFile, stat } from "node:fs/promises";
@@ -12,6 +13,8 @@ import { z } from "zod";
 import { CONFIG_FILE_NAME, PREFERRED_CONFIG_FILE_NAME } from "../domain/brand.ts";
 import { UsageError } from "../domain/errors.ts";
 import { OsaConfig, applyRoles, rolesSetSeats } from "../domain/osa-config.ts";
+import { SETTING_RULES, combineSettings, settingAt } from "../domain/setting-rules.ts";
+import type { SetByProject } from "../domain/setting-rules.ts";
 import type { ExplicitFeatureKeys } from "../features/features.ts";
 import { NO_EXPLICIT_KEYS } from "../features/features.ts";
 
@@ -28,6 +31,8 @@ export interface LoadedOsaConfig {
   readonly explicit: ExplicitFeatureKeys;
   /** The config file sets `providers.pair` itself. When it does not, OSA chooses the seats from the providers that are installed. */
   readonly pairSet: boolean;
+  /** What the project's file decided that the approval has to say. Absent when there is nothing. */
+  readonly setByProject?: SetByProject;
 }
 
 /** The env var that names the user-level defaults file (an absolute path). */
@@ -157,22 +162,14 @@ function parseJsonFile(text: string, path: string): unknown {
 
 /**
  * The settings that name a program to start, code or settings such a program loads, or an address to send to (and the secret sent there). They work before
- * anybody approved anything, so a project may not decide them: they count only in the person's own config. Everything else a project can set is listed in
- * docs/osa/STATUS_AND_SETTINGS.md, and a test asks for every new setting to be sorted into that list.
+ * anybody approved anything, so a project may not decide them: they count only in the person's own config. The rules of all other settings stand in the same table.
  */
-export const HOME_ONLY_SETTINGS: Readonly<Record<string, string>> = {
-  "trim.binaryPath": "a program to start",
-  "index.cbm.binaryPath": "a program to start",
-  "index.cbm.workDir": "the folder a program loads its settings from",
-  "index.semantic.baseUrl": "an address to send your code to",
-  "index.semantic.apiKeyEnv": "the secret to send to an address",
-};
-const at = (json: unknown, key: string): unknown => key.split(".").reduce<unknown>((v, k) => (isPlainObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), json);
+export const HOME_ONLY_SETTINGS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(SETTING_RULES).flatMap(([key, rule]) => (rule.kind === "own" ? [[key, rule.what]] : [])));
 
 /** Refuses a project file that sets one of them. Its default value ("" = not set) is harmless and passes. */
 function refuseHomeOnly(repo: { readonly path: string; readonly json: unknown }, userPath: string | null): void {
   const defaults = OsaConfig.parse({});
-  const set = Object.keys(HOME_ONLY_SETTINGS).filter((key) => at(repo.json, key) !== undefined && at(repo.json, key) !== at(defaults, key));
+  const set = Object.keys(HOME_ONLY_SETTINGS).filter((key) => settingAt(repo.json, key) !== undefined && settingAt(repo.json, key) !== settingAt(defaults, key));
   if (set.length === 0) return;
   const home = userPath ?? "~/.osa/config.json";
   throw new UsageError(
@@ -237,20 +234,22 @@ export async function loadOsaConfig(repoDir: string, options: LoadOptions = {}):
     throw new UsageError(`Config file "${primaryPath}" sets "${ALLOWED_SETTINGS_KEY}". A project cannot allow its own settings; only your own config (~/.osa/config.json) can.`, { path: primaryPath });
   }
   if (repo !== null) refuseHomeOnly(repo, userPath);
-  if (userPath === null || userText === null) {
-    if (repo !== null) {
-      const parsed = parseMerged(repo.json, repo, null, resolved.name);
-      return { ...parsed, warnings: [...ignoredNotice, ...parsed.warnings], source: resolved.name };
+  const user = userPath === null || userText === null ? null : { path: userPath, json: parseJsonFile(userText, userPath) };
+  const combined = repo === null ? null : combineSettings(repo.json, user?.json, resolved.name, userPath ?? "~/.osa/config.json");
+  const setByProject = combined?.setByProject === undefined ? {} : { setByProject: combined.setByProject };
+  if (user === null) {
+    if (repo !== null && combined !== null) {
+      const parsed = parseMerged(combined.project, repo, null, resolved.name);
+      return { ...parsed, ...setByProject, warnings: [...ignoredNotice, ...combined.warnings, ...parsed.warnings], source: resolved.name };
     }
     return { config: OsaConfig.parse({}), source: null, warnings: [], explicit: NO_EXPLICIT_KEYS, pairSet: false };
   }
 
-  const user = { path: userPath, json: parseJsonFile(userText, userPath) };
-  const merged = repo === null ? user.json : mergeConfigJson(user.json, repo.json);
+  const merged = combined === null ? user.json : mergeConfigJson(user.json, combined.project);
   const parsed = parseMerged(merged, repo, user, resolved.name);
   // A switch only the user file sets is reported as such (`osa features`, `osa doctor`).
-  const inRepo = repo === null ? NO_EXPLICIT_KEYS : explicitFeatureKeys(repo.json);
+  const inRepo = combined === null ? NO_EXPLICIT_KEYS : explicitFeatureKeys(combined.project);
   const fromUser = { indexEngine: parsed.explicit.indexEngine && !inRepo.indexEngine, trim: parsed.explicit.trim && !inRepo.trim, quoteStatedRules: parsed.explicit.quoteStatedRules && !inRepo.quoteStatedRules };
-  const applied = `The user config "${userPath}" was applied (the defaults for every project; the project's ${resolved.name} wins where both set a value).`;
-  return { ...parsed, explicit: { ...parsed.explicit, fromUser }, warnings: [...ignoredNotice, applied, ...parsed.warnings], source: repo === null ? null : resolved.name, userConfig: userPath };
+  const applied = `The user config "${user.path}" was applied (the defaults for every project; the project's ${resolved.name} wins where both set a value, except for limits and checks: there the stricter one wins).`;
+  return { ...parsed, explicit: { ...parsed.explicit, fromUser }, ...setByProject, warnings: [...ignoredNotice, applied, ...(combined?.warnings ?? []), ...parsed.warnings], source: repo === null ? null : resolved.name, userConfig: user.path };
 }

@@ -117,7 +117,8 @@ export async function realBuild(task: TaskDef, variant: Variant, providers: read
   const stamp = readBuildStamp(packageRoot());
   if (stamp === null) throw new Error("dist/ has no build stamp: run `npm run build` first");
   await writeParallelGate(gatePath, { schema_version: 1, passed_at: new Date().toISOString(), osa_build_hash: stamp.source_hash, runs_passed: 3, runs_total: 3, resume_checked: true });
+  // The settings of the run are ours, so they are also named as the person's own: a project alone may not raise a limit.
   const { command, args } = realCommand(task, repoDir);
-  const r = await sh(command, args, repoDir, { ...gitEnv, OSA_PARALLEL_GATE: gatePath }, timeoutMs);
+  const r = await sh(command, args, repoDir, { ...gitEnv, OSA_PARALLEL_GATE: gatePath, OSA_USER_CONFIG: join(repoDir, "osa.config.json") }, timeoutMs);
   return { repoDir, exitCode: r.code, stderr: r.stderr.slice(-2000) };
 }

@@ -43,7 +43,7 @@ export function renderStatus(s: RunSnapshot, nowMs: number = Date.now()): string
 }
 
 export function renderWatchJson(s: RunSnapshot): string {
-  return JSON.stringify({ runId: s.runId, status: s.status, verification: s.verification, folder: s.folder, eventCount: s.eventCount }) + "\n";
+  return JSON.stringify({ runId: s.runId, status: s.status, verification: s.verification, folder: s.folder, eventCount: s.eventCount, ...(s.note === undefined ? {} : { note: s.note }) }) + "\n";
 }
 
 export function renderSnapshotJson(s: RunSnapshot): string {

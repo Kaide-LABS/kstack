@@ -63,6 +63,11 @@
       "seconds": 1.44,
       "reason": "measured"
     },
+    "src/acp/hostile-project.test.ts": {
+      "tier": "fast",
+      "seconds": 3.44,
+      "reason": "measured"
+    },
     "src/acp/one-run.test.ts": {
       "tier": "slow",
       "seconds": 87.7,

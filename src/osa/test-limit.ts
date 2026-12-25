@@ -99,7 +99,7 @@ function minutes(ms: number): string {
 /** The plan-approval warning when the last known duration is at least 60% of the limit in force; null otherwise. */
 export function suiteLimitWarning(lastMs: number | null, limitMs: number): string | null {
   if (lastMs === null || lastMs < limitMs * LIMIT_WARN_SHARE) return null;
-  return `**Warning:** the test suite last took ${minutes(lastMs)}, which is ${String(Math.round((lastMs / limitMs) * 100))}% of the ${minutes(limitMs)} limit, so the limit may be too short. To raise it, set tests.timeoutMs in osa.config.json (milliseconds, up to ${String(MAX_TEST_TIMEOUT_MS)}).`;
+  return `**Warning:** the test suite last took ${minutes(lastMs)}, which is ${String(Math.round((lastMs / limitMs) * 100))}% of the ${minutes(limitMs)} limit, so the limit may be too short. To raise it, set tests.timeoutMs in your own config, ~/.osa/config.json (milliseconds, up to ${String(MAX_TEST_TIMEOUT_MS)}).`;
 }
 
 export interface LimitChange {

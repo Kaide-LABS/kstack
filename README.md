@@ -150,10 +150,15 @@ The project config is read from `harnessify.config.json` if that file exists, ot
 
 Every key is optional; these are the defaults. A typo'd key is an error, not silently ignored.
 
-**Only in your own config.** Five settings name a program to start or an address to send to: `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`,
-`index.semantic.baseUrl` and `index.semantic.apiKeyEnv`. They count only in your own config in your home folder, `~/.osa/config.json` (the same shape as the
+**Only in your own config.** Six settings name a program to start, an address to send to or a folder to build in: `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`,
+`index.semantic.baseUrl`, `index.semantic.apiKeyEnv` and `build.parallel.worktreeRoot`. They count only in your own config in your home folder, `~/.osa/config.json` (the same shape as the
 project's file). A project that sets one is refused with a message that names the setting: a project is often written by somebody else, and these work before you
 have approved anything. If you had one in a project, move it.
+
+**For limits and checks the stricter value wins.** A project may lower a limit (cost, time, how much runs at once), but not raise it above yours, or above the default where you set none.
+It may switch a check on, but not off against your config. The lists `process.riskyPaths`, `level.hardPaths` and `level.hardKeywords` are joined. No run is refused for this: the stricter value is
+used, and the warnings name the line for your own config if you want more. The approval says which commands, AI tools and weaker checks the project chose. Flags for one run win as before.
+All rules: [docs/osa/STRICTER_LIMIT_WINS.md](docs/osa/STRICTER_LIMIT_WINS.md).
 
 ```jsonc
 {
@@ -184,7 +189,7 @@ have approved anything. If you had one in a project, move it.
 }
 ```
 
-**User-level defaults.** A file `~/.osa/config.json` (or the file named by the environment variable `OSA_USER_CONFIG`, an absolute path) holds the same keys as `osa.config.json` and applies to every project. Each project's `osa.config.json` is merged over it: objects merge key by key, arrays and single values in the project file replace the user file's, and the project wins. A missing user file is ignored; one that is not valid JSON or has a typo'd key stops Harnessify with an error naming the file. When it applies, the run's warnings say so, and `harnessify features` / `harnessify doctor --json` report a switch only it sets as `user-config`. For example, `{"build":{"parallel":{"enabled":true}}}` turns the build swarm on for every project (it still needs the passing gate record for the exact build). A `providers.pair` or `roles` in the user file counts as set, so Harnessify no longer chooses the seats from what is installed.
+**User-level defaults.** A file `~/.osa/config.json` (or the file named by the environment variable `OSA_USER_CONFIG`, an absolute path) holds the same keys as `osa.config.json` and applies to every project. Each project's `osa.config.json` is merged over it: objects merge key by key, arrays and single values in the project file replace the user file's, and the project wins, except for limits and checks (above). A missing user file is ignored; one that is not valid JSON or has a typo'd key stops Harnessify with an error naming the file. When it applies, the run's warnings say so, and `harnessify features` / `harnessify doctor --json` report a switch only it sets as `user-config`. For example, `{"build":{"parallel":{"enabled":true}}}` turns the build swarm on for every project (it still needs the passing gate record for the exact build). A `providers.pair` or `roles` in the user file counts as set, so Harnessify no longer chooses the seats from what is installed.
 
 **Token cap (off by default).** `"providers": { "maxRunTokens": 2000000 }` is one ceiling, in estimated tokens, for a whole run: plan, spec, build and every resume draw on it. Once it is reached no new model call or turn starts, a finished build whose final check it stops is not reported as ok, and a later session of the run says what was used and how to raise the limit. A run it stops in research or spec is carried on with `harnessify resume <run-id>` or `osa_spec` after the limit is raised. A call cut off before it returned, and work a provider CLI does not print, cannot be counted; see "Run token cap" in `docs/osa/DEFAULT_CHANGES.md`. A run with a cap does not use parallel parts.
 
@@ -403,7 +408,7 @@ harnessify cancel <run-id>                               # stop a run started fr
 
 - `watch` prints the existing events, then new ones as they are written (polled every 300 ms). When the run ends it prints one last line: `DONE <run-id> | tests: <...> | typecheck: <...> | review: <...> | folder: <path>` or the same with `FAILED`. Exit codes: 0 completed, 1 failed, cancelled or unknown run, 2 usage error.
 - `--json` prints one JSON object and nothing else. `watch --json` does not stream: it waits for the end, then prints `runId`, `status`, `verification`, `folder` and `eventCount`. An unknown run prints `{"error": "unknown run <id>"}` on stdout and exits 1.
-- A run with no final-state file counts as running. `watch` waits until the file appears or you interrupt it; there is no timeout and no check that the process is still alive.
+- A run with no final-state file counts as running. `watch` waits until the file appears, or ends with exit code 1 and says how to carry on when nobody works on the run any more (its window or program was closed). A run that does not say who works on it is given up after three hours without an event.
 - `resume` and `cancel` work; see "resume, cancel and notifications" below.
 - Run ids match `^[A-Za-z0-9_-]{1,100}$`. Anything else is reported as an unknown run.
 - Both `osa` and `harnessify` print a plan summary to **stderr** before the first stage call: the seats, their provider and model, an `opt-in provider:` line for opt-in providers, a `note:` line for providers with a caveat, and, only when kiro-cli is in the plan, a notice that Kiro's pricing page says third-party automation harnesses that route requests outside Kiro's native interfaces are not permitted, so you should confirm Kiro's terms. stdout is unchanged.

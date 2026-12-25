@@ -609,7 +609,7 @@ export class AcpSession {
     const out = await wayOutOf(this.cwd, status.run_id, why);
     if (out !== null) return out;
     if ((await recordedRiskStop(this.cwd, status.run_id)) !== null) return "Reply `continue` to accept that phase and build the rest with KStack's full process, or start your message with `new:` to ask for something else.";
-    if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in `osa.config.json`, then reply `continue` to carry this run on from where it stopped.";
+    if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in every config that sets it (yours, `~/.osa/config.json`, and the project's: the lower one counts), then reply `continue` to carry this run on from where it stopped.";
     if (why.includes("the person approved changed since the approval")) return "Undo the change in the spec files, then reply `continue`. Or start your message with `new:` to ask for something else.";
     return "Reply `continue` to carry this build on from where it stopped.";
   }
