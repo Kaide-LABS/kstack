@@ -1,0 +1,24 @@
+// An app that stops reading KStack's stdout and stderr while a build runs: memory, Stop, and the messages after it reads again.
+import { readFileSync } from "node:fs";
+import { alive, assertOnce, hangingPids, repo, row, sleep, startAgent, until } from "./kit.ts";
+const h = await startAgent({ hang: "turn" }, { raw: true });
+const send = (m: object): void => void h.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
+const reply = async (id: number): Promise<any> => { let r: any; await until(`answer ${id}`, () => (r = h.stdout().split("\n").slice(0, -1).map((l) => JSON.parse(l)).find((m) => m.id === id)?.result) !== undefined); return r; };
+const rss = (): number => Math.round(Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${h.child.pid}/status`, "utf8"))?.[1]) / 1024);
+send({ id: 1, method: "initialize", params: { protocolVersion: 1 } }); send({ id: 2, method: "session/new", params: { cwd: await repo(), mcpServers: [] } });
+const { sessionId } = await reply(2); const prompt = (id: number, text: string): void => send({ id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } });
+prompt(3, "make me a word counter"); await reply(3); prompt(4, "go"); await reply(4);
+prompt(5, `approve ${/reply `approve ([0-9a-f]{4})/.exec(h.stdout())?.[1]}`); const pids = await hangingPids(h.dir);
+row("memory before", `${rss()} MB`);
+h.child.stdout.pause(); h.child.stderr.pause();
+const N = 20_000; for (let i = 0; i < N; i++) send({ id: 10_000 + i, method: `no/such/method/${"x".repeat(200)}` });
+await sleep(6000); row(`memory after ${N} requests whose answers nobody reads`, `${rss()} MB`);
+await sleep(5000); row("memory 5 s later, nothing sent", `${rss()} MB`);
+const t0 = Date.now(); send({ method: "session/cancel", params: { sessionId } });
+await until("gone", () => pids.every((p) => !alive(p)), 12_000).then(() => row("Stop while nobody reads: AI processes gone after", `${Date.now() - t0} ms`), () => row("Stop while nobody reads", "AI PROCESSES STILL ALIVE after 12 s"));
+h.child.stdout.resume(); h.child.stderr.resume();
+await until("all answers", () => h.stdout().endsWith("\n") && h.stdout().includes(`"id":${10_000 + N - 1},`), 20_000).catch((e: unknown) => row("answers", String(e)));
+await sleep(500);
+row("after reading again", assertOnce(h.stdout(), 10_000, N));
+row("the build's prompt was answered", JSON.stringify((await reply(5))));
+h.child.kill("SIGKILL"); await h.exited; process.exit(0);
