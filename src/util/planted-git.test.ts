@@ -8,8 +8,10 @@ import { devNull, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { wayOutOf } from "../acp/chat-text.ts";
 import { TEST_MS, approve, go, say, startAgent } from "../acp/client-kit.test.ts";
 import { runDrive } from "../dispatch/driver-loop.ts";
+import { upsertPart } from "../dispatch/parts-index.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
 import { osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForJobs } from "../mcp/tools/osa.ts";
@@ -17,7 +19,9 @@ import { fakeModel, samplePrd, tempGitRepo } from "../osa/fixtures.test.ts";
 import { FakeWorld, configWith, fakeSuite, opts } from "../osa/legacy-world.test.ts";
 import type { OsaDeps } from "../osa/pipeline.ts";
 import { runOsaCommand } from "../osa/pipeline.ts";
+import { clearUnstartedParts } from "../osa/unstarted-parts.ts";
 import { commitLeftovers, commitPaths, stageAllAndCommit, workingTreeChanges } from "../verify/git.ts";
+import { createPartWorktree } from "../verify/worktree.ts";
 import { afterApproval, approvalGiven, beforeApproval, runProcess } from "./exec.ts";
 import { switchesFor } from "./git-switches.ts";
 
@@ -275,4 +279,24 @@ test("over ACP: nothing planted starts before the approval", { timeout: TEST_MS 
   } finally {
     await h.stop();
   }
+});
+
+test("the git calls a chat makes itself, outside of any build, start no program of the repository: the lines it shows, and clearing builders that never started", { timeout: 120_000 }, async (t) => {
+  const p = await planted(t);
+  const runId = "8c8c8c8c-8c8c-4c8c-8c8c-8c8c8c8c8c8c";
+  const root = await mkdtemp(join(tmpdir(), "ks planted parts-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  const made = await createPartWorktree({ repoDir: p.repo, root, runId, part: "p1-a", baseSha: p.git("rev-parse", "HEAD") });
+  assert.ok(made.created);
+  const entry = { phase: 1, part: "A" as const, name: "p1-a", phase_run_id: runId, updated_at: "2026-12-01T10:00:00.000Z" };
+  for (const state of ["pending", "running"] as const) await upsertPart(p.repo, runId, { ...entry, state });
+  await plantSettings(p);
+  await plantHooks(p);
+  await writeFile(join(p.repo, "README.md"), "changed\n");
+  const head = p.git("rev-parse", "HEAD");
+  assert.deepEqual(await p.ran(), [], "nothing has run yet");
+  assert.match((await wayOutOf(p.repo, runId, "The main repository has 1 modified file outside .osa. Nothing was merged.")) ?? "", /stash push/);
+  assert.match((await wayOutOf(p.repo, runId, `1 commit(s) on the branch since it started cannot be shown to be its own work: x.\nThe commits (oldest first):\n- ${head} write`)) ?? "", /To take them off/);
+  assert.deepEqual(await clearUnstartedParts(p.repo, runId), ["p1-a"]);
+  assert.deepEqual(await p.ran(), []);
 });
