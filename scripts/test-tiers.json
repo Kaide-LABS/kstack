@@ -1653,6 +1653,11 @@
       "seconds": 0.12,
       "reason": "measured"
     },
+    "src/util/planted-programs.test.ts": {
+      "tier": "fast",
+      "seconds": 0.27,
+      "reason": "measured"
+    },
     "src/util/process-tree.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
