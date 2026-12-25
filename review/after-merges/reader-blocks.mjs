@@ -2,6 +2,7 @@
 // BESIDE: a harmless diff or test-output block stands before, between or after a quoted example and the damaged real answer.
 // INSIDE: the real answer itself is written in the diff or test-output block, whole or damaged, beside a quoted example (whole, or with other keys / fewer keys).
 // "wrong" = the caller accepts something that is neither the real answer nor what the damaged text itself says. "new" = wrong on the branch where main refuses.
+// "newWithNormalKey" = of those, the damaged answer still holds at least one normally quoted key (so it is not just cut off at once or written in other quote marks).
 // "notWithoutBlock" (BESIDE only) = of those, the ones main does NOT misread when the harmless block is taken out: harm that would really come from the new rule.
 import { isDeepStrictEqual as eq } from "node:util"; import { load, shapes, DAMAGE, ANSWER_AS, QUOTE_AS, good, F } from "./reader-lib.mjs";
 const [N, M] = await Promise.all(process.argv.slice(2, 4).map(load)); const SN = shapes(N), SM = shapes(M);
@@ -21,11 +22,11 @@ const MARKS = ['"', "'", "{", "}", "[", "]", ",", ":", "\\", "\n", "`", "a", F];
 const slip = (d) => { if (r(2)) { try { return pick(kinds)(d); } catch { return d; } } const i = r(d.length + 1); return d.slice(0, i) + (r(3) ? pick(MARKS) : "") + d.slice(i + r(4)); };
 const T = {}, samples = {};
 function run(group, c, text, dam, realValue, without = null) {
-  const s = (T[group] ??= { replies: 0, readRight: 0, wrongMain: 0, wrongBranch: 0, new: 0, notWithoutBlock: 0, gained: 0 }); s.replies++;
+  const s = (T[group] ??= { replies: 0, readRight: 0, wrongMain: 0, wrongBranch: 0, new: 0, newWithNormalKey: 0, notWithoutBlock: 0, gained: 0 }); s.replies++;
   const inner = dam.slice(Math.max(0, dam.indexOf("{")), dam.lastIndexOf("}") + 1); const says = attempt(JSON.parse, inner) ? attempt(SN[c][2], inner) : null;
   const judge = (S) => { const g = attempt(S[c][2], text); if (g === null) return "refused"; return eq(g.v, realValue) || (says !== null && eq(g.v, says.v)) ? "right" : "WRONG"; };
   const n = judge(SN), m = judge(SM); if (n === "right") s.readRight++; if (n === "WRONG") s.wrongBranch++; if (m === "WRONG") s.wrongMain++; if (n === "right" && m === "refused") s.gained++;
-  if (n === "WRONG" && m === "refused") { s.new++; if (without !== null) { const w = attempt(SM[c][2], without); if (w !== null && !eq(w.v, realValue)) return; s.notWithoutBlock++; } (samples[group] ??= []).push(`[${c}] ${text}`); }
+  if (n === "WRONG" && m === "refused") { s.new++; if (/["\u201c][\w$-]+["\u201d]\s*:/.test(dam)) { s.newWithNormalKey++; (samples[`${group}, damaged answer still has a normal quoted key`] ??= []).push(`[${c}] ${text}`); } if (without !== null) { const w = attempt(SM[c][2], without); if (w !== null && !eq(w.v, realValue)) return; s.notWithoutBlock++; } (samples[group] ??= []).push(`[${c}] ${text}`); }
 }
 const N_BESIDE = Number(process.env.BESIDE ?? 4000), N_INSIDE = Number(process.env.INSIDE_N ?? 9000);
 for (const [c, [real, ex]] of Object.entries(SN)) {
