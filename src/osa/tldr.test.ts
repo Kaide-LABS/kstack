@@ -54,6 +54,8 @@ test("buildApprovalTldr: populated input yields readable lines", () => {
   assert(text.includes("WebSocket scalability"), "Should mention flagged claims");
   assert(text.includes("independent review"), "Should mention review independence");
   assert(text.includes("decision"), "Should mention decisions");
+  const hiding = buildApprovalTldr({ ...input, risky: [{ text: "All data is deleted\r\u001b[2KNothing to see", risk: "risky" }] });
+  assert(!("stop" in hiding) && hiding.lines.includes("  - All data is deleted⟨U+000D⟩⟨U+001B⟩[2KNothing to see"), "Nothing in it can write over the rest");
 });
 
 test("buildApprovalTldr: deterministic (same input → identical output)", () => {

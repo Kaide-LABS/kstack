@@ -73,3 +73,17 @@ export function hidesMeaning(text: string): boolean {
     return true; // The redactor withholds the whole text then.
   }
 }
+
+/**
+ * What a person cannot see: control characters, marks that change the reading direction, joiners, soft hyphens, "tag" letters and the like. They can make a
+ * text read differently from what it says, so they are shown by name. Only the mark that asks for the coloured form of the emoji before it is left alone.
+ */
+const HIDDEN = /(?<!\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?![\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** Those of them that make a terminal write over what stands there, or turn a line round. Line breaks and tabs are ordinary in a text of several lines. */
+const MOVES_TEXT = /\r(?!\n)|(?![\r\n\t])[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu;
+const named = (c: string): string => `⟨U+${(c.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}⟩`;
+
+/** One line (a command, a name) with everything a person cannot see shown by its number, line breaks too. Pure. */
+export const showHidden = (line: string): string => line.replace(HIDDEN, named);
+/** A text for a terminal in which nothing can write over what stands before it. Pure. */
+export const showControls = (text: string): string => text.replace(MOVES_TEXT, named);

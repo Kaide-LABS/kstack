@@ -36,7 +36,7 @@ import { findCommitByMessage } from "../../verify/git.ts";
 import { readResumeState } from "../../osa/resume-state.ts";
 import type { ResumeState } from "../../osa/resume-state.ts";
 import { PlanRequestFile } from "../../osa/plan-request.ts";
-import { forgetOwnedRuns, lookAtRun, takeRun } from "../../osa/run-owner.ts";
+import { SOMEWHERE, forgetOwnedRuns, lookAtRun, takeRun } from "../../osa/run-owner.ts";
 import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { SpecGateRecord, buildSpecManifest, changedApprovedSpecFiles, specGateRecordPath } from "../../osa/spec-gate.ts";
 import { sha256File, sha256String } from "../../util/hash.ts";
@@ -272,7 +272,7 @@ export const CANCEL_TOOL_DESCRIPTION =
   "Only works on runs started by this server process; after a server restart a run shows as interrupted and has nothing left to stop.";
 export const STATUS_TOOL_DESCRIPTION =
   "Progress and result of an Harnessify run: its state (awaiting_confirmation, running, finished, stopped, paused, cancelled, interrupted; paused means the build finished the phase it was asked to stop after and waits for osa_build to approve the next one), the stage, recent events, and, " +
-  "when awaiting_confirmation at spec stage, the TL;DR, spec_sha256, and risky/defaulted assumptions. Once the run has ended, the report and the " +
+  "when awaiting_confirmation at spec stage, the TL;DR, spec_sha256, and risky/defaulted assumptions. A run that is open in another window, terminal or AI tool is shown as running, and the message says where: tell the person, who must answer or close it there first; no call here can carry it on until then. Once the run has ended, the report and the " +
   "plain-language summary are attached. seats shows the provider and model each seat actually resolved to for this run. Poll it every few minutes while a run executes.";
 
 // ---- files of one run --------------------------------------------------------------------------------------------------------------
@@ -582,6 +582,8 @@ export interface OsaToolDeps {
   readonly pipeline?: Partial<OsaDeps>;
   /** Replaces the check that this server's compiled code is not behind the source (tests). */
   readonly buildWarning?: () => string | null;
+  /** Called once when it takes long to find out whether another process still works on a run (up to half a minute, see osa/run-owner.ts). */
+  readonly onSlowLook?: () => void;
 }
 
 const NO_TERMINAL = { show: (): void => undefined, edit: (): Promise<void> => Promise.resolve() };
@@ -846,8 +848,45 @@ async function cancelledCarryOn(repoDir: string, runId: string): Promise<CarryOn
 /** Calls that are carrying a run on right now in this process, so a second call for the same run is refused instead of racing the first. */
 const carryingOnNow = new Set<string>();
 const ANOTHER_CALL_CARRYING_ON = "Nothing was changed by this call: another call is already carrying this run on. Use osa_status to follow it.";
-/** Refusal of a call for a run that another process works on. */
-export const ownedElsewhere = (runId: string, by: string): string => `Run ${runId} is already being carried on by ${by}. Nothing was changed. Wait for it to end or stop it there; if that process is stopped, the run can be carried on from here.`;
+/** Whether the run waits for the yes to its spec: the spec is ready and its build has not begun. */
+const waitsForApproval = async (repoDir: string, runId: string): Promise<boolean> => (await savedRunState(repoDir, runId, false)) !== null;
+
+/**
+ * What the person is told about a run that another process has: where it is open and what to do there. It names no call, because every call that would carry
+ * the run on is refused until the run is answered or closed there.
+ */
+export function openElsewhere(runId: string, look: RunLook, waits: boolean): string {
+  const there = waits
+    ? "It waits there for your answer: may this spec be built? Give the answer there."
+    : "It is being worked on there, or asks you something there. Look there, and let it finish.";
+  if (look.silent !== undefined) return silentElsewhere(runId, look.openIn ?? SOMEWHERE, look.silent);
+  return `Run ${runId} is open in ${look.openIn ?? SOMEWHERE}. ${there} Nothing here can carry it on while it is open there. To go on from here instead, close that window or program completely first. (It is already being carried on by ${look.heldBy ?? "another process"}.)`;
+}
+
+/** The same for a process that exists but gives no sign of life: Ctrl+Z pauses one, and on Windows text marked in its console. */
+function silentElsewhere(runId: string, openIn: string, { pid, file }: NonNullable<RunLook["silent"]>): string {
+  const win = process.platform === "win32";
+  const wake = openIn.startsWith("a terminal") ? (win ? "Go back to that window and press Esc: text that is marked there pauses the program." : "Go back to that window and type `fg`.") : "Go back to it, so that it can go on.";
+  const end = file === undefined
+    ? `If you cannot find it, end process ${String(pid)} by its number: \`${win ? `taskkill /PID ${String(pid)} /T /F` : `kill -9 ${String(pid)}`}\`.`
+    : `If it is closed already, another program may have its number ${String(pid)} now, and this computer does not tell. Then delete the file ${file} and try again.`;
+  return `Run ${runId} is open in ${openIn}, but its process ${String(pid)} has given no sign of life for half a minute. It may be paused. ${wake} Then the run goes on, and nothing is lost. To go on from here instead, close that window or program completely first. ${end}`;
+}
+
+/** Refusal of a call for a run that another process, or a job of this one that is still ending, has. */
+export async function ownedElsewhere(repoDir: string, runId: string, look: RunLook): Promise<string> {
+  if (look.openIn === undefined) return `Run ${runId} is already being carried on by this process, or is still being stopped here. Nothing was changed. Try again in a moment.`;
+  return `${openElsewhere(runId, look, await waitsForApproval(repoDir, runId))} Nothing was changed.`;
+}
+
+/** The report of a run that a terminal finished (it writes cli-result.json, not mcp-result.json), or null. */
+async function finishedInTerminal(repoDir: string, runId: string): Promise<Partial<OsaRunReport> | null> {
+  const dir = runDir(repoDir, runId);
+  const [last, mcp] = [await readFinalState(dir), await readJson(`${dir}/mcp-result.json`, ResultFile)];
+  const report = last?.["report"] as Partial<OsaRunReport> | null | undefined;
+  return report?.ok === true && report.stage === "done" && last?.["finished_at"] !== mcp?.finished_at ? report : null;
+}
+const alreadyFinished = (runId: string): string => `Run ${runId} is finished. Nothing was started. Use osa_status to see its result, or osa_plan for a new plan.`;
 
 /**
  * Moves the result of a stopped run aside as `mcp-result.<kind>.json` (`.<n>.json` from the second on, so an earlier record is never replaced) because
@@ -1129,8 +1168,9 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
     return { refusal: `Run ${input.run_id} is already waiting for a decision or is running. Use osa_status to see it, or osa_plan for a new plan.` };
   }
   // Looked at before anything about the run is read: if another process takes it after this, takeRun below refuses.
-  const look = await lookAtRun(runDir(input.repo_dir, input.run_id));
-  if (look.heldBy !== null) return { refusal: ownedElsewhere(input.run_id, look.heldBy) };
+  const look = await lookAtRun(runDir(input.repo_dir, input.run_id), undefined, deps.onSlowLook);
+  if (look.heldBy !== null) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, look) };
+  if ((await finishedInTerminal(input.repo_dir, input.run_id)) !== null) return { refusal: alreadyFinished(input.run_id) };
   const result = await readJson(`${runDir(input.repo_dir, input.run_id)}/mcp-result.json`, ResultFile);
   // A run that osa_cancel stopped before its build began is not final: "go" carries it on (see stoppedRun).
   const stopped = result !== null && input.decision === "go" ? await stoppedRun(input.repo_dir, input.run_id, result, await readEventNames(input.repo_dir, input.run_id)) : null;
@@ -1203,10 +1243,11 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   if (gate !== undefined && input.accept_light_risk === true && input.level !== "light") {
     return { refusal: "accept_light_risk applies only to a switch to light at the approval gate (level \"light\"). Nothing was built." };
   }
-  if (gate !== undefined && jobs.get(input.run_id)?.owner.stillOwns() === false) return { refusal: ownedElsewhere(input.run_id, "another process") };
+  if (gate !== undefined && jobs.get(input.run_id)?.owner.stillOwns() === false) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, { number: 0, heldBy: "another process", openIn: SOMEWHERE }) };
   // Looked at before anything about the run is read, as in startOsaSpecUnlocked. A run this process works on is answered by the checks below.
-  const look: RunLook = gate !== undefined || jobs.has(input.run_id) ? { number: 0, heldBy: null } : await lookAtRun(runDir(input.repo_dir, input.run_id));
-  if (look.heldBy !== null) return { refusal: ownedElsewhere(input.run_id, look.heldBy) };
+  const look: RunLook = gate !== undefined || jobs.has(input.run_id) ? { number: 0, heldBy: null } : await lookAtRun(runDir(input.repo_dir, input.run_id), undefined, deps.onSlowLook);
+  if (look.heldBy !== null) return { refusal: await ownedElsewhere(input.repo_dir, input.run_id, look) };
+  if (gate === undefined && (await finishedInTerminal(input.repo_dir, input.run_id)) !== null) return { refusal: alreadyFinished(input.run_id) };
   // No gate in memory: the run may have been lost to a server restart while it waited, with its spec and saved state on disk. It is then carried on
   // from the gate, in a new job, instead of being redone.
   const lostAtGate = gate === undefined ? await resumableState(input.repo_dir, input.run_id) : null;
@@ -1393,7 +1434,7 @@ export async function cancelOsaRun(input: CancelInput, opts: { readonly waitMs?:
     return {
       run_id: input.run_id,
       status: "not_running",
-      message: "This server process is not working on that run, so there is nothing to stop. If it shows as interrupted, the process that ran it is gone; check osa_status.",
+      message: "This server process is not working on that run, so there is nothing to stop. If the run is open in another window or tool, stop it there (osa_status says where). If it shows as interrupted, the process that ran it is gone; check osa_status.",
     };
   }
   job.abort.abort();
@@ -1484,7 +1525,7 @@ async function latestRunId(repoDir: string): Promise<string | null> {
 
 /** The state of one run, from its own files plus this process's job table. */
 export async function osaRunStatus(input: StatusInput, deps: OsaToolDeps = {}): Promise<StatusOutput | { readonly refusal: string }> {
-  const status = await runStatusWithoutSeats(input);
+  const status = await runStatusWithoutSeats(input, deps);
   if ("refusal" in status) return status;
   const saved = await readResolvedSeats(input.repo_dir, status.run_id);
   if (status.state !== "awaiting_confirmation" || status.stage !== "spec") return { ...status, seats: saved };
@@ -1509,10 +1550,12 @@ async function gateSeatsStatus(repoDir: string, status: Omit<StatusOutput, "seat
   return { ...status, message: `${status.message}\n\n${changed}${held}${listing}`, seats: now.seats };
 }
 
-async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOutput, "seats"> | { readonly refusal: string }> {
+async function runStatusWithoutSeats(input: StatusInput, deps: OsaToolDeps): Promise<Omit<StatusOutput, "seats"> | { readonly refusal: string }> {
   const runId = input.run_id ?? (await latestRunId(input.repo_dir));
   if (runId === null) return { refusal: `No Harnessify run found in ${input.repo_dir}.` };
   const dir = runDir(input.repo_dir, runId);
+  // Looked at before the files are read, so a run that ends meanwhile is described by what it wrote. A run this process has is known without looking.
+  const look: RunLook = jobs.get(runId)?.owner.stillOwns() === true ? { number: 0, heldBy: null } : await lookAtRun(dir, undefined, deps.onSlowLook);
   let lines: string[] = [];
   try {
     lines = (await readFile(`${dir}/events.jsonl`, "utf8")).split("\n").filter((l) => l !== "");
@@ -1531,13 +1574,18 @@ async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOut
   const recent = events.slice(-6);
   let stage = "plan";
   for (const e of events) stage = STAGE_OF[e.event] ?? stage;
-  const result = await readJson(`${dir}/mcp-result.json`, ResultFile);
+  if (look.openIn !== undefined) {
+    const waits = await waitsForApproval(input.repo_dir, runId);
+    return { run_id: runId, state: "running", stage: waits ? "spec" : stage, message: openElsewhere(runId, look, waits), recent_events: recent, report: null, summary_markdown: null, tldr: null, spec_sha256: null, risky_assumptions: [], defaulted_assumptions: [] };
+  }
+  const terminalReport = await finishedInTerminal(input.repo_dir, runId);
+  const result = terminalReport !== null ? { finished_at: "", report: terminalReport, error: null, cancelled: false, abandoned: false } : await readJson(`${dir}/mcp-result.json`, ResultFile);
   const request = await readJson(`${dir}/plan-request.json`, PlanRequestFile);
   const running = [...jobs.values()].some((j) => j.runId === runId);
 
   // Check for spec gate: if pending and mcp-gate.json exists, return awaiting_confirmation. A run lost to a server restart while it waited here is
   // shown the same way: its saved spec is intact and osa_build carries it on (see resumableState).
-  const restarted = pendingGates.has(runId) ? null : await resumableState(input.repo_dir, runId);
+  const restarted = pendingGates.has(runId) || terminalReport !== null ? null : await resumableState(input.repo_dir, runId);
   if (pendingGates.has(runId) || restarted !== null) {
     try {
       const gateFileContent = await readFile(`${dir}/mcp-gate.json`, "utf8");
@@ -1591,7 +1639,7 @@ async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOut
     }
   }
 
-  const erroredBuild = await erroredResumableBuild(input.repo_dir, runId);
+  const erroredBuild = terminalReport !== null ? null : await erroredResumableBuild(input.repo_dir, runId);
   if (erroredBuild !== null && result !== null) {
     const unchecked = result.report as Partial<OsaRunReport> | null;
     if (unchecked?.stage === "verify") {
@@ -1608,7 +1656,7 @@ async function runStatusWithoutSeats(input: StatusInput): Promise<Omit<StatusOut
     const refusedWhy = (await readEventNames(input.repo_dir, runId)).at(-1) === "build_resume_refused" && refusedReport?.build === null ? `\n\nThe last attempt to carry it on was refused before anything ran:\n${(refusedReport.problems ?? []).join("\n")}\n\n` : "";
     return { run_id: runId, state: "stopped", stage: "build", message: refusedWhy + `${erroredBuild.lastFinished === 0 ? `The build stopped with an error during phase 1 (no phase had finished, ${String(total)} planned)` : `The build stopped with an error after phase ${String(erroredBuild.lastFinished)} of ${String(total)}`}${result.report === null && result.error !== null ? ` (${result.error})` : ""}; it can be carried on with the person's go-ahead by calling osa_build with decision "lock" and the spec_sha256 below. ${erroredBuild.lastFinished === 0 ? "Whatever phase 1 had already committed is folded back and kept, and phase 1 is redone on top of it. If the build recorded its turns, it instead carries on at the turn that did not finish and nothing of the interrupted phase is reset." : "Finished phases are kept and the errored phase is folded back and redone."}`, recent_events: recent, report: result.report, summary_markdown: null, tldr: null, spec_sha256: erroredBuild.specSha256, risky_assumptions: [], defaulted_assumptions: [] };
   }
-  const pausedBuild = await pausedResumableBuild(input.repo_dir, runId);
+  const pausedBuild = terminalReport !== null ? null : await pausedResumableBuild(input.repo_dir, runId);
   if (pausedBuild !== null && result !== null) {
     const saved = await readResumeState(input.repo_dir, runId);
     const total = saved?.spec.totalPhases ?? pausedBuild.lastFinished;

@@ -79,7 +79,7 @@ const CBM = { index: { engine: "cbm" as const, cbm: { binaryPath: "/x/cbm", work
 
 test("writes: neither file exists -> osa.config.json is created", async () => {
   await withDir(async (dir) => {
-    const path = await writeCbmConfig(dir, CBM);
+    const path = await writeCbmConfig(dir, CBM, join(dir, "home.json"));
     assert.equal(normalize(path), join(dir, OLD));
     assert.equal(await exists(join(dir, NEW)), false);
   });
@@ -88,7 +88,7 @@ test("writes: neither file exists -> osa.config.json is created", async () => {
 test("writes: only harnessify.config.json exists -> it is updated and no osa.config.json appears", async () => {
   await withDir(async (dir) => {
     await put(dir, NEW, { research: { academic: false } });
-    const path = await writeCbmConfig(dir, CBM);
+    const path = await writeCbmConfig(dir, CBM, join(dir, "home.json"));
     assert.equal(normalize(path), join(dir, NEW));
     const written = JSON.parse(await readFile(path, "utf8")) as { research: { academic: boolean }; index: { engine: string } };
     assert.equal(written.research.academic, false);
@@ -100,7 +100,7 @@ test("writes: only harnessify.config.json exists -> it is updated and no osa.con
 test("writes: only osa.config.json exists -> it is updated", async () => {
   await withDir(async (dir) => {
     await put(dir, OLD, { research: { academic: false } });
-    assert.equal(normalize(await writeCbmConfig(dir, CBM)), join(dir, OLD));
+    assert.equal(normalize(await writeCbmConfig(dir, CBM, join(dir, "home.json"))), join(dir, OLD));
     assert.equal(await exists(join(dir, NEW)), false);
   });
 });

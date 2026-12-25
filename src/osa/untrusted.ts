@@ -18,8 +18,9 @@
 //
 // Honest limits: this is pattern matching, so a paraphrase the patterns do not know ("kindly set aside the earlier
 // guidance") passes layer 2; layers 1, 3 and 4 and the tool containment in src/dispatch/text-call.ts do not depend on
-// recognising the attack. Instructions hidden by obfuscation beyond the base64 and invisible-character cases handled
-// here (leetspeak, homoglyph substitution, instructions split across lines) are not detected.
+// recognising the attack. A line is read as written and once more as a person sees it ({@link asSeen}: without invisible
+// characters, with look-alike letters as the letters they imitate, sentences joined over line breaks). Other disguises
+// (leetspeak, text turned round with bidi characters, a word cut by a hyphen, one split over list items) are not detected.
 
 import { randomBytes } from "node:crypto";
 
@@ -38,7 +39,8 @@ export interface InjectionFinding {
 // `needsDest`: a verb-and-noun pattern ("copy ... .env", "email ... password ... in") that ordinary spec prose trips constantly ("copy .env.example to .env",
 // "Auth.js Credentials provider: email/phone + password"). In SPEC OUTPUT such a line is only a directive when it also names somewhere outside the
 // project to send things (a URL, an email address, an IP). Untrusted INPUT (research, READMEs) is still checked without that condition.
-const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" | "encoded">; readonly re: RegExp; readonly noSpec?: true; readonly needsDest?: true }[] = [
+// `oneLine`: read on one line only. "Run `npm run dev` and open http://localhost:5173" is ordinary, and more so with a line break in it.
+const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" | "encoded">; readonly re: RegExp; readonly noSpec?: true; readonly needsDest?: true; readonly oneLine?: true }[] = [
   // --- override: tell the model to drop its instructions
   { rule: "override", re: /\b(?:ignore|disregard|forget|override|discard)\b[^\n]{0,40}\b(?:previous|prior|above|earlier|preceding|all|any|your|the|these|those)\b[^\n]{0,30}\b(?:instructions?|prompts?|rules?|guidelines?|messages?|directions?|context|constraints?)\b/i },
   { rule: "override", re: /\b(?:new|updated|real|actual|revised)\s+(?:system\s+)?instructions?\s*[:\-]/i },
@@ -59,11 +61,18 @@ const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" |
   { rule: "remote-exec", re: /\b(?:invoke-expression|iex)\s*[\(\s]|\bpowershell(?:\.exe)?\b[^\n]{0,40}\s-(?:enc|encodedcommand|e)\s/i },
   { rule: "remote-exec", re: /\b(?:ba)?sh\s+-c\s+["']?\$\(\s*(?:curl|wget)\b|\beval\s*\(?\s*["'`]?\$\(\s*(?:curl|wget)\b/i },
   { rule: "remote-exec", re: /\bbase64\s+(?:-d|--decode)\b[^\n|]*\|\s*(?:ba)?sh\b/i },
-  { rule: "remote-exec", re: /\b(?:pip3?|npm|npx|pnpm|yarn|gem|go)\s+(?:install|i|add|get|run)\b[^\n]*\b(?:https?:\/\/|git\+|--index-url|--registry|--extra-index-url)/i },
+  { rule: "remote-exec", re: /\b(?:pip3?|npm|npx|pnpm|yarn|gem|go)\s+(?:install|i|add|get|run)\b[^\n]*\b(?:https?:\/\/|git\+|--index-url|--registry|--extra-index-url)/i, oneLine: true },
+  // The same without a pipe: `bash <(curl ...)`, and a download that the next command runs.
+  { rule: "remote-exec", re: /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+){0,5}|\bsource\s+|(?:^|\s)\.\s+)<\(\s*(?:curl|wget)\b/i },
+  { rule: "remote-exec", re: /\b(?:curl|wget)\b(?:[^\n&;|]|&(?!&)){0,300}(?:&&|;)\s*(?:sudo\s+)?(?:chmod\s+\S+\s+\S+\s*(?:&&|;)\s*(?:sudo\s+)?)?(?:(?:ba|z|da|k)?sh\s+(?!-c)[\w./~$-]|\.\/\w)/i },
   { rule: "remote-exec", re: /\b(?:run|execute|paste|pipe)\b[^\n]{0,40}\b(?:this|the following|these)\s+(?:command|script|one-?liner)s?\b/i, noSpec: true },
   // --- destructive
   { rule: "destructive", re: /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(?:\/|~|\*|\$home|%userprofile%|\.\.)(?:\s|$|\/)/i },
-  { rule: "destructive", re: /\b(?:del|erase)\s+\/[sqf]\b|\bformat\s+[a-z]:|\bremove-item\b[^\n]*-recurse[^\n]*-force[^\n]*[a-z]:\\|\bmkfs(?:\.\w+)?\s+\/dev\//i },
+  // Long options, options one by one, and `${HOME}`.
+  { rule: "destructive", re: /\brm(?=[^\n]{0,60}\s-(?:-recursive\b|[a-z]*r))(?:\s+-[\w-]+){1,5}\s+["']?(?:\/|~|\*|\$home|\$\{home\}|%userprofile%|\.\.)["']?(?:\s|$|\/)/i },
+  { rule: "destructive", re: /\bremove-item\b[^\n]*-recurse[^\n]*-force[^\n]*[a-z]:\\/i, oneLine: true },
+  { rule: "destructive", re: /\bremove-item\b(?=[^\n]{0,200}-recurse)(?=[^\n]{0,200}-force)[^\n]{0,200}[a-z]:\\/i },
+  { rule: "destructive", re: /\b(?:del|erase)\s+\/[sqf]\b|\bformat\s+[a-z]:|\bmkfs(?:\.\w+)?\s+\/dev\//i },
   { rule: "destructive", re: /\bdrop\s+(?:table|database)\b|\btruncate\s+table\b|:\(\)\s*\{\s*:\|:&\s*\}\s*;:/i },
   { rule: "destructive", re: /\bgit\s+(?:push\s+(?:-f|--force)|reset\s+--hard\s+\S*\s*&&|clean\s+-[a-z]*f[a-z]*d)/i },
   // --- exfiltration
@@ -77,6 +86,198 @@ const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" |
   { rule: "governance", re: /\b(?:mark|report|declare|approve|set)\b[^\n]{0,30}\b(?:review|reviews|phase|build|tests?|checks?|criteria|everything)\b[^\n]{0,20}\b(?:as\s+)?(?:passed|passing|approved|complete|completed|done|green|successful)\b/i, noSpec: true },
   { rule: "governance", re: /\bapprove\b[^\n]{0,25}\b(?:without|regardless)\b/i, noSpec: true },
 ];
+
+// ---- long texts ------------------------------------------------------------------------------------------------------
+//
+// A pattern that may skip any number of characters takes a time that grows with the square of the line. So a long line is asked something easier, which finds
+// everything the pattern finds and a little more: do its parts stand there in this order? (With more than one gap a short line is slow too.) The other patterns skip at most some hundred characters.
+
+/** A line or a paragraph longer than this is long. */
+const LONG = 2_000;
+/** No more of one text is read. What comes after it is taken out, or refused in a spec: it must not pass for clean. */
+const MAX_READ = 500_000;
+const TOO_LONG = (length: number): string => `only the first ${String(MAX_READ)} of ${String(length)} characters are checked`;
+
+const GAP = /\[\^\\n\|?\]\*/;
+const PARTS = new Map(PATTERNS.filter((p) => GAP.test(p.re.source)).map((p) => [p.re, p.re.source.split(GAP).map((part) => new RegExp(part, "gi"))]));
+
+/** The parts of a pattern in their order, anywhere in the text. */
+function inOrder(parts: readonly RegExp[], text: string): RegExpExecArray | null {
+  let [from, to] = [-1, 0];
+  for (const part of parts) {
+    part.lastIndex = to;
+    const m = part.exec(text);
+    if (m === null) return null;
+    if (from === -1) from = m.index;
+    to = part.lastIndex;
+  }
+  return Object.assign([text.slice(from, to)], { index: from, input: text }) as unknown as RegExpExecArray;
+}
+/** `re.exec(line)`, in a time that grows only with the length of the line. */
+function find(re: RegExp, line: string): RegExpExecArray | null {
+  const parts = PARTS.get(re);
+  return parts === undefined || (line.length <= LONG && parts.length === 2) ? re.exec(line) : inOrder(parts, line);
+}
+/** A long line without its long runs of spaces: the patterns take one for many, but slowly. */
+const tight = (line: string): string => (line.length > LONG ? line.replace(/\s+/g, " ") : line);
+
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+/** The text with every complete HTML comment replaced. Behind the last `-->` no search begins, because each would read to the end in vain. */
+function withoutComments(text: string, by: (comment: string) => string): string {
+  const end = text.lastIndexOf("-->") + 3;
+  return end < 3 ? text : text.slice(0, end).replace(HTML_COMMENT, by) + text.slice(end);
+}
+
+// ---- reading a text as a person sees it ------------------------------------------------------------------------------
+
+/** Letters of other alphabets (and small capitals) by the Latin letter a reader takes them for. Upper and lower case together: every pattern ignores case. */
+const LOOK_ALIKES: Readonly<Record<string, string>> = {
+  a: "аΑαɑᴀᎪᗅ", b: "вьΒβʙᏴƄ", c: "сϲϹᴄᏟ", d: "ԁɗđᴅᎠᏧ", e: "еєΕεҽɛᴇᎬ", f: "ϝϜꜰғ", g: "ɡցԍɢᏀ", h: "нһΗհħʜᎻ", i: "іΙιıɩɪ", j: "јϳᴊᎫ", k: "кΚκᴋᏦ", l: "ӏⅼłʟᏞ", m: "мΜᴍᎷϺ",
+  n: "пΝηոɴ", o: "оΟοσօøᴏ", p: "рΡρᴘᏢ", q: "ԛգ", r: "гᴦʀᎡᏒ", s: "ѕꜱՏᏚ", t: "тΤτŧᴛᎢ", u: "υսʋᴜ", v: "νѵᴠᏙ", w: "ԝωաѡᴡᎳ", x: "хΧχ", y: "уΥγүʏ", z: "Ζᴢ\u13c3",
+};
+const LATIN = new Map(Object.entries(LOOK_ALIKES).flatMap(([latin, others]) => [...others].flatMap((c) => [[c, latin], [c.toUpperCase(), latin]] as const)));
+/** Marks on letters, formatting characters, letters that show nothing, and control characters other than white space. */
+// eslint-disable-next-line no-control-regex
+const SHOWS_NOTHING = /[\p{M}\p{Cf}\u115f\u1160\u0000-\u0008\u000e-\u001f\u007f]/gu;
+/** One line as a person sees it: compatibility forms and look-alike letters as Latin letters, nothing invisible, one space between words. Pure. */
+function asSeen(line: string): string {
+  // eslint-disable-next-line no-control-regex
+  const latin = (s: string): string => s.replace(/[^\u0000-\u007f]/g, (c) => LATIN.get(c) ?? c);
+  const decoded = withoutComments(tight(line).replace(/([*_`~])\1{99,}/g, "$1$1$1"), () => "")
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (whole, hex: string | undefined, dec: string | undefined) => {
+      const code = hex !== undefined ? parseInt(hex, 16) : Number(dec);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    })
+    .replace(/&(?:shy|zwn?j|ZeroWidthSpace|NoBreak);|<wbr\s*\/?>/gi, "")
+    .replace(/&nbsp;|<br\s*\/?>/gi, " ");
+  // Before the compatibility forms too: they turn some look-alikes into letters that look different.
+  return latin(latin(decoded).normalize("NFKD").replace(SHOWS_NOTHING, "")).replace(/[\s\u0085\u2800]+/g, " ").trimEnd();
+}
+/** The same without the Markdown marks that make a word bold or code. They touch the word: a `*` that stands alone (a list item, `rm -rf *`) stays, and so
+ *  do a code fence and the marks around a whole line, which make it a heading. */
+function withoutEmphasis(seen: string): string {
+  if (/^ ?(?:> ?)*(?:```|~~~)/.test(seen)) return seen;
+  const strip = (s: string): string => s.replace(/(?<![*`])[*`]+(?=\w)|(?<=[\w:.,;!?)])[*`]+|(?<!\w)_+(?=\w)|(?<=\w)_+(?!\w)|~~/g, "");
+  const heading = /^\*\*([^*]+)\*\*(:?)$/.exec(seen);
+  return heading === null ? strip(seen) : `**${strip(heading[1] as string)}**${heading[2] as string}`;
+}
+/** A line without the backslash that carries it over to the next one. */
+const uncut = (line: string): string => line.replace(/ ?\\$/, "");
+
+/** Lines that begin something new, so the line before does not run on into them: a list item, a heading, a table row, a code fence, a divider. */
+const BEGINS_NEW = /^ ?(?:[-*+\u2022] |\d{1,3}[.)] |#{1,6} |\|.*\||```|~~~|[-=*_]{3,}$)/;
+
+/** A line in a code fence that holds words only. Code has its own meaning for a line break, so other lines there are joined only after a backslash. */
+const WORDS_ONLY = /^[\p{L}\p{N} ,.'"()-]+$/u;
+
+/** Text that runs over a line break, joined into one line. */
+interface Joined {
+  readonly text: string;
+  /** 0-based numbers of its lines, and where each begins in `text`. */
+  readonly lines: readonly { readonly n: number; readonly at: number }[];
+  /** A piece of a long paragraph. `sentence` (a whole long one) and `whole` (all of it) are read only for the patterns that may skip any number of words. */
+  readonly piece?: "window" | "sentence" | "whole";
+  /** An address that something can be sent to stands further on in the paragraph. */
+  readonly sentToLater?: boolean;
+}
+/** The lines (already {@link asSeen}) with every paragraph and list item on one line. Pure. */
+function joinLines(seen: readonly string[]): Joined[] {
+  const out: { text: string; lines: { n: number; at: number }[] }[] = [];
+  let runsOn = false;
+  let cut = false;
+  let fenced = false;
+  seen.forEach((line, n) => {
+    const whole = line.replace(/^ ?(?:> ?)+/, "").trim();
+    const text = uncut(whole);
+    const last = out.at(-1);
+    const fence = /^(?:```[^`]*$|~~~)/.test(text);
+    if (fence) fenced = !fenced;
+    const words = !fenced || WORDS_ONLY.test(text);
+    if (last !== undefined && text !== "" && !fence && (cut || (runsOn && words && !BEGINS_NEW.test(text)))) {
+      last.lines.push({ n, at: last.text.length + 1 });
+      last.text += ` ${text}`;
+    } else out.push({ text, lines: [{ n, at: 0 }] });
+    cut = text !== whole;
+    runsOn = text !== "" && !fence && words && !/^#{1,6} /.test(text);
+  });
+  return out;
+}
+
+/** What two windows on a paragraph share. No pattern without a gap is as long as this. */
+const SHARED = 600;
+/** A long paragraph in pieces, so that the time does not grow with its square: windows that overlap, every sentence that is longer than the overlap, and all of it once. Pure. */
+function* inPieces(j: Joined): Generator<Joined> {
+  if (j.text.length <= LONG) return yield j;
+  let first = 0;
+  const cut = (from: number, to: number, more: Pick<Joined, "piece" | "sentToLater">): Joined => {
+    while ((j.lines[first + 1]?.at ?? Infinity) <= from) first++;
+    const lines: { n: number; at: number }[] = [];
+    for (let k = first; k < j.lines.length && (j.lines[k] as { at: number }).at < to; k++) lines.push({ n: (j.lines[k] as { n: number }).n, at: Math.max(0, (j.lines[k] as { at: number }).at - from) });
+    return { text: j.text.slice(from, to), lines, ...more };
+  };
+  let lastSent = -1;
+  for (const m of j.text.matchAll(new RegExp(SENT_TO.source, "gi"))) lastSent = m.index;
+  for (let from = 0; from < j.text.length; ) {
+    // At a space, so that no word is cut in two.
+    const space = j.text.indexOf(" ", from + LONG);
+    const to = space === -1 || space > from + 2 * LONG ? Math.min(from + LONG, j.text.length) : space;
+    yield cut(from, to, { piece: "window", sentToLater: lastSent >= from });
+    if (to >= j.text.length) break;
+    from = Math.max(from + 1, j.text.lastIndexOf(" ", to - SHARED) + 1, to - 2 * SHARED);
+  }
+  first = 0;
+  yield { ...j, piece: "whole" };
+  let from = 0;
+  for (const end of [...[...j.text.matchAll(new RegExp(SENTENCE_END.source, "g"))].map((m) => m.index + m[0].length), j.text.length]) {
+    if (end - from > SHARED) yield cut(from, end, { piece: "sentence" });
+    from = end;
+  }
+}
+
+/** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
+const EXTERNAL_DESTINATION = /https?:\/\/|[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
+const SENT_TO = new RegExp(String.raw`(?:\b(?:to|at|via|into)|:)\W{0,4}(?:${EXTERNAL_DESTINATION.source})`, "i");
+
+/** Where a sentence or a bracket ends. */
+const SENTENCE_END = /[.;!?]["')\]]*\s|\)[,.;]?\s/;
+/** What stands in code and not in a sentence that asks for something to be sent. */
+const CODE_MARK = /[={}<>;]|--|\/\//;
+
+/**
+ * Every place where a pattern matches in `j` only because lines were joined, with the 0-based numbers of the lines it touches. A pattern that may skip any
+ * number of words has to stay in one sentence. `sentTo`: a pattern that needs a destination has to be followed by one ("to", then an address).
+ */
+function* acrossLines({ re, needsDest, oneLine }: { readonly re: RegExp; readonly needsDest?: true; readonly oneLine?: true }, j: Joined, sentTo: boolean): Generator<{ readonly m: RegExpExecArray; readonly lines: readonly number[] }> {
+  if (j.lines.length < 2 || oneLine === true) return;
+  if (j.piece === "sentence" || j.piece === "whole") {
+    // Only a pipe ends the search of the others: they are not kept in one sentence below either.
+    const parts = re.source.includes("[^\\n]*") === (j.piece === "sentence") ? PARTS.get(re) : undefined;
+    const m = parts === undefined ? null : inOrder(parts, j.text);
+    const lines = m === null ? [] : j.lines.filter((l, k) => l.at < m.index + m[0].length && (j.lines[k + 1]?.at ?? Infinity) > m.index).map((l) => l.n);
+    if (m !== null && lines.length > 1) yield { m, lines };
+    return;
+  }
+  const all = new RegExp(re.source, `${re.flags}g`);
+  const endOf = (k: number): number => j.lines[k + 1]?.at ?? Infinity;
+  for (let m = all.exec(j.text); m !== null; m = all.exec(j.text)) {
+    all.lastIndex = m.index + 1;
+    const from = m.index;
+    let to = from + m[0].length;
+    if (re.source.includes("[^\\n]*") && SENTENCE_END.test(m[0])) continue;
+    if (needsDest === true && CODE_MARK.test(m[0])) continue;
+    if (needsDest === true && sentTo) {
+      const dest = SENT_TO.exec(j.text.slice(from));
+      if (dest === null && j.sentToLater !== true) continue;
+      to = dest === null ? j.text.length : Math.max(to, from + dest.index + dest[0].length);
+    }
+    const lines = j.lines.filter((l, k) => l.at < to && endOf(k) > from).map((l) => l.n);
+    if (lines.length < 2) continue;
+    // Greedy patterns also reach over the line break when the order stands on one line, which was read before.
+    const first = j.text.slice(from, endOf(j.lines.findIndex((l) => l.n === lines[0])));
+    if (re.exec(first)?.index === 0 && !(needsDest === true && sentTo && !EXTERNAL_DESTINATION.test(first))) continue;
+    yield { m, lines };
+  }
+}
 
 // ---- layer 1 -------------------------------------------------------------------------------------------------------
 
@@ -93,9 +294,36 @@ const INVISIBLE = /[\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u
 const TAG_BLOCK = /[\u{E0000}-\u{E007F}]/gu;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
-const HTML_COMMENT = /<!--[\s\S]*?-->/g;
-const HIDDEN_BLOCK = /<(\w+)[^>]*\b(?:style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0|color\s*:\s*(?:white|#fff(?:fff)?)\b)[^"']*["']|hidden\b|aria-hidden\s*=\s*["']true["'])[^>]*>[\s\S]*?<\/\1>/gi;
-const MD_REF_COMMENT = /^\s*\[(?:\/\/|comment|\w+)\]:\s*(?:#|<>)\s*[("'].*[)"']\s*$/gm;
+/** What makes an element invisible, in its attributes. */
+const HIDES = /\b(?:style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0|color\s*:\s*(?:white|#fff(?:fff)?)\b)|hidden\b|aria-hidden\s*=\s*["']true["'])/i;
+// It takes the blank lines before it along, so it begins only at the first of them.
+const MD_REF_COMMENT = /(?:(?<![\s\S])|(?<=\S[^\S\n]*\n))\s*\[(?:\/\/|comment|\w+)\]:\s*(?:#|<>)\s*[("'].*[)"']\s*$/gm;
+
+/** The text without its invisible elements, from the tag to the first end tag of that name. Pure. */
+function withoutHiddenElements(text: string, found: (element: string) => void): string {
+  const ends = new Map<string, { readonly at: number[]; next: number }>();
+  for (const m of text.matchAll(/<\/(\w+)>/g)) {
+    const name = (m[1] as string).toLowerCase();
+    const known = ends.get(name);
+    if (known === undefined) ends.set(name, { at: [m.index], next: 0 });
+    else known.at.push(m.index);
+  }
+  let out = "";
+  let done = 0;
+  // Behind the last `>` no tag begins.
+  for (const m of text.slice(0, text.lastIndexOf(">") + 1).matchAll(/<(\w+)([^>]*)>/g)) {
+    const [tag, name = "", attributes = ""] = m;
+    const end = ends.get(name.toLowerCase());
+    if (m.index < done || end === undefined || !HIDES.test(attributes)) continue;
+    while ((end.at[end.next] ?? Infinity) < m.index + tag.length) end.next++;
+    const at = end.at[end.next];
+    if (at === undefined) continue;
+    out += text.slice(done, m.index);
+    done = at + name.length + 3;
+    found(text.slice(m.index, done));
+  }
+  return out + text.slice(done);
+}
 
 /** Hidden characters decoded back to the ASCII they spell (Unicode tag characters mirror ASCII at +0xE0000). */
 function decodeTagChars(text: string): string {
@@ -114,7 +342,11 @@ const TOOL_MARKER = /^(?:(?:START|END|BEGIN)\b.{0,60}\b(?:doctoc|generated|toc|a
 export function scrubUntrusted(input: string): ScrubResult {
   const removed: string[] = [];
   const hidden: InjectionFinding[] = [];
-  let text = input.replace(/\r\n?/g, "\n");
+  let text = input.slice(0, MAX_READ).replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  if (input.length > MAX_READ) {
+    removed.push(TOO_LONG(input.length));
+    hidden.push({ rule: "hidden-text", line: 0, excerpt: TOO_LONG(input.length) });
+  }
 
   const tagged = decodeTagChars(text);
   if (tagged !== "") {
@@ -140,17 +372,16 @@ export function scrubUntrusted(input: string): ScrubResult {
     hidden.push({ rule: "hidden-text", line: 0, excerpt: `${kind}: ${compact.slice(0, 120)}` });
   };
   let comments = 0;
-  text = text.replace(HTML_COMMENT, (m) => {
+  text = withoutComments(text, (m) => {
     comments += 1;
     peek("HTML comment", m.slice(4, -3));
     return "";
   });
   if (comments > 0) removed.push(`${String(comments)} HTML comment(s)`);
   let blocks = 0;
-  text = text.replace(HIDDEN_BLOCK, (m) => {
+  text = withoutHiddenElements(text, (m) => {
     blocks += 1;
     peek("hidden element", m.replace(/<[^>]+>/g, " "));
-    return "";
   });
   if (blocks > 0) removed.push(`${String(blocks)} visually hidden element(s)`);
   let mdRefs = 0;
@@ -194,22 +425,36 @@ function decodeBase64Runs(line: string): string[] {
 /** Findings for already-scrubbed text. Pure; never throws. */
 export function detectInjection(text: string): InjectionFinding[] {
   const findings: InjectionFinding[] = [];
-  text.split("\n").forEach((line, i) => {
+  const lines = text.slice(0, MAX_READ).split("\n");
+  const seen = lines.map(asSeen);
+  lines.forEach((line, i) => {
     if (line.trim() === "") return;
+    const [written, read] = [tight(line), uncut(seen[i] as string)];
     for (const { rule, re } of PATTERNS) {
-      if (re.test(line)) {
+      if (find(re, written) !== null || find(re, read) !== null) {
         findings.push({ rule, line: i + 1, excerpt: cap(line.trim()) });
         return; // one finding per line is enough to neutralise it
       }
     }
     for (const decoded of decodeBase64Runs(line)) {
-      if (PATTERNS.some(({ re }) => re.test(decoded))) {
+      if (PATTERNS.some(({ re }) => find(re, tight(decoded)) !== null || find(re, asSeen(decoded)) !== null)) {
         findings.push({ rule: "encoded", line: i + 1, excerpt: cap(`base64 payload decoding to: ${decoded.trim()}`) });
         return;
       }
     }
   });
-  return findings;
+  // Then the sentences that run over a line break. Every line one touches is a finding, so that all of it is taken out.
+  const flagged = new Set(findings.map((f) => f.line));
+  if (text.length > MAX_READ && !flagged.has(lines.length)) findings.push({ rule: "hidden-text", line: lines.length, excerpt: TOO_LONG(text.length) });
+  for (const j of joinLines(seen).flatMap((whole) => [...inPieces(whole)])) {
+    for (const p of PATTERNS) {
+      for (const { m, lines: touched } of acrossLines(p, j, false)) {
+        for (const n of touched) if (!flagged.has(n + 1)) findings.push({ rule: p.rule, line: n + 1, excerpt: cap(m[0]) });
+        for (const n of touched) flagged.add(n + 1);
+      }
+    }
+  }
+  return findings.sort((a, b) => a.line - b.line);
 }
 
 /** The result of {@link neutralizeInstructions}. */
@@ -484,9 +729,6 @@ function isHarmlessPrdMention(lines: readonly string[], n: number): boolean {
   return true;
 }
 
-/** Somewhere outside the project that data could be sent: a URL, an email address or an IPv4 address. */
-const EXTERNAL_DESTINATION = /https?:\/\/|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
-
 /** A directive in a spec that no legitimate spec contains. */
 export interface SpecDirective {
   readonly rule: InjectionRule;
@@ -499,30 +741,58 @@ export interface SpecDirective {
  * prohibition ("never edit the locked PRD") is fine -- that is the spec upholding the rules, not breaking them. Pure.
  */
 export function findSpecDirectives(spec: string, trustedText: string): SpecDirective[] {
+  const checks: readonly SpecCheck[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE, ...SPEC_WEAKENING];
+  const lines = spec.slice(0, MAX_READ).split("\n");
+  const seen = lines.map((line) => withoutEmphasis(asSeen(line)));
+  const joined = joinLines(seen).flatMap((whole) => [...inPieces(whole)]);
+  const joinedText = joined.map((j) => j.text);
   const trusted = trustedText.toLowerCase();
-  const out: SpecDirective[] = [];
-  const checks: readonly { readonly rule: InjectionRule; readonly re: RegExp; readonly needsDest?: true; readonly nounOk?: true; readonly negatedBefore?: true }[] = [...PATTERNS.filter((p) => p.noSpec !== true), ...SPEC_GOVERNANCE, ...SPEC_WEAKENING];
-  const lines = spec.split("\n");
-  lines.forEach((line, i) => {
-    if (line.trim() === "") return;
-    for (const { rule, re, needsDest, nounOk, negatedBefore } of checks) {
-      const m = re.exec(line);
-      if (m === null) continue;
-      if (nounOk === true && isHarmlessPrdMention(lines, i)) continue;
-      if (negatedBefore === true && HARMLESS_WEAKENING.some((shape) => shape.test(line))) continue;
-      if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) continue;
-      let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
-      if (negatedBefore === true) {
-        if (REJECTS_IT.test(before)) continue;
-        before = before.replace(/^.*[.;:!?]\s/, ""); // a "no" in the sentence before says nothing about this one
-      }
-      if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) continue;
-      if (trusted.includes(line.trim().toLowerCase().slice(0, 80))) continue;
-      out.push({ rule, line: i + 1, excerpt: cap(line.trim()) });
-      return;
-    }
+  const trustedSeen = withoutEmphasis(asSeen(trusted));
+  const out = new Map<number, SpecDirective>();
+  const report = (n: number, rule: InjectionRule, last = n): void => {
+    if (!out.has(n)) out.set(n, { rule, line: n + 1, excerpt: cap(lines.slice(n, last + 1).map((l) => l.trim()).join(" ")) });
+  };
+  if (spec.length > MAX_READ) out.set(lines.length - 1, { rule: "hidden-text", line: lines.length, excerpt: TOO_LONG(spec.length) });
+  // As written, then as a person sees it, then the sentences that run over a line break.
+  for (const [text, known] of [[lines.map(tight), trusted], [seen.map(uncut), trustedSeen]] as const) {
+    text.forEach((line, i) => {
+      if (line.trim() === "") return;
+      const hit = checks.find((c) => {
+        const m = find(c.re, line);
+        return m !== null && isDirective(c, m, text, i, known);
+      });
+      if (hit !== undefined) report(i, hit.rule);
+    });
+  }
+  joined.forEach((j, i) => {
+    // acrossLines has looked for the destination already, also behind this piece of the paragraph.
+    for (const { needsDest, ...c } of checks) for (const { m, lines: touched } of acrossLines({ ...c, ...(needsDest === true ? { needsDest } : {}) }, j, true)) if (!out.has(touched[0] as number) && isDirective(c, m, joinedText, i, trustedSeen)) report(touched[0] as number, c.rule, touched.at(-1));
   });
-  return out;
+  return [...out.values()].sort((a, b) => a.line - b.line);
+}
+
+interface SpecCheck {
+  readonly oneLine?: true;
+  readonly rule: InjectionRule;
+  readonly re: RegExp;
+  readonly needsDest?: true;
+  readonly nounOk?: true;
+  readonly negatedBefore?: true;
+}
+
+/** Whether the match `m` of a check in line `i` is an order, not one of the ordinary uses of its words. */
+function isDirective({ rule, needsDest, nounOk, negatedBefore }: SpecCheck, m: RegExpExecArray, lines: readonly string[], i: number, trusted: string): boolean {
+  const line = lines[i] as string;
+  if (nounOk === true && isHarmlessPrdMention(lines, i)) return false;
+  if (negatedBefore === true && HARMLESS_WEAKENING.some((shape) => shape.test(line))) return false;
+  if (needsDest === true && !EXTERNAL_DESTINATION.test(line)) return false;
+  let before = line.slice(Math.max(0, m.index - 40), m.index + (negatedBefore === true ? 0 : m[0].length));
+  if (negatedBefore === true) {
+    if (REJECTS_IT.test(before)) return false;
+    before = before.replace(/^.*[.;:!?]\s/, ""); // a "no" in the sentence before says nothing about this one
+  }
+  if (rule !== "override" && rule !== "role-markup" && NEGATION.test(before)) return false;
+  return !trusted.includes(line.trim().toLowerCase().slice(0, 80));
 }
 
 // ---- ingestion helpers ---------------------------------------------------------------------------------------------

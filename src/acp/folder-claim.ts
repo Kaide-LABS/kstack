@@ -34,7 +34,8 @@ function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
 
 /**
  * Claims the folder for this process. Null when another process works in it. When this process holds it already the claim is given: then the rule inside the
- * process decides. A claim whose process is gone is taken over at once, one that only seems alive after the silence `silentLooks` stands for (30 s).
+ * process decides. A claim whose process is gone is taken over at once, one that only seems alive after the silence `silentLooks` stands for (30 s). A paused process
+ * keeps its claim.
  */
 export function claimFolder(cwd: string, silentLooks = OWNER_SILENT_LOOKS): Promise<FolderClaim | null> {
   const dir = folderClaimDir(cwd);
@@ -46,7 +47,8 @@ export function claimFolder(cwd: string, silentLooks = OWNER_SILENT_LOOKS): Prom
       // On a read-only disk the claim must fail now, not after the wait for the one that is there.
       await access(dir, constants.W_OK);
       const look = await lookAtRun(dir, silentLooks);
-      const owner = look.heldBy !== null ? null : await takeRun(dir, look);
+      // Where nobody can tell whether the silent process is still the same one, the silence decides: the run itself has an owner of its own.
+      const owner = look.heldBy !== null && look.silent?.file === undefined ? null : await takeRun(dir, look);
       if (owner === null) return null;
       hold = { owner, users: 0 };
       holds.set(dir, hold);

@@ -5,7 +5,7 @@ the conversation. You type what you want built, read the plan, approve the spec,
 
 The command is still called `harnessify` (`osa` is the same command). In the app, KStack introduces itself as "KStack".
 
-> **Use only one of terminal, MCP or ACP in a folder at a time.** They never work on the same *run*: whoever comes second is refused and told which process has it. But KStack does not stop two
+> **Use only one of terminal, MCP or ACP in a folder at a time.** They never work on the same *run*: whoever comes second is refused and told where the run is open, and what to do there. But KStack does not stop two
 > *different* runs, started in different ways, from getting in each other's way in one folder. For work side by side, use a separate folder (a git worktree) for each.
 
 ## Tested, and not tested
@@ -206,7 +206,7 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   `continue`, and the review is done again. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
   phase after it, are missing, and only a new request goes on from there.
 - **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`. The same holds
-  for another file ending in `.lock` inside `.git` that git names; a stop at an unlucky moment can leave one too.
+  for another file ending in `.lock` inside `.git` that git names; ending KStack by force can leave one too.
 - **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its builders and reviewers may keep running: nothing is left to stop
   them. On Mac and Linux the AI calls of the plan, the research and the spec end with it.
   `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused, and the chat shows the lines that take them off
@@ -252,7 +252,7 @@ git -C "the folder" checkout --no-overwrite-ignore main --
 A claim that a crash or a restart left behind ends by itself, after half a minute at most. If the message stays, some KStack process still runs: close T3 Code and any other app that uses KStack, wait half a
 minute, and open the chat again. If even that does not help, close them again and delete the folder `.osa/acp/folder` in your project. It holds nothing but these claims.
 
-A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. When no KStack runs any more, delete that file and reply `continue`.
+A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. After a restart of the computer it ends by itself in most cases, sometimes after half a minute. When the message stays and no KStack runs any more, delete that file and reply `continue`. If it speaks of another computer or container of the same name, look there first.
 
 ### What happens to a builder's folder that was not used
 
@@ -264,8 +264,10 @@ switched off.
 
 ### When KStack is paused
 
-If the KStack process of a chat is paused for more than 30 seconds while the rest of the computer runs on, another chat can take its folder. The builders of the paused chat work on beside it until that chat
-wakes up; it then stops them within a few seconds. A laptop that sleeps pauses both, and nothing is lost.
+A paused KStack (Ctrl+Z in a terminal, or text marked in a Windows console) keeps its run and its folder. Everybody else is told that it may be paused, and that you should go back to it (`fg`, or Esc on
+Windows) or close it. When it wakes up, it goes on. A laptop that sleeps pauses everything, and nothing is lost.
+
+Another computer that shares the folder cannot ask whether a process here is only paused. After 30 seconds without a sign of life it can take the run over; the paused one stops when it wakes up.
 
 ## Protocol features used
 

@@ -38,6 +38,7 @@ export function renderStatus(s: RunSnapshot, nowMs: number = Date.now()): string
     ...(s.tokens === undefined ? [] : [`tokens: ${s.tokens.used === null ? "unknown (token-totals.json cannot be read)" : `about ${String(s.tokens.used)}`} of the run's cap of ${String(s.tokens.cap)} (providers.maxRunTokens)`]),
     `folder: ${s.folder}`,
     ...running,
+    ...(s.note === undefined ? [] : [`note: ${s.note}`]),
   ].join("\n") + "\n";
 }
 

@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { InternalError, RunCancelledError } from "../domain/errors.ts";
 import { ensureWorktreeRegistry, readWorktreeRegistry, recordWorktreeEntry } from "../dispatch/worktree-registry.ts";
 import type { WorktreeEntry, WorktreeState } from "../dispatch/worktree-registry.ts";
-import { cancellableSleep, currentRunCancelled, runProcess } from "../util/exec.ts";
+import { cancellableSleep, currentRunCancelled, runProcess, runToItsEnd } from "../util/exec.ts";
 import { defaultWorktreeRoot, worktreeRunPrefix } from "../util/paths.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -21,6 +21,9 @@ const WINDOWS_ROOT_WARNING_LENGTH = 60;
 async function git(cwd: string, args: readonly string[]) {
   return runProcess({ command: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS });
 }
+
+/** A git command that writes branches or worktrees: a stop of the run lets it finish. */
+const gitWrites = (cwd: string, args: readonly string[]): ReturnType<typeof git> => runToItsEnd(() => git(cwd, args));
 
 function firstLine(text: string): string {
   return text.trim().split(/\r?\n/)[0] ?? "";
@@ -197,7 +200,7 @@ export async function createPartWorktree(
  */
 async function addWorktree(repoDir: string, branch: string, path: string, baseSha: string): Promise<{ readonly exitCode: number | null; readonly stderr: string }> {
   try {
-    return await git(repoDir, ["-c", "core.autocrlf=false", "worktree", "add", "-b", branch, path, baseSha]);
+    return await gitWrites(repoDir, ["-c", "core.autocrlf=false", "worktree", "add", "-b", branch, path, baseSha]);
   } catch (err) {
     if (err instanceof RunCancelledError) return { exitCode: -1, stderr: err.message };
     throw err;
@@ -237,7 +240,7 @@ async function addWorktreeRetrying(repoDir: string, branch: string, path: string
   const dropBranch = async (): Promise<"gone" | "other" | "race" | "unknown"> => {
     const made = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
     if (made.exitCode === 1) return "gone";
-    const step = made.exitCode === 0 ? await git(repoDir, ["branch", "-D", branch]) : made;
+    const step = made.exitCode === 0 ? await gitWrites(repoDir, ["branch", "-D", branch]) : made;
     if (step.exitCode === 0) return "gone";
     if (ADD_RACE.test(step.stderr)) return "race";
     return made.exitCode === 0 ? "other" : "unknown";
@@ -384,7 +387,7 @@ export async function removePartWorktree(input: { readonly repoDir: string; read
     } catch (err) {
       return keep(`a link in the worktree could not be removed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const removal = await git(input.repoDir, ["worktree", "remove", input.path]);
+    const removal = await gitWrites(input.repoDir, ["worktree", "remove", input.path]);
     if (removal.exitCode !== 0) return keep(`git worktree remove refused: ${firstLine(removal.stderr)}`);
   }
   const listed = await listWorktrees(input.repoDir);
@@ -392,7 +395,7 @@ export async function removePartWorktree(input: { readonly repoDir: string; read
     return keep("the directory or git's worktree list still has the worktree after removal");
   }
   await recordWorktreeEntry(input.repoDir, input.runId, entry(recorded.part, recorded.path, recorded.branch, recorded.base_sha, "removed", null));
-  const branchDelete = await git(input.repoDir, ["branch", "-d", input.branch]);
+  const branchDelete = await gitWrites(input.repoDir, ["branch", "-d", input.branch]);
   const warnings = branchDelete.exitCode === 0 ? [] : [`The branch ${input.branch} was not deleted (${firstLine(branchDelete.stderr)}); it is left in place.`];
   return { removed: true, warnings };
 }

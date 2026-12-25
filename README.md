@@ -150,6 +150,11 @@ The project config is read from `harnessify.config.json` if that file exists, ot
 
 Every key is optional; these are the defaults. A typo'd key is an error, not silently ignored.
 
+**Only in your own config.** Five settings name a program to start or an address to send to: `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`,
+`index.semantic.baseUrl` and `index.semantic.apiKeyEnv`. They count only in your own config in your home folder, `~/.osa/config.json` (the same shape as the
+project's file). A project that sets one is refused with a message that names the setting: a project is often written by somebody else, and these work before you
+have approved anything. If you had one in a project, move it.
+
 ```jsonc
 {
   "intake":   { "autoLockWhenNoRisky": true, "quoteStatedRules": false },
@@ -362,14 +367,14 @@ is always on** (`token_breakdown` per phase and per run).
 opt in, run the eval, and turn it off again without touching code or config (`harnessify "<prompt>" --trim --index-engine cbm`).
 Each run logs one `feature_state` event per switch (`feature`, `state`, `value`, `source`). To use CBM, run **`harnessify cbm install --write-config`**:
 it downloads the one pinned release (version and SHA-256 are in the code; a download that does not match is discarded; only GitHub's release hosts are contacted),
-unpacks it into `~/.osa/cbm`, checks the version, proves it can start there, and writes the settings into `osa.config.json`. `harnessify cbm status` re-checks it later.
+unpacks it into `~/.osa/cbm`, checks the version, proves it can start there, switches the engine on in the project's config and writes where the program is into your own (`~/.osa/config.json`). `harnessify cbm status` re-checks it later.
 It never runs CBM's own installer or touches any other tool's configuration. See `docs/osa/CBM_NOTES.md` section 6 for what it does for search and what is not measured.
 
 ## Context trimming (trim-1, off by default)
 
 Handoff text between stages (research -> spec, phase N -> phase N+1) can be shortened by
 [trim-1](https://github.com/caveman-ai/trim-1) (Apache-2.0, ~1 MB, local, no network) when `trim.enabled` is true and
-you have installed it (`go install github.com/caveman-ai/trim-1/cmd/trim@latest`, or set `trim.binaryPath`). Without it
+you have installed it (`go install github.com/caveman-ai/trim-1/cmd/trim@latest`, or set `trim.binaryPath` in `~/.osa/config.json`). Without it
 (or with trim off) Harnessify uses a no-op trimmer and logs `trim_skipped` -- nothing is faked. The **locked PRD, the spec, acceptance criteria and `context.md`
 are never trimmed**, and paths, hashes, errors, URLs and test names always survive. Details: `docs/osa/TRIM1_NOTES.md`.
 

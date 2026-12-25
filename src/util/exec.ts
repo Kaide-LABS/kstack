@@ -102,6 +102,27 @@ export function runWithWholeCommits<T>(fn: () => Promise<T>): Promise<T> {
   return wholeCommits.run(true, fn);
 }
 
+/** How long a git command that writes may go on after its run was cancelled. */
+const GIT_FINISH_MS = 10_000;
+/**
+ * Runs one short git command that writes. When the run is cancelled meanwhile it has {@link GIT_FINISH_MS} to finish, and is stopped only then: killed in the
+ * middle of writing a branch, git leaves `<branch>.lock` behind and refuses that name ever after. A run that is cancelled already starts nothing.
+ */
+export async function runToItsEnd<T>(command: () => Promise<T>): Promise<T> {
+  const outer = cancelScope.getStore();
+  if (outer === undefined || outer.aborted) return command();
+  const own = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const onAbort = (): void => void (timer = setTimeout(() => own.abort(), GIT_FINISH_MS));
+  outer.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await cancelScope.run(own.signal, command);
+  } finally {
+    clearTimeout(timer);
+    outer.removeEventListener("abort", onAbort);
+  }
+}
+
 /** Whether the surrounding run asked for whole commits. */
 export function commitsAreWhole(): boolean {
   return wholeCommits.getStore() === true;
@@ -1154,6 +1175,8 @@ function spawnMonitored(
       // When this round began. A probe reads its evidence at some moment inside the round and may then take a long time to answer (a git process on a
       // loaded machine), so the evidence is no fresher than the round's start: the silence that is proven is measured to here, not to the answer's arrival.
       const roundStartedAt = now();
+      // This whole process stood still (Ctrl+Z, a computer asleep), and the provider with it: that was no silence of the provider's.
+      if (roundStartedAt - dueAt >= a.stallMs) lastActivityAt = lastHardAt = lastChildChurnAt = roundStartedAt;
       // Nothing is linked to a child that has ended (Windows keeps the link), and its number may be another program's: then no process is looked for below it.
       const ctx: ProbeContext = { pid: hasEnded(child) && process.platform !== "win32" ? -1 : child.pid, viaCmdShim, startedAt };
       const results = await Promise.all(
@@ -1216,7 +1239,9 @@ function spawnMonitored(
       }
       schedule();
     };
+    let dueAt = 0;
     const schedule = (): void => {
+      dueAt = now() + a.pollMs;
       pollTimer = setTimeout(() => void round(), a.pollMs);
     };
     if (!terminating) schedule();

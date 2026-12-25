@@ -9,6 +9,8 @@ It is **off** until you switch it on and give it an embeddings endpoint. Nothing
 
 ## Turning it on
 
+In your own config, `~/.osa/config.json` (a project's file may set `engine` and `model`, but not `baseUrl` or `apiKeyEnv`: a project may not decide where your code is sent):
+
 ```jsonc
 { "index": { "engine": "hybrid",
              "semantic": { "baseUrl": "https://api.example.com/v1", "model": "your-embedding-model", "apiKeyEnv": "OSA_EMBEDDINGS_API_KEY" } } }

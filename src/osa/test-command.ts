@@ -9,6 +9,7 @@ import { DEFAULT_TEST_TIMEOUT_MS, MAX_TEST_TIMEOUT_MS, type OsaConfig } from "..
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { InternalError } from "../domain/errors.ts";
 import { sha256String } from "../util/hash.ts";
+import { showHidden } from "../util/hidden-meaning.ts";
 import { testCommandPath, toRepoRelPosix } from "../util/paths.ts";
 
 export const TEST_COMMAND_SOURCES = ["config", "package.json", "pytest", "go", "cargo"] as const;
@@ -288,13 +289,19 @@ function formatLimit(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`;
 }
 
+/** The line of the approval TL;DR for the install step of parts built side by side: a program the config names must be seen before it is approved. */
+export function describeInstallCommand(parallel: OsaConfig["build"]["parallel"]): string[] {
+  if (!parallel.enabled || parallel.installCommand === undefined) return [];
+  return [`**Install command:** \`${showHidden(parallel.installCommand.join(" "))}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
+}
+
 /** The lines shown in the approval TL;DR for this pin. */
 export function describeTestCommand(pin: TestCommandPin): string[] {
   if (pin.status === "none") return ["**Test command:** none found. Tests will be reported as unverified."];
   if (pin.status === "unknown") {
     return [`**Test command:** could not be determined (${pin.reason ?? "unknown reason"}). Tests will be reported as unverified. Set tests.command in the config to choose one.`];
   }
-  const shown = (pin.argv ?? []).join(" ");
+  const shown = showHidden((pin.argv ?? []).join(" "));
   const label = pin.source === null ? "" : ` (${SOURCE_LABEL[pin.source]})`;
   const explicit = pin.timeout_source === undefined ? pin.timeout_ms !== DEFAULT_TEST_TIMEOUT_MS : pin.timeout_source === "config";
   const limit = explicit || !pin.baseline_enabled

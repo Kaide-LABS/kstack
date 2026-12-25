@@ -143,6 +143,12 @@ export interface RenameDeps {
   /** Whether a refused rename is retried at all. Default: on Windows only. */
   readonly retry?: boolean;
 }
+/** The file `writeDurably` replaces: the new one gets its permissions and, where that is allowed, its owner. */
+export interface LikeFile {
+  readonly mode: number;
+  readonly uid: number;
+  readonly gid: number;
+}
 
 /** Windows can refuse a rename while another process (an indexer, an antivirus scan, a reader) holds the target open; retried with a bounded backoff. */
 export async function renameWithRetry(from: string, to: string, deps: RenameDeps = {}): Promise<void> {
@@ -161,14 +167,19 @@ export async function renameWithRetry(from: string, to: string, deps: RenameDeps
 }
 
 /** Writes `content` to `path` through a temp file, fsync and rename, so a crash leaves the old file or the new one, never half of one. */
-export async function writeDurably(path: string, content: string, deps: RenameDeps = {}): Promise<void> {
+export async function writeDurably(path: string, content: string, deps: RenameDeps = {}, like?: LikeFile): Promise<void> {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
   const tmp = `${path}.${String(process.pid)}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    const fh = await open(tmp, "w");
+    const fh = await open(tmp, "w", like === undefined ? 0o666 : 0o600);
     try {
       await fh.writeFile(content, "utf8");
+      if (like !== undefined) {
+        const now = await fh.stat();
+        if (now.uid !== like.uid || now.gid !== like.gid) await fh.chown(like.uid, like.gid).catch(() => undefined);
+        await fh.chmod(like.mode & 0o7777);
+      }
       await fh.sync();
     } finally {
       await fh.close();

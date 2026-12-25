@@ -83,6 +83,24 @@ test("AC1: a provider that goes silent is stopped as stalled, naming output as t
   });
 });
 
+test("after KStack itself stood still (Ctrl+Z, a computer asleep) the provider gets its whole stall window again", { timeout: STRETCHED_TEST_MS }, async () => {
+  await withTmp(async (dir) => {
+    const script = await writeScript(dir, "silent.mjs", silentAfterHello(60_000));
+    const k = await loadScale();
+    // The clock as a paused process finds it when it wakes up: an hour later.
+    let woke = 0;
+    let slept = 0;
+    const timer = setTimeout(() => {
+      woke = performance.now();
+      slept = 3_600_000;
+    }, 200 * k);
+    const r = await runProcess({ command: process.execPath, args: [script], cwd: dir, timeoutMs: 7_200_000, activity: { stallMs: 1_500 * k, pollMs: 50 * k, probes: [], now: () => performance.now() + slept } });
+    clearTimeout(timer);
+    assert.equal(r.stop?.reason, "stall");
+    assert.ok(performance.now() - woke >= 1_400 * k, "not at the moment it wakes up");
+  });
+});
+
 test("AC2: a provider that only keeps changing repo files is not stopped before the ceiling", { timeout: STRETCHED_TEST_MS }, async () => {
   const k = await loadScale({ git: true });
   await withTmp(async (dir) => {

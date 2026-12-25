@@ -868,6 +868,11 @@
       "seconds": 12.51,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-elsewhere.test.ts": {
+      "tier": "slow",
+      "seconds": 24.02,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa-gate-level.test.ts": {
       "tier": "fast",
       "seconds": 4.84,
@@ -1258,6 +1263,11 @@
       "seconds": 0.38,
       "reason": "measured"
     },
+    "src/osa/run-owner-lost.test.ts": {
+      "tier": "slow",
+      "seconds": 35.95,
+      "reason": "measured"
+    },
     "src/osa/run-owner.test.ts": {
       "tier": "slow",
       "seconds": 10.78,
@@ -1481,6 +1491,11 @@
     "src/osa/unstarted-parts.test.ts": {
       "tier": "fast",
       "seconds": 1.2,
+      "reason": "measured"
+    },
+    "src/osa/untrusted-disguise.test.ts": {
+      "tier": "fast",
+      "seconds": 0.59,
       "reason": "measured"
     },
     "src/osa/untrusted-prd-mention.test.ts": {
@@ -1741,6 +1756,11 @@
     "src/util/process-tree.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
+      "reason": "measured"
+    },
+    "src/util/project-settings.test.ts": {
+      "tier": "fast",
+      "seconds": 0.92,
       "reason": "measured"
     },
     "src/util/redact-fixtures.test.ts": {

@@ -26,7 +26,8 @@ test("after a restart of the computer, a process number that another program has
     const id = await atGate(h, dir);
     const code = codeOf(h, id);
     await h.stop();
-    const inUse = { pid: process.pid, host: hostname() };
+    // `born`: the program that has the number now did not begin when KStack did.
+    const inUse = { pid: process.pid, host: hostname(), born: "1" };
     // The lock file of earlier versions, too.
     await writeFile(join(dir, ".osa", "acp", "folder.lock"), JSON.stringify({ ...inUse, runId: await runOf(dir), acquiredAt: "2026-01-01T00:00:00.000Z" }));
     for (const folder of [join(dir, ".osa", "acp", "folder"), join(dir, ".osa", "runs", await runOf(dir))]) {

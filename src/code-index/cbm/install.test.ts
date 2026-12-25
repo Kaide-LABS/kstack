@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { CBM_ASSETS, CBM_VERSION } from "../../research/net/cbm-download.ts";
 import type { RawInvocationResult } from "../../domain/run.ts";
 import type { runProcess } from "../../util/exec.ts";
+import { loadOsaConfig } from "../../util/config-file.ts";
 import { hardeningAdvice, icaclsHardenArgs, installCbm, tarCommand, writeCbmConfig } from "./install.ts";
 
 const archive = Buffer.from("fake archive bytes");
@@ -100,17 +102,81 @@ test("install: a program that cannot start where it was put fails with the harde
   assert.notEqual(r.binaryPath, null, "it says where the program is, so nothing is lost");
 });
 
-test("writeCbmConfig: creates or merges osa.config.json keeping every other setting; refuses a file that is not JSON", async () => {
+test("writeCbmConfig: turns the engine on in the project, writes the paths into the person's own config, keeps every other setting of both; refuses a file that is not JSON", async () => {
   const dir = await mkdtemp(`${tmpdir()}/osa-cbmcfg-`);
   const cfg = { index: { engine: "cbm" as const, cbm: { binaryPath: "C:/x/bin/cbm.exe", workDir: "C:/x/work" } } };
-  await writeCbmConfig(dir, cfg);
-  assert.deepEqual(JSON.parse(await readFile(`${dir}/osa.config.json`, "utf8")), cfg);
-  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ memory: { enabled: false }, index: { topK: 3, cbm: { indexMode: "moderate" } } }));
-  await writeCbmConfig(dir, cfg);
-  assert.deepEqual(JSON.parse(await readFile(`${dir}/osa.config.json`, "utf8")), { memory: { enabled: false }, index: { topK: 3, engine: "cbm", cbm: { indexMode: "moderate", binaryPath: "C:/x/bin/cbm.exe", workDir: "C:/x/work" } } });
+  const home = `${dir}/home/.osa/config.json`;
+  const read = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"));
+  await writeCbmConfig(dir, cfg, home);
+  assert.deepEqual(await read(`${dir}/osa.config.json`), { index: { engine: "cbm" } });
+  assert.deepEqual(await read(home), { index: { cbm: cfg.index.cbm } });
+  // A project file as an earlier version left it, with the paths in it.
+  await writeFile(`${dir}/osa.config.json`, JSON.stringify({ memory: { enabled: false }, index: { topK: 3, cbm: { indexMode: "moderate", binaryPath: "C:/old", workDir: "C:/old" } } }));
+  await writeFile(home, JSON.stringify({ notify: true, index: { topK: 9, cbm: { abstain: true } } }));
+  await writeCbmConfig(dir, cfg, home);
+  assert.deepEqual(await read(`${dir}/osa.config.json`), { memory: { enabled: false }, index: { topK: 3, engine: "cbm", cbm: { indexMode: "moderate" } } });
+  assert.deepEqual(await read(home), { notify: true, index: { topK: 9, cbm: { abstain: true, ...cfg.index.cbm } } });
+  const loaded = (await loadOsaConfig(dir, { env: { OSA_USER_CONFIG: home } })).config.index;
+  assert.deepEqual([loaded.engine, loaded.cbm.binaryPath, loaded.cbm.workDir, loaded.topK], ["cbm", "C:/x/bin/cbm.exe", "C:/x/work", 3], "what was written is what is used");
+  const before = await readFile(home, "utf8");
   await writeFile(`${dir}/osa.config.json`, "{ not json");
-  await assert.rejects(writeCbmConfig(dir, cfg), /not valid JSON/);
+  await assert.rejects(writeCbmConfig(dir, cfg, home), /not valid JSON/);
   assert.equal(await readFile(`${dir}/osa.config.json`, "utf8"), "{ not json", "a broken file is left exactly as it was");
+  assert.equal(await readFile(home, "utf8"), before, "and nothing is written next to it");
+});
+
+const CFG = { index: { engine: "cbm" as const, cbm: { binaryPath: "/x/cbm", workDir: "/x/work" } } };
+const POSIX_ONLY = { skip: process.platform === "win32" ? "POSIX permissions, links and limits" : false };
+
+test("writeCbmConfig: a write that is cut off (no room, or the process is ended) leaves both old files whole", POSIX_ONLY, async () => {
+  const dir = await mkdtemp(`${tmpdir()}/osa-cbmcfg-`);
+  const [home, project] = [`${dir}/home.json`, `${dir}/osa.config.json`];
+  const big = JSON.stringify({ process: { riskyPaths: Array.from({ length: 4_000 }, (_, i) => `src/part${String(i)}/x.ts`) } });
+  for (const [name, small, large] of [["the person's own", project, home], ["the project's", home, project]] as const) {
+    await writeFile(small, "{}");
+    await writeFile(large, big);
+    // No file may grow beyond a few KB in this process: the write of the large one breaks off in the middle.
+    const code = `const { writeCbmConfig } = await import(${JSON.stringify(new URL("./install.ts", import.meta.url).href)}); await writeCbmConfig(${JSON.stringify(dir)}, ${JSON.stringify(CFG)}, ${JSON.stringify(home)}); console.log("written");`;
+    const r = spawnSync("sh", ["-c", 'ulimit -f 8; exec "$0" --input-type=module -e "$1"', process.execPath, code], { encoding: "utf8" });
+    assert.doesNotMatch(r.stdout, /written/, name);
+    assert.equal(await readFile(large, "utf8"), big, name);
+    JSON.parse(await readFile(small, "utf8"));
+    if (large === home) assert.equal(await readFile(project, "utf8"), "{}", "the person's own file is written first");
+  }
+});
+
+test("writeCbmConfig: a link stays a link, permissions stay, nothing is left beside the files", POSIX_ONLY, async () => {
+  const dir = await mkdtemp(`${tmpdir()}/osa-cbmcfg-`);
+  await mkdir(`${dir}/dotfiles`);
+  await writeFile(`${dir}/dotfiles/kstack.json`, JSON.stringify({ notify: true }));
+  await chmod(`${dir}/dotfiles/kstack.json`, 0o600);
+  await writeFile(`${dir}/osa.config.json`, "{}");
+  await chmod(`${dir}/osa.config.json`, 0o664);
+  await symlink("dotfiles/kstack.json", `${dir}/home.json`);
+  await writeCbmConfig(dir, CFG, `${dir}/home.json`);
+  assert.ok((await lstat(`${dir}/home.json`)).isSymbolicLink());
+  assert.deepEqual(JSON.parse(await readFile(`${dir}/dotfiles/kstack.json`, "utf8")), { notify: true, index: { cbm: CFG.index.cbm } });
+  assert.equal((await stat(`${dir}/dotfiles/kstack.json`)).mode & 0o777, 0o600);
+  assert.equal((await stat(`${dir}/osa.config.json`)).mode & 0o777, 0o664);
+  assert.deepEqual([(await readdir(dir)).sort(), await readdir(`${dir}/dotfiles`)], [["dotfiles", "home.json", "osa.config.json"], ["kstack.json"]]);
+  // A link to a file that is not there yet makes that file.
+  await symlink("dotfiles/new.json", `${dir}/fresh.json`);
+  await writeCbmConfig(dir, CFG, `${dir}/fresh.json`);
+  assert.ok((await lstat(`${dir}/fresh.json`)).isSymbolicLink());
+  assert.deepEqual(JSON.parse(await readFile(`${dir}/dotfiles/new.json`, "utf8")), { index: { cbm: CFG.index.cbm } });
+});
+
+test("writeCbmConfig: when one of the two files is read-only neither is written, and the message says which and what to do", { skip: process.getuid?.() === 0 ? "root may write everything" : false }, async () => {
+  const dir = await mkdtemp(`${tmpdir()}/osa-cbmcfg-`);
+  const [home, project] = [`${dir}/home.json`, `${dir}/osa.config.json`];
+  for (const locked of [home, project]) {
+    await writeFile(home, "{}");
+    await writeFile(project, "{}");
+    await chmod(locked, 0o444);
+    await assert.rejects(writeCbmConfig(dir, CFG, home), (err: Error) => err.message.includes(`${locked.split("/").at(-1) as string} may not be changed`) && /Nothing was written\. Allow writing/.test(err.message));
+    assert.deepEqual([await readFile(home, "utf8"), await readFile(project, "utf8")], ["{}", "{}"]);
+    await chmod(locked, 0o644);
+  }
 });
 
 test("tarCommand: Windows unpacks with its own tar by full path (GNU tar cannot read zip); elsewhere plain tar", () => {
