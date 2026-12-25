@@ -138,12 +138,14 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
   };
 }
 
+/** Background writes (Windows, below) that have begun and not ended. */
+let unfinishedWrites = 0;
+
 /**
  * On Windows Node writes to a stdout or stderr pipe synchronously (`makeSyncWrite` in its lib/net.js). With an app that no longer reads, the whole process would
  * stand still and could not even see a Stop. Elsewhere such writes wait in the background; this gives Windows the same. The stream still sends one chunk at
  * a time and reports a closed pipe as an error.
  */
-let unfinishedWrites = 0;
 function writeInBackground(stream: NodeJS.WriteStream, fd: number): void {
   if (process.platform !== "win32" || stream.isTTY) return;
   stream._write = (chunk: Buffer | string, encoding, done) => {
