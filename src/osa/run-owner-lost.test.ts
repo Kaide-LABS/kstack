@@ -124,7 +124,8 @@ test("a command that waits longer than three seconds for an owner that gives no 
 test("`harnessify resume` looks at the owner before it writes anything", { timeout: 120_000 }, async (t) => {
   const r = await planned(t);
   await writeFile(join(r.folder, "owner.1.json"), JSON.stringify({ pid: 1, host: "elsewhere", process: "another", since: "now", place: "terminal" }), "utf8");
-  const touches = setInterval(() => void utimes(join(r.folder, "owner.1.json"), new Date(), new Date()), 300);
+  // The folder is removed before this timer is cleared (the hooks run in the order they were given), so a late touch finds nothing.
+  const touches = setInterval(() => void utimes(join(r.folder, "owner.1.json"), new Date(), new Date()).catch(() => undefined), 300);
   t.after(() => clearInterval(touches));
   await rm(join(r.folder, "plan-request.json"));
   let said = "";

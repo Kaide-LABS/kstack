@@ -80,6 +80,10 @@ which something needed is missing, the run stops and says how to get it. After t
 elsewhere (for example `ANTHROPIC_BASE_URL`), a run with Claude Code stops before the first AI call and names the entry. If you trust the folder, add it
 to your own `~/.osa/config.json`, never to the project's config: `{ "allowProjectSettings": ["/full/path/of/the/folder"] }`.
 
+This protection is made for a project that you download from GitHub: `git clone` brings no settings or hooks of the other side's `.git` folder.
+A project folder that somebody copied with its hidden `.git` folder (for example in a zip) can hold settings that start programs before you approve
+anything; open such folders only from people you trust.
+
 **Not covered yet:** project files of OpenCode, Copilot CLI and Antigravity (for example `.opencode/plugins/`, `.github/hooks/`, `.agents/hooks.json`) may start
 programs before you approve anything. Look at them before you use one of these tools in a project that somebody else wrote.
 
