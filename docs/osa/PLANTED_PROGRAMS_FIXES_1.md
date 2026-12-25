@@ -1,5 +1,7 @@
 # Planted programs: fixes after the review
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. The two open doors of Claude Code and the settings listed under P-8 are closed since.
+
 Branch `fix/planted-programs`, with `main` at `953724b` merged in (one conflict, `scripts/test-tiers.json`, both entries kept). Last code commit: `8456814`. The review is `docs/osa/PLANTED_PROGRAMS_REVIEW.md` on `review/planted-programs`. Only fake AI tools were used, on a PATH that I had checked for real ones, and nothing was spent.
 
 ## Summary in plain words

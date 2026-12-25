@@ -1,5 +1,7 @@
 # Planted programs, and builds in a subfolder
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. A project's config can no longer name a program to start, and hooks of the repository are off until the approval.
+
 Branch `fix/planted-programs`, started from `fix/follow-ups` at `490b16a`. Last code commit: `d8bb639`. Only fake AI tools were used and nothing was spent.
 
 ## Summary in plain words

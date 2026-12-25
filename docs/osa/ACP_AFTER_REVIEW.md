@@ -1,5 +1,7 @@
 # After the third review of the chat link
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. The older locks notice a restart now.
+
 Branch `fix/acp-after-review`, started from `main` at `57ad6e9`, with `fix/follow-ups` merged in. Last code commit: `00c527d`. Only fake AI tools were used and nothing was spent.
 The findings come from `docs/osa/ACP_REVIEW_3.md` (branch `review/acp-3`).
 

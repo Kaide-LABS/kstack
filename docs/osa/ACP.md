@@ -242,8 +242,7 @@ git -C "the folder" checkout --no-overwrite-ignore main --
   brings back what you changed yourself meanwhile. The builders' work stays on their own branches, and `continue` puts it together again.
 - With several builders KStack puts their work together in your project, and refuses while there are changes of yours that are not committed. The chat then shows the line that puts them aside (`git stash`)
   and the one that brings them back after the build. If git cannot bring them back because the build changed the same files, it keeps them put aside, and the chat says what to do. In a project that is a
-  subfolder of a larger repository the line also covers changes beside it. (Building with several builders does not work there yet: the builders do not find the spec. Use one builder,
-  the default; a whole run in a subfolder was not tested with that either.)
+  subfolder of a larger repository only the project's own folder is put aside: changes beside it are not in the way and stay where they are.
 - A folder name with `$`, a backtick or the like is quoted so that nothing in it runs. On Windows such a line works only in PowerShell; the chat says so.
 - Do not use `git reset` for this: some forms of it delete changes without asking.
 
@@ -281,7 +280,7 @@ The code is in `src/acp/`. The new dependency is `@agentclientprotocol/sdk` 2.15
 
 ## Test results
 
-The results of the last code change are in [ACP_AFTER_REVIEW_FIXES_1.md](ACP_AFTER_REVIEW_FIXES_1.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
+The results of the last code change are in [JOIN_FOUR_FIXES.md](JOIN_FOUR_FIXES.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
 skipped on Windows, which has no such signal.
 
 The tests start the real process:

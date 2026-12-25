@@ -1,5 +1,7 @@
 # Repairs after the second review of `fix/acp-after-review`
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`.
+
 The findings come from `docs/osa/ACP_AFTER_REVIEW_REVIEW_2.md` (branch `review/acp-after-review-2`). Last code commit: `d15a29b`.
 Only fake AI tools and made-up secrets were used, and no real AI tool was on the PATH. Nothing was spent.
 

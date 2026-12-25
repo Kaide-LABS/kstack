@@ -1,6 +1,7 @@
 # Status messages, project settings and the guard
 
-**Later changes:** a review found faults in this work. What changed since is in `STATUS_AND_SETTINGS_FIXES_1.md`; where the two differ, that file is right.
+**Later changes:** a review found faults in this work. What changed since is in `STATUS_AND_SETTINGS_FIXES_1.md`; where the two differ, that file is right. The limits of section 2 ("not changed" here) and the two points under "Needs a decision" were settled on
+other branches since: see `STRICTER_LIMIT_WINS.md`, `PLANTED_PROGRAMS_FIXES_2.md` and `JOIN_FOUR_FIXES.md`.
 
 Branch `fix/status-and-settings`, started from `fix/acp-after-review` at `c21fe54`, with `fix/planted-programs` at `4a3d8d9` merged in. Last code commit: `e563c4b`. Only fake AI tools were used and nothing was spent.
 

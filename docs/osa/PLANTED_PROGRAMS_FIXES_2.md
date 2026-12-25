@@ -1,5 +1,7 @@
 # Planted programs: fixes after the second review
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. Point 5 of "What still can start a program" is closed: a project that names such a program is refused.
+
 Branch `fix/planted-programs`, last code commit `81cc101`. The review is `docs/osa/PLANTED_PROGRAMS_REVIEW_2.md` on `review/planted-programs-2`. Only fake AI tools were used, on a PATH checked for real ones.
 
 ## Summary in plain words

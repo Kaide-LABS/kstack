@@ -1,5 +1,7 @@
 # The stricter limit wins
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. The two Windows failures are repaired, and the files in `.git/` and Claude Code's project settings are dealt with. `allowProjectSettings` joined the settings that count only in your own config.
+
 Branch `feat/stricter-limit-wins`, started from `fix/status-and-settings` at `0f54cd6`. Last code commit: `4cae2c2`. Only fake AI tools were used; the one real AI tool on this machine was taken off the PATH for every test and script.
 
 ## Summary in plain words
@@ -66,7 +68,7 @@ If you set nothing, a project may choose the weaker side, and the approval says 
 | Rule | Settings |
 |---|---|
 | Both lists count | `process.riskyPaths`, `level.hardPaths`, `level.hardKeywords` |
-| Only your own config; a project that sets it is refused | `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`, `index.semantic.baseUrl`, `index.semantic.apiKeyEnv`, `build.parallel.worktreeRoot` |
+| Only your own config; a project that sets it is refused | `trim.binaryPath`, `index.cbm.binaryPath`, `index.cbm.workDir`, `index.semantic.baseUrl`, `index.semantic.apiKeyEnv`, `build.parallel.worktreeRoot`, `allowProjectSettings` |
 | The project may set it, and the approval says that it did: commands | `tests.command`, `tests.remote.remote`, `tests.remote.branchPrefix`, `tests.remote.workflow`, `build.parallel.installCommand` |
 | The same: AI tools, models and words for them | `roles.*`, `providers.pair`, `.seatModels`, `.models`, `.planner`, `.rolePins`, `.modelOverrides`, `.builderModel`, `.reviewerModel`; `research.researcher`, `.crossChecker`; `agents.*Provider`, `agents.*Model`, `agents.redTeamPrompt`; `premortem.provider`, `.model`; `index.semantic.model`, `index.rewrite.provider`, `.model`; `spec.discussion.seats`, `.writer` |
 | The project may set it, nothing is said | `research.academic`, `.openalexMailto`, `.semanticScholar`, `.githubLookup`; `trim.enabled`, `.engine`, `.point`; `agents.lateralArchitecture`; `index.enabled`, `.embedder`, `.engine`, `index.semantic.batchSize`, `index.rewrite.enabled`, `index.cbm.indexMode`, `.abstain`; `memory.enabled`, `.maxFactsPerFile`; `build.parallel.tailOverlap`, `.handover`, `.similarSizedParts`, `.concurrentWorktrees`, `.sharedInstall`, `.partSpecFocus`; `monitor.stallSeconds`, `notify` |

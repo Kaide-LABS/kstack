@@ -1,5 +1,7 @@
 # Repairs after the review of `fix/acp-after-review`
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. Several builders work in a subfolder now, and the `git stash` line covers only the project's folder.
+
 The findings come from `docs/osa/ACP_AFTER_REVIEW_REVIEW.md` (branch `review/acp-after-review`). `main` at `953724b` was merged in first, without conflicts. Last code commit: `031b9bc`.
 Only fake AI tools and made-up secrets were used, and no real AI tool was on the PATH. Nothing was spent.
 

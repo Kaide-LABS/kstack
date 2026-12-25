@@ -1,5 +1,7 @@
 # Status messages, project settings and the guard: repairs after the review
 
+**Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`.
+
 Branch `fix/status-and-settings`, with `main` (`953724b`) and `fix/acp-after-review` (`aeb639f`) merged in. Last code commit: `a9e33da`. Answers `STATUS_AND_SETTINGS_REVIEW.md`. Only fake AI tools and made-up secrets were used; nothing was spent.
 
 ## Summary in plain words
