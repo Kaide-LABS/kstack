@@ -1738,6 +1738,11 @@
       "seconds": 0.13,
       "reason": "measured"
     },
+    "src/verify/git-osa-skip.test.ts": {
+      "tier": "fast",
+      "seconds": 1.56,
+      "reason": "measured"
+    },
     "src/verify/git.test.ts": {
       "tier": "fast",
       "seconds": 3.66,

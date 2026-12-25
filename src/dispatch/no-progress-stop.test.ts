@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -214,6 +215,27 @@ function alive(pid: number): boolean {
   }
 }
 
+/**
+ * Waits for a killed process to stop running. A kill is not instant, and on Linux a dead process whose parent died with it stays listed (state Z)
+ * until the machine's first process collects it, which takes about a second in some containers. Returns false if it is still running after 10 s.
+ */
+async function stopsRunning(pid: number): Promise<boolean> {
+  const running = (): boolean => {
+    if (!alive(pid)) return false;
+    if (process.platform !== "linux") return true;
+    try {
+      const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+      return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    } catch {
+      return false;
+    }
+  };
+  for (const end = Date.now() + 10_000; running(); await new Promise((r) => setTimeout(r, 20))) {
+    if (Date.now() >= end) return false;
+  }
+  return true;
+}
+
 /** A provider that starts a real process burning a whole core (a spin loop) and then says nothing: the hang of the benchmark run. */
 function spinningGrandchild(pidFile: string): string {
   return [
@@ -247,9 +269,8 @@ test("real processes: a spinning grandchild is killed with the turn's process gr
       assert.equal(raw.stop?.reason, "stall", JSON.stringify(raw.stop));
       assert.equal(raw.stop?.noProgress?.cause, "cpu", JSON.stringify(raw.stop));
       assert.ok(raw.stop?.noProgress?.pids.includes(pids.grandchild), "the spinning process is named in the stop");
-      await new Promise((r) => setTimeout(r, 300));
-      assert.equal(alive(pids.grandchild), false, "the spinning process was killed");
-      assert.equal(alive(pids.provider), false, "the provider was killed");
+      assert.equal(await stopsRunning(pids.grandchild), true, "the spinning process was killed");
+      assert.equal(await stopsRunning(pids.provider), true, "the provider was killed");
       assert.equal(alive(bystander.pid as number), true, "a process outside the turn's group was not touched");
     } finally {
       if (pids !== undefined && alive(pids.grandchild)) process.kill(pids.grandchild, "SIGKILL");

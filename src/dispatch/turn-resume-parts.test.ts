@@ -408,7 +408,8 @@ test("three parts: one finished, one cut off, one never started", { timeout: 20_
   assert.equal(pc?.plan.unfinished?.lastAttempt, null);
 });
 
-test("four parts: two finished, two cut off at different turns", { timeout: 20_000 }, async () => {
+// About 100 git calls one after the other, each a process start: 5 to 7 s on a Windows runner, and past 20 s once a start takes 0.2 s (a loaded one).
+test("four parts: two finished, two cut off at different turns", { timeout: 60_000 }, async () => {
   const f = await fixture();
   const lanes = [await addPart(f, 0), await addPart(f, 1), await addPart(f, 2), await addPart(f, 3)];
   const [a, b, c, d] = lanes as [Lane, Lane, Lane, Lane];

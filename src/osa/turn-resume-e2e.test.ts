@@ -107,6 +107,8 @@ class World {
   readonly aRefs = new Map<number, FileRef>();
   readonly bRefs = new Map<number, FileRef>();
   repo = "";
+  /** Set once a cut-off turn has made all its commits and files, so the repository has stopped changing under it. */
+  cutOffWorkDone = false;
   private ids = 0;
 
   readonly sessionIdFn = (format: "uuid" | "opencode"): string => {
@@ -180,6 +182,7 @@ class World {
       await this.commitFile(`a-p${p}.txt`, "a\nedited by the cut-off turn\n", `turn ${String(req.turnIndex)} edits a-p${p}.txt`);
       await this.commitFile(`half-p${p}.txt`, "half of the turn\n", `turn ${String(req.turnIndex)} part`);
       await writeFile(join(this.repo, `loose-p${p}.txt`), "uncommitted work of the cut-off turn\n", "utf8");
+      this.cutOffWorkDone = true;
       if (behaviour === "hang") return new Promise<RawInvocationResult>(() => undefined);
       return runProcess(withoutProcessTreeProbe({ ...o, command: process.execPath, args: ["-e", "setTimeout(() => undefined, 60000)"] }));
     }
@@ -257,7 +260,9 @@ async function buildTemplate(behave: (req: TurnRequest) => Behaviour, hang: bool
   const approved = await startOsaBuild({ repo_dir: repo, run_id: plan.run_id, spec_sha256: specSha, decision: "lock", accept_risky_assumptions: false }, deps);
   assert.ok(!("refusal" in approved) && approved.status === "started", JSON.stringify(approved));
   if (hang) {
-    for (const end = Date.now() + PIPELINE_WAIT_MS; Date.now() < end && !world.calls.some((c) => c.req.provider === "claude-code"); ) await new Promise((r) => setTimeout(r, 100));
+    // Not just until the call is made: the hung turn goes on to commit, and a copy taken meanwhile holds half its work or git's lock.
+    for (const end = Date.now() + PIPELINE_WAIT_MS; Date.now() < end && !world.cutOffWorkDone; ) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(world.cutOffWorkDone, "the hung turn never finished its work");
     // The server "died" while the turn ran: its jobs are gone, and the run lock names a process that no longer exists.
     forgetJobsAsIfRestarted();
   } else {
@@ -309,7 +314,8 @@ const copies: Started[] = [];
 async function copyOf(kind: Kind): Promise<Started> {
   const t = await templateOf(kind);
   const repo = await mkdtemp(join(tmpdir(), "osa-turn-resume-"));
-  await cp(t.repo, repo, { recursive: true });
+  // The hung template's live monitor is still ticking, so its temporary files come and go.
+  await cp(t.repo, repo, { recursive: true, filter: (path) => !path.endsWith(".tmp") });
   const world = new World();
   world.repo = repo;
   const copy = { repo, runId: t.runId, specSha: t.specSha, world, deps: world.deps() };
@@ -389,11 +395,7 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   assert.ok(!("refusal" in carried) && carried.status === "started", JSON.stringify(carried));
   await waitForJobs();
 
-  // If the carry-on ended without calling a provider, say what the run reported, instead of a TypeError on `undefined` that hides the reason.
-  if (s.world.calls.length === 0) {
-    assert.fail(`the carry-on called no provider; the run says: ${JSON.stringify(await osaRunStatus({ repo_dir: s.repo, run_id: s.runId }).catch((e: unknown) => `(status unavailable: ${String(e)})`))}`);
-  }
-  const first = s.world.calls[0] as Call;
+  const first = await firstCallOf(s);
   assert.equal(first.req.archetype, "executor");
   assert.equal(first.req.provider, "claude-code", "the first call on resume is the stalled turn");
   assert.ok(adjacent(first.args, "--resume", recordedId), `--resume ${recordedId}: ${first.args.join(" ")}`);
@@ -428,6 +430,14 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   assert.ok(resumedRecord.repo.commits.includes(stoppedAt));
   assert.equal(await readFile(join(s.repo, "a-p1.txt"), "utf8"), "a\nedited by the cut-off turn\n");
 });
+
+/** The first provider call of a carry-on. If it ended without one, the failure says what the run reported, not a TypeError on `undefined`. */
+async function firstCallOf(s: Started): Promise<Call> {
+  if (s.world.calls.length === 0) {
+    assert.fail(`the carry-on called no provider; the run says: ${JSON.stringify(await osaRunStatus({ repo_dir: s.repo, run_id: s.runId }).catch((e: unknown) => `(status unavailable: ${String(e)})`))}`);
+  }
+  return s.world.calls[0] as Call;
+}
 
 /** Starts the carry-on, waits for its job, and returns the run's status text. */
 async function carryOn(s: Started, extra: { accept_cut_off_head?: string; session_id?: string } = {}): Promise<string> {
@@ -497,7 +507,7 @@ scenario("AC15: a run recorded before the ledger existed resumes at the first un
   const carried = await startOsaBuild({ repo_dir: s.repo, run_id: s.runId, spec_sha256: s.specSha, decision: "lock", accept_risky_assumptions: false, accept_cut_off_head: git(s.repo, "rev-parse", "HEAD") }, s.deps);
   assert.ok(!("refusal" in carried) && carried.status === "started", JSON.stringify(carried));
   await waitForJobs();
-  const first = s.world.calls[0] as Call;
+  const first = await firstCallOf(s);
   assert.equal(first.req.provider, "claude-code", "slot 0 finished (its record is on the branch), so the first call is slot 1");
   assert.ok(!first.args.includes("--resume") && !first.args.includes("--session-id") || adjacent(first.args, "--session-id", "00000000-0000-4000-8000-000000000001"), first.args.join(" "));
   assert.ok(!first.args.includes("--resume"), "no conversation is reopened for a run with no recorded session id");

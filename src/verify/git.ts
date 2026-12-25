@@ -319,21 +319,28 @@ export async function workingTreeChanges(
 }
 
 /**
- * [DET] `git add -A` (undoing `excludeDirs` and always `.osa/` again with `git reset`) followed by
+ * Keeps `git add -A` from even opening the files under `.osa/`. They are rewritten and renamed while OSA runs (the live turn record is written in the
+ * background), and an `add` that reads one mid-write fails as a whole ("short read while indexing", "unable to stat"). Unstaging them afterwards is
+ * too late for that. The `[a]` is on purpose: a plain `:(exclude,top).osa` names the directory, which makes `git add` exit 1 when the repository
+ * ignores it; a wildcard names nothing.
+ */
+const SKIP_OSA_PATHSPEC = ":(exclude,top,glob).os[a]/**";
+
+/**
+ * [DET] `git add -A` (skipping `.osa/`, then undoing `excludeDirs` and always `.osa/` again with `git reset`) followed by
  * `git commit -m <message>`, returning the new commit's full object id. `-A` is what makes this
  * total over all three change kinds {@link workingTreeChanges} detects -- modifications, additions
  * *and* deletions -- so the resulting commit is exactly "the working tree as the turn left it".
  *
- * The exclusion is applied as a second `git reset -- <dir>` pass rather than as an `:(exclude)`
- * pathspec on the `git add` itself, and that is a bug fix, not a stylistic choice.
- * `git add -A -- ':(top)' ':(exclude,top).osa'` **exits 1** whenever the excluded directory
+ * The `excludeDirs` are unstaged by a second `git reset -- <dir>` pass rather than named as `:(exclude)` pathspecs on the `git add` itself, and
+ * that is a bug fix, not a stylistic choice. `git add -A -- ':(top)' ':(exclude,top).osa'` **exits 1** whenever the excluded directory
  * also happens to be listed in the repo's own `.gitignore`: naming a path in *any* pathspec, even a
  * negative one, trips `git add`'s "the following paths are ignored by one of your .gitignore files"
  * check. [Observed directly against a real repo: staging was still entirely correct in every case
  * -- the excluded directory was never added -- but the non-zero exit made this wrapper throw, which
  * killed a real end-to-end run whose target repo sensibly gitignored `.osa/`. Neither
  * `-c advice.addIgnoredFile=false` nor `--ignore-errors` changes the exit code; both only suppress
- * the text.]
+ * the text.] `.osa/` alone is also skipped by the `add`, through {@link SKIP_OSA_PATHSPEC}, which does not trip that check.
  *
  * `git reset -q -- <dir>` has exactly the right semantics for undoing the over-broad `add` in both
  * possible states, and was verified against both: when the directory is absent from `HEAD` its
@@ -356,7 +363,7 @@ export async function stageAllAndCommit(
   message: string,
   excludeDirs: readonly string[] = [],
 ): Promise<string> {
-  const added = await git(repoDir, ["add", "-A", "--", ":(top)"]);
+  const added = await git(repoDir, ["add", "-A", "--", ":(top)", SKIP_OSA_PATHSPEC]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add -A failed in ${repoDir}: ${added.stderr.trim()}`, {
       repoDir,
@@ -517,7 +524,7 @@ export async function uncommittedPaths(repoDir: string, excludeDirs: readonly st
     } catch {
       await step(["read-tree", base]);
     }
-    await step(["add", "-A", "--", ":(top)"]);
+    await step(["add", "-A", "--", ":(top)", ...(excludeDirs.includes(OSA_DIR_NAME) ? [SKIP_OSA_PATHSPEC] : [])]);
     if (excludeDirs.length > 0) {
       await step(["reset", "--quiet", "--", ...excludeDirs.map((d) => `:(top)${d}`)]);
     }
