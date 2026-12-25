@@ -38,6 +38,9 @@ const list = [
   ["existing files are looked up from the top", "src/dispatch/combine-record.ts", "`${rev}:./${path}`", "`${rev}:${path}`", SUB],
   ["hand-over commits are read with names from the top", "src/osa/parallel-phase.ts", ".map(await projectNames(repoDir))", "", SUB],
 ];
+const [part, parts] = (process.env.PART ?? "0/1").split("/").map(Number); // PART=0/4: every fourth damage only
+if (process.env.START_ONLY) list.splice(0, list.length, ...list.filter((x) => x[4] === START));
+list.splice(0, list.length, ...list.filter((_, i) => i % parts === part));
 const root = mkdtempSync(join(tmpdir(), "ks-damage-"));
 let next = 0; const result = [];
 const run = (dir, tests) => new Promise((r) => execFile(process.execPath, ["--test", "--test-concurrency=2", ...tests], { cwd: dir, maxBuffer: 1e9, env: { ...process.env, NODE_TEST_CONTEXT: undefined } }, (err, out) => r({ code: err ? 1 : 0, failed: [...out.matchAll(/^\s*(?:not ok \d+ - |✖ )(.*)$/gm)].map((m) => m[1]).filter((n) => !/\.test\.ts|failing tests/.test(n)) })));
