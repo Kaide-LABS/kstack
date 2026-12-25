@@ -9,7 +9,9 @@ Run each with a clean PATH, an empty HOME and `KS=<a copy of the repository with
 | `repair.diff` | the repairs, tried: blocker 1, the unsteady test, the guard's margin |
 | `nested.ts` | a run in a folder, then one at the top |
 | `loss.ts`, `redo.ts` (needs `redo-fake.diff`), `two.ts`, `names.ts` | a person's work beside a build; two projects at once; odd folder names, links, worktrees |
-| `gate-config.ts`, `limits.ts` | a config that changes at the approval; random pairs of configs |
+| `empty.ts` | whole runs in a new, empty folder and in one with odd signs |
+| `gate-config.ts` | a config that changes while a run waits for its approval |
+| `limits.ts`, `resume-limit.ts`, `resume-limit-build.ts` (`CAP=14000`) | random pairs of configs; a limit raised before `continue` |
 | `ordinary.ts`, `terminal.ts` | ordinary use, for `main` and the join |
 | `damages.mjs` | 32 damages: `node damages.mjs <copy> <copy> ...` |
 

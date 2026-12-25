@@ -1,0 +1,5 @@
+// A new, still empty folder of a repository as the project; and a project folder with odd signs; one builder and several, whole runs.
+import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
+const root = process.env.KS as string; const k = await import(root + "/src/acp/client-kit.test.ts");
+await Promise.all([[false, "new"], [true, "new"], [true, "ä [1] 'x' $y"]].map(async ([parts, name]) => { const h = await k.startAgent({ parts }); try { const top = await k.repo(); const d = join(top, name as string); mkdirSync(d); writeFileSync(join(top, "beside.txt"), "mine, never added\n");
+  const r = await k.approve(h, await k.atGate(h, d)); console.log(JSON.stringify(name), parts ? "several" : "one", "->", /FINISHED OK/.exec(r.text)?.[0] ?? r.text.slice(0, 600), "| status", JSON.stringify(k.git(top, "status", "--porcelain")), "| warnings about beside:", /beside\.txt/.test(r.text)); } catch (e) { console.log(name, parts, String(e).slice(0, 300)); } finally { await h.stop(); } }));
