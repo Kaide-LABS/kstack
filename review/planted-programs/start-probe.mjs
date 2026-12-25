@@ -158,7 +158,7 @@ if (WIN) {
   for (const e of WIN ? [".exe"] : [""]) { plant(b, "node", e); plant(b, "git", e); plant(pj, "node", e); plant(pj, "git", e); }
   mkdirSync(join(T, "real-npm"), { recursive: true });
   if (WIN) shim(join(T, "real-npm")); else { writeFileSync(join(T, "real-npm", "kstool"), `#!/usr/bin/env node\nconsole.log("x")\n`); chmodSync(join(T, "real-npm", "kstool"), 0o755); }
-  const script = `try{require("node:child_process").execFileSync("git",["--version"])}catch{}`;
+  const script = `try{require("node:child_process").execFileSync("git",["status"],{stdio:"ignore"})}catch{}`;
   // On Windows a planted node.exe is recognised by its folder, so the honest node beside it must not be.
   for (const [n, path] of [["bare working folder", `.${S}${join(T, "real-npm")}${S}${PATH0}`], ["node_modules/.bin first, as npx sets PATH", `${b}${S}${join(T, "real-npm")}${S}${PATH0}`]]) {
     await planted(`node started by an npm-installed tool: ${n}`, pj, path);

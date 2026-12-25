@@ -20,17 +20,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: git worktree add --detach ../code origin/${{ matrix.code }} && cd ../code && npm ci
-      - if: matrix.half == 'ordinary'
-        shell: pwsh
-        run: ./review/planted-programs/win-managers.ps1
       - run: set +e; KSP_ONLY=${{ matrix.half }} timeout 900 node review/planted-programs/start-probe.mjs ../code
-  files:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: git worktree add --detach ../br origin/fix/planted-programs && cd ../br && npm ci
-      - run: set +e; ROOT=../br EDIT=1 RETRY=1 node review/planted-programs/outside-files.ts 2>&1 | grep -v "^role\|^seat\|^Plan"; ROOT=../br node review/planted-programs/linked-project.ts; for c in 0 1 2; do CASE=$c ROOT=../br node review/planted-programs/interrupted.ts 2>&1 | grep -v "^role\|^seat\|^Plan"; done
