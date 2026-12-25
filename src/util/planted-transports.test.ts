@@ -13,7 +13,7 @@ import { TEST_MS, go, say, startAgent } from "../acp/client-kit.test.ts";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
 import { blobContentAt, commitPaths, workingTreeChanges } from "../verify/git.ts";
 import { afterApproval, beforeApproval, runProcess } from "./exec.ts";
-import { NO_FETCHING } from "./git-switches.ts";
+import { NO_FETCHING, missingHistory } from "./git-switches.ts";
 
 type Setting = readonly [name: string, value: string];
 const slashes = (path: string): string => path.replaceAll("\\", "/");
@@ -97,7 +97,7 @@ test("every transport is closed before the approval, by each of the two locks al
     const dir = await tempDir(t, "ks-lazy-");
     git(dir, "init", "-q");
     const blob = await loseAFile(dir, [url("evil::x")]);
-    return /lazy fetching disabled/.test(spawnSync("git", ["cat-file", "blob", blob], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_NO_LAZY_FETCH } }).stderr);
+    return !/remote-evil/.test(spawnSync("git", ["cat-file", "blob", blob], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_NO_LAZY_FETCH } }).stderr);
   })();
   for (const [name, door] of Object.entries(DOORS)) {
     const { program, ran } = await planter(t);
@@ -123,6 +123,14 @@ test("every transport is closed before the approval, by each of the two locks al
       assert.deepEqual(await ran(), ["ran"], `${name}: by hand it does start, so this test can see it`);
     }
   }
+});
+
+test("the person reads what is missing in every wording of git, and nothing of the kind when git fails for another reason", () => {
+  const id = "ce013625030ba8dba906f756967f9e9ca394464a";
+  for (const said of ["warning: lazy fetching disabled; some objects may not be available", "fatal: transport 'ext' not allowed", `fatal: git cat-file ${id}: bad file`, `fatal: unable to read ${id}`, `fatal: unable to read tree (${id})`, `error: invalid object 100644 ${id} for 'a.txt'`, `error: Could not read ${id}`]) {
+    assert.match(missingHistory(`first line\n${said}\n`) ?? "", /^KStack: a part of this project's Git history is missing/, said);
+  }
+  for (const said of ["", "fatal: path 'a.txt' does not exist in 'HEAD'", "fatal: Not a valid object name HEAD:./a.txt", "fatal: bad revision 'x'", "error: pathspec 'x' did not match any file(s) known to git"]) assert.equal(missingHistory(said), null, said);
 });
 
 test("a worktree and a submodule with settings of their own fetch nothing either, also when an AI tool calls git there", { timeout: 60_000 }, async (t) => {

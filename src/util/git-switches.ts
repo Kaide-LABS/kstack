@@ -20,9 +20,12 @@ export const NO_MONITOR: readonly GitSetting[] = [["core.fsmonitor", "false"]];
  */
 export const NO_FETCHING = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: `none-${randomUUID()}` } as const;
 
-/** What the person reads when git failed because {@link NO_FETCHING} kept it from getting something; null when it failed for another reason. */
+/** How git says that it needs an object it has not got: with a word about {@link NO_FETCHING}, which newer versions leave out, or only as a broken file. */
+const MISSING = /lazy fetching disabled|transport '.*' not allowed|^fatal: git cat-file [0-9a-f]{40,64}: bad file|unable to read (?:tree |sha1 file of .*)?\(?[0-9a-f]{40,64}|invalid object \d+ [0-9a-f]{40,64} for |could not read [0-9a-f]{40,64}/im;
+
+/** What the person reads when git failed because a part of the history is missing; null when it failed for another reason. */
 export function missingHistory(stderr: string): string | null {
-  if (!/lazy fetching disabled|transport '.*' not allowed/.test(stderr)) return null;
+  if (!MISSING.test(stderr)) return null;
   return (
     "KStack: a part of this project's Git history is missing on this computer, and before you approve the build KStack lets git fetch nothing. " +
     "If you trust the folder, get everything with `git fetch --refetch --no-filter` in it, then try again. Git said:"
