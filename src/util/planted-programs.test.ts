@@ -7,11 +7,15 @@ import assert from "node:assert/strict";
 import { chmod, copyFile, link, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import { runInstallStep } from "../dispatch/install-command.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import { fakeModel, samplePrd, tempGitRepo } from "../osa/fixtures.test.ts";
 import { FakeWorld, opts } from "../osa/legacy-world.test.ts";
 import { runOsaCommand } from "../osa/pipeline.ts";
 import { planSeats } from "../osa/seats.ts";
+import { createPin } from "../osa/test-command.ts";
+import { runTestSuite } from "../osa/test-runner.ts";
+import { suitePassesAtHead } from "../premortem/premortem.ts";
 import { gitVersion } from "../verify/git.ts";
 import { runPreflight } from "../verify/preflight.ts";
 import { runInteractive, runProcess, startLongLived } from "./exec.ts";
@@ -33,11 +37,17 @@ interface Place {
   tool(dir: string, name: string, text: string): Promise<void>;
 }
 
-/** Sets environment variables until the test ends. On Windows `process.env` does not care about case. */
+const changedIn = new WeakMap<TestContext, Set<string>>();
+
+/** Sets environment variables until the test ends. On Windows `process.env` does not care about case. Set twice in a test, the first value comes back. */
 function setEnv(t: TestContext, values: Readonly<Record<string, string>>): void {
+  const changed = changedIn.get(t) ?? new Set();
+  changedIn.set(t, changed);
   for (const [name, value] of Object.entries(values)) {
     const before = process.env[name];
     process.env[name] = value;
+    if (changed.has(name)) continue;
+    changed.add(name);
     t.after(() => {
       if (before === undefined) delete process.env[name];
       else process.env[name] = before;
@@ -424,4 +434,42 @@ test("a run in a repository whose only reachable git lies in the project says so
   setEnv(t, { PATH: join(repo, "bin") });
   await assert.rejects(runOsaCommand(opts(repo, { stopAfterPlan: true }), deps), /^UsageError: KStack did not start git: it was found only at /);
   assert.deepEqual(await p.ran(), []);
+});
+
+test("the approved test and install commands and the pre-mortem's test run find the programs of the project's virtual environment", { timeout: 90_000 }, async (t) => {
+  const p = await place(t);
+  const repo = await tempGitRepo();
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  const venv = join(repo, "venv", "bin");
+  await p.tool(venv, "kstool", "from the environment");
+  // Each command is node, which starts `kstool` by its bare name, as a test script does.
+  const calls = 'const r = require("node:child_process").spawnSync("kstool", { shell: true, encoding: "utf8" }); process.exit(r.stdout.includes("from the environment") ? 0 : 1);';
+  await writeFile(join(repo, "calls.cjs"), calls);
+  await writeFile(join(repo, "package.json"), '{"scripts":{"test":"node calls.cjs"}}\n');
+  for (const args of [["add", "calls.cjs", "package.json"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a test script"]]) {
+    assert.equal((await runProcess({ command: "git", args, cwd: repo, timeoutMs: 30_000 })).exitCode, 0);
+  }
+  setEnv(t, { PATH: `${venv}${delimiter}${process.env["PATH"] ?? ""}` });
+  const home = process.cwd();
+  process.chdir(repo);
+  try {
+    const run = "66666666-6666-4666-8666-666666666666";
+    const argv = [process.execPath, "calls.cjs"];
+    const pin = { ...createPin(run, { status: "detected", argv, source: "package.json", script: null }, OsaConfig.parse({}), new Date()), timeout_ms: 30_000, approved: true, approved_at: new Date().toISOString() };
+    assert.equal((await runTestSuite({ repoDir: repo, osaRunId: run, pin, kind: "baseline", phase: 0, phaseRunId: null })).entry.result, "passed");
+    const installed = await runInstallStep({ worktreeDir: repo, partName: "p1", installCommand: argv, timeoutMs: 30_000 });
+    assert.equal(installed.ok, true, installed.reason ?? "");
+    assert.equal(await suitePassesAtHead(repo), "passed");
+  } finally {
+    process.chdir(home);
+  }
+});
+
+test("the editor at the approval question gets a PATH without the project's folders", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "tools");
+  await mkdir(inside);
+  setEnv(t, { PATH: `${inside}${delimiter}${process.env["PATH"] ?? ""}` });
+  await writeFile(join(p.root, "check.cjs"), 'process.exit(process.env.PATH.includes("their project") ? 7 : 5);');
+  assert.equal(await runInteractive(`"${process.execPath}" "${join(p.root, "check.cjs")}"`, p.project), 5);
 });
