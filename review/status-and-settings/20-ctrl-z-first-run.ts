@@ -1,0 +1,14 @@
+// The same as 10-ctrl-z.ts for the first run in a terminal (what `harnessify "..."` uses).   ROOT=<checkout> node 20-ctrl-z-first-run.ts
+import { spawn } from "node:child_process"; import { existsSync, readFileSync } from "node:fs"; import { hostname } from "node:os"; import { join } from "node:path"; import { fileURLToPath } from "node:url";
+import { FakeWorld, Meter, config, deps, gate, model, opts, runOsaCommand, tempGitRepo } from "./kit.ts"; import { brief, control, pause, runHarnessify, setCap } from "./kit2.ts";
+const RUN = "9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e"; const [child] = process.argv.slice(2);
+const tools = (repo: string): any => { const m = new Meter(); const w = new FakeWorld(repo, RUN); const d = deps(w, config(null), model(m), m, { gateIo: gate() }); const turn = d.drive.runProcessFn; d.drive.runProcessFn = async (x: any) => { await pause(2500); return turn(x); }; return d; };
+if (child !== undefined) {
+  const d = tools(child); const r = await control.runForeground({ runsDir: join(child, ".osa/runs"), runId: RUN, pid: process.pid, host: hostname(), pollIntervalMs: 200, err: { write: () => true }, now: () => new Date(), run: () => runOsaCommand({ prompt: "make a word counter", files: [], repoDir: child, yes: true, json: false, build: true }, { ...d, runId: RUN, interactive: false }) }).catch((e: any) => ({ ok: false, problems: [e.message] }));
+  console.log(`ok=${String(r.ok)} ${brief((r.problems ?? []).join(" "), 200)}`); process.exit(0);
+}
+void opts; const repo = await tempGitRepo(); setCap(repo, null); const runsDir = join(repo, ".osa/runs"); const log = join(runsDir, RUN, "events.jsonl");
+const c = spawn(process.execPath, [fileURLToPath(import.meta.url), repo], { stdio: ["ignore", "pipe", "ignore"] }); let out = ""; c.stdout.on("data", (x: Buffer) => (out += String(x))); const ended = new Promise((ok) => c.on("exit", ok));
+for (let i = 0; i < 600 && !(existsSync(log) && readFileSync(log, "utf8").includes('"build_started"')); i++) await pause(50); await pause(3500); c.kill("SIGSTOP");
+const cli = async (verb: string): Promise<string> => { let t = ""; const io = { write: (s: string) => void (t += s) }; const { runId: _r, config: _c, gateIo: _g, ...p } = tools(repo); const code = await runHarnessify([verb, RUN], { runsDir, now: () => Date.now(), out: io, err: io, resume: (id: string, x: any) => control.defaultResume(repo, runsDir, id, x, io, { pipeline: p }) } as any); return `exit ${String(code)} ${brief(`${/status: .*/.exec(t)?.[0] ?? ""} ${/(note|error): [\s\S]*/.exec(t)?.[0] ?? (verb === "resume" ? t : "")}`, 230)}`; };
+console.log("harnessify status:", await cli("status")); for (let i = 0; i < 2; i++) console.log("harnessify resume:", await cli("resume")); c.kill("SIGCONT"); await Promise.race([ended, pause(30_000)]); console.log("fg:", out.trim() || "still runs"); console.log("harnessify status:", await cli("status")); c.kill("SIGKILL"); process.exit(0);
