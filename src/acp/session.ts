@@ -27,6 +27,7 @@ import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { runCancelScope, stopsInDoubt } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
+import { withoutMarks } from "../util/hidden-meaning.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { endOfRun, forChat, wayOutOf } from "./chat-text.ts";
@@ -76,7 +77,7 @@ const HIDDEN_TEXT = "Part of the text above looks like a password or a key, so K
 /** The mark of the redactor, as quote.ts shows it. */
 const MARK = /&#91;redacted:/;
 /** Said when only harmless words were taken out (src/util/hidden-meaning.ts): the person sees a mark there and must know what it stands for. */
-const HARMLESS_TEXT = "Where it says `[redacted: ...]` above, KStack took out a short ordinary word or a placeholder, such as `stored` or `your-key-here`, because it stands where a password can stand. It hides no instruction.";
+const HARMLESS_TEXT = "Where it says `[redacted: ...]` above, KStack took out a short ordinary word or a placeholder, such as `stored` or `your-key-here`, because it stands where a password can stand. KStack checked only that every hidden word is on its list of everyday words, not what they mean together: it can still be a weak choice, such as the password `changeme`.";
 const howToApprove = (code: string, risky: boolean): string =>
   `**To build this, reply \`approve ${code}${risky ? " with risks" : ""}\`. To stop here, reply \`reject\`.** The code belongs to exactly this summary and spec. Only a message from you in this chat counts; nothing is built until then.`;
 const CHANGED_SPEC = "The spec files are not the ones KStack wrote and summarised: they were changed, or cannot be read. So this spec cannot be approved, and nothing was built. Undo the change in the files and reply `continue` to see the summary again, or reply `reject`. After `reject`, `continue` writes the spec again (this uses your AI tools), and `new: ...` asks for something else.";
@@ -357,7 +358,7 @@ export class AcpSession {
   private gateHides(status: StatusOutput): boolean {
     const judged = readGateFile(`${osaDir(this.cwd)}/runs/${status.run_id}/mcp-gate.json`)?.hides_meaning === false;
     const summary = [...(status.tldr ?? []), status.message];
-    return hidesText(judged ? summary.map((t) => t.replace(/\[redacted:[^\]\n]*\]/g, "...")) : summary) || hidesText(status.risky_assumptions);
+    return hidesText(judged ? summary.map(withoutMarks) : summary) || hidesText(status.risky_assumptions);
   }
 
   /**
@@ -388,7 +389,7 @@ export class AcpSession {
     }
     if (code !== null && MARK.test(L.join())) L.push(HARMLESS_TEXT);
     L.push(await this.costNotes(status.seats, "A build usually takes 30 to 60 minutes."));
-    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again (this uses your AI tools; the research is kept). The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
+    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about six calls: the spec and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
 

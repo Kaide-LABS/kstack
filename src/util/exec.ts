@@ -124,13 +124,45 @@ export function cancellableSleep(ms: number): Promise<void> {
   });
 }
 
-const killGroup = (pid: number): void => {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-};
+/** How often KStack looks whether a tool that has ended left something in its group. */
+const GROUP_LOOK_MS = 100;
+
+interface LedGroup {
+  /** Signals the whole group. False when nothing of ours can be in it any more; nobody is signalled then. */
+  signal(sig: NodeJS.Signals): boolean;
+  /** Stops looking after the group: the call is over. */
+  leave(): void;
+}
+
+/**
+ * The process group a child leads (Mac and Linux). Once the child has ended and nobody is left in its group, the system may give the number to any other
+ * program, while something that left the group can still keep the call open. So from that moment on the number is never signalled again, and `empty` is called.
+ */
+function groupLedBy(child: ChildProcess, empty: () => void = () => undefined): LedGroup {
+  let ours = child.pid !== undefined && process.platform !== "win32";
+  let timer: NodeJS.Timeout | undefined;
+  const send = (sig: NodeJS.Signals | 0): boolean => {
+    if (!ours) return false;
+    try {
+      return process.kill(-(child.pid as number), sig);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "EPERM";
+    }
+  };
+  const look = (): void => {
+    if (send(0)) {
+      timer = setTimeout(look, GROUP_LOOK_MS).unref();
+      return;
+    }
+    ours = false;
+    empty();
+  };
+  child.once("exit", look);
+  return { signal: send, leave: () => clearTimeout(timer) };
+}
+
+/** Whether a child has ended: its number may be another program's then. */
+const hasEnded = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
 
 /**
  * Kills the group of an AI call when KStack ends in any way, also by force: a shell waits for the end of a pipe only KStack holds. Without a group of its own
@@ -160,8 +192,13 @@ export function stopsInDoubt(): number {
  * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere a provider CLI can be a launcher too (npm's `codex` starts
  * the real program as its child). With `group` the child leads a group, which is killed whole. Its descendants are also read from the process table while
  * they are still linked to it: without a group that is the only way to them, with one it finds those that left it. `unsure` is called when that failed.
+ * Of a child that has ended only the group is left to signal: nothing is linked to it any more, and its number may be another program's.
  */
-function killProcessTree(child: ChildProcess, group = false, unsure: () => void = () => undefined): void {
+function killProcessTree(child: ChildProcess, group: LedGroup | null = null, unsure: () => void = () => undefined): void {
+  if (hasEnded(child)) {
+    group?.signal("SIGKILL");
+    return;
+  }
   if (process.platform === "win32" && child.pid !== undefined) {
     try {
       spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {
@@ -192,7 +229,7 @@ function killProcessTree(child: ChildProcess, group = false, unsure: () => void 
       return [];
     })
     .then((pids) => {
-      if (group) killGroup(root);
+      group?.signal("SIGKILL");
       // The child may have ended while the table was read; its number is then not ours to signal, but `child.kill` knows that.
       child.kill("SIGKILL");
       for (const pid of pids) {
@@ -525,6 +562,7 @@ function spawnOnce(
     }
 
     const dismissGuard = group ? guardGroup(child) : (): void => undefined;
+    const led = groupLedBy(child, dismissGuard);
     let settled = false;
     let timedOut = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
@@ -560,10 +598,10 @@ function spawnOnce(
     let sure = true;
     const terminateTree = (): void => {
       if (o.killTree === true) {
-        void killTreeAndWait(child, childClosed).catch(() => undefined);
+        void killTreeAndWait(child, led, childClosed).catch(() => undefined);
         return;
       }
-      killProcessTree(child, group, () => (sure = false));
+      killProcessTree(child, group ? led : null, () => (sure = false));
     };
 
     const onAbort = (): void => {
@@ -593,7 +631,7 @@ function spawnOnce(
       }
       child.kill("SIGTERM");
       sigkillTimer = setTimeout(() => {
-        if (group && child.pid !== undefined) killGroup(child.pid);
+        if (group) led.signal("SIGKILL");
         child.kill("SIGKILL");
       }, SIGKILL_GRACE_MS);
     }, o.timeoutMs);
@@ -604,6 +642,7 @@ function spawnOnce(
       }
       settled = true;
       if (aborted && sure) doubtfulStops -= 1;
+      led.leave();
       dismissGuard();
       clearTimeout(killTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
@@ -709,23 +748,20 @@ function taskkillTree(pid: number): Promise<void> {
  * behind a `cmd.exe` shim, then SIGKILL on the direct child if it somehow survived. POSIX: the child was spawned `detached`, so it leads
  * its own process group; SIGTERM the group, then SIGKILL what is left of it once the child has closed or the grace is over.
  */
-async function killTreeAndWait(child: ChildProcess, closed: Promise<void>): Promise<void> {
+async function killTreeAndWait(child: ChildProcess, group: LedGroup, closed: Promise<void>): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) {
     child.kill("SIGKILL");
     return;
   }
   if (process.platform === "win32") {
+    if (hasEnded(child)) return;
     await taskkillTree(pid);
     if (pidAlive(pid)) child.kill("SIGKILL");
     return;
   }
   const signalGroup = (sig: NodeJS.Signals): void => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      child.kill(sig);
-    }
+    if (!group.signal(sig)) child.kill(sig);
   };
   signalGroup("SIGTERM");
   let graceTimer: NodeJS.Timeout | undefined;
@@ -890,15 +926,9 @@ function spawnMonitored(
     // POSIX: the child leads its own process group (`detached`), so a terminal SIGINT or the death of OSA would leave the whole provider tree
     // running, writing to the repo and spending credits. Kill the group when OSA itself is told to stop or exits, and drop the hooks on settle.
     let detachExitHooks: () => void = () => undefined;
-    const groupPid = child.pid;
-    if (process.platform !== "win32" && groupPid !== undefined) {
-      const killGroup = (): void => {
-        try {
-          process.kill(-groupPid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      };
+    const led = groupLedBy(child, () => detachExitHooks());
+    if (process.platform !== "win32" && child.pid !== undefined) {
+      const killGroup = (): void => void led.signal("SIGKILL");
       const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
       const onSignal = (sig: NodeJS.Signals): void => {
         killGroup();
@@ -931,7 +961,7 @@ function spawnMonitored(
     const terminate = (): void => {
       if (terminating) return;
       terminating = true;
-      void killTreeAndWait(child, closed)
+      void killTreeAndWait(child, led, closed)
         .catch(() => undefined)
         .then(() => killTrackedPids(a.probes))
         .catch(() => undefined)
@@ -999,7 +1029,8 @@ function spawnMonitored(
       // When this round began. A probe reads its evidence at some moment inside the round and may then take a long time to answer (a git process on a
       // loaded machine), so the evidence is no fresher than the round's start: the silence that is proven is measured to here, not to the answer's arrival.
       const roundStartedAt = now();
-      const ctx: ProbeContext = { pid: child.pid, viaCmdShim, startedAt };
+      // Nothing is linked to a child that has ended (Windows keeps the link), and its number may be another program's: then no process is looked for below it.
+      const ctx: ProbeContext = { pid: hasEnded(child) && process.platform !== "win32" ? -1 : child.pid, viaCmdShim, startedAt };
       const results = await Promise.all(
         a.probes.map((p) =>
           Promise.resolve()
@@ -1072,6 +1103,7 @@ function spawnMonitored(
       settled = true;
       clearTimers();
       if (aborted && sure) doubtfulStops -= 1;
+      led.leave();
       detachExitHooks();
       if (drainTimer !== undefined) clearTimeout(drainTimer);
       cancelSignal?.removeEventListener("abort", onAbort);

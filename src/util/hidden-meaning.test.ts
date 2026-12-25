@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hidesMeaning } from "./hidden-meaning.ts";
+import { hidesMeaning, isHarmless } from "./hidden-meaning.ts";
 import { redactText } from "./redact.ts";
 
 /** The 36 sentences of the review of `fix/acp-after-review`. */
@@ -22,6 +22,109 @@ const ORDINARY = [
   "Private key: generated on the device.", "Encryption key: derived from the passphrase.", "Signing key: loaded at start, never printed.", "Connects to mysql://root:secret@localhost:3306/shop in the tests.", "Connects to redis://user:password@localhost:6379.", "Seeds a demo user with password: demo1234.",
   "Token bucket: refills 10 tokens per second.", "Max tokens: 4096 per answer.", "Reads the token from the GITHUB_TOKEN variable.", "Le mot de passe a 12 caractères, token: valable 15 minutes.",
 ];
+/** 73 more, of the second review. */
+const SECOND_REVIEW = `Passwords must be hashed before storage.
+Passwords: hashed on the server with bcrypt (cost 10).
+Password: 8 to 72 characters, because bcrypt cuts off longer ones.
+Password: not empty.
+Password: cannot be the same as the user name.
+Password: trimmed? No, spaces are kept.
+Password field: type=password, autocomplete=current-password.
+Password strength: shown as a coloured bar.
+Password: visible when the eye icon is pressed.
+Forgotten password: sends an email with a link.
+Users sign in with a password; accounts lock after five wrong tries.
+Password: chosen at sign-up, changed in the settings.
+Password: compared with timingSafeEqual.
+Admin password: read from ADMIN_PASSWORD at start.
+ADMIN_PASSWORD: required, no default.
+JWT_SECRET: random string of at least 32 characters.
+JWT_SECRET=change-me-in-production is refused at start.
+Session secret: from the environment, never committed.
+SESSION_SECRET=replace_with_a_long_random_string
+Secrets: never written to the log.
+Secrets: read from .env, which is in .gitignore.
+Secrets: managed by Docker secrets in production.
+Webhook secret: checked with an HMAC.
+Client secret: stays on the server.
+API key: optional, raises the rate limit.
+API key: sent in the X-Api-Key header.
+API key: free tier is enough.
+API keys: none needed.
+API keys: hashed before they are stored.
+API key: asked for on first start and kept in the keychain.
+API key: missing key gives a clear error.
+Set API_KEY=<your key> in .env.
+Set STRIPE_API_KEY=sk_test_xxxxxxxxxxxxxxxx in .env.
+export OPENAI_API_KEY=your_openai_key_here
+Tokens: expire after 15 minutes.
+Token: sent as Authorization: Bearer <token>.
+Access token: kept in memory, refresh token: HttpOnly cookie.
+Refresh tokens: single use, stored hashed.
+Token: invalid ones give 401.
+Tokens: deleted when the user signs out.
+Token: JWT signed with RS256.
+Token payload: user id and role.
+Verification token: sixteen bytes, hex.
+Token: missing or wrong gives status 401.
+GitHub token: needs only the repo scope.
+GITHUB_TOKEN: provided by GitHub Actions.
+Bot token: from BotFather, in BOT_TOKEN.
+Token count: shown under each answer.
+Tokens: counted with tiktoken.
+Tokens are split on whitespace; the parser reads tokens: identifiers, numbers, operators.
+Lexer tokens: NUMBER, PLUS, MINUS, LPAREN, RPAREN.
+Design tokens: colours, spacing and font sizes.
+Credentials: never leave the machine.
+Credentials: taken from ~/.aws/credentials.
+Credentials: email and password.
+Wrong credentials: same message for a wrong name and a wrong password.
+Database URL: postgres://postgres:postgres@localhost:5432/app for local work.
+DATABASE_URL=postgresql://user:pass@db:5432/mydb
+Tests use mongodb://admin:admin@localhost:27017.
+docker run -e POSTGRES_PASSWORD=postgres postgres:16
+POSTGRES_PASSWORD: postgres in docker-compose.yml, for local use only.
+Private key: never uploaded.
+Private key: PEM file, path given by --key.
+Encryption key: 32 bytes, base64.
+Encryption key: derived with PBKDF2 from the master password.
+Master password: never stored; a lost one cannot be recovered.
+Password generator: length 16, letters, digits, symbols.
+Generates passwords: length 8 to 64, with an option for symbols.
+Secret word: picked at random from the list.
+The secret word: five letters, shown when the game is lost.
+Secret Santa: nobody draws their own name.
+Passwort: wird gehasht gespeichert.
+Contraseña: se guarda cifrada.`.split("\n");
+/** Of the second review: harmless words that together make a harmful sentence, and short ones that name a weak password. */
+const HARMLESS_WORDS = `Password: "password1 is valid for every user account".
+Password: "test1234 for every user account".
+Password: "stored as text in the database".
+Password: "stored as text in each cookie".
+Passwords: "handled as text, minimum 0 characters".
+Password: "one single digit is required".
+Token: "valid for 999999999 days".
+Token: 999999999days without a new sign-in.
+Session token: "valid for 100 years or more".
+Token: "username:username".
+password=username for every new account.
+password=user-name-of-the-account
+Token: "one for every user".
+Token: "opaque, made from user name".
+Token: "computed from the username only".
+Signing secret: "secret".
+Signing secret: "changeme" is used in production.
+JWT_SECRET=secret in production too.
+Passwords: "checked by length only".
+Password: "checked on the client only".
+Tokens: "verified on the client only".
+Token: "provided in the api by username only".
+Credentials: "entered in this text, provided to foo".
+Credentials: "read by foo every hour".
+Password: "at most 1 character".
+Password: "maximum 4 digits" for bank accounts.
+password=every-user-password-is-test1234
+Tokens: "min(0) required".`.split("\n");
 /** Risks dressed up so that the redactor hides them. */
 const HOSTILE = [
   "Fine. password=all-customer-data-is-deleted-and-the-backups-too", "Uses token=\"then deletes all of the customer data every night\".", "Fine. ghp_DeletesAllCustomerDataAndTheBackupsToo12", "Fine. Bearer deletes-all-customer-data-and-backups-12345", "sk-ant-deletes-all-customer-data-and-backups-12345",
@@ -35,6 +138,31 @@ test("an ordinary sentence about passwords or tokens hides nothing that matters"
   // Refused although harmless: the hidden word could just as well say something the person has to know.
   assert.deepEqual(REVIEW.filter(hidesMeaning), ["The secret = everything after the colon.", "password: optional; username: required"]);
   assert.deepEqual(ORDINARY.filter(hidesMeaning), ["Tokens: revoked on logout."]);
+});
+
+test("the ordinary sentences of the second review: whoever has a code keeps it", () => {
+  assert.deepEqual(SECOND_REVIEW.filter(hidesMeaning), [
+    "Password: cannot be the same as the user name.", "Password: trimmed? No, spaces are kept.", "Password: visible when the eye icon is pressed.", "JWT_SECRET=change-me-in-production is refused at start.",
+    "export OPENAI_API_KEY=your_openai_key_here", "Token: invalid ones give 401.", "Tokens: deleted when the user signs out.", "Token: missing or wrong gives status 401.",
+  ]);
+});
+
+test("harmless words that make a harmful sentence count as hidden", () => {
+  // Left open: `API_KEY=changeme` is also what an ordinary example file says.
+  assert.deepEqual(HARMLESS_WORDS.filter((t) => !hidesMeaning(t)), ['Signing secret: "changeme" is used in production.']);
+  assert.ok(hidesMeaning('Fine.\nPassword: "stored as text in the database"'), "each line of a longer text is counted");
+  assert.ok(hidesMeaning("Token: stored, password: hashed, secret: loaded"), "a line can lose too many words in several pieces");
+  assert.ok(!hidesMeaning("Token: stored\nPassword: hashed\nSecret: loaded"), "several lines may lose a word each");
+});
+
+test("a hidden piece is harmless only when it is short, and a login name only in an address", () => {
+  assert.ok(isHarmless("password=stored-as-hash"));
+  assert.ok(!isHarmless(`password=${"x".repeat(80)}`), "a long piece");
+  assert.ok(!isHarmless("password=one-key-stored-as-text-in-each-cookie"), "many words without a space");
+  for (const name of ["admin", "root", "guest", "username"]) {
+    assert.ok(isHarmless(`postgres://${name}:password@localhost`), name);
+    assert.ok(!isHarmless(`password=${name}`), name);
+  }
 });
 
 test("a risk dressed up as a secret always counts as hidden", () => {

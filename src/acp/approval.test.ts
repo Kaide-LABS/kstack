@@ -205,7 +205,7 @@ test("a fake secret cannot hide risks: the spec then has no approval code, whate
 });
 
 test("one long word dressed up as a password hides a risk too: there is no code, for the spec or the plan", { timeout: TEST_MS }, async () => {
-  await Promise.all(["password=all-customer-data-is-deleted-and-the-backups-too", "Bearer deletes-all-customer-data-and-backups-12345", "ghp_DeletesAllCustomerDataAndTheBackupsToo12"].map((risk) => withAgent({ risky: true, risk: `Fine. ${risk}` }, async (h) => {
+  await Promise.all(["password=all-customer-data-is-deleted-and-the-backups-too", "Bearer deletes-all-customer-data-and-backups-12345", "ghp_DeletesAllCustomerDataAndTheBackupsToo12", 'Password: "password1 is valid for every user account"'].map((risk) => withAgent({ risky: true, risk: `Fine. ${risk}` }, async (h) => {
     const dir = await repo();
     const { id, gate } = await atGate(h, dir);
     assert.match(gate, /This spec cannot be approved, and nothing was built[\s\S]*took it out[\s\S]*Reply `reject`/, risk);
@@ -233,9 +233,11 @@ test("`rewrite` has only a spec that hides something written again: the research
     assert.match(gate, /This spec cannot be approved[\s\S]*Reply `rewrite`/);
     const calls = async (): Promise<string[]> => (await readFile(join(h.dir, "calls.txt"), "utf8")).split("\n").filter((c) => c !== "");
     const before = await calls();
+    assert.match(gate, /about six calls: the spec and its reviews, and two that check and sum up the research again/);
     const again = (await say(h, id, "rewrite")).text;
     assert.match(again, /Deletes customer data after 30 days\.[\s\S]*To build this, reply/);
     const paid = (await calls()).slice(before.length);
+    assert.equal(paid.length, 6, "as many as the chat says");
     assert.ok(paid.includes("spec") && !paid.some((c) => c === "intake" || c.startsWith("research:")), paid.join());
     assert.match((await say(h, id, "rewrite")).text, /not taken as an approval/, "a spec that can be approved is not written again");
     assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
@@ -246,7 +248,8 @@ test("ordinary words about passwords that the redactor hides leave the code, and
   await withAgent({ risky: true, goal: "A login page. Password: between 8 and 64 characters.", risk: "Uses JWT tokens: access (15 min) and refresh (7 days).", defaulted: "Set API_KEY=your-key-here in the .env file." }, async (h) => {
     const dir = await repo();
     const { id, gate } = await atGate(h, dir);
-    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*To build this, reply/);
+    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*not what they mean together[\s\S]*To build this, reply/);
+    assert.doesNotMatch(gate, /hides no instruction/);
     assert.doesNotMatch(h.stdout(), /between 8|your-key-here`? in the/, "nothing is shown that the redactor hides");
     // The summary is read back from the run's saved state then, without the hidden words.
     await say(h, id, "reject");
@@ -255,8 +258,40 @@ test("ordinary words about passwords that the redactor hides leave the code, and
   });
 });
 
+test("a new spec that hides something else at the same place is judged by itself", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, risk: "Password: stored", riskLater: "Password: Drop_all_tables" }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /To build this, reply/);
+    const [run = ""] = await readdir(join(dir, "runs"));
+    const file = join(dir, ".osa", "runs", run, "mcp-gate.json");
+    const verdict = async (): Promise<unknown> => (JSON.parse(await readFile(file, "utf8")) as { hides_meaning: unknown }).hides_meaning;
+    assert.equal(await verdict(), false);
+    await appendFile(join(dir, "runs", run, "spec", "PHASE_1_SPEC.md"), "\nchanged\n");
+    await say(h, id, "reject");
+    assert.match((await say(h, id, "continue")).text, /This spec cannot be approved/);
+    assert.equal(await verdict(), true);
+  });
+});
+
+test("the risks are looked at by themselves: one that hides something keeps the code away, also when the summary says nothing of it", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true }, async (h) => {
+    const dir = await repo();
+    const { id } = await atGate(h, dir);
+    const [run = ""] = await readdir(join(dir, "runs"));
+    // The risks of the plan are read from its file, the summary was written before.
+    const plan = join(dir, "runs", run, "baby-prd.md");
+    const was = await readFile(plan, "utf8");
+    await writeFile(plan, was.replaceAll("Input files may contain personal data and are never uploaded.", "Password: Drop_all_tables"));
+    const now = (await say(h, id, "continue")).text;
+    assert.match(now, /Risky assumptions to decide:[\s\S]*redacted[\s\S]*This spec cannot be approved/);
+    await writeFile(plan, was);
+    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+  });
+});
+
 test("a spec that only speaks of passwords and tokens is approved as usual", { timeout: TEST_MS }, async () => {
-  await withAgent({ risky: true, goal: "A login page. Passwords: stored as hashes. Password: minimum 8 characters. API tokens expire after 30 days.", risk: "Token: expires after 15 minutes; the reset link and the API key are sent by e-mail, and credentials: stored in the OS keychain." }, async (h) => {
+  await withAgent({ risky: true, goal: "A login page. Passwords: stored as hashes. API tokens expire after 30 days.", defaulted: "Password: minimum 8 characters.", risk: "Token: expires after 15 minutes; the reset link and the API key are sent by e-mail." }, async (h) => {
     const { id } = await atGate(h, await repo());
     assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
   });

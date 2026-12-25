@@ -51,7 +51,7 @@ import { loadOsaConfig } from "../../util/config-file.ts";
 import { buildFreshnessWarning } from "../../verify/build-stamp.ts";
 import { runCancelScope, runWithWholeCommits } from "../../util/exec.ts";
 import { osaDir } from "../../util/paths.ts";
-import { hidesMeaning } from "../../util/hidden-meaning.ts";
+import { hidesMeaning, withoutMarks } from "../../util/hidden-meaning.ts";
 import { redactJson, redactText } from "../../util/redact.ts";
 
 // ---- schemas ---------------------------------------------------------------------------------------------------------------------
@@ -613,9 +613,10 @@ function makeWaitingGate(repoDir: string, runId: string, late: LateBuildOptions)
       const gateFile = `${osaDir(repoDir)}/runs/${runId}/mcp-gate.json`;
       mkdirSync(dirname(gateFile), { recursive: true });
       const tldr = redactText(text).split("\n");
-      // A summary shown again comes from the run's saved state, without what was taken out of it: then the first answer still holds.
+      // A summary shown again comes from the run's saved state, partly without what was taken out of it: the first answer still holds for the marks in it. What
+      // is taken out only now is judged by itself: a new spec can hide something else at the same place, and look the same.
       const before = readGateFile(gateFile);
-      const hides = before?.hides_meaning === false && before.tldr?.join("\n") === tldr.join("\n") ? false : hidesMeaning(text);
+      const hides = before?.hides_meaning === false && before.tldr?.join("\n") === tldr.join("\n") ? hidesMeaning(withoutMarks(text)) : hidesMeaning(text);
       writeFileSync(gateFile, JSON.stringify({ tldr, hides_meaning: hides, created_at: new Date().toISOString() }, null, 2) + "\n", "utf8");
     },
     confirm(): Promise<boolean> {

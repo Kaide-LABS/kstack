@@ -139,7 +139,7 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 | `approve 7f3a`, with **the code shown under the spec** | The build starts, usually 30 to 60 minutes |
 | `approve 7f3a with risks`, or `accept 1`, `correct 2: ...` and `approve 7f3a` on lines of their own | The same, when the spec has risky assumptions |
 | `reject` | Nothing is built. The spec is kept |
-| `rewrite`, only when KStack says that a spec cannot be approved | The spec is written again. The research is kept |
+| `rewrite`, only when KStack says that a spec cannot be approved | The spec is written again, usually with six AI calls. The research itself is kept |
 | `continue` | Carries on a stopped run, or shows the spec again |
 | `new: ...` | Rejects the spec that waits, or leaves a run that was stopped before its build, and asks for something else |
 | Anything else once the chat has had a build | Nothing starts. KStack shows your message with a code; `new 4c1e` makes a plan from it |
@@ -168,8 +168,10 @@ With a button, a build could therefore start with nobody having read the plan. S
 - Text the app adds is removed first. T3 Code wraps the first message in its own instructions and adds a block about itself; neither can count as an approval or end up in your request.
 - The summary is shown complete. Nothing is left out of it, except secrets such as passwords. What was taken out is marked `[redacted: ...]`. A risk can be
   dressed up as a password, so there is no code when anything that can matter was taken out of the summary, a risk or an assumption. Harmless are only short pieces in which every word is on a fixed list
-  (`src/util/hidden-meaning.ts`), such as "hashed", "between" or `your-key-here`; the chat then says what the mark stands for, and the code is there. So most sentences about passwords and tokens are fine, but
-  not all: "password: optional" hides a word that matters. The way out is `rewrite`: only the spec is written, and paid for, again. The new spec may say the same; then `reject`, and send the request again.
+  (`src/util/hidden-meaning.ts`), such as "hashed", "between" or `your-key-here`, and no line may lose more than three words. The chat then says what the mark stands for, and the code is there. This checks
+  words, not what they mean: a weak choice, such as the password `changeme`, can still stand behind a mark. Most sentences about passwords and tokens are fine, but not all: "password: optional" hides a word
+  that matters, and two such sentences in one line can hide too many. The way out is `rewrite`: the spec is written again. That usually pays for six AI calls: the spec and its reviews, and two that check and
+  sum up the research again; the research itself is kept. The new spec may say the same; then `reject`, and send the request again.
 - **The quote bar.** What comes from the plan, the spec or an AI tool is shown behind a quote bar, or as a code block, with its links, pictures and formatting switched off, because it can contain text from web pages.
   KStack itself speaks only outside the bar. If text *inside* a bar tells you to approve something, do not trust it.
 - If the spec files change while they wait, or before the first builder starts, nothing is built from them. KStack says so. Undo the change and reply `continue`, or reply `reject`; `continue` then writes the spec again.
@@ -225,16 +227,19 @@ second builder to do the same for. They look like this:
 ```
 git -C "the folder" status
 git -C "the folder" checkout -b kept-1a2b3c4d-main
-git -C "the folder" update-ref refs/heads/main <the point before> <the last commit>
+git -C "the folder" push --no-verify --receive-pack="git ..." --force-with-lease=refs/heads/main:<the last commit> . <the point before>:refs/heads/main
 git -C "the folder" checkout --no-overwrite-ignore main --
 ```
 
-- The first shows changes that are not committed. The second gives the commits a branch of their own. The third moves your branch back to the point before them, but only if nothing was added to it meanwhile.
-  The fourth goes back to your branch.
+- The first shows changes that are not committed. The second gives the commits a branch of their own. The third moves your branch back to the point before them, but only if nothing was added to it meanwhile,
+  and only once the second has worked. It pushes to the folder itself (the `.`), so nothing leaves your computer. The fourth goes back to your branch.
 - **None of these lines forces anything.** Changes that are not committed stay, also when you staged one version and then went on editing. If a file of yours is in the way, also one git ignores, git names it
   and leaves it alone. Copy it somewhere else, undo your change in it (delete the file if git calls it untracked), and run the last line again.
 - A commit you make in between stays on the `kept-...` branch. You are on that branch until the last line has worked.
+- When your folder is on no branch (a "detached HEAD"), there are three lines, and git cannot refuse the last one if you run it too early. The chat then says: keep to the order.
 - While a merge or rebase of yours is not finished, KStack shows no lines and says so.
+- If KStack was killed by force while it put the work of several builders together, its own merge is still open in your project. The chat then shows a line that puts it aside (`git stash push`), and one that
+  brings back what you changed yourself meanwhile. The builders' work stays on their own branches, and `continue` puts it together again.
 - With several builders KStack puts their work together in your project, and refuses while there are changes of yours that are not committed. The chat then shows the line that puts them aside (`git stash`)
   and the one that brings them back after the build. If git cannot bring them back because the build changed the same files, it keeps them put aside, and the chat says what to do. In a project that is a
   subfolder of a larger repository the line also covers changes beside it. (Building with several builders does not work there yet: the builders do not find the spec. Use one builder,

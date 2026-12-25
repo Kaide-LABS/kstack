@@ -248,3 +248,109 @@ test("an AI call ends with KStack: at Ctrl+C, a closed terminal, a polite kill a
     }
   });
 });
+
+/** The watcher shells that stand beside the call of this process number. */
+const watchersOf = async (pid: number): Promise<string[]> =>
+  (await runProcess({ command: "ps", args: ["-A", "-o", "args="], cwd: "/", timeoutMs: 10_000 })).stdout.split("\n").filter((l) => l.includes("kstack-guard") && l.trim().endsWith(` ${String(pid)}`));
+
+test("the watcher beside an AI call is there while it works, and sent away after it", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  await withTmp(async (dir) => {
+    const go = join(dir, "go");
+    const file = join(dir, "pid");
+    // It leaves something quiet in its group: the watcher goes because the call is over, not because the group is empty.
+    const run = runCancelScope(new AbortController().signal, () => runProcess({ command: "/bin/sh", args: ["-c", `sleep 5 > /dev/null 2>&1 & echo $$ > ${file}.new; mv ${file}.new ${file}; while [ ! -e ${go} ]; do sleep 0.05; done`], cwd: dir, timeoutMs: 30_000, ownGroup: true }));
+    while (!existsSync(file)) await new Promise((r) => setTimeout(r, 20));
+    const pid = Number(await readFile(file, "utf8"));
+    assert.equal((await watchersOf(pid)).length, 1);
+    await writeFile(go, "");
+    await run;
+    for (let i = 0; i < 40 && (await watchersOf(pid)).length > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(await watchersOf(pid), []);
+  });
+});
+
+test("the time limit ends the whole group of an AI call, also what ignores the first signal", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  await withTmp(async (dir) => {
+    const file = join(dir, "pid");
+    // The program behind the launcher holds the output, as npm's launchers let it.
+    const inner = `process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    const script = await writeScript(dir, "l.mjs", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", ${JSON.stringify(inner)}], { stdio: "inherit" }); setInterval(() => {}, 1000);\n`);
+    const r = await runCancelScope(new AbortController().signal, () => runProcess({ command: process.execPath, args: [script], cwd: dir, timeoutMs: 3_000, ownGroup: true }));
+    const pid = Number(await readFile(file, "utf8"));
+    try {
+      assert.equal(r.timedOut, true);
+      assert.deepEqual(await waitDead([pid], 3_000), []);
+    } finally {
+      killQuietly(pid);
+    }
+  });
+});
+
+/** A tool that ends at once and leaves a helper in a group of its own, which holds the tool's output for `seconds`. */
+const leavesHelper = async (dir: string, seconds: number): Promise<{ script: string; tool: () => Promise<Pids> }> => {
+  const file = join(dir, "left.json");
+  const script = await writeScript(dir, "left.mjs", [
+    'import { spawn } from "node:child_process";', 'import { renameSync, writeFileSync } from "node:fs";',
+    `const c = spawn("/bin/sleep", ["${String(seconds)}"], { stdio: "inherit", detached: true });`, "c.unref();",
+    `writeFileSync(${JSON.stringify(`${file}.new`)}, JSON.stringify({ provider: process.pid, grandchild: c.pid }));`, `renameSync(${JSON.stringify(`${file}.new`)}, ${JSON.stringify(file)});`,
+  ].join("\n"));
+  return { script, tool: async () => {
+    while (!existsSync(file)) await new Promise((r) => setTimeout(r, 20));
+    const pids = await readPids(file);
+    assert.deepEqual(await waitDead([pids.provider], 5_000), []);
+    // The look at the group follows the end of the tool.
+    await new Promise((r) => setTimeout(r, 300));
+    return pids;
+  } };
+};
+
+test("once a tool has ended and its group is empty, its number is never signalled again: not at a stop, the time limit or the end of KStack", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  const kill = process.kill;
+  const cases = (["AI call", "whole tree", "builder"] as const).flatMap((kind) => (["stop", "time limit"] as const).map((how) => ({ kind, how })));
+  await withTmp(async (top) => {
+    const calls = await Promise.all(cases.map(async ({ kind, how }) => {
+      const dir = await mkdtemp(join(top, "case-"));
+      const l = await leavesHelper(dir, 9);
+      const abort = new AbortController();
+      const more = kind === "AI call" ? { ownGroup: true } : kind === "whole tree" ? { killTree: true } : { activity: { stallMs: 60_000, pollMs: 50, probes: [processTreeProbe()], killDrainMs: 200 } };
+      const run = runCancelScope(abort.signal, () => runProcess({ command: process.execPath, args: [l.script], cwd: dir, timeoutMs: how === "stop" ? 40_000 : 3_500, ...more }));
+      return { name: `${kind}, ${how}`, stop: () => (how === "stop" ? abort.abort() : undefined), run, pids: await l.tool() };
+    }));
+    const signalled: string[] = [];
+    // From here on the numbers could be anybody's. Signal 0 only asks whether one is there.
+    process.kill = ((pid: number, signal?: string | number) => {
+      const call = calls.find((c) => c.pids.provider === Math.abs(pid));
+      if (call === undefined || signal === 0) return kill.call(process, pid, signal);
+      signalled.push(`${call.name}: ${String(signal)}`);
+      return true;
+    }) as typeof process.kill;
+    try {
+      for (const c of calls) assert.deepEqual(await watchersOf(c.pids.provider), [], "the watcher would signal it when KStack ends");
+      assert.ok(!process.listeners("exit").some((f) => f.name === "killGroup"), "and so would the builders' own hook");
+      for (const c of calls) c.stop();
+      await Promise.all(calls.map((c) => c.run));
+      assert.deepEqual(signalled, []);
+    } finally {
+      process.kill = kill;
+      for (const c of calls) killQuietly(c.pids.grandchild);
+    }
+  });
+});
+
+test("a builder's helper that left its group and still holds its output was not reached: the stop is in doubt", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  await withTmp(async (dir) => {
+    const l = await leavesHelper(dir, 30);
+    const abort = new AbortController();
+    const before = stopsInDoubt();
+    const run = runCancelScope(abort.signal, () => runProcess({ command: process.execPath, args: [l.script], cwd: dir, timeoutMs: 40_000, activity: { stallMs: 40_000, pollMs: 30_000, probes: [], killDrainMs: 200 } }));
+    const pids = await l.tool();
+    try {
+      abort.abort();
+      await run;
+      assert.ok(isPidAlive(pids.grandchild));
+      assert.equal(stopsInDoubt() - before, 1);
+    } finally {
+      killQuietly(pids.grandchild);
+    }
+  });
+});

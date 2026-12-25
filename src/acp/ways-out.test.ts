@@ -101,6 +101,34 @@ test("several builders and changes of the person's own, in a project that ignore
   }
 });
 
+test("killed between the merge of the builders' work and its commit: the chat shows the line that clears KStack's own merge", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ parts: true, stepAt: "commit .*combine the parts" });
+  try {
+    const dir = await repo();
+    await writeFile(join(dir, "mine.md"), "first\n");
+    git(dir, "add", "mine.md");
+    git(dir, "commit", "-qm", "mine");
+    const id = await atGate(h, dir);
+    writeFileSync(join(h.dir, "armed"), "");
+    void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
+    await until("the step", () => existsSync(join(h.dir, "at-step")));
+    h = await killAndReopen(h, id, dir, { parts: true });
+    assert.ok(existsSync(join(dir, ".git", "MERGE_HEAD")));
+    await appendFile(join(dir, "mine.md"), "my own edit\n");
+    const refused = (await say(h, id, "continue")).text;
+    assert.match(refused, /its merge is still open in your project/);
+    const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
+    execSync(aside as string, { stdio: "ignore" });
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    execSync(back as string, { stdio: "ignore" });
+    assert.ok(built(dir));
+    assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
+    assert.equal(git(dir, "stash", "list"), "");
+  } finally {
+    await h.stop();
+  }
+});
+
 test("a build that finished as KStack was killed is announced, once, whatever is typed next", { timeout: TEST_MS }, async () => {
   for (const [first, more] of [["continue", false], ["is it done?", true]] as const) {
     let h = await startAgent({});

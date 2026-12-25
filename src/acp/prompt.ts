@@ -182,13 +182,13 @@ export function parseContinue(text: string): { readonly acceptRisks: boolean } |
 
 /** Whether a whole message is one of the short replies, and so never a request of its own. Pure. */
 export function isReplyWord(text: string): boolean {
-  return isRewrite(text) || !["change", "remark"].includes(parsePlanReply(text, []).kind);
+  return !["change", "remark"].includes(parsePlanReply(text, []).kind);
 }
 
 export type PlanReply =
   /** `code` is null for a bare `go` or `yes`: an app may have held it back since before the plan existed, so it starts nothing. */
   | { readonly kind: "go"; readonly code: string | null }
-  /** An approval, where there is only a plan and no spec yet. */
+  /** An approval, or `rewrite`, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
   /** "ok", "thanks", "looks good": see {@link isRemark}. */
@@ -206,7 +206,7 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   if (go !== null || GO.has(k)) return { kind: "go", code: go?.[1] ?? null };
   if (REJECT.has(k)) return { kind: "cancel" };
   const gate = parseGateReply(text).kind;
-  if (gate === "approve" || gate === "example" || parseContinue(text) !== null) return { kind: "too_early" };
+  if (gate === "approve" || gate === "example" || parseContinue(text) !== null || isRewrite(text)) return { kind: "too_early" };
   if (isRemark(text) && !(questions.length === 1 && SHORT_ANSWER.has(k))) return { kind: "remark" };
   const answers: Record<string, string> = {};
   let current: string | null = null;

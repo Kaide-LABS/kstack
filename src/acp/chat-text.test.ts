@@ -57,7 +57,7 @@ async function takeOff(dir: string, first: string): Promise<string[]> {
   const out = (await wayOutOf(dir, RUN, refusal(first))) as string;
   const lines = blocks(out)[1];
   assert.ok(lines !== undefined, out);
-  assert.ok(!out.includes("ffff") && !/--hard|--force| -f | -B /.test(out), "a text of an AI tool cannot choose the commit, and nothing is forced");
+  assert.ok(!out.includes("ffff") && !/--hard|--force(?!-with-lease=)| -f | -B /.test(out), "a text of an AI tool cannot choose the commit, and nothing is forced");
   return lines;
 }
 
@@ -71,6 +71,27 @@ for (const shell of SHELLS) test(`the lines go back to the point before the comm
   assert.deepEqual([git(dir, "rev-parse", "main"), git(dir, "symbolic-ref", "--short", "HEAD"), git(dir, "rev-parse", `kept-${first.slice(0, 8)}-main`)], [base, "main", first]);
   assert.deepEqual([await text(dir, "a.txt"), git(dir, "show", ":b.txt"), await text(dir, "b.txt"), await text(dir, "new.txt")], ["first\n", "my first version", "my second version\n", "my new file\n"]);
   assert.equal(await wayOutOf("/project", RUN, "No disk."), null);
+});
+
+for (const shell of SHELLS) test(`in whatever order the lines are run, also with git set to allow it, a commit of the person's stays on a branch (${shell})`, async () => {
+  const orders = [[2], [3, 2], [2, 1, 3], [2, 3, 1], [1, 2, 3], [1, 3, 2]];
+  await Promise.all(orders.map(async (order) => {
+    const { dir, first, base } = await cutOff();
+    // A branch in the way of the new name: git then refuses the second line, also in the right order.
+    const inTheWay = order[0] === 1;
+    if (inTheWay) git(dir, "checkout", "-q", "-b", "feat/x");
+    if (inTheWay) git(dir, "branch", `kept-${first.slice(0, 8)}-feat`, base);
+    git(dir, "config", "receive.denyCurrentBranch", "ignore");
+    await writeFile(join(dir, "own.txt"), "mine\n");
+    git(dir, "add", "own.txt");
+    git(dir, "commit", "-qm", "my own");
+    const mine = git(dir, "rev-parse", "HEAD");
+    const lines = await takeOff(dir, first);
+    const said = order.map((i) => run(lines[i] as string, shell));
+    assert.notEqual(git(dir, "branch", "--format=%(refname:short)", "--contains", mine), "", `${order.join()}: ${said.join()}`);
+    if (order[0] === 2) assert.match(said[0] as string, /refusing to update checked out branch/);
+    assert.equal(await text(dir, "own.txt").catch(() => "mine\n"), "mine\n");
+  }));
 });
 
 test("a file git ignores now, but the older commit has, is not overwritten", async () => {
@@ -114,6 +135,7 @@ test("a commit made between two tries stays on a branch, whichever lines are run
 test("without a branch, and in a merge that is not finished", async () => {
   const { dir, first, base } = await cutOff();
   git(dir, "checkout", "-q", "--detach");
+  assert.match((await wayOutOf(dir, RUN, refusal(first))) as string, /\*\*Keep to the order:\*\* you are on no branch/);
   for (const line of await takeOff(dir, first)) assert.equal(run(line), null, line);
   assert.deepEqual([git(dir, "rev-parse", "HEAD"), git(dir, "rev-parse", `kept-${first.slice(0, 8)}`)], [base, first]);
 
@@ -122,6 +144,39 @@ test("without a branch, and in a merge that is not finished", async () => {
   const out = (await wayOutOf(dir, RUN, refusal(first))) as string;
   assert.match(out, /No line KStack could show you would be safe now[\s\S]*merge or rebase of yours is not finished/);
   assert.deepEqual(blocks(out), []);
+  // The same merge in the way of the builders' work: it is not KStack's, so nothing is shown that would touch it.
+  const merge = (await wayOutOf(dir, RUN, "A merge is already in progress in the main repository, so nothing was merged; that merge was left as it is.")) as string;
+  assert.match(merge, /A merge of yours is not finished/);
+  assert.deepEqual(blocks(merge), []);
+});
+
+test("putting aside a file marked with `git add -N`, and getting back one that the build made too: the chat says what helps", async () => {
+  const { dir } = await cutOff();
+  const lines = async (): Promise<{ out: string; aside: string; back: string }> => {
+    const out = (await wayOutOf(dir, RUN, "The main repository has 1 untracked file outside .osa. Nothing was merged.")) as string;
+    const [aside, back] = blocks(out).flat() as [string, string];
+    return { out, aside, back };
+  };
+  await writeFile(join(dir, "b.txt"), "mine\n");
+  assert.doesNotMatch((await lines()).out, /add -N/);
+  await writeFile(join(dir, "made.txt"), "mine too\n");
+  git(dir, "add", "-N", "made.txt");
+  const { out, aside, back } = await lines();
+  assert.match(out, /`git add -N`[\s\S]*Run `git add` for it first/);
+  assert.notEqual(run(aside), null);
+  git(dir, "add", "made.txt");
+  assert.equal(run(aside), null);
+  assert.equal(run(back), null);
+  git(dir, "rm", "-q", "--cached", "made.txt");
+  assert.equal(run(aside), null);
+  await writeFile(join(dir, "made.txt"), "by the build\n");
+  git(dir, "add", "made.txt");
+  git(dir, "commit", "-qm", "build");
+  assert.match(run(back) as string, /already exists/);
+  assert.equal(await text(dir, "b.txt"), "mine\n", "everything else is back");
+  const show = /`git (show "stash@\{0\}\^3:)<the file>"`/.exec(out)?.[1] as string;
+  for (const shell of SHELLS) assert.equal(run(`git -C "${dir}" ${show}made.txt"`, shell), null);
+  assert.equal(git(dir, "show", "stash@{0}^3:made.txt"), "mine too");
 });
 
 const ODD = WINDOWS ? ["a $HOME b", "back`tick", "100%PATH%", "it's $5 (x86) & more"] : ["a $HOME b", "back`touch hacked`tick", 'quote " and \' $(id)', "back\\slash!", "it's (x86) & more"];
