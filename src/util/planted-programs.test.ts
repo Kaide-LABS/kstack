@@ -149,14 +149,21 @@ test("Windows: planted cmd.exe and taskkill.exe are not started by the shell fal
   process.chdir(home);
 });
 
-test("the editor at the approval question and a program that stays open are not taken from the project", { timeout: 60_000 }, async (t) => {
+test("a program that stays open is not taken from the project", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  for (const ext of EXTENSIONS) await p.plant(p.project, `kstool${ext}`);
+  setEnv(t, { PATH: `.${delimiter}${process.env["PATH"] ?? ""}` });
+  const open = await startLongLived({ command: "kstool", args: [], cwd: p.project });
+  await open.stop();
+  await open.exited;
+  assert.deepEqual(await p.ran(), []);
+});
+
+test("the editor at the approval question is not taken from the project", { timeout: 60_000 }, async (t) => {
   const p = await place(t);
   for (const ext of EXTENSIONS) await p.plant(p.project, `kstool${ext}`);
   setEnv(t, { PATH: `.${delimiter}${process.env["PATH"] ?? ""}` });
   assert.notEqual(await runInteractive("kstool", p.project), 0);
-  const open = await startLongLived({ command: "kstool", args: [], cwd: p.project });
-  await open.stop();
-  await open.exited;
   assert.deepEqual(await p.ran(), []);
 });
 
