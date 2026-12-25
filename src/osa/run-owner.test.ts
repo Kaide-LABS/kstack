@@ -71,6 +71,15 @@ test("a living process keeps its run, and a killed one gives it free at once", {
   await owner.release();
 });
 
+test("an owner whose run folder is removed goes on: its sign of life finds nothing and ends nothing", { timeout: 60_000 }, async (t) => {
+  const folder = await runFolder(t);
+  // Longer than two beats without the folder, then it gives the run free as usual. An error that nobody catches would end the process before "done".
+  const { child, said } = await other(t, folder, "const o = await takeRun(folder, await lookAtRun(folder)); console.log('ready'); setTimeout(async () => { await o.release(); console.log('done', o.stillOwns()); }, 5000); setTimeout(() => {}, 5500);");
+  await rm(folder, { recursive: true, force: true });
+  assert.deepEqual(await once(child, "close"), [0, null], said());
+  assert.match(said(), /done true/);
+});
+
 test("a process number that another program uses now does not lock the run", async (t) => {
   const folder = await runFolder(t);
   await leftBehind(folder, { pid: process.ppid, host: hostname() });
@@ -87,14 +96,14 @@ test("an owner on another machine: gone when it is silent, working when it gives
   await leftBehind(folder, { pid: 1, host: "a-machine-that-was-stopped" });
   assert.equal((await lookAtRun(folder, 4)).heldBy, null);
   const looking = lookAtRun(folder);
-  setTimeout(() => void utimes(join(folder, "owner.1.json"), new Date(0), new Date(0)), 600);
+  setTimeout(() => void utimes(join(folder, "owner.1.json"), new Date(0), new Date(0)).catch(() => undefined), 600);
   assert.match((await looking).heldBy ?? "", /a-machine-that-was-stopped/, "any touch counts, whatever the clock of that machine says");
 });
 
 test("a process number of another machine says nothing here: its run is not free because no such process is on this one", async (t) => {
   const folder = await runFolder(t);
   await leftBehind(folder, { pid: 2_147_483_647, host: "another-machine" });
-  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()), 300);
+  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()).catch(() => undefined), 300);
   t.after(() => clearInterval(touches));
   assert.match((await lookAtRun(folder)).heldBy ?? "", /another-machine/);
 });
@@ -116,7 +125,7 @@ test("a silent owner counts as gone after half a minute, not sooner and not much
   let waited = false;
   await lookAtRun(folder, 14, () => (waited = true));
   assert.ok(waited, "one that was touched since is waited for anew");
-  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()), 300);
+  const touches = setInterval(() => void utimes(join(folder, "owner.1.json"), new Date(), new Date()).catch(() => undefined), 300);
   t.after(() => clearInterval(touches));
   assert.notEqual((await lookAtRun(folder)).heldBy, null, "a sign of life counts again");
 });
