@@ -41,6 +41,8 @@ await each(Array.from({ length: count }, (_, i) => first + i), 3, async (seed) =
         await sleep(r(longest));
         if (r(2) === 0) { how = "stop"; stops += 1; await cancel(h, id); if (r(3) === 0) await cancel(h, id); await answer; } else {
           how = "kill"; kills += 1; h.child.kill("SIGKILL"); await h.exited;
+          // Killed after the chat had shown the result: nothing was interrupted.
+          if (/FINISHED OK/.test(h.seen(id).text(from))) { note("finished"); h = await startAgent(scenario, { dir: h.dir }); break; }
           h = await startAgent(scenario, { dir: h.dir }); await resume(h, id, dir);
         }
       } else await answer;

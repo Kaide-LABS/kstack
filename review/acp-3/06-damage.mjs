@@ -29,7 +29,7 @@ const D = [
   ["a built part is cleared", U, "if (part?.state === \"built\" || ", "if (", [un, co]],
   ["commits are cut off by a stop", G, "return commitsAreWhole() && !currentRunCancelled() ? outsideCancelScope(commit) : commit();", "return commit();", [gi]],
   ["a cancelled run still begins a commit", G, "commitsAreWhole() && !currentRunCancelled()", "commitsAreWhole()", [gi]],
-  ["terminal and MCP commits become whole too", O, "a.deps.pipeline?.stoppedAnywhere === true ? runWithWholeCommits", "true ? runWithWholeCommits", [gi, "src/mcp/tools/osa-cancel-no-work.test.ts", "src/mcp/tools/osa-cancel.test.ts"]],
+  ["terminal and MCP commits become whole too", O, "a.deps.pipeline?.stoppedAnywhere === true ? runWithWholeCommits", "true ? runWithWholeCommits", [gi, "src/mcp/tools/osa-cancel-no-work.test.ts", "src/mcp/tools/osa.test.ts"]],
   ["the reviewer's own marker stops the build", L, "if (!ownMarker && (buildResume === null", "if ((buildResume === null", [co]],
   ["hidden characters are not named", Q, "spaced(line).replace(HIDDEN,", "spaced(line).replace(/(?!)/g,", [qu, ap]],
   ["a copied label stays bold", Q, "const once = found.filter((f) => found.filter((o) => o.place === f.place).length === 1);", "const once = found;", [qu]],
