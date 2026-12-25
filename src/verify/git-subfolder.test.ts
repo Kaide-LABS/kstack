@@ -102,6 +102,7 @@ test("the disposable copy for the application check and for the test script is t
   const { dir } = await subfolder(t);
   const box = await createSandbox(dir);
   t.after(() => box.cleanup());
-  assert.equal(await readFile(join(box.dir, "plan.md"), "utf8"), "the project's plan\n");
+  // Git for Windows checks a clone out with CRLF by default.
+  assert.equal((await readFile(join(box.dir, "plan.md"), "utf8")).replace("\r\n", "\n"), "the project's plan\n");
   assert.equal(await suitePassesAtHead(dir), "passed");
 });
