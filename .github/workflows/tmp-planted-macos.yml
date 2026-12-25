@@ -1,18 +1,18 @@
-# Temporary, for the branch fix/planted-programs only: removed again before the branch is finished.
-name: planted programs on macOS (temporary)
+# Temporary, for the branch fix/planted-programs only: removed again before the branch is finished. Repeats one part of the suite to find an unsteady test.
+name: planted programs, unsteady tests (temporary)
 on:
   push:
     branches: [fix/planted-programs]
 permissions:
   contents: read
 jobs:
-  macos:
-    name: macos (${{ matrix.shard }}/2)
+  repeat:
+    name: repeat (${{ matrix.copy }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    runs-on: macos-latest
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ubuntu-latest
     env:
       GIT_AUTHOR_NAME: ci
       GIT_AUTHOR_EMAIL: ci@example.invalid
@@ -25,4 +25,11 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run build
-      - run: node --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=3 "src/**/*.test.ts" "bench/**/*.test.ts"
+      - shell: bash {0}
+        run: |
+          bad=0
+          for round in 1 2 3 4; do
+            node --test --test-reporter=tap --test-shard=2/4 --test-concurrency=4 "src/**/*.test.ts" "bench/**/*.test.ts" > ../out.txt || bad=1
+            echo "round $round"; grep -E "^# (tests|fail)" ../out.txt; grep -E "^ *not ok" -A30 ../out.txt | head -150
+          done
+          exit $bad

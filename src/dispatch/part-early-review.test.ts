@@ -336,14 +336,13 @@ test("a reviewer that would take turns with the other part's builder is not star
   try {
     // Part B builds on claude-code, part A on codex-cli, and the reviewer seat is codex-cli. B finishes first, while A (codex-cli) is still building,
     // and codex-cli allows one turn at a time: the early review would queue behind A's own builder.
-    let bDone = false;
-    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => {
-      if (ctx.part === "p1-a") await sleepUntil(() => bDone, "part B to finish");
-      const r = await ok();
-      if (ctx.part === "p1-b") bDone = true;
-      return r;
-    });
+    // A waits for the decision about B, not for the end of B's process: KStack still handles that turn then, and an A that is quicker would be the first
+    // to finish, with nobody on codex-cli left to wait for.
     const events = new MemoryEventSink();
+    const h = harness((part) => RUN_IDS[part] ?? RUN_A, async (ctx, ok) => {
+      if (ctx.part === "p1-a") await sleepUntil(() => events.names().includes("overlap_review_skipped"), "the decision about part B's early review");
+      return ok();
+    });
     const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { secondPass: "never", baseConfig: CODEX_FIRST, overlapReview: true }), swarmDeps(h, { events }));
     assert.deepEqual(out.parts.map((p) => p.state), ["built", "built"]);
     assert.equal(reviewerCalls(h).length, 0, "no early review ran");
