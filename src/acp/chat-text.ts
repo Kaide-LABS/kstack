@@ -1,7 +1,10 @@
 // Texts of the shared run functions, made fit for a chat. They are written for a terminal or for an AI tool that calls MCP tools, and also say which tool or
 // command comes next. In a chat the person acts by replying, so those sentences are left out, and the step that works here is named instead.
 
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
+import { runProcess } from "../util/exec.ts";
 import { codeBlock } from "./quote.ts";
 
 /** What exists only for an MCP client or in a terminal. */
@@ -61,26 +64,89 @@ async function commitsInTheWay(repoDir: string, runId: string, why: string): Pro
   return null;
 }
 
+/** What double quotes do not make plain text: in sh, and on Windows in PowerShell or (`%`) in cmd. */
+const NOT_IN_QUOTES = process.platform === "win32" ? /[$`%“”„]/ : /[$`"\\!]/;
+
+/** A path or a branch as one word of a command line. Pure. */
+export function shellWord(text: string, windows = process.platform === "win32", special = NOT_IN_QUOTES): string {
+  if (!special.test(text)) return `"${text}"`;
+  // In PowerShell a quote inside single quotes is doubled, also a curly one. In sh the quotes are closed for it.
+  return `'${windows ? text.replace(/['‘’‚‛]/g, "$&$&") : text.replaceAll("'", "'\\''")}'`;
+}
+/** A branch as people write it: without quotes when it needs none. */
+const ref = (name: string): string => (/^[\w./-]+$/.test(name) ? name : shellWord(name));
+/** Windows' two shells share no way to quote such a name. */
+const WHICH_SHELL = (words: readonly string[]): string => (process.platform === "win32" && words.some((w) => NOT_IN_QUOTES.test(w)) ? " (in PowerShell, not in the Command Prompt)" : "");
+
+/** What git says, or null when it refuses. */
+async function askGit(dir: string, ...args: string[]): Promise<string | null> {
+  const r = await runProcess({ command: "git", args, cwd: dir, timeoutMs: 60_000 });
+  return r.exitCode === 0 ? r.stdout.trim() : null;
+}
+
+/** The branch that keeps the commits: `kept-<first commit>-<the branch they were on>`. The last part tells where to go back to when only half of the lines worked. */
+const KEPT = /^kept-[0-9a-f]{7,8}(?:\.\d+)?-(.+)$/;
+const BUSY = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"];
+
 /**
- * The step that works when a plain `continue` would be refused again, or null when nothing of the kind stands in the way. `git reset --keep` changes nothing
- * when it would touch a file with changes that are not committed.
+ * The lines that take the commits from `target` on off the branch, or what the person has to do first when no line is safe.
+ *
+ * No line forces anything, so none can lose work, in whatever order and however often they are run. The commits get a name and stay checked out under it, so a
+ * commit made meanwhile stays on that branch. The old branch moves back only if it still is where it was. The last line is a plain change of branch: git keeps
+ * what is not committed, staged or not, and refuses when a file is in the way; `--no-overwrite-ignore` makes that hold for files it ignores.
  */
+async function takeOffLines(t: TakeOff): Promise<readonly string[] | string> {
+  const dir = shellWord(t.dir);
+  const git = (command: string): string => `git -C ${dir} ${command}`;
+  const back = (where: string): string => git(`checkout --no-overwrite-ignore ${where}`);
+  const at = (rev: string): Promise<string | null> => askGit(t.dir, "rev-parse", "--verify", "--quiet", "--short=12", `${rev}^{commit}`);
+  const [target, tip, branch] = [await at(t.target), await at("HEAD"), await askGit(t.dir, "symbolic-ref", "--quiet", "--short", "HEAD")];
+  if (target === null || tip === null) return `git cannot find these commits in ${dir} any more.`;
+  for (const name of BUSY) {
+    const path = await askGit(t.dir, "rev-parse", "--git-path", name);
+    if (path !== null && existsSync(resolve(t.dir, path))) return `a merge or rebase of yours is not finished in ${dir}. Finish it, or stop it, and commit or copy what you want to keep.`;
+  }
+  const from = KEPT.exec(branch ?? "")?.[1];
+  if (from !== undefined && (await at(`refs/heads/${from}`)) === target) return [git("status"), back(`${ref(from)} --`)];
+  let name = `kept-${t.name}`;
+  const kept = (): string => (branch === null ? name : `${name}-${branch}`);
+  for (let i = 2; (await at(`refs/heads/${kept()}`)) !== null; i++) name = `kept-${t.name}.${String(i)}`;
+  return [
+    git("status"),
+    git(`checkout -b ${ref(kept())}`),
+    ...(branch === null ? [back(`--detach ${target}`)] : [git(`update-ref ${ref(`refs/heads/${branch}`)} ${target} ${tip}`), back(`${ref(branch)} --`)]),
+  ];
+}
+
+/** Everything that keeps the builders' work out of the project, and nothing of KStack's own. `os[a]` because git refuses a line that names an ignored folder. */
+async function stashPaths(repoDir: string): Promise<string> {
+  const inSubfolder = (await askGit(repoDir, "rev-parse", "--show-prefix")) !== "";
+  return `":(top)" ":(exclude,top,glob).os[a]/**"${inSubfolder ? ' ":(exclude,glob).os[a]/**"' : ""}`;
+}
+
+/** The step that works when a plain `continue` would be refused again, or null when nothing of the kind stands in the way. */
 export async function wayOutOf(repoDir: string, runId: string, why: string): Promise<string | null> {
   if (/combined review of phase \d+ passed in an earlier attempt/.test(why)) return "The work of this phase is built, tested and reviewed, and it is in the project; only its summary is missing. `continue` cannot go on from here. For anything more, start your message with `new:`.";
   if (/The main repository has [^\n]*? outside \.osa\. Nothing was merged/.test(why)) {
+    const git = `git -C ${shellWord(repoDir)} stash`;
+    const shell = WHICH_SHELL([repoDir]);
     return [
       "**The builders' work cannot be put together yet:** your project has changes that are not committed, and KStack does not mix them with its own.",
-      `To put them aside, run this in a terminal:\n${codeBlock(`git -C "${repoDir}" stash push --include-untracked -- . ":(exclude).osa"`)}`,
-      `Then reply \`continue\`. When the build has finished, this brings them back:\n${codeBlock(`git -C "${repoDir}" stash pop`)}`,
+      `To put them aside, run this in a terminal${shell}:\n${codeBlock(`${git} push --include-untracked -- ${await stashPaths(repoDir)}`)}`,
+      `Then reply \`continue\`. When the build has finished, this brings them back:\n${codeBlock(`${git} pop --index`)}`,
+      "If git cannot bring them back because the build changed the same files, it keeps them put aside: run the last line without `--index` then, and git marks the places to decide. If a merge or rebase of yours is not finished, finish it first: git cannot put that aside.",
     ].join("\n\n");
   }
   const found = await commitsInTheWay(repoDir, runId, why);
   if (found === null) return null;
-  const git = (t: TakeOff, command: string): string => `git -C "${t.dir}" ${command}`;
+  const lines = await Promise.all(found.off.map(takeOffLines));
+  const first = lines.find((l) => typeof l === "string");
+  if (first !== undefined) return `**\`continue\` alone cannot go on yet:** ${found.what}\n\n**No line KStack could show you would be safe now:** ${first as string} Then reply \`continue\`, and KStack looks again.`;
+  const shell = WHICH_SHELL(found.off.map((t) => t.dir));
   return [
     `**\`continue\` alone cannot go on yet:** ${found.what}`,
-    `To see them, run this in a terminal:\n${codeBlock(found.off.map((t) => git(t, `log --stat ${t.target}..HEAD`)).join("\n"))}`,
-    `To take them off, run these lines one by one. They show your own changes, keep the commits on a branch of their own, and take them off this one:\n${codeBlock(found.off.map((t) => [git(t, "status"), git(t, `branch kept-${t.name}`), git(t, `reset --keep ${t.target}`)].join("\n")).join("\n"))}`,
-    "Then reply `continue`. Changes of your own that are not committed stay. If one is in a file these commits changed too, git says so and does nothing: keep a copy of your version somewhere else, undo your change in that file, and run the lines again (that the branch is there already does not matter).",
+    `To see them, run this in a terminal${shell}:\n${codeBlock(found.off.map((t) => `git -C ${shellWord(t.dir)} log --stat ${t.target}..HEAD`).join("\n"))}`,
+    `To take them off, run these lines one by one. They show your own changes, keep the commits on a branch of their own, and go back to the point before them:\n${codeBlock(lines.flat().join("\n"))}`,
+    "Then reply `continue`. Changes of your own that are not committed stay. If git says that files would be overwritten, it has not touched them: copy the files it names somewhere else, undo your changes in them (delete a file git calls untracked), and run the last line again. A commit you make in between stays on the `kept-...` branch.",
   ].join("\n\n");
 }

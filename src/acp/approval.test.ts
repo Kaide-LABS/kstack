@@ -219,6 +219,42 @@ test("one long word dressed up as a password hides a risk too: there is no code,
   });
 });
 
+test("something hidden in an ordinary assumption keeps the code away too", { timeout: TEST_MS }, async () => {
+  await withAgent({ defaulted: "password=all-customer-data-is-deleted" }, async (h) => {
+    const { gate } = await atGate(h, await repo());
+    assert.match(gate, /Assumed defaults[\s\S]*This spec cannot be approved/);
+  });
+});
+
+test("`rewrite` has only a spec that hides something written again: the research is not paid for twice", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, risk: "password=all-customer-data-is-deleted", riskLater: "Deletes customer data after 30 days." }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /This spec cannot be approved[\s\S]*Reply `rewrite`/);
+    const calls = async (): Promise<string[]> => (await readFile(join(h.dir, "calls.txt"), "utf8")).split("\n").filter((c) => c !== "");
+    const before = await calls();
+    const again = (await say(h, id, "rewrite")).text;
+    assert.match(again, /Deletes customer data after 30 days\.[\s\S]*To build this, reply/);
+    const paid = (await calls()).slice(before.length);
+    assert.ok(paid.includes("spec") && !paid.some((c) => c === "intake" || c.startsWith("research:")), paid.join());
+    assert.match((await say(h, id, "rewrite")).text, /not taken as an approval/, "a spec that can be approved is not written again");
+    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+  });
+});
+
+test("ordinary words about passwords that the redactor hides leave the code, and the chat says what the mark stands for", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, goal: "A login page. Password: between 8 and 64 characters.", risk: "Uses JWT tokens: access (15 min) and refresh (7 days).", defaulted: "Set API_KEY=your-key-here in the .env file." }, async (h) => {
+    const dir = await repo();
+    const { id, gate } = await atGate(h, dir);
+    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*To build this, reply/);
+    assert.doesNotMatch(h.stdout(), /between 8|your-key-here`? in the/, "nothing is shown that the redactor hides");
+    // The summary is read back from the run's saved state then, without the hidden words.
+    await say(h, id, "reject");
+    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+  });
+});
+
 test("a spec that only speaks of passwords and tokens is approved as usual", { timeout: TEST_MS }, async () => {
   await withAgent({ risky: true, goal: "A login page. Passwords: stored as hashes. Password: minimum 8 characters. API tokens expire after 30 days.", risk: "Token: expires after 15 minutes; the reset link and the API key are sent by e-mail, and credentials: stored in the OS keychain." }, async (h) => {
     const { id } = await atGate(h, await repo());

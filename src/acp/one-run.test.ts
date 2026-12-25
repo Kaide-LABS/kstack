@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ import { methods } from "@agentclientprotocol/sdk";
 import { defaultResume } from "../cli/harnessify/control.ts";
 import { osaRunStatus, startOsaBuild, startOsaSpec, waitForJobs } from "../mcp/tools/osa.ts";
 import { lookAtRun, takeRun } from "../osa/run-owner.ts";
-import { atGate, cancel, codeOf, folderIsFree, git, hangingPids, killAndReopen, repo, runOf, say, startAgent, takeOff, until } from "./client-kit.test.ts";
+import { alive, atGate, cancel, codeOf, folderIsFree, git, goOf, hangingPids, killAndReopen, repo, runOf, say, startAgent, takeOff, until } from "./client-kit.test.ts";
 import { fakeToolDeps } from "./fakes.test.ts";
 
 const TEST_MS = 480_000;
@@ -81,6 +81,46 @@ test("while a chat has a run, waiting or building, a terminal and an MCP client 
       await say(h, id, "continue");
     }
     assert.ok(built(dir), text);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a run ends when another process has taken its folder", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ hang: "turn" });
+  try {
+    const dir = await repo();
+    const id = await atGate(h, dir);
+    const build = say(h, id, `approve ${codeOf(h, id)}`);
+    const pids = await hangingPids(h.dir);
+    const claims = join(dir, ".osa", "acp", "folder");
+    const last = Math.max(...(await readdir(claims)).map((n) => Number(/^owner\.(\d+)\.json$/.exec(n)?.[1] ?? 0)));
+    await writeFile(join(claims, `owner.${String(last + 1)}.json`), JSON.stringify({ pid: process.pid, host: hostname(), process: "another", since: "2026-01-01T00:00:00.000Z" }));
+    await until("the builder is stopped", () => pids.every((p) => !alive(p)), 20_000);
+    assert.match((await build).text, /Stopped before the end|has ended/);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a stop while KStack looks whether the folder is free does not keep the folder", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({});
+  try {
+    const dir = await repo();
+    const id = await h.open(dir);
+    await say(h, id, "make me a word counter");
+    const claims = join(dir, ".osa", "acp", "folder");
+    await mkdir(claims, { recursive: true });
+    const left = { pid: process.pid, host: hostname(), process: "another", since: "2026-01-01T00:00:00.000Z" };
+    await writeFile(join(claims, "owner.1.json"), JSON.stringify(left));
+    const research = h.send(id, goOf(h, id));
+    await new Promise((r) => setTimeout(r, 1_000));
+    await cancel(h, id);
+    assert.equal((await research).stopReason, "cancelled");
+    // The look goes on. When it finds the folder free, the claim it makes must be given back.
+    await writeFile(join(claims, "owner.1.json"), JSON.stringify({ released: true }));
+    await until("the claim was made", async () => (await readdir(claims)).includes("owner.2.json"), 20_000);
+    await until("it was given back", () => folderIsFree(dir), 10_000);
   } finally {
     await h.stop();
   }

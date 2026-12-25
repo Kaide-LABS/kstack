@@ -93,9 +93,6 @@ const SECRET_NAME = /password|passwd|pwd|secret|apikey|accesskey|privatekey|sign
 /** `token_source`, `token_type`: a label about a token count or kind, whose value is a plain lowercase word (`estimated`, `bearer`). */
 const TOKEN_LABEL_NAME = /^tokens?[_-](?:source|type|kind|mode|status)$/;
 
-/** Words a requirement about passwords or tokens goes on with ("Password: minimum 8 characters"). Nobody's secret is one of them. */
-const PROSE_WORD = /^(?:always|cannot|changed|checked|created|deleted|encrypted|entered|expired|expires|expiry|expiring|generated|handled|hashed|hashing|hidden|ignored|issued|length|limited|managed|masked|maximum|minimum|needed|neither|nothing|optional|passed|provided|random|removed|rejected|required|requires|revoked|rotated|salted|sealed|shared|should|stored|supplied|supported|unique|unused|validated|verified|visible|without)[.,;)]*$/i;
-
 /**
  * Log profile only: whether the value of a `name: value` / `name = value` match can be a credential. A token COUNT (`tokens: 4096`, `tokens: 102.2%`, `max_tokens: 1.5k`,
  * `token_ttl: 30s`), a token label (`token_source: estimated`), a code fragment
@@ -122,7 +119,6 @@ function plausibleSecretValue(match: string, before = ""): boolean {
   }
   if (/^[<$*{%[`]/.test(v)) return false; // a placeholder, a template, an array or object literal
   if (!quoted) {
-    if (PROSE_WORD.test(v)) return false; // `Passwords: stored as hashes`
     if (/[(<]/.test(v)) return false; // a call or a generic type
     if (/^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+(?:\[|[;,)\]}]*)$/.test(v)) return false; // a property chain: process.env.PASSWORD, config.apiKey, this.token
     if (sep === ":" && TYPE_WORD.test(v)) return false;
@@ -227,13 +223,8 @@ function merge(spans: Span[]): Span[] {
   return out;
 }
 
-/**
- * Redacts every secret-shaped span of `text`, replacing it with `[redacted:<reason>]`, and reports what it removed.
- * Pure. Bare UUIDs (run ids) are preserved; UUIDs beside a credential word are redacted. The returned `fraction` lets a
- * caller refuse a husk; and because the detection rules can out-run the span rules in rare cases, callers run
- * {@link findSecret} on the result as the final gate.
- */
-export function redactSecrets(text: string, options: RedactOptions = {}): RedactionResult {
+/** What {@link redactSecrets} takes out of `text`, in document order. */
+function secretSpans(text: string, options: RedactOptions): Span[] {
   const keep = options.keepIdentifiers === true;
   const spans: Span[] = [];
   for (const { reason, re: fullRe, logRe, logOnly, logAccept } of PATTERNS) {
@@ -245,7 +236,22 @@ export function redactSecrets(text: string, options: RedactOptions = {}): Redact
     }
   }
   spans.push(...entropySpans(text, keep));
-  const merged = merge(spans);
+  return merge(spans);
+}
+
+/** The pieces {@link redactText} takes out of `text`, as they are written there. Never show or store them: they are for judging whether something that matters was hidden. */
+export function takenOut(text: string): string[] {
+  return secretSpans(text, { keepIdentifiers: true }).map((s) => text.slice(s.start, s.end));
+}
+
+/**
+ * Redacts every secret-shaped span of `text`, replacing it with `[redacted:<reason>]`, and reports what it removed.
+ * Pure. Bare UUIDs (run ids) are preserved; UUIDs beside a credential word are redacted. The returned `fraction` lets a
+ * caller refuse a husk; and because the detection rules can out-run the span rules in rare cases, callers run
+ * {@link findSecret} on the result as the final gate.
+ */
+export function redactSecrets(text: string, options: RedactOptions = {}): RedactionResult {
+  const merged = secretSpans(text, options);
   if (merged.length === 0) return { text, redactions: [], fraction: 0 };
 
   const parts: string[] = [];

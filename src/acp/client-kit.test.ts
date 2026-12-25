@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -67,10 +67,16 @@ export interface Harness {
   stop(): Promise<void>;
 }
 
-/** Starts the agent. `raw` keeps the SDK client off, for tests that write their own bytes. */
-export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean } = {}): Promise<Harness> {
+/** Starts the agent. `ps` is a shell script that stands for the system's process list. `raw` keeps the SDK client off, for tests that write their own bytes. */
+export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean; readonly ps?: string } = {}): Promise<Harness> {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "kstack-acp-")));
-  const child = spawn(process.execPath, ["--import", FAKES, MAIN, "acp"], { cwd: dir, env: { ...fakeEnv(), KSTACK_ACP_FAKE: JSON.stringify({ ...scenario, dir }), OSA_MEMORY_DB: join(dir, "memory.db"), HOME: dir, USERPROFILE: dir }, windowsHide: true });
+  const env = fakeEnv();
+  if (options.ps !== undefined) {
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin", "ps"), `#!/bin/sh\n${options.ps}\n`, { mode: 0o755 });
+    env["PATH"] = `${join(dir, "bin")}:${env["PATH"] ?? ""}`;
+  }
+  const child = spawn(process.execPath, ["--import", FAKES, MAIN, "acp"], { cwd: dir, env: { ...env, KSTACK_ACP_FAKE: JSON.stringify({ ...scenario, dir }), OSA_MEMORY_DB: join(dir, "memory.db"), HOME: dir, USERPROFILE: dir }, windowsHide: true });
   let out = "";
   let err = "";
   child.stdout.on("data", (c: Buffer) => void (out += c.toString("utf8")));

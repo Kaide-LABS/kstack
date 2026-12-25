@@ -86,6 +86,7 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
         env: { ...baseEnv, ...invocation.env },
         stdin: invocation.stdin,
         timeoutMs: req.timeoutMs,
+        ownGroup: true,
       });
     } finally {
       if (scratch !== null) await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);

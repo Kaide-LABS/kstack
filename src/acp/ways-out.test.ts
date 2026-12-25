@@ -35,7 +35,7 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       const refused = (await say(h, id, "continue")).text;
       assert.doesNotMatch(refused, NOT_IN_A_CHAT);
       const commands = takeOff(refused);
-      assert.ok(commands.every((c) => c.startsWith("git -C ")) && commands.some((c) => c.includes("reset --keep")), refused);
+      assert.ok(commands.every((c) => c.startsWith("git -C ")) && commands.length % 4 === 0, refused);
       const where = /git -C "([^"]+)"/.exec(commands[0] as string)?.[1] as string;
       assert.equal(/p1-[ab]$/.test(where), parts, where);
 
@@ -43,14 +43,14 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       const file = ["a-p1.txt", "b-p1.txt"].find((f) => existsSync(join(where, f)) && git(where, "log", "-1", "--format=%s").includes(f)) as string;
       const theirs = await readFile(join(where, file), "utf8");
       await writeFile(join(where, file), "my own version\n");
-      const [status, branch, reset] = commands as [string, string, string];
-      for (const c of [status, branch]) execSync(c, { stdio: "ignore" });
-      assert.throws(() => execSync(reset, { stdio: "pipe" }), /not uptodate|not up to date|overwritten|Could not reset/i);
+      const [, branch, , back] = commands as [string, string, string, string];
+      for (const c of commands.slice(0, 3)) execSync(c, { stdio: "ignore" });
+      assert.throws(() => execSync(back, { stdio: "pipe" }), /overwritten/);
       assert.equal(await readFile(join(where, file), "utf8"), "my own version\n");
       await writeFile(join(where, file), theirs);
 
-      for (const c of [status, reset]) execSync(c, { stdio: "ignore" });
-      assert.match(git(where, "log", "-1", "--format=%s", /kept-[0-9a-f]+/.exec(branch)?.[0] as string), new RegExp(file), "the commit is kept on a branch");
+      for (const c of [back, ...commands.slice(4)]) execSync(c, { stdio: "ignore" });
+      assert.match(git(where, "log", "-1", "--format=%s", /kept-\S+/.exec(branch)?.[0] as string), new RegExp(file), "the commit is kept on a branch");
       assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
       assert.equal(await text(join(dir, "new.md")), "my new file\n");
       let last = (await say(h, id, "continue")).text;
@@ -75,6 +75,31 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
     }
   });
 }
+
+test("several builders and changes of the person's own, in a project that ignores .osa/: following the shown line once is enough", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ parts: true });
+  try {
+    const dir = await repo();
+    await writeFile(join(dir, "mine.md"), "first\n");
+    await writeFile(join(dir, ".gitignore"), ".osa/\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "mine");
+    const id = await atGate(h, dir);
+    await appendFile(join(dir, "mine.md"), "my own edit\n");
+    await writeFile(join(dir, "new.md"), "my new file\n");
+    const refused = (await approve(h, id)).text;
+    const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
+    assert.ok(aside !== undefined && back !== undefined, refused);
+    execSync(aside, { stdio: "ignore" });
+    const last = (await say(h, id, "continue")).text;
+    assert.match(last, /FINISHED OK/);
+    execSync(back, { stdio: "ignore" });
+    assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
+    assert.equal(await text(join(dir, "new.md")), "my new file\n");
+  } finally {
+    await h.stop();
+  }
+});
 
 test("a build that finished as KStack was killed is announced, once, whatever is typed next", { timeout: TEST_MS }, async () => {
   for (const [first, more] of [["continue", false], ["is it done?", true]] as const) {

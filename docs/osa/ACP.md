@@ -134,11 +134,12 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 |---|---|
 | Your request, in your own words | About a minute later you see a plan: summary, assumptions, cost notes, sometimes questions |
 | `1: my answer` (one line per question), or a change in your own words | A new plan |
-| `ok`, `thanks`, `looks good` and the like, after a plan | Nothing. KStack repeats what to type |
+| `ok`, `thanks`, `looks good` and the like, also in other widely spoken languages, after a plan | Nothing. KStack repeats what to type. Only when the plan has exactly one question, a bare `right`, `fine`, `sure`, `correct`, `agreed` or `yep` is taken as its answer |
 | `go 4c1e`, with **the code shown under the plan** | Research and the spec, usually 15 to 20 minutes |
 | `approve 7f3a`, with **the code shown under the spec** | The build starts, usually 30 to 60 minutes |
 | `approve 7f3a with risks`, or `accept 1`, `correct 2: ...` and `approve 7f3a` on lines of their own | The same, when the spec has risky assumptions |
 | `reject` | Nothing is built. The spec is kept |
+| `rewrite`, only when KStack says that a spec cannot be approved | The spec is written again. The research is kept |
 | `continue` | Carries on a stopped run, or shows the spec again |
 | `new: ...` | Rejects the spec that waits, or leaves a run that was stopped before its build, and asks for something else |
 | Anything else once the chat has had a build | Nothing starts. KStack shows your message with a code; `new 4c1e` makes a plan from it |
@@ -165,9 +166,10 @@ With a button, a build could therefore start with nobody having read the plan. S
 
 - Only a chat message counts, and only when the **whole** message is one of the phrases above. "Looks good", "yes", or "approve 7f3a, but rename it", starts nothing.
 - Text the app adds is removed first. T3 Code wraps the first message in its own instructions and adds a block about itself; neither can count as an approval or end up in your request.
-- The summary is shown complete. Nothing is left out of it, except secrets such as passwords. When anything at all was taken out of the summary, a risk or
-  an assumption, there is no code, because a risk can be dressed up as a password. KStack then says so and what to do: `reject`, and send the request again without the password or key. A spec that only
-  speaks of passwords or tokens is not affected; in rare cases an ordinary value like `password: abc123` in it is.
+- The summary is shown complete. Nothing is left out of it, except secrets such as passwords. What was taken out is marked `[redacted: ...]`. A risk can be
+  dressed up as a password, so there is no code when anything that can matter was taken out of the summary, a risk or an assumption. Harmless are only short pieces in which every word is on a fixed list
+  (`src/util/hidden-meaning.ts`), such as "hashed", "between" or `your-key-here`; the chat then says what the mark stands for, and the code is there. So most sentences about passwords and tokens are fine, but
+  not all: "password: optional" hides a word that matters. The way out is `rewrite`: only the spec is written, and paid for, again. The new spec may say the same; then `reject`, and send the request again.
 - **The quote bar.** What comes from the plan, the spec or an AI tool is shown behind a quote bar, or as a code block, with its links, pictures and formatting switched off, because it can contain text from web pages.
   KStack itself speaks only outside the bar. If text *inside* a bar tells you to approve something, do not trust it.
 - If the spec files change while they wait, or before the first builder starts, nothing is built from them. KStack says so. Undo the change and reply `continue`, or reply `reject`; `continue` then writes the spec again.
@@ -185,7 +187,7 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
 - Plan, questions, changes, approval, build, review and the final report, all in the chat.
 - Progress: six stages as a checklist, and one entry per builder or reviewer turn. When several builders work at once there is one entry per part (Part A, Part B, ...), with that part's changed
   files as diffs beside it.
-- Stop: ends the AI processes, also when the app no longer reads what KStack writes. It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
+- Stop: ends the AI processes and what they started, also when the app no longer reads what KStack writes. When KStack cannot be sure that everything has ended, it says so instead of "stopped". It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
   approval, it shows the same spec and asks for its code once more. A build with risky assumptions asks for `continue with risks`.
 - Closing the app during a build: the AI processes are stopped and the run is kept. Open the thread again and reply `continue`.
@@ -201,8 +203,10 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   commits: where the project is now, and the merge. The chat then shows the lines that take the reviewer's own commits off the project ([see below](#when-commits-stand-in-the-way)). Run them and reply
   `continue`, and the review is done again. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
   phase after it, are missing, and only a new request goes on from there.
-- **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`.
-- **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its AI processes may keep running. Nothing is left to stop them.
+- **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`. The same holds
+  for another file ending in `.lock` inside `.git` that git names; a stop at an unlucky moment can leave one too.
+- **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its builders and reviewers may keep running: nothing is left to stop
+  them. On Mac and Linux the AI calls of the plan, the research and the spec end with it.
   `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused, and the chat shows the lines that take them off
   ([see below](#when-commits-stand-in-the-way)). That turn is then done again.
 - **Attached files** must be inside the project folder. Pictures, sound and web links are refused. T3 Code writes the location of its own attachments into the text; KStack does not open those.
@@ -215,21 +219,28 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
 
 ### When commits stand in the way
 
-The chat shows three lines to run in a terminal, with the right folder and commit filled in. With several builders it is a builder's own folder, not your project, and there can be a second builder to do the
-same for after the next `continue`. They look like this:
+The chat shows four lines to run in a terminal, one by one, with the right folder, commits and branch filled in. With several builders it is a builder's own folder, not your project, and there can be a
+second builder to do the same for. They look like this:
 
 ```
 git -C "the folder" status
-git -C "the folder" branch kept-1a2b3c4d
-git -C "the folder" reset --keep <commit>
+git -C "the folder" checkout -b kept-1a2b3c4d-main
+git -C "the folder" update-ref refs/heads/main <the point before> <the last commit>
+git -C "the folder" checkout --no-overwrite-ignore main --
 ```
 
-- The first shows changes that are not committed. The second keeps the commits on a branch, also one of your own if you made one since. The third takes them off the current branch.
-- **`--keep` never overwrites a change of yours that is not committed.** When one is in a file these commits changed too, git stops with a message such as "not uptodate" and does nothing. Keep a copy of your
-  version somewhere else, undo your change in that file, and run the lines again.
+- The first shows changes that are not committed. The second gives the commits a branch of their own. The third moves your branch back to the point before them, but only if nothing was added to it meanwhile.
+  The fourth goes back to your branch.
+- **None of these lines forces anything.** Changes that are not committed stay, also when you staged one version and then went on editing. If a file of yours is in the way, also one git ignores, git names it
+  and leaves it alone. Copy it somewhere else, undo your change in it (delete the file if git calls it untracked), and run the last line again.
+- A commit you make in between stays on the `kept-...` branch. You are on that branch until the last line has worked.
+- While a merge or rebase of yours is not finished, KStack shows no lines and says so.
 - With several builders KStack puts their work together in your project, and refuses while there are changes of yours that are not committed. The chat then shows the line that puts them aside (`git stash`)
-  and the one that brings them back after the build.
-- Do not use another form of `git reset` for this: some delete changes without asking.
+  and the one that brings them back after the build. If git cannot bring them back because the build changed the same files, it keeps them put aside, and the chat says what to do. In a project that is a
+  subfolder of a larger repository the line also covers changes beside it. (Building with several builders does not work there yet: the builders do not find the spec. Use one builder,
+  the default; a whole run in a subfolder was not tested with that either.)
+- A folder name with `$`, a backtick or the like is quoted so that nothing in it runs. On Windows such a line works only in PowerShell; the chat says so.
+- Do not use `git reset` for this: some forms of it delete changes without asking.
 
 ### When the chat says that another KStack chat works in the folder, and there is none
 
@@ -243,6 +254,14 @@ A message that names the file `.osa/run.lock` and a process number is another lo
 With several builders, a stop can come before a builder has started. Its folder is then made again. The old one is deleted only when nothing but the project's own files is in it. Otherwise, also for files git
 ignores, it is moved aside and stays there as `<folder>.unused-...`. A commit somebody made in it that is on no branch gets one, `kstack-unused/...`.
 
+Two rare things can still be lost there: a change in a file that git was told not to look at (`skip-worktree`, `assume-unchanged`), and a commit on no branch when git's history of the folder (the reflog) is
+switched off.
+
+### When KStack is paused
+
+If the KStack process of a chat is paused for more than 30 seconds while the rest of the computer runs on, another chat can take its folder. The builders of the paused chat work on beside it until that chat
+wakes up; it then stops them within a few seconds. A laptop that sleeps pauses both, and nothing is lost.
+
 ## Protocol features used
 
 - **Version 1 only.** T3 Code offers version 2 first; KStack answers 1 and T3 Code continues with it. Version 2 is still a preview that may change in any release, so it was left out.
@@ -255,7 +274,7 @@ The code is in `src/acp/`. The new dependency is `@agentclientprotocol/sdk` 2.15
 
 ## Test results
 
-The results of the last code change are in [ACP_AFTER_REVIEW.md](ACP_AFTER_REVIEW.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
+The results of the last code change are in [ACP_AFTER_REVIEW_FIXES_1.md](ACP_AFTER_REVIEW_FIXES_1.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
 skipped on Windows, which has no such signal.
 
 The tests start the real process:
