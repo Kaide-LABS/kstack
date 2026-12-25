@@ -93,6 +93,17 @@ if (WIN) {
 }
 // real package managers, installed by the workflow: "name=folder;..."
 for (const [name, dir] of (process.env.KSP_REAL ?? "").split("|").filter(Boolean).map((s) => s.split("="))) out(`real ${name}`, await go(`${dir}${S}${PATH0}`, { command: "kstool", args: ["one", "two & words"] }));
+mkdirSync(join(T, "manager", ".git"), { recursive: true }); shim(join(T, "manager", "bin"));
+out("the tool manager's own folder is a repository (nvm, asdf, Homebrew)", await go(`${join(T, "manager", "bin")}${S}${PATH0}`));
+if (!WIN) {
+  mkdirSync(join(T, "store", "x-1", "bin"), { recursive: true }); mkdirSync(join(T, "profile")); mkdirSync(join(T, "shims"));
+  writeFileSync(join(T, "store", "x-1", "bin", "one-for-all"), `#!/bin/sh\nbasename "$0"\n`); chmodSync(join(T, "store", "x-1", "bin", "one-for-all"), 0o755);
+  symlinkSync(join(T, "store", "x-1", "bin", "one-for-all"), join(T, "shims", "kstool")); symlinkSync(join(T, "shims"), join(T, "profile", "bin"));
+  out("one program for all shims, told apart by its name (mise, volta)", await go(`${join(T, "shims")}${S}${PATH0}`));
+  out("a link in a linked folder (Nix profile, Homebrew)", await go(`${join(T, "profile", "bin")}${S}${PATH0}`));
+  writeFileSync(join(T, "npm", "ksplain"), "echo no first line\n"); chmodSync(join(T, "npm", "ksplain"), 0o755);
+  out("a script without a #! line", await go(`${npm}${S}${PATH0}`, { command: "ksplain" }));
+}
 // git and home
 out("git", await runProcess({ command: "git", args: ["--version"], cwd: P, timeoutMs: 30000 }));
 mkdirSync(join(T, "home", ".git"), { recursive: true }); shim(join(T, "home", ".local", "bin")); mkdirSync(join(T, "home", "work", "p", ".git"), { recursive: true });
