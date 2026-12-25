@@ -125,16 +125,68 @@ export function cancellableSleep(ms: number): Promise<void> {
 }
 
 /**
- * Stops a child and everything it started. On Windows the provider CLIs run under a `cmd.exe` shim, and `child.kill()` ends only the shim,
- * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere the child does not lead a group of its own, and a
- * provider CLI can be a launcher too (npm's `codex` starts the real program as its child), so its descendants are read from the process table while
- * they are still linked to it, and all of them get SIGKILL.
+ * POSIX: the children that lead a process group of their own. A terminal's Ctrl+C does not reach them, and they would outlive KStack, so all groups are killed
+ * when KStack itself is told to stop or exits. The hooks are there only while such a child runs.
  */
-function killProcessTree(child: ChildProcess): void {
+const ownGroups = new Set<number>();
+const killGroup = (pid: number): void => {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+};
+const killOwnGroups = (): void => ownGroups.forEach(killGroup);
+const GROUP_HOOKS = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((sig) => [sig, (): void => {
+  killOwnGroups();
+  ownGroups.clear();
+  unhookGroups();
+  // Adding a handler cancels the default exit; restore it when nobody else is listening for this signal.
+  if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+}] as const);
+function unhookGroups(): void {
+  for (const [sig, h] of GROUP_HOOKS) process.off(sig, h);
+  process.off("exit", killOwnGroups);
+}
+
+/** Notes that this child leads a group; the returned function forgets it. */
+function endGroupWithKStack(child: ChildProcess): () => void {
+  const pid = child.pid;
+  if (process.platform === "win32" || pid === undefined) return () => undefined;
+  if (ownGroups.size === 0) {
+    for (const [sig, h] of GROUP_HOOKS) process.on(sig, h);
+    process.on("exit", killOwnGroups);
+  }
+  ownGroups.add(pid);
+  return () => {
+    if (ownGroups.delete(pid) && ownGroups.size === 0) unhookGroups();
+  };
+}
+
+let doubtfulStops = 0;
+/**
+ * How many children that had to be stopped may have left something running: they have not ended yet, or nothing could tell what they had started outside their
+ * group. Who asks for a stop compares the number before and after it, and says "stopped" only when it is the same.
+ */
+export function stopsInDoubt(): number {
+  return doubtfulStops;
+}
+
+/**
+ * Stops a child and everything it started. On Windows the provider CLIs run under a `cmd.exe` shim, and `child.kill()` ends only the shim,
+ * leaving the real process running, so the tree is taken down with `taskkill /T /F`. Elsewhere a provider CLI can be a launcher too (npm's `codex` starts
+ * the real program as its child). With `group` the child leads a group, which is killed whole. Its descendants are also read from the process table while
+ * they are still linked to it: without a group that is the only way to them, with one it finds those that left it. `unsure` is called when that failed.
+ */
+function killProcessTree(child: ChildProcess, group = false, unsure: () => void = () => undefined): void {
   if (process.platform === "win32" && child.pid !== undefined) {
     try {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill("SIGKILL"));
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {
+        unsure();
+        child.kill("SIGKILL");
+      });
     } catch {
+      unsure();
       child.kill("SIGKILL");
     }
     return;
@@ -144,16 +196,20 @@ function killProcessTree(child: ChildProcess): void {
     child.kill("SIGKILL");
     return;
   }
-  // A process list that does not answer must not keep the child alive: then only the child itself is stopped, as nothing says what it started.
+  // A process list that does not answer must not keep the child alive: then only the child, or its group, is stopped.
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<{ readonly error: string }>((resolve) => {
     timer = setTimeout(() => resolve({ error: "the process list did not answer in time" }), KILL_LIST_WAIT_MS);
   });
   void Promise.race([outsideCancelScope(listProcessTable), late])
     .finally(() => clearTimeout(timer))
-    .then((table) => ("rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []))
-    .catch((): number[] => [])
+    .then((table) => {
+      if ("rows" in table) return descendantsOf(root, table.rows, 1).map((d) => d.pid);
+      unsure();
+      return [];
+    })
     .then((pids) => {
+      if (group) killGroup(root);
       // The child may have ended while the table was read; its number is then not ours to signal, but `child.kill` knows that.
       child.kill("SIGKILL");
       for (const pid of pids) {
@@ -193,6 +249,11 @@ export interface RunProcessOptions {
    * instead of the direct child alone. Off by default, so every existing caller keeps its behaviour.
    */
   readonly killTree?: boolean;
+  /**
+   * Fixed-timeout path, inside a cancel scope, on POSIX: the child leads a process group of its own, so a stop reaches everything it started without a list of
+   * processes. For AI calls. Outside a cancel scope nobody can stop the call but the terminal, and it stays in the terminal's group.
+   */
+  readonly ownGroup?: boolean;
   /** Spawn with `windowsVerbatimArguments`: only for a `cmd.exe` line built by {@link buildWindowsCmdRelaunch}. */
   readonly windowsVerbatimArguments?: boolean;
   /**
@@ -454,6 +515,8 @@ function spawnOnce(
   return new Promise((resolve) => {
     const start = Date.now();
     const maxOutputBytes = o.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    const cancelSignal = cancelScope.getStore();
+    const group = o.ownGroup === true && cancelSignal !== undefined && process.platform !== "win32";
 
     let child: ChildProcess;
     try {
@@ -463,7 +526,7 @@ function spawnOnce(
         shell: false,
         windowsHide: true,
         windowsVerbatimArguments,
-        ...(o.killTree === true && process.platform !== "win32" ? { detached: true } : {}),
+        ...(group || o.killTree === true && process.platform !== "win32" ? { detached: true } : {}),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {
@@ -478,6 +541,7 @@ function spawnOnce(
       return;
     }
 
+    const forgetGroup = group ? endGroupWithKStack(child) : (): void => undefined;
     let settled = false;
     let timedOut = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
@@ -509,16 +573,19 @@ function spawnOnce(
     const childClosed = new Promise<void>((r) => {
       markChildClosed = r;
     });
+    let aborted = false;
+    let sure = true;
     const terminateTree = (): void => {
       if (o.killTree === true) {
         void killTreeAndWait(child, childClosed).catch(() => undefined);
         return;
       }
-      killProcessTree(child);
+      killProcessTree(child, group, () => (sure = false));
     };
 
-    const cancelSignal = cancelScope.getStore();
     const onAbort = (): void => {
+      aborted = true;
+      doubtfulStops += 1;
       terminateTree();
     };
     if (cancelSignal !== undefined) {
@@ -543,6 +610,7 @@ function spawnOnce(
       }
       child.kill("SIGTERM");
       sigkillTimer = setTimeout(() => {
+        if (group && child.pid !== undefined) killGroup(child.pid);
         child.kill("SIGKILL");
       }, SIGKILL_GRACE_MS);
     }, o.timeoutMs);
@@ -552,6 +620,8 @@ function spawnOnce(
         return;
       }
       settled = true;
+      if (aborted && sure) doubtfulStops -= 1;
+      forgetGroup();
       clearTimeout(killTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       if (sigkillTimer !== null) {
@@ -654,7 +724,7 @@ function taskkillTree(pid: number): Promise<void> {
 /**
  * Kills a monitored child's whole tree and resolves once that has been done. Windows: `taskkill /T /F`, which also reaches the provider
  * behind a `cmd.exe` shim, then SIGKILL on the direct child if it somehow survived. POSIX: the child was spawned `detached`, so it leads
- * its own process group; SIGTERM the group, then SIGKILL it after the grace if the child has not closed.
+ * its own process group; SIGTERM the group, then SIGKILL what is left of it once the child has closed or the grace is over.
  */
 async function killTreeAndWait(child: ChildProcess, closed: Promise<void>): Promise<void> {
   const pid = child.pid;
@@ -676,14 +746,15 @@ async function killTreeAndWait(child: ChildProcess, closed: Promise<void>): Prom
   };
   signalGroup("SIGTERM");
   let graceTimer: NodeJS.Timeout | undefined;
-  const graceOver = await Promise.race([
-    closed.then(() => false),
-    new Promise<boolean>((resolve) => {
-      graceTimer = setTimeout(() => resolve(true), SIGKILL_GRACE_MS);
+  await Promise.race([
+    closed,
+    new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, SIGKILL_GRACE_MS);
     }),
   ]);
   clearTimeout(graceTimer);
-  if (graceOver) signalGroup("SIGKILL");
+  // Also when the child has ended: something it started may have ignored the SIGTERM.
+  signalGroup("SIGKILL");
 }
 
 /** The probes' own remarks for a stop message: at most {@link MAX_PROBE_NOTES}, never throwing. */
@@ -833,34 +904,9 @@ function spawnMonitored(
       child.stdin?.end();
     }
 
-    // POSIX: the child leads its own process group (`detached`), so a terminal SIGINT or the death of OSA would leave the whole provider tree
-    // running, writing to the repo and spending credits. Kill the group when OSA itself is told to stop or exits, and drop the hooks on settle.
-    let detachExitHooks: () => void = () => undefined;
-    const groupPid = child.pid;
-    if (process.platform !== "win32" && groupPid !== undefined) {
-      const killGroup = (): void => {
-        try {
-          process.kill(-groupPid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      };
-      const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-      const onSignal = (sig: NodeJS.Signals): void => {
-        killGroup();
-        detachExitHooks();
-        // Adding a handler cancels the default exit; restore it when nobody else is listening for this signal.
-        if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
-      };
-      const handlers = signals.map((sig) => [sig, () => onSignal(sig)] as const);
-      for (const [sig, h] of handlers) process.on(sig, h);
-      process.on("exit", killGroup);
-      detachExitHooks = (): void => {
-        for (const [sig, h] of handlers) process.off(sig, h);
-        process.off("exit", killGroup);
-        detachExitHooks = () => undefined;
-      };
-    }
+    const forgetGroup = endGroupWithKStack(child);
+    let aborted = false;
+    let sure = true;
 
     let ceilingTimer: NodeJS.Timeout | undefined;
     const clearTimers = (): void => {
@@ -884,6 +930,8 @@ function spawnMonitored(
             if (settled) return;
             child.stdout?.destroy();
             child.stderr?.destroy();
+            // Something still holds the pipes: it was not reached.
+            sure = false;
             settle(null, null);
           }, a.killDrainMs ?? DEFAULT_KILL_DRAIN_MS);
         });
@@ -912,6 +960,8 @@ function spawnMonitored(
 
     const cancelSignal = cancelScope.getStore();
     const onAbort = (): void => {
+      aborted = true;
+      doubtfulStops += 1;
       clearTimers();
       terminate();
     };
@@ -1010,7 +1060,8 @@ function spawnMonitored(
       }
       settled = true;
       clearTimers();
-      detachExitHooks();
+      if (aborted && sure) doubtfulStops -= 1;
+      forgetGroup();
       if (drainTimer !== undefined) clearTimeout(drainTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       resolve({
@@ -1030,7 +1081,7 @@ function spawnMonitored(
       if (relaunchArgs !== null && !settled && stop === undefined && !terminating) {
         settled = true;
         clearTimers();
-        detachExitHooks();
+        forgetGroup();
         cancelSignal?.removeEventListener("abort", onAbort);
         resolve(spawnMonitored(o, a, "cmd.exe", relaunchArgs, false, true, startedAt, true));
         return;

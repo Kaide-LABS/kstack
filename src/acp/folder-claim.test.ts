@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -43,6 +43,32 @@ test("chats of one process share the folder, and it is free when the last one gi
   const d = await claimFolder(cwd);
   assert.ok(d !== null && existsSync(join(folderClaimDir(cwd), "owner.2.json")), "given back, so it is claimed anew");
   await d.release();
+});
+
+test("a folder that another process took meanwhile is no longer this one's, also for a new claim", async () => {
+  const cwd = await folder();
+  const mine = await claimFolder(cwd);
+  assert.ok(mine !== null);
+  // As another process does after this one was silent for too long. It works: it touches its file.
+  const theirs = join(folderClaimDir(cwd), "owner.2.json");
+  await writeFile(theirs, JSON.stringify({ pid: process.ppid, host: hostname(), process: "another", since: "2026-01-01T00:00:00.000Z" }));
+  const beat = setInterval(() => void utimes(theirs, new Date(), new Date()), 50);
+  try {
+    assert.equal(await claimFolder(cwd), null);
+    assert.ok(mine.lost.aborted);
+  } finally {
+    clearInterval(beat);
+  }
+});
+
+test("a folder that cannot be written is refused at once, also with a leftover claim in it", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs a folder this user may not write" : false }, async () => {
+  const cwd = await folder();
+  await leftBehind(cwd, process.ppid);
+  await chmod(folderClaimDir(cwd), 0o555);
+  const from = Date.now();
+  await assert.rejects(claimFolder(cwd), /EACCES|EROFS/);
+  assert.ok(Date.now() - from < 10_000, "the leftover claim is not watched for half a minute first");
+  await chmod(folderClaimDir(cwd), 0o755);
 });
 
 test("of processes that find a leftover claim at the same moment, exactly one gets the folder", { timeout: 120_000 }, async (t) => {

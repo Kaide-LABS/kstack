@@ -45,6 +45,9 @@ export interface FakeScenario {
   /** The first line of the plan, and one risky assumption of the spec: text an AI model wrote. */
   readonly goal?: string;
   readonly risk?: string;
+  /** The risky assumption when the spec is written a second time, and an ordinary one of the plan. */
+  readonly riskLater?: string;
+  readonly defaulted?: string;
   /** Where the hanging step writes the pids of its processes, and the fakes log each intake prompt. */
   readonly dir: string;
   /** Text the first builder writes into its file. */
@@ -177,12 +180,15 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
-  const prd = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const model = fakeModel({ spec, prd: { ...prd, tldr: [s.goal ?? (prd.tldr[0] as string), ...prd.tldr.slice(1)] } }).call;
+  const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
+  const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  let model = fakeModel({ spec, prd }).call;
+  let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
-    if (purpose === s.hang) await world.hang();
+    if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
+    if (purpose === s.hang) await world.hang({ ownGroup: true });
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };

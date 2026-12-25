@@ -5,6 +5,7 @@
 //
 // Nothing is removed or reworded here: a Markdown client shows every character of the text. (Secrets are the one exception, as everywhere in KStack.) Pure.
 
+import { hidesMeaning, spaced } from "../util/hidden-meaning.ts";
 import { redactText } from "../util/redact.ts";
 
 /** Addresses go into a code span: many clients turn a bare address into a link even when its punctuation is escaped. */
@@ -24,8 +25,7 @@ const escaped = (s: string): string =>
     // An underscore between two letters or digits is not Markdown; everywhere else it can be.
     REFERENCE[c] ?? (c === "_" && /[A-Za-z0-9]/.test(s[at - 1] ?? "") && /[A-Za-z0-9]/.test(s[at + 1] ?? "") ? c : `\\${c}`));
 
-/** Every kind of space as a plain one, BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
-const spaced = (text: string): string => text.replace(/[\t\p{Zs}]/gu, " ");
+/** Spaces are made plain BEFORE secrets are looked for: a tab in a key marker must not be a space only by the time of the last check. */
 const withoutSecrets = (text: string): string => redactText(spaced(text));
 
 function inertLine(line: string): string {
@@ -127,15 +127,12 @@ export function quoteSummary(summary: readonly string[]): string {
   return bar(rows);
 }
 
-/** What stands where something was taken out (src/util/redact.ts), here or earlier: KStack's own files are written without secrets too. */
-const TAKEN_OUT = /\[(?:redacted|withheld):/;
-
 /**
- * Whether anything is taken out of these texts because it looks like a secret. One long "password" can be a whole sentence written without spaces, so it does
- * not matter how little it is: a person must not approve what they were not shown, and there is no approval code then. Pure.
+ * Whether anything that can matter is taken out of these texts because it looks like a secret (src/util/hidden-meaning.ts). One long "password" can be a whole
+ * sentence written without spaces: a person must not approve what they were not shown, and there is no approval code then. Pure.
  */
 export function hidesText(texts: readonly string[]): boolean {
-  return [texts.join("\n"), ...texts, ...texts.flatMap((t) => t.split(NEW_LINE))].some((t) => TAKEN_OUT.test(withoutSecrets(t)));
+  return [texts.join("\n"), ...texts, ...texts.flatMap((t) => t.split(NEW_LINE))].some(hidesMeaning);
 }
 
 /** A text as a code block it cannot end by itself. */

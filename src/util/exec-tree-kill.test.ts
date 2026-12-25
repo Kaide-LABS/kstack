@@ -4,9 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { runCancelScope, runProcess } from "./exec.ts";
+import { runCancelScope, runProcess, stopsInDoubt } from "./exec.ts";
 import { isPidAlive } from "./process-tree.ts";
 import { processTreeProbe } from "../dispatch/activity.ts";
 import { fakeEnv, grandchildForever, writeScript } from "../dispatch/fake-provider-kit.test.ts";
@@ -142,6 +145,106 @@ test("a stop does not wait for a process list that hangs", { timeout: 60_000, sk
       assert.ok(Date.now() - from < 10_000, `stopped after ${String(Date.now() - from)} ms; the list itself is given 15 s`);
     } finally {
       process.env["PATH"] = path;
+    }
+  });
+});
+
+// ---- a stop of an AI call that is not a build turn (`ownGroup`), on Mac and Linux ----
+
+const POSIX_ONLY = process.platform === "win32" ? "Windows stops a tree with taskkill" : false;
+
+/** Puts a `ps` of its own before the system's while `body` runs. */
+async function withPs(dir: string, source: string, body: () => Promise<void>): Promise<void> {
+  const ps = await writeScript(dir, "ps", `#!/bin/sh\n${source}\n`);
+  await chmod(ps, 0o755);
+  const path = process.env["PATH"];
+  process.env["PATH"] = `${dir}:${path ?? ""}`;
+  try {
+    await body();
+  } finally {
+    process.env["PATH"] = path;
+  }
+}
+
+/** A launcher, as npm's `codex` is, and the real program it starts. `leaves`: that one leads a group of its own. */
+async function launcher(dir: string, leaves = false): Promise<{ script: string; started: () => Promise<Pids> }> {
+  const file = join(dir, "pids.json");
+  const script = await writeScript(dir, "launcher.mjs", [
+    'import { spawn } from "node:child_process";', 'import { renameSync, writeFileSync } from "node:fs";',
+    `const c = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", detached: ${String(leaves)} });`,
+    `writeFileSync(${JSON.stringify(`${file}.new`)}, JSON.stringify({ provider: process.pid, grandchild: c.pid }));`, `renameSync(${JSON.stringify(`${file}.new`)}, ${JSON.stringify(file)});`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n"));
+  return { script, started: async () => {
+    while (!existsSync(file)) await new Promise((r) => setTimeout(r, 20));
+    // Time for the real program to be there as itself.
+    await new Promise((r) => setTimeout(r, 300));
+    return readPids(file);
+  } };
+}
+
+/** Starts the launcher, stops it, and says what was left and whether the stop was in doubt. */
+async function stopIt(dir: string, o: { readonly group: boolean; readonly leaves?: boolean; readonly onStart?: (p: Pids) => Promise<void>; readonly monitored?: boolean }): Promise<{ left: number[]; doubt: number; ms: number }> {
+  const l = await launcher(dir, o.leaves);
+  const abort = new AbortController();
+  const before = stopsInDoubt();
+  const run = runCancelScope(abort.signal, () => runProcess({ command: process.execPath, args: [l.script], cwd: dir, timeoutMs: 50_000, ownGroup: o.group, ...(o.monitored === true ? { activity: { stallMs: 40_000, pollMs: 30_000, probes: [] } } : {}) }));
+  const pids = await l.started();
+  try {
+    await o.onStart?.(pids);
+    const from = Date.now();
+    abort.abort();
+    assert.equal(stopsInDoubt(), before + 1, "until it has ended nobody may say that it was stopped");
+    await run;
+    const ms = Date.now() - from;
+    return { left: await waitDead([pids.provider, pids.grandchild], 3_000), doubt: stopsInDoubt() - before, ms };
+  } finally {
+    killQuietly(pids.provider);
+    killQuietly(pids.grandchild);
+  }
+}
+
+test("a stop reaches the program behind a launcher without any process list, and says when it could not look for more", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  for (const ps of ["exec sleep 30", "exit 1"]) await withTmp((dir) => withPs(dir, ps, async () => {
+    const r = await stopIt(dir, { group: true });
+    assert.deepEqual([r.left, r.doubt], [[], 1], ps);
+    assert.ok(r.ms < 10_000, `${String(r.ms)} ms`);
+  }));
+});
+
+test("a stop waits for a list that takes a moment, and so finds what no group holds", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  for (const how of [{ group: false }, { group: true, leaves: true }]) await withTmp((dir) => withPs(dir, `sleep 0.5; cat ${join(dir, "rows")}`, async () => {
+    const r = await stopIt(dir, { ...how, onStart: (p) => writeFile(join(dir, "rows"), `${String(p.provider)} ${String(process.pid)} 00:00:01\n${String(p.grandchild)} ${String(p.provider)} 00:00:01\n`) });
+    assert.deepEqual([r.left, r.doubt], [[], 0], JSON.stringify(how));
+  }));
+});
+
+test("a stopped builder leaves nothing in its group, also what ignores the first signal", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  await withTmp(async (dir) => {
+    const r = await stopIt(dir, { group: false, monitored: true });
+    assert.deepEqual([r.left, r.doubt], [[], 0]);
+  });
+});
+
+test("an AI call ends with KStack: at Ctrl+C, a closed terminal and a polite kill; and a call nobody else can stop stays in the terminal's group", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  const code = (script: string, scope: boolean): string => `import { runCancelScope, runProcess } from ${JSON.stringify(new URL("./exec.ts", import.meta.url).href)};
+    const call = () => runProcess({ command: process.execPath, args: [${JSON.stringify(script)}], cwd: "/", timeoutMs: 50_000, ownGroup: true });
+    await (${String(scope)} ? runCancelScope(new AbortController().signal, call) : call());`;
+  const group = async (pid: number): Promise<string> => (await runProcess({ command: "ps", args: ["-o", "pgid=", "-p", String(pid)], cwd: "/", timeoutMs: 10_000 })).stdout.trim();
+  for (const [signal, scope] of [["SIGINT", true], ["SIGHUP", true], ["SIGTERM", true], ["SIGINT", false]] as const) await withTmp(async (dir) => {
+    const l = await launcher(dir);
+    // `detached`: the shell of a terminal gives each command a group of its own, and Ctrl+C goes to that group.
+    const kstack = spawn(process.execPath, ["--input-type=module", "-e", code(l.script, scope)], { detached: true, stdio: "ignore" });
+    const pids = await l.started();
+    try {
+      assert.equal(await group(pids.grandchild), String(scope ? pids.provider : kstack.pid));
+      const ended = once(kstack, "exit");
+      process.kill(-(kstack.pid as number), signal);
+      assert.deepEqual(await ended, [null, signal], "KStack itself ends as it always did");
+      assert.deepEqual(await waitDead([pids.provider, pids.grandchild], 3_000), [], signal);
+    } finally {
+      killQuietly(pids.provider);
+      killQuietly(pids.grandchild);
     }
   });
 });

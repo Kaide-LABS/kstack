@@ -3,7 +3,7 @@
 // `.osa/acp/folder/`, each made by exactly one process, and touched while it works. So of two processes that find a leftover claim at the same moment one
 // gets the folder, on every system, and a process number that another program uses after a restart blocks nothing for longer than half a minute.
 
-import { mkdir } from "node:fs/promises";
+import { access, constants, mkdir } from "node:fs/promises";
 import { lookAtRun, OWNER_SILENT_LOOKS, takeRun } from "../osa/run-owner.ts";
 import type { RunOwner } from "../osa/run-owner.ts";
 import { osaDir } from "../util/paths.ts";
@@ -43,6 +43,8 @@ export function claimFolder(cwd: string, silentLooks = OWNER_SILENT_LOOKS): Prom
     if (hold === undefined || !hold.owner.stillOwns()) {
       holds.delete(dir);
       await mkdir(dir, { recursive: true });
+      // On a read-only disk the claim must fail now, not after the wait for the one that is there.
+      await access(dir, constants.W_OK);
       const look = await lookAtRun(dir, silentLooks);
       const owner = look.heldBy !== null ? null : await takeRun(dir, look);
       if (owner === null) return null;
