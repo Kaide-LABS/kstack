@@ -1,0 +1,22 @@
+name: review acp 2c (temporary)
+on:
+  push:
+    branches: [review/acp-after-review-2]
+permissions: { contents: read }
+env: { GIT_AUTHOR_NAME: ci, GIT_AUTHOR_EMAIL: ci@example.invalid, GIT_COMMITTER_NAME: ci, GIT_COMMITTER_EMAIL: ci@example.invalid }
+jobs:
+  chats:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: for t in claude codex agy opencode copilot kiro-cli gemini; do if command -v $t; then echo "FOUND $t"; exit 1; fi; done
+      - run: npm ci
+      - run: |
+          node review/acp-after-review-2/08-monkey.ts 8100 6 12
+          node review/acp-after-review-2/09-random-stops.ts one 8200 6
+          node review/acp-after-review-2/09-random-stops.ts parts 8700 4
+          node review/acp-after-review-2/10-finished-once.ts 8400 6
+          node review/acp-after-review-2/02-hidden-approval.ts phrase
