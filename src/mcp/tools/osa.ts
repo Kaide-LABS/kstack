@@ -514,10 +514,10 @@ const abandonedJobs = new Set<Promise<void>>();
 
 /** Forgets every job and pending gate of this process, as if the server had been restarted (tests). The run's files on disk are untouched. */
 export function forgetJobsAsIfRestarted(): void {
+  forgetOwnedRuns();
   jobs.clear();
   pendingGates.clear();
   abandonedJobs.clear();
-  forgetOwnedRuns();
 }
 
 /** Resolves when every job osa_cancel abandoned has settled (tests). */
