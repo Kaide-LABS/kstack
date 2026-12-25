@@ -78,7 +78,8 @@ async function place(t: TestContext): Promise<Place> {
   };
 }
 
-const startIn = (cwd: string, command: string, more: Partial<RunProcessOptions> = {}) => runProcess({ command, args: ["--version"], cwd, timeoutMs: 30_000, ...more });
+// Not `--version`: a copy of node answers that before it runs the hook that leaves the marker.
+const startIn = (cwd: string, command: string, more: Partial<RunProcessOptions> = {}) => runProcess({ command, args: ["now"], cwd, timeoutMs: 30_000, ...more });
 const monitored: Partial<RunProcessOptions> = { activity: { stallMs: 30_000, pollMs: 5_000, probes: [] } };
 
 for (const ext of EXTENSIONS) {
