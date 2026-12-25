@@ -20,6 +20,7 @@ import type { TextCall } from "../ports/text-provider.ts";
 import type { EventSink } from "../osa/events.ts";
 import { extractJsonObject } from "../osa/intake.ts";
 import { runProcess } from "../util/exec.ts";
+import { projectIn, repositoryTop } from "../verify/git.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson, redactText } from "../util/redact.ts";
 
@@ -142,7 +143,7 @@ export interface Sandbox {
 export async function createSandbox(repoDir: string, spawn: typeof runProcess = runProcess): Promise<Sandbox> {
   const dir = await mkdtemp(`${tmpdir()}/osa-app-`);
   const cloneDir = `${dir}/repo`;
-  const r = await spawn({ command: "git", args: ["clone", "--local", "--no-hardlinks", "--quiet", repoDir, cloneDir], cwd: dir, timeoutMs: 120_000 });
+  const r = await spawn({ command: "git", args: ["clone", "--local", "--no-hardlinks", "--quiet", await repositoryTop(repoDir), cloneDir], cwd: dir, timeoutMs: 120_000 });
   if (r.exitCode !== 0) {
     await rm(dir, { recursive: true, force: true });
     throw new StageError(`Could not create the application-check sandbox: git clone failed: ${r.stderr.trim()}`, { repoDir });
@@ -154,7 +155,7 @@ export async function createSandbox(repoDir: string, spawn: typeof runProcess = 
   }
   let cleaned = false;
   return {
-    dir: cloneDir,
+    dir: await projectIn(cloneDir, repoDir),
     cleanup: async () => {
       if (cleaned) return;
       cleaned = true;

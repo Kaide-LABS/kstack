@@ -52,13 +52,22 @@
 // that needs a reliable "is this CLI even installed" signal on Windows must not rely on
 // `exitCode === null` specifically -- treat any non-zero exit code as the failure signal, which
 // every current caller already does.
+//
+// A bare name is now resolved here first (`planStart`), so a shim is started through cmd.exe directly, by its full path, and a name that is on no
+// PATH folder resolves with `exitCode: null`. The ENOENT relaunch is left for a command given as a path without its extension.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
+import { NO_MONITOR, switchesFor, withGitSettings, withoutDiffPrograms } from "./git-switches.ts";
+import type { GitSwitches } from "./git-switches.ts";
+import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
 // ---- cancellation ----------------------------------------------------------------------------------------------------------------
 // A run is cancelled from outside the pipeline (osa_cancel), and the pipeline has no signal parameter threaded through its dozens of call
@@ -98,6 +107,31 @@ export function commitsAreWhole(): boolean {
   return wholeCommits.getStore() === true;
 }
 
+// ---- the approval ----------------------------------------------------------------------------------------------------------------
+// Until the person approved the build, git may start no program that the repository itself names (src/util/git-switches.ts). Outside of these scopes there
+// was no approval.
+const approval = new AsyncLocalStorage<{ given: boolean }>();
+
+/** Runs `fn` as work before the approval, until something in it calls {@link giveApproval}. */
+export function beforeApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: false }, fn);
+}
+
+/** Runs `fn`, a build the person has approved or started themselves. */
+export function afterApproval<T>(fn: () => Promise<T>): Promise<T> {
+  return approval.run({ given: true }, fn);
+}
+
+/** The person approved the build of the surrounding {@link beforeApproval}. */
+export function giveApproval(): void {
+  const state = approval.getStore();
+  if (state !== undefined) state.given = true;
+}
+
+export function approvalGiven(): boolean {
+  return approval.getStore()?.given === true;
+}
+
 /** The cancel signal of the surrounding run, or undefined outside a cancel scope. Reads only: it changes nothing and starts nothing. */
 export function currentRunSignal(): AbortSignal | undefined {
   return cancelScope.getStore();
@@ -133,7 +167,7 @@ export function cancellableSleep(ms: number): Promise<void> {
 function killProcessTree(child: ChildProcess): void {
   if (process.platform === "win32" && child.pid !== undefined) {
     try {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill("SIGKILL"));
+      spawn(windowsProgram("taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill("SIGKILL"));
     } catch {
       child.kill("SIGKILL");
     }
@@ -162,6 +196,7 @@ function killProcessTree(child: ChildProcess): void {
 
 /** Options for {@link runProcess}. */
 export interface RunProcessOptions {
+  /** A path, or a bare name. A bare name is looked up by {@link planStart}, never by the system, so a program planted in the project is not started. */
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -189,6 +224,18 @@ export interface RunProcessOptions {
   readonly killTree?: boolean;
   /** Spawn with `windowsVerbatimArguments`: only for a `cmd.exe` line built by {@link buildWindowsCmdRelaunch}. */
   readonly windowsVerbatimArguments?: boolean;
+  /**
+   * The project's own test or install command, which the person approved. It may rightly run programs of the project, so PATH and the environment are
+   * left as they are. The working folder itself is still not searched for a bare name.
+   */
+  readonly projectCommand?: boolean;
+  /**
+   * A turn after the person approved the build: the child keeps the PATH entries that lead into the project (an active virtual environment), as long as
+   * they are full paths. The program itself is still not taken from there. Everything else gets a PATH without them.
+   */
+  readonly keepProjectPath?: boolean;
+  /** An AI tool before the approval: the git it starts gets the settings that KStack's own git calls get then. */
+  readonly guardGit?: boolean;
   /**
    * Returns stdout byte for byte: each byte becomes one character (latin1), so a binary blob is not mangled by UTF-8 decoding. The caller turns the
    * string back into bytes with `Buffer.from(stdout, "latin1")`. Off by default: stdout is UTF-8 text.
@@ -418,6 +465,34 @@ export function buildWindowsCmdRelaunch(command: string, args: readonly string[]
   return ["/d", "/s", "/v:OFF", "/c", `"${line}"`];
 }
 
+/** How a process is started, see {@link planStart}. */
+interface StartPlan {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>> | undefined;
+  /** The program is a Windows `.cmd` or `.bat` shim, and `command` is cmd.exe with a finished command line. */
+  readonly viaCmdShim: boolean;
+}
+
+/**
+ * The one place that decides which file a bare program name starts (see src/util/program-path.ts), and with which environment. A string is the reason
+ * why nothing is started. A command given as a path is left alone.
+ */
+function planStart(o: Pick<RunProcessOptions, "command" | "args" | "cwd" | "env" | "noShellFallback" | "projectCommand" | "keepProjectPath">): StartPlan | string {
+  const windows = process.platform === "win32";
+  const trusted = o.projectCommand === true ? () => true : trustedFolders(o.cwd);
+  const env = o.projectCommand === true ? o.env : childEnvironment(o.env, o.keepProjectPath === true ? isFullPath : trusted);
+  const plan: StartPlan = { command: o.command, args: o.args, env, viaCmdShim: false };
+  if (windows && /^cmd(?:\.exe)?$/i.test(o.command)) return { ...plan, command: windowsProgram("cmd.exe") };
+  if (o.command.includes("/") || (windows && o.command.includes("\\"))) return plan;
+  const found = findProgram(o.command, { cwd: o.cwd, env: o.env ?? process.env, trusted, shims: o.noShellFallback !== true });
+  if (found === null) return `spawn ${o.command} ENOENT`;
+  if ("refusal" in found) return found.refusal;
+  if (!windows || o.noShellFallback === true || /\.(?:exe|com)$/i.test(found.path)) return { ...plan, command: found.path };
+  const line = buildWindowsCmdRelaunch(found.path, o.args);
+  return line === null ? `spawn ${o.command} ENOENT` : { ...plan, command: windowsProgram("cmd.exe"), args: line, viaCmdShim: true };
+}
+
 function isEnoent(err: Error): boolean {
   return "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT";
 }
@@ -573,7 +648,7 @@ function spawnOnce(
         }
         // `windowsVerbatimArguments: true` -- `relaunchArgs`'s last element is already a fully
         // escaped cmd.exe line; letting libuv re-quote it would corrupt it (see the file header).
-        resolve(spawnOnce(o, "cmd.exe", relaunchArgs, false, true));
+        resolve(spawnOnce(o, windowsProgram("cmd.exe"), relaunchArgs, false, true));
         return;
       }
       settle(null, null, err.message);
@@ -603,11 +678,61 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   if (cancelScope.getStore()?.aborted === true) {
     return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
   }
+  if (o.command === "git") {
+    // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
+    if (approvalGiven()) return start({ ...o, env: withGitSettings(o.env ?? process.env, NO_MONITOR), keepProjectPath: true });
+    return startGuarded({ ...o, args: withoutDiffPrograms(o.args) });
+  }
+  return o.guardGit === true ? startGuarded(o) : start(o);
+}
+
+const failed = (stderr: string): RawInvocationResult => ({ exitCode: null, signal: null, stdout: "", stderr, durationMs: 0, timedOut: false });
+
+const MAX_GIT_SETTINGS_BYTES = 50_000_000;
+const knownSwitches = new Map<string, { readonly stamp: string; readonly switches: GitSwitches }>();
+
+/** What must be switched off in the repository around `cwd` before the approval, or why its settings could not be read. Reading them starts no program. */
+export async function repositorySwitches(cwd: string, env: Readonly<Record<string, string | undefined>> = process.env): Promise<GitSwitches | string> {
+  const key = JSON.stringify([cwd, Object.entries(env).filter(([k]) => /^(?:GIT_.*|HOME|USERPROFILE|XDG_CONFIG_HOME)$/i.test(k))]);
+  const stampOf = async (files: readonly string[]): Promise<string> =>
+    (await Promise.all(files.map((f) => stat(resolvePath(cwd, f)).then((s) => `${String(s.ino)} ${String(s.size)} ${String(s.mtimeMs)} ${String(s.ctimeMs)}`, () => "gone")))).join("\n");
+  const known = knownSwitches.get(key);
+  if (known !== undefined && (await stampOf(known.switches.files)) === known.stamp) return known.switches;
+  const listed = await start({
+    command: "git",
+    args: ["config", "--null", "--show-scope", "--show-origin", "--list"],
+    cwd,
+    env: withGitSettings(env, NO_MONITOR),
+    timeoutMs: 30_000,
+    maxOutputBytes: MAX_GIT_SETTINGS_BYTES,
+  });
+  if (listed.exitCode === null) return listed.stderr;
+  if (listed.stdout.length >= MAX_GIT_SETTINGS_BYTES) return "KStack did not start git: the Git settings of this repository are too large to check.";
+  const switches = switchesFor(listed.stdout);
+  // Git names the files from the top of the repository, so they can be looked at again only there.
+  if (existsSync(resolvePath(cwd, ".git"))) knownSwitches.set(key, { stamp: await stampOf(switches.files), switches });
+  return switches;
+}
+
+async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> {
+  const switches = await repositorySwitches(o.cwd, o.env);
+  return typeof switches === "string" && o.command === "git" ? failed(switches) : start({ ...o, env: withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings) });
+}
+
+function start(o: RunProcessOptions): Promise<RawInvocationResult> {
+  if (cancelScope.getStore()?.aborted === true) {
+    return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
+  }
+  const plan = planStart(o);
+  if (typeof plan === "string") return Promise.resolve(failed(plan));
+  const { env, ...rest } = o;
+  const planned: RunProcessOptions = plan.env === undefined ? rest : { ...rest, env: plan.env };
+  const fallback = o.noShellFallback !== true && !plan.viaCmdShim;
   if (o.activity !== undefined) {
     const now = o.activity.now ?? Date.now;
-    return spawnMonitored(o, o.activity, o.command, o.args, o.noShellFallback !== true, false, now(), false);
+    return spawnMonitored(planned, o.activity, plan.command, plan.args, fallback, plan.viaCmdShim, now(), plan.viaCmdShim);
   }
-  return spawnOnce(o, o.command, o.args, o.noShellFallback !== true, o.windowsVerbatimArguments === true);
+  return spawnOnce(planned, plan.command, plan.args, fallback, plan.viaCmdShim || o.windowsVerbatimArguments === true);
 }
 
 // ---- activity-monitored spawn (build turns) --------------------------------------------------------------------------------------
@@ -634,7 +759,7 @@ function taskkillTree(pid: number): Promise<void> {
     };
     const timer = setTimeout(finish, TASKKILL_WAIT_MS);
     try {
-      const tk = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      const tk = spawn(windowsProgram("taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
       tk.on("error", finish);
       tk.on("exit", finish);
     } catch {
@@ -1024,7 +1149,7 @@ function spawnMonitored(
         clearTimers();
         detachExitHooks();
         cancelSignal?.removeEventListener("abort", onAbort);
-        resolve(spawnMonitored(o, a, "cmd.exe", relaunchArgs, false, true, startedAt, true));
+        resolve(spawnMonitored(o, a, windowsProgram("cmd.exe"), relaunchArgs, false, true, startedAt, true));
         return;
       }
       settle(null, null, err.message);
@@ -1047,7 +1172,7 @@ function spawnMonitored(
  */
 export function runInteractive(commandLine: string, cwd: string): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = spawn(commandLine, { cwd, stdio: "inherit", shell: true });
+    const child = spawn(commandLine, { cwd, env: childEnvironment(undefined, trustedFolders(cwd)), stdio: "inherit", shell: process.platform === "win32" ? windowsProgram("cmd.exe") : true });
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code));
   });
@@ -1090,7 +1215,7 @@ export interface LongLived {
 
 /**
  * Starts a child that stays alive across many requests. Same discipline as {@link runProcess}: an argument array, `shell: false`, a fixed
- * command, never a shell fallback; a command that cannot start is reported through `exited`, not thrown. Used only for the
+ * command, never a shell fallback, a bare name looked up by {@link planStart}; a command that cannot start is reported through `exited`, not thrown. Used only for the
  * codebase-memory-mcp session, whose start-up costs ~10 s and which would otherwise be paid on every query.
  */
 export function startLongLived(o: LongLivedOptions): Promise<LongLived> {
@@ -1104,7 +1229,9 @@ export function startLongLived(o: LongLivedOptions): Promise<LongLived> {
     });
     let child: ChildProcess;
     try {
-      child = spawn(o.command, [...o.args], { cwd: o.cwd, ...(o.env !== undefined ? { env: o.env } : {}), shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const plan = planStart({ ...o, noShellFallback: true });
+      if (typeof plan === "string") throw new Error(plan);
+      child = spawn(plan.command, [...plan.args], { cwd: o.cwd, ...(plan.env !== undefined ? { env: plan.env } : {}), shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (err) {
       settleExit({ code: null, signal: null, timedOut: false, error: err instanceof Error ? err.message : String(err) });
       stderrChunks.push(Buffer.from(err instanceof Error ? err.message : String(err)));

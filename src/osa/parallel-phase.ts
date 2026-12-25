@@ -43,7 +43,7 @@ import { readTurnLedger, writeDurably } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry, type WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { currentRunCancelled, currentRunSignal, runProcess } from "../util/exec.ts";
 import { combinePath, combineReviewPath, partCopyDir, repoRelToAbs } from "../util/paths.ts";
-import { isAncestor, revParse } from "../verify/git.ts";
+import { isAncestor, projectNames, revParse } from "../verify/git.ts";
 import { step14DirRel, type CombineBase } from "./step14.ts";
 
 export interface ParallelPhaseInput {
@@ -176,7 +176,7 @@ export async function skipHandoffCommits(repoDir: string, osaRunId: string, comm
     if (parents.length !== 1 || parent === undefined || !message.test(subject)) return current;
     const changed = await runProcess({ command: "git", args: ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", current], cwd: repoDir, timeoutMs: GIT_READ_TIMEOUT_MS });
     if (changed.exitCode !== 0) return current;
-    const files = changed.stdout.split("\0").filter((p) => p !== "");
+    const files = changed.stdout.split("\0").filter((p) => p !== "").map(await projectNames(repoDir));
     if (files.length === 0 || files.some((p) => !p.startsWith(folder))) return current;
     current = parent;
   }

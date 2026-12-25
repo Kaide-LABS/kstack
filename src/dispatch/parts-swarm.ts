@@ -13,12 +13,11 @@ import { ExitCode, InternalError, RunCancelledError } from "../domain/errors.ts"
 import type { ProviderId, RunConfig, SecondPass } from "../domain/run.ts";
 import { runCancelScope } from "../util/exec.ts";
 import { MAX_PARTS, type PartLetter, partName, readPartsIndex, upsertPart } from "./parts-index.ts";
-import { partTurnPlan, runPart, type PartRunInput, type PartRunResult, type PartState } from "./parts-run.ts";
+import { partTurnPlan, registryEntryOf, runPart, type PartRunInput, type PartRunResult, type PartState } from "./parts-run.ts";
 import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
 import { createInstallShare, type InstallShare } from "./install-share.ts";
 import { noProgressCause, noProgressEventData, noProgressNote } from "./no-progress.ts";
 import { createScheduler, type Lease, type ProviderHealth, type Scheduler } from "./scheduler.ts";
-import { readWorktreeRegistry } from "./worktree-registry.ts";
 import type { EventSink } from "../osa/events.ts";
 import { earlyReviewConflict, earlyReviewerProvider, runEarlyReview, type EarlyReviewOutcome } from "./part-early-review.ts";
 import { choosePartReviewer, runPartReviewer, type PartReviewOutcome } from "./part-reviewer.ts";
@@ -227,7 +226,7 @@ function metered(inner: Scheduler, signal: AbortSignal): { readonly scheduler: S
 /** The worktree the registry records for a part of this run, when one was created and kept. */
 async function worktreeOf(input: PartsRunInput, name: string): Promise<{ readonly path: string; readonly branch: string } | null> {
   try {
-    const entry = (await readWorktreeRegistry(input.repoDir, input.osaRunId))?.entries.find((e) => e.part === name);
+    const entry = await registryEntryOf(input.repoDir, input.osaRunId, name);
     return entry !== undefined && (entry.state === "created" || entry.state === "kept") ? { path: entry.path, branch: entry.branch } : null;
   } catch {
     return null;

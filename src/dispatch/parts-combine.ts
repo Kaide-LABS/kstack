@@ -15,9 +15,9 @@ import { existsSync, type Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
-import { currentRunCancelled, runCancelScope, runProcess } from "../util/exec.ts";
+import { currentRunCancelled, outsideCancelScope, runCancelScope, runProcess } from "../util/exec.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
-import { workingTreeChanges, type WorkingTreeChanges } from "../verify/git.ts";
+import { outsideState, projectIndex, projectNames, workingTreeChanges, type ProjectIndex, type WorkingTreeChanges } from "../verify/git.ts";
 import { isSharedFile, normaliseDeclaredPath, overlapReason, overlappingPairs } from "./part-split.ts";
 import type { PartLetter } from "./parts-index.ts";
 import type { WorktreeEntry } from "./worktree-registry.ts";
@@ -73,13 +73,13 @@ export type CombineResult = { readonly ok: true; readonly mergedFiles: readonly 
 
 export type MergeResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-async function git(cwd: string, args: readonly string[]) {
-  return runProcess({ command: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS });
+async function git(cwd: string, args: readonly string[], env?: Readonly<Record<string, string>>) {
+  return runProcess({ command: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS, ...(env !== undefined ? { env } : {}) });
 }
 
 /** A git call that the run's cancel does not interrupt: used for the merge, the commit of the merge, and everything that follows them. */
-export async function gitUninterruptible(cwd: string, args: readonly string[]) {
-  return runCancelScope(new AbortController().signal, () => git(cwd, args));
+export async function gitUninterruptible(cwd: string, args: readonly string[], env?: Readonly<Record<string, string>>) {
+  return runCancelScope(new AbortController().signal, () => git(cwd, args, env));
 }
 
 function firstLine(text: string): string {
@@ -163,9 +163,9 @@ export async function mergeInProgress(repoDir: string): Promise<boolean> {
   return (await gitUninterruptible(repoDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).exitCode === 0;
 }
 
-async function unmergedPaths(repoDir: string): Promise<string[]> {
-  const result = await gitUninterruptible(repoDir, ["diff", "--name-only", "--diff-filter=U", "-z"]);
-  return result.stdout.split("\0").filter((p) => p !== "");
+async function unmergedPaths(repoDir: string, env?: Readonly<Record<string, string>>): Promise<string[]> {
+  const result = await gitUninterruptible(repoDir, ["diff", "--name-only", "--diff-filter=U", "-z"], env);
+  return result.stdout.split("\0").filter((p) => p !== "").map(await outsideCancelScope(() => projectNames(repoDir)));
 }
 
 /** What is still left in the main repository after a merge abort: MERGE_HEAD, an index lock, or changes to tracked files. Untracked files are not counted. */
@@ -174,7 +174,7 @@ async function mergeLeftovers(repoDir: string): Promise<string[]> {
   if (await mergeInProgress(repoDir)) left.push("MERGE_HEAD is present");
   const lock = await gitUninterruptible(repoDir, ["rev-parse", "--git-path", "index.lock"]);
   if (lock.exitCode === 0 && existsSync(resolve(repoDir, firstLine(lock.stdout)))) left.push("an index lock (index.lock) is present");
-  const status = await gitUninterruptible(repoDir, ["status", "--porcelain", "--untracked-files=no"]);
+  const status = await gitUninterruptible(repoDir, ["status", "--porcelain", "--untracked-files=no", "--", "."]);
   if (status.exitCode !== 0) left.push("a status that could not be read");
   else {
     const lines = status.stdout.split(/\r?\n/).filter((line) => line.length > 0);
@@ -185,15 +185,19 @@ async function mergeLeftovers(repoDir: string): Promise<string[]> {
 
 /**
  * Aborts the merge in progress, then says whether the abort worked and what is left. When git refused or restored the merge itself there is no
- * MERGE_HEAD, so nothing is aborted. Never interrupted by the run's cancel.
+ * MERGE_HEAD, so nothing is aborted. Never interrupted by the run's cancel. `merging` is the index the merge was made in, when the real one does not
+ * hold the merge yet: in a subfolder the abort works on such an index too, or it would drop what the person has staged elsewhere.
  */
-export async function abortMerge(repoDir: string): Promise<string> {
+export async function abortMerge(repoDir: string, merging: ProjectIndex | null = null): Promise<string> {
   if (!(await mergeInProgress(repoDir))) {
     const left = await mergeLeftovers(repoDir);
     if (left.length > 0) return `No merge was in progress, but the main repository still has: ${left.join("; ")}. Every part is kept.`;
     return "git restored the tree itself: no merge is in progress and nothing is left in the main repository. Every part is kept.";
   }
-  const abort = await gitUninterruptible(repoDir, ["merge", "--abort"]);
+  const own = merging ?? (await outsideCancelScope(() => projectIndex(repoDir)));
+  const abort = await gitUninterruptible(repoDir, ["merge", "--abort"], own?.env);
+  if (own !== null && abort.exitCode === 0) await gitUninterruptible(repoDir, ["reset", "--quiet", "--", "."]);
+  if (merging === null) await own?.remove();
   const left = await mergeLeftovers(repoDir);
   if (abort.exitCode !== 0) {
     return `The merge abort failed (${firstLine(abort.stderr || abort.stdout)}). Left in the main repository: ${left.length > 0 ? left.join("; ") : "nothing the check could find"}. Every part is kept.`;
@@ -220,15 +224,32 @@ export async function mergeBranches(repoDir: string, baseSha: string, refs: read
     return { ok: false, reason: "The run was cancelled before the merge started, so nothing was merged." };
   }
   if (main !== null) return { ok: false, reason: `${main} Nothing was merged.` };
-  const merged = await gitUninterruptible(repoDir, ["merge", "--no-ff", "--no-commit", ...refs]);
+  const own = await outsideCancelScope(() => projectIndex(repoDir));
+  try {
+    return await mergeInto(repoDir, refs, own, deps);
+  } finally {
+    await own?.remove();
+  }
+}
+
+async function mergeInto(repoDir: string, refs: readonly string[], own: ProjectIndex | null, deps: CombineDeps): Promise<MergeResult> {
+  const merged = await gitUninterruptible(repoDir, ["merge", "--no-ff", "--no-commit", ...refs], own?.env);
   await deps.afterMerge?.(repoDir);
-  if (merged.exitCode === 0 && !currentRunCancelled()) return { ok: true };
-  if (merged.exitCode === 0) return { ok: false, reason: `The run was cancelled during the merge. ${await abortMerge(repoDir)}` };
-  const conflicts = await unmergedPaths(repoDir);
+  if (merged.exitCode === 0 && !currentRunCancelled()) {
+    try {
+      if (own !== null) await outsideCancelScope(() => own.adopt());
+    } catch (err) {
+      // Another git command holds the real index. The merge is only in the copy so far, so it is taken back there.
+      return { ok: false, reason: `the merge could not be taken into the staging area: ${errorLine(err)}. ${await abortMerge(repoDir, own)}` };
+    }
+    return { ok: true };
+  }
+  if (merged.exitCode === 0) return { ok: false, reason: `The run was cancelled during the merge. ${await abortMerge(repoDir, own)}` };
+  const conflicts = await unmergedPaths(repoDir, own?.env);
   const gitSaid = firstLine(merged.stderr || merged.stdout) || "git printed nothing";
   const cause = conflicts.length > 0 ? `the parts conflict in ${conflicts.join(", ")}` : `git merge failed: ${gitSaid}`;
   const cancelled = currentRunCancelled() ? "The run was cancelled during the merge; " : "";
-  return { ok: false, reason: `${cancelled}${cause}. ${await abortMerge(repoDir)}` };
+  return { ok: false, reason: `${cancelled}${cause}. ${await abortMerge(repoDir, own)}` };
 }
 
 /** The main repository must hold no modified, staged or untracked work outside `.osa/`, and must be at the base. The first problem, or null. */
@@ -277,18 +298,22 @@ async function partProblem(input: CombineInput, part: CombinePart, report: PartC
   }
   const diff = await git(part.worktreePath, ["diff", "--raw", "--no-renames", "-z", input.baseSha, tipSha]);
   if (diff.exitCode !== 0) return `could not read its changes: ${firstLine(diff.stderr)}`;
-  const entries = parseRaw(diff.stdout);
+  const nameOf = await projectNames(part.worktreePath);
+  const entries = parseRaw(diff.stdout).map((e) => ({ ...e, path: nameOf(e.path) }));
   report.changedFiles = [...new Set(entries.map((e) => e.path))].sort();
   const symlink = entries.find((e) => e.dstMode === "120000" && isDeclared(e.path, part.declaredFiles));
   if (symlink !== undefined) return `has a committed symlink (mode 120000) at ${symlink.path}, under a declared folder, so it is not merged`;
   let changes: WorkingTreeChanges;
+  let beside: readonly string[];
   try {
     changes = await workingTreeChanges(part.worktreePath, OSA_EXCLUDES);
+    beside = [...((await outsideState(part.worktreePath))?.files.keys() ?? [])];
   } catch (err) {
     if (err instanceof RunCancelledError) throw err;
     return `could not check its worktree: ${errorLine(err)}`;
   }
   if (changes.hasAny) return `has ${describeChanges(changes)} outside ${OSA_DIR_NAME}, which would not be merged`;
+  if (beside.length > 0) return `changed ${beside.slice(0, 5).join(", ")} outside the project's folder, which would not be merged`;
   const outside = report.changedFiles.find((file) => !isDeclared(file, part.declaredFiles));
   if (outside !== undefined) return `changed ${outside}, which is not among its declared files`;
   if (report.changedFiles.length === 0) return null;
@@ -379,11 +404,11 @@ export async function combineParts(input: CombineInput, deps: CombineDeps = {}):
 
   await deps.beforeStagedCheck?.(input.repoDir);
   const expected = new Set(input.parts.flatMap((part) => reports.get(part.letter)?.changedFiles ?? []));
-  const staged = await gitUninterruptible(input.repoDir, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD"]);
+  const staged = await gitUninterruptible(input.repoDir, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD", "--", "."]);
   if (staged.exitCode !== 0) {
     return finish(`The staged files could not be read: ${firstLine(staged.stderr)}. ${await abortMerge(input.repoDir)}`);
   }
-  const actual = new Set(staged.stdout.split("\0").filter((p) => p !== ""));
+  const actual = new Set(staged.stdout.split("\0").filter((p) => p !== "").map(await outsideCancelScope(() => projectNames(input.repoDir))));
   const extra = [...actual].filter((p) => !expected.has(p)).sort();
   const missing = [...expected].filter((p) => !actual.has(p)).sort();
   if (extra.length > 0 || missing.length > 0) {

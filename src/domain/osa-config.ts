@@ -584,6 +584,8 @@ export const OsaConfig = z
     roles: RolesConfig.optional(),
     /** Desktop notification when a run ends (harnessify). Accepts any value here; the loader turns a non-boolean into false with a warning. */
     notify: z.unknown().optional(),
+    /** Folders whose own Claude Code settings may name programs and addresses (src/util/claude-settings.ts). Only in the person's own config; the loader refuses it in a project's. */
+    allowProjectSettings: z.array(z.string()).optional(),
   });
 
 /** The parsed (defaults applied) configuration. */

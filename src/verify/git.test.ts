@@ -331,7 +331,7 @@ test("a resume snapshot that cannot be put back throws an error naming where the
       assert.ok(err.message.includes(`${snapshot.dir}/files`), err.message);
       assert.ok(err.message.includes(`${snapshot.dir}/manifest.json`), err.message);
       assert.ok(err.message.includes(base), err.message);
-      assert.match(err.message, /copy each file under files\/ to the same path in the repository/);
+      assert.match(err.message, /copy each file under files\/ to the same path in the project.s folder/);
       return true;
     });
   } finally {

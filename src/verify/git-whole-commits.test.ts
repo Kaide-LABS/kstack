@@ -5,7 +5,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempGitRepo } from "../osa/fixtures.test.ts";
-import { runCancelScope, runWithWholeCommits } from "../util/exec.ts";
+import { afterApproval, runCancelScope, runWithWholeCommits } from "../util/exec.ts";
 import { commitEmpty, commitPaths, revParse, stageAllAndCommit } from "./git.ts";
 
 const COMMITS: Readonly<Record<string, (dir: string) => Promise<unknown>>> = {
@@ -24,7 +24,7 @@ async function cancelledCommit(commit: (dir: string) => Promise<unknown>, whole:
   await writeFile(join(dir, ".git", "hooks", "pre-commit"), `#!/bin/sh\necho x > "${marker}"\nsleep 1\n`);
   await chmod(join(dir, ".git", "hooks", "pre-commit"), 0o755);
   const abort = new AbortController();
-  const run = runCancelScope(abort.signal, () => (whole ? runWithWholeCommits(() => commit(dir)) : commit(dir))).then(() => undefined, () => undefined);
+  const run = runCancelScope(abort.signal, () => afterApproval(() => (whole ? runWithWholeCommits(() => commit(dir)) : commit(dir)))).then(() => undefined, () => undefined);
   while (!existsSync(marker)) await new Promise((r) => setTimeout(r, 20));
   abort.abort();
   await run;

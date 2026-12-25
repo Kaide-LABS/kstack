@@ -34,7 +34,7 @@ const GITLINK_SKIPPED =
 function howToRestore(dir: string, base: string): string {
   return (
     `The cut-off turn's uncommitted files are kept in ${dir}/files (listed in ${dir}/manifest.json, on top of commit ${base}). ` +
-    "To get them back, copy each file under files/ to the same path in the repository, and delete every path the manifest marks as deleted."
+    "To get them back, copy each file under files/ to the same path in the project's folder, and delete every path the manifest marks as deleted."
   );
 }
 
