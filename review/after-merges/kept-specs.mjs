@@ -1,0 +1,9 @@
+// Usage: node kept-specs.mjs <branch checkout> <main checkout>   (P3) Are the copied specs the ones the old test read, and does the test still see them all?
+import { createHash } from "node:crypto"; import { readFileSync, readdirSync } from "node:fs"; import { basename, join, resolve } from "node:path"; import { pathToFileURL } from "node:url";
+const [B, M] = process.argv.slice(2, 4).map((d) => resolve(d)); const G = (await import(pathToFileURL(join(B, "src/osa/untrusted.ts")).href)).findSpecDirectives;
+const pick = (root, dirs) => dirs.flatMap((d) => readdirSync(join(root, d), { recursive: true, encoding: "utf8" }).map((f) => join(root, d, f))).filter((f) => /(?:SPEC|PRD|CONTEXT)\.md$/i.test(f) && !f.endsWith("executor-context.md"));
+const before = pick(M, ["runs", "examples", "evals", "docs/osa/memory-phase3"]), after = pick(B, ["src/osa/fixtures/kept-specs", "examples", "evals", "docs/osa/memory-phase3"]);
+const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex"); const a = new Map(after.map((f) => [sha(f), f]));
+const missing = before.filter((f) => !a.has(sha(f))); console.log(`read before: ${before.length}, read now: ${after.length}, byte for byte the same: ${before.length - missing.length}`);
+for (const f of missing) { const twin = after.find((g) => f.split("/").slice(-2).every((p) => g.includes(p.slice(0, 8))) && basename(g) === basename(f)); const x = readFileSync(f, "utf8").split("\n"), y = twin ? readFileSync(twin, "utf8").split("\n") : []; console.log(`changed: ${f.slice(M.length + 1)} -> ${twin?.slice(B.length + 1)}: ${x.filter((l, i) => l !== y[i]).length} of ${x.length} lines differ`); }
+const hits = (fs) => fs.flatMap((f) => G(readFileSync(f, "utf8"), "").map((h) => `${basename(f)}:${h.line}`)); console.log("hits before:", hits(before), "hits now:", hits(after)); console.log("lines read before/now:", ...[before, after].map((l) => l.reduce((n, f) => n + readFileSync(f, "utf8").split("\n").length, 0)));
