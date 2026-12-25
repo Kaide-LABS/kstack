@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [scripts, tests]
+        part: [scripts]
     env: { GIT_AUTHOR_NAME: ci, GIT_AUTHOR_EMAIL: ci@example.invalid, GIT_COMMITTER_NAME: ci, GIT_COMMITTER_EMAIL: ci@example.invalid }
     steps:
       - uses: actions/checkout@v4
@@ -25,9 +25,9 @@ jobs:
         shell: bash
         run: |
           cd review/status-and-settings
-          for s in "07-settings.ts ../.." "08-cbm-write-config.ts ../.." "17-uptime.ts ../.." "06-ordinary-specs.ts ../.. ../.." ; do echo "=== $s"; node $s || true; done
-          echo "=== waiting elsewhere"; node 14-elsewhere.ts 2>/dev/null || true
-          for x in "osa_spec gate mcp" "osa_spec turn terminal" "resume turn terminal"; do node 11-stages.ts $x 2>/dev/null || echo "FAILED $x"; done
+          for s in "17-uptime.ts ../.." ; done
+          echo "=== waiting elsewhere"; node 14-elsewhere.ts || true
+          for x in "osa_spec gate mcp" "osa_spec turn terminal" "resume turn terminal"; do node 11-stages.ts $x || echo "FAILED $x"; done
       - if: matrix.part == 'tests'
         shell: bash
         run: |

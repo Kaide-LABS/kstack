@@ -1,13 +1,14 @@
 // One process that carries a run on, as the MCP server ("osa_spec", "osa_build") or as a terminal ("resume"). Fake AI tools only.
 // node worker.ts <repo> <run> <plan sha> <way> <log> [json]. json: say (file whose content is the person's answer, "yes" or "no"; waited for), textMs, turnMs.
 // The log gets "S pid what ms" when an AI tool starts, "D pid what ms" when it is done, "G pid" at the approval question.
+import { pathToFileURL } from "node:url";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeWorld, Meter, ROOT, config, deps, model } from "./kit.ts";
 import { control, mcp, pause, runHarnessify } from "./kit2.ts";
 const [repo = "", id = "", sha = "", way = "", log = "/dev/null", raw = "{}"] = process.argv.slice(2);
 const o = JSON.parse(raw) as { say?: string; textMs?: number; turnMs?: number; spec?: string; startAt?: number };
-const { runProcess } = await import(join(ROOT, "src/util/exec.ts"));
+const { runProcess } = await import(pathToFileURL(join(ROOT, "src/util/exec.ts")).href);
 const note = (k: string, what: string): void => appendFileSync(log, `${k} ${process.pid} ${what.replaceAll(" ", "-")} ${Date.now()}\n`);
 // The waiting is a real child process, so a cancel kills it as it kills a real AI tool.
 const tool = async (ms: number): Promise<void> => { if (ms > 0) await runProcess({ command: process.execPath, args: ["-e", `setTimeout(()=>{},${String(ms)})`], cwd: repo, timeoutMs: 600_000 }); };

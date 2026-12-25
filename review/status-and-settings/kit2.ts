@@ -1,9 +1,10 @@
 // Second-review kit: runs driven through the real osa.config.json on disk, over MCP (`osa_*`) and over the terminal (`harnessify resume`). Fake providers only.
+import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeWorld, Meter, ROOT, config, deps, model, savedTotal, tempGitRepo } from "./kit.ts";
 process.env["OSA_USER_CONFIG"] = join(ROOT, "no-such-user-config.json");
-const load = (p: string): Promise<any> => import(join(ROOT, "src", p));
+const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, "src", p)).href);
 export const mcp = await load("mcp/tools/osa.ts");
 export const control = await load("cli/harnessify/control.ts");
 export const { runHarnessify } = await load("cli/harnessify/index.ts");

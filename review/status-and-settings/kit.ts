@@ -1,11 +1,12 @@
 // Shared kit, taken unchanged from review/token-cap-2 (branch review/token-cap-2). Not product code, not in the suite. Fake providers only: no model, no network, no paid API.
 // ROOT=<checkout> picks the code under test (default: this checkout), so the same script runs on the branch and on main.
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const ROOT = resolve(process.env["ROOT"] ?? join(import.meta.dirname, "..", ".."));
-const load = (p: string): Promise<any> => import(join(ROOT, "src", p));
+const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, "src", p)).href);
 export const { OsaConfig } = await load("domain/osa-config.ts");
 export const { FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRepo, researchFetch } = await load("osa/fixtures.test.ts");
 export const { FakeWorld, fakeSuite, gate, opts } = await load("osa/legacy-world.test.ts");
