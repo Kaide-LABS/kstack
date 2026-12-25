@@ -361,8 +361,8 @@ const eventsOf = async (repo: string, runId: string): Promise<{ event: string; d
 
 /** The repository's state as git and the working tree show it, for "nothing changed" checks. */
 function repoState(repo: string): string {
-  // The tool renames its own result file when it starts a carry-on; that is not the repository's state.
-  const status = git(repo, "status", "--porcelain", "--untracked-files=all").split("\n").filter((l) => !/mcp-result/.test(l)).join("\n");
+  // The tool renames its own result file and records that it owns the run when it starts a carry-on; that is not the repository's state.
+  const status = git(repo, "status", "--porcelain", "--untracked-files=all").split("\n").filter((l) => !/mcp-result|owner\.\d+\.json/.test(l)).join("\n");
   return [git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "--all"), status].join("\n");
 }
 

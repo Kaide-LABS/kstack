@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { forgetOwnedRuns, lookAtRun, OWNER_BEAT_MS, takeRun } from "./run-owner.ts";
+
+const MODULE = new URL("./run-owner.ts", import.meta.url).href;
+
+async function runFolder(t: TestContext): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "osa-run-owner-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A process that runs `body` with the module's functions and `folder` in scope, once it has said "ready". */
+async function other(t: TestContext, folder: string, body: string): Promise<{ readonly child: ChildProcess; readonly said: () => string }> {
+  const code = `const { lookAtRun, takeRun } = await import(${JSON.stringify(MODULE)}); const folder = ${JSON.stringify(folder)}; ${body}`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => child.kill("SIGKILL"));
+  let text = "";
+  child.stdout?.on("data", (d: Buffer) => (text += d.toString()));
+  while (!text.includes("ready")) await Promise.race([once(child.stdout as NodeJS.ReadableStream, "data"), once(child, "exit").then(() => assert.fail(`ended early: ${text}`))]);
+  return { child, said: () => text };
+}
+const HOLD = "await takeRun(folder, await lookAtRun(folder)); console.log('ready'); setInterval(() => {}, 1000);";
+
+/** An owner file as a process of another machine, or an earlier start of this one, leaves it. */
+const leftBehind = (folder: string, owner: { pid: number; host: string }): Promise<void> => writeFile(join(folder, "owner.1.json"), JSON.stringify({ ...owner, process: "another", since: "2026-01-01T00:00:00.000Z" }), "utf8");
+
+test("a run is free, then owned, then free again; the number it was looked at with can be used once", async (t) => {
+  const folder = await runFolder(t);
+  const look = await lookAtRun(folder);
+  assert.deepEqual(look, { number: 0, heldBy: null });
+  const owner = await takeRun(folder, look);
+  assert.ok(owner !== null);
+  assert.ok(owner.stillOwns());
+  assert.equal((await lookAtRun(folder)).heldBy, "this process");
+  await owner.release();
+  assert.equal(await takeRun(folder, look), null, "a look from before the first owner is too old, although the run is free");
+  assert.deepEqual(await lookAtRun(folder), { number: 1, heldBy: null });
+});
+
+test("of many that saw the run free, exactly one gets it", async (t) => {
+  const folder = await runFolder(t);
+  const look = await lookAtRun(folder);
+  const got = (await Promise.all(Array.from({ length: 20 }, () => takeRun(folder, look)))).filter((o) => o !== null);
+  assert.equal(got.length, 1);
+  await got[0]?.release();
+});
+
+test("a living process keeps its run, and a killed one gives it free at once", { timeout: 60_000 }, async (t) => {
+  const folder = await runFolder(t);
+  const { child } = await other(t, folder, HOLD);
+  const seen = await lookAtRun(folder);
+  assert.match(seen.heldBy ?? "", new RegExp(`^process ${String(child.pid)} on `));
+  child.kill("SIGKILL");
+  await once(child, "exit");
+  const started = Date.now();
+  const free = await lookAtRun(folder);
+  assert.equal(free.heldBy, null);
+  assert.ok(Date.now() - started < 5_000, "no waiting for a silence");
+  const owner = await takeRun(folder, free);
+  assert.ok(owner !== null);
+  await owner.release();
+});
+
+test("a process number that another program uses now does not lock the run", async (t) => {
+  const folder = await runFolder(t);
+  await leftBehind(folder, { pid: process.ppid, host: hostname() });
+  assert.deepEqual(await lookAtRun(folder, 4), { number: 1, heldBy: null });
+  await leftBehind(folder, { pid: process.pid, host: hostname() });
+  assert.deepEqual(await lookAtRun(folder, 4), { number: 1, heldBy: null }, "nor when it is this process's own number");
+});
+
+test("an owner on another machine: gone when it is silent, working when it gives a sign of life", async (t) => {
+  const folder = await runFolder(t);
+  await leftBehind(folder, { pid: 1, host: "a-machine-that-was-stopped" });
+  assert.equal((await lookAtRun(folder, 4)).heldBy, null);
+  const looking = lookAtRun(folder);
+  setTimeout(() => void utimes(join(folder, "owner.1.json"), new Date(0), new Date(0)), 600);
+  assert.match((await looking).heldBy ?? "", /a-machine-that-was-stopped/, "any touch counts, whatever the clock of that machine says");
+});
+
+test("a file that its killed writer left empty does not lock the run", async (t) => {
+  const folder = await runFolder(t);
+  await writeFile(join(folder, "owner.1.json"), "", "utf8");
+  const look = await lookAtRun(folder, 4);
+  assert.deepEqual(look, { number: 1, heldBy: null });
+  const owner = await takeRun(folder, look);
+  assert.ok(owner !== null);
+  await owner.release();
+});
+
+test("an owner that was taken for gone finds out, and stops touching the run", { timeout: 60_000 }, async (t) => {
+  const folder = await runFolder(t);
+  const paused = await takeRun(folder, await lookAtRun(folder));
+  assert.ok(paused !== null);
+  const next = await takeRun(folder, { number: 1, heldBy: null });
+  assert.ok(next !== null);
+  for (let i = 0; i < 400 && !paused.lost.aborted; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(paused.lost.aborted, "told at its next beat, without asking");
+  assert.equal(paused.stillOwns(), false);
+  await paused.release();
+  assert.ok(next.stillOwns());
+  assert.equal((await lookAtRun(folder)).heldBy, "this process", "its late release does not give the new owner's run free");
+  await next.release();
+});
+
+test("after a restart the run is free, and nothing but the owner files is written", async (t) => {
+  const folder = await runFolder(t);
+  await takeRun(folder, await lookAtRun(folder));
+  forgetOwnedRuns();
+  assert.deepEqual(await lookAtRun(folder), { number: 1, heldBy: null });
+  assert.deepEqual(await readdir(folder), ["owner.1.json"]);
+  assert.ok(existsSync(join(folder, "owner.1.json")) && OWNER_BEAT_MS < 10_000);
+});
+
+test("a paused process that wakes up after its run was taken over is told before it goes on", { timeout: 60_000, skip: process.platform === "win32" ? "no SIGSTOP on Windows" : false }, async (t) => {
+  const folder = await runFolder(t);
+  const { child, said } = await other(t, folder, "const o = await takeRun(folder, await lookAtRun(folder)); console.log('ready'); setInterval(() => console.log(o.stillOwns() ? 'mine' : 'lost'), 50);");
+  while (!said().includes("mine")) await once(child.stdout as NodeJS.ReadableStream, "data");
+  child.kill("SIGSTOP");
+  await new Promise((r) => setTimeout(r, 300));
+  const look = await lookAtRun(folder, 4);
+  assert.equal(look.heldBy, null, "silent for long enough");
+  const owner = await takeRun(folder, look);
+  assert.ok(owner !== null);
+  const before = said().length;
+  child.kill("SIGCONT");
+  while (!said().slice(before).includes("lost")) await once(child.stdout as NodeJS.ReadableStream, "data");
+  assert.doesNotMatch(said().slice(before), /mine/);
+  await owner.release();
+});
