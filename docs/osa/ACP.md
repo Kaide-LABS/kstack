@@ -195,12 +195,14 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
 
 - **Steering a running build.** A message during a build either waits (*Queue*) or stops the build (*Steer*, see step 4). It never changes what is being built.
 - **A message that interrupts the first plan replaces it.** In that first minute there is no run to keep yet, so the new message is taken as the request.
-- **Several builders, and a stop just after the last reviewer has saved its result.** KStack does not let a second reviewer check a project the first one has changed, so `continue` is refused and names two
+- **Several builders (`build.parallel`, off by default), and a stop just after the last reviewer has saved its result.** KStack does not let a second reviewer check a project the first one has changed, so `continue` is refused and names two
   commits: where the project is now, and the merge. To have the review done again, look at the newer commits with `git log`, run `git reset --hard` with the merge's number, and reply `continue`. This takes
   the reviewer's own commits off the project. If the review had already passed, KStack says that instead, and the phase stays unfinished: its work is committed, tested and reviewed, but its summary, and any
   phase after it, are missing, and only a new request goes on from there.
 - **If a git command of an AI tool is cut off,** it can leave the file `.git/index.lock` behind. KStack then says so and changes nothing. Delete that file when no other git command is running, and reply `continue`.
 - **If the KStack process is killed by force** (Task Manager, `kill -9`, a crash), its AI processes may keep running. Nothing is left to stop them.
+  `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused and lists them. The chat cannot accept such commits. Take them
+  off the project (`git reset --hard HEAD~1` for one commit) and reply `continue`; that turn is then done again.
 - **Attached files** must be inside the project folder. Pictures, sound and web links are refused. T3 Code writes the location of its own attachments into the text; KStack does not open those.
 - **No model picker.** Set models in `osa.config.json`; its seats and roles do not fit a single "model" choice.
 - **Token usage** appears only when every AI call in the run reported its own numbers, which today means Claude Code and Codex only. Otherwise it is left out. KStack's own estimates are never sent.

@@ -104,6 +104,22 @@ test("a stop while the last reviewer has written its result, but has not ended, 
   await each<[Scenario, string]>([[{}, "add -- BUILD_COMPLETE\\.md"], [{}, "^writeFile .*reviewer-codex-cli\\.json"], [{ parts: true }, "add -- BUILD_COMPLETE\\.md"]], ([scenario, step]) => interruptAt("stop", scenario, step));
 });
 
+test("a stop that comes as the build ends by itself still shows its result", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ stepAt: "^writeFile .*mcp-result\\.json" });
+  try {
+    const id = await atGate(h, await repo());
+    writeFileSync(join(h.dir, "armed"), "");
+    const from = h.seen(id).updates.length;
+    const build = h.send(id, `approve ${codeOf(h, id)}`);
+    await until("the step", () => existsSync(join(h.dir, "at-step")));
+    await cancel(h, id);
+    await build;
+    assert.match(h.seen(id).text(from), /## Finished[\s\S]*FINISHED OK/);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("a stop in the middle of a commit of KStack's own leaves no git lock behind", { timeout: TEST_MS }, async () => {
   const h = await startAgent({});
   try {

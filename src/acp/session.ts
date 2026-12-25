@@ -538,6 +538,11 @@ export class AcpSession {
     if (turn.why === "interrupt") return cancelled;
     await f.finish("stopped", "Cancelled.");
     const status = await osaRunStatus({ repo_dir: this.cwd, run_id: f.runId }, this.deps);
+    // The stop came as the build ended by itself: its result counts, not the stop.
+    if (!("refusal" in status) && status.state === "finished") {
+      await this.say(await this.endMessage(status));
+      return cancelled;
+    }
     const canContinue = !("refusal" in status) && canCarryOn(status);
     await this.say(`${stopped ? "Cancelled. The AI tools were stopped. Work already committed stays in the folder." : "The run had already ended."} ${canContinue ? NEXT_AFTER_STOP : "This run cannot be carried on; send a new request to start again."}`);
     return cancelled;

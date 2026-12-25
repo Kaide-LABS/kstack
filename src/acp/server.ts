@@ -143,16 +143,20 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
  * stand still and could not even see a Stop. Elsewhere such writes wait in the background; this gives Windows the same. The stream still sends one chunk at
  * a time and reports a closed pipe as an error.
  */
+let unfinishedWrites = 0;
 function writeInBackground(stream: NodeJS.WriteStream, fd: number): void {
   if (process.platform !== "win32" || stream.isTTY) return;
   stream._write = (chunk: Buffer | string, encoding, done) => {
     const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
     const from = (offset: number): void => {
       write(fd, bytes, offset, bytes.length - offset, null, (err, written) => {
-        if (err !== null || offset + written >= bytes.length) done(err);
-        else from(offset + written);
+        if (err !== null || offset + written >= bytes.length) {
+          unfinishedWrites -= 1;
+          done(err);
+        } else from(offset + written);
       });
     };
+    unfinishedWrites += 1;
     from(0);
   };
 }
@@ -191,5 +195,8 @@ export async function runAcpServer(): Promise<never> {
   await Promise.race([closeCodeSearchers(), new Promise((r) => setTimeout(r, 500))]);
   // Unlike the other commands this one ends the process itself: a step that ignores the stop must not keep an agent alive that nobody talks to, and the
   // exit is what makes src/util/exec.ts kill any provider process group that is still there.
+  // On Windows an exit waits for a background write that is under way, and with an app that keeps the pipe open but no longer reads that is for ever. Such
+  // a process ends itself after the exit listeners before this one, the one just named among them, have run.
+  if (unfinishedWrites > 0) process.on("exit", () => process.kill(process.pid, "SIGKILL"));
   process.exit(0);
 }
