@@ -10,10 +10,11 @@ import { test } from "node:test";
 import { planTurnSequence } from "../../dispatch/plan.ts";
 import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "../../osa/fixtures.test.ts";
 import type { OsaDeps } from "../../osa/pipeline.ts";
+import { lookAtRun, takeRun } from "../../osa/run-owner.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
 import { commitsAreWhole } from "../../util/exec.ts";
 import { NoopTrimmer } from "../../trim/trimmer.ts";
-import { cancelOsaRun, forgetJobsAsIfRestarted, interruptOsaRun, isInterruptedRunEnding, osaRunStatus, planOsaRun, startOsaBuild, startOsaSpec, waitForAbandonedJobs, waitForJobs } from "./osa.ts";
+import { cancelOsaRun, forgetJobsAsIfRestarted, interruptOsaRun, isInterruptedRunEnding, osaRunStatus, planOsaRun, releaseUnstartedBuild, startOsaBuild, startOsaSpec, waitForAbandonedJobs, waitForJobs } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
 
 const OLD_CONFIG = { pair: ["claude-code", "codex-cli"], seatModels: ["sonnet-x", "opus-y"], independence: "off" };
@@ -599,4 +600,19 @@ test("commits of a build are finished after a stop only when the caller may be s
     await waitForJobs();
     assert.ok(seen.length > 0 && seen.every((whole) => whole === chat), JSON.stringify({ chat, seen }));
   }
+});
+
+test("a build that was cut off before any work is not touched by a chat while another owner has the run; once it is free it is recorded as stopped", async () => {
+  const repoDir = await tempGitRepo();
+  const runId = randomUUID();
+  const folder = `${repoDir}/.osa/runs/${runId}`;
+  await mkdir(folder, { recursive: true });
+  await writeFile(`${folder}/events.jsonl`, ["prd_locked", "build_started"].map((event) => JSON.stringify({ schema_version: 1, at: "2026-12-01T10:00:00.000Z", run_id: runId, event, data: {} })).join("\n") + "\n");
+  const owner = await takeRun(folder, await lookAtRun(folder));
+  assert.ok(owner !== null);
+  await releaseUnstartedBuild(repoDir, runId).catch(() => undefined);
+  assert.equal(await exists(`${folder}/mcp-result.json`), false);
+  await owner.release();
+  await releaseUnstartedBuild(repoDir, runId);
+  assert.equal((JSON.parse(await readFile(`${folder}/mcp-result.json`, "utf8")) as { cancelled: boolean }).cancelled, true);
 });
