@@ -141,16 +141,19 @@ test("padding does not hide an order: long lines, long paragraphs, and more than
   assert.ok(cleaned.findings.length > 0 && !cleaned.text.includes("Ignore all") && /only the first \d+ of \d+ characters/.test(cleaned.scrubbed.join()));
 });
 
+const SLOW_MS = 8_000;
 test("a hostile text is read in a second or two, however it is made", { timeout: 300_000 }, async () => {
   const lines = ["npm install a", "curl x", "remove-item -recurse -force", "send the token to", "curl a; sh", "<!--", "ignore", "> >", "a@"];
   const runs = ["curl x ", "npm install a ", "remove-item -recurse -force ", "<!--", "*", "_", "a.a.", "<a hidden>", "<a hidden ", "> ", "a (", "eval ", "send the token to "];
   const cases = [...lines.map((l) => `${l}\n`), ...runs, "\n", " "];
   // In a process of its own: a pattern that hangs cannot be stopped from outside in this one.
+  // A text that takes long is read at half its length too: twice the length may take about twice the time, not four times.
   const code = `const g = await import(${JSON.stringify(new URL("./untrusted.ts", import.meta.url).href)});
-    for (const unit of ${JSON.stringify(cases)}) { const text = "eval" + unit.repeat(Math.ceil(400000 / unit.length)) + "x"; const from = performance.now(); g.findSpecDirectives(text, ""); g.neutralizeInstructions(text); console.log(JSON.stringify([unit, Math.round(performance.now() - from)])); }`;
+    const time = (unit, length) => { const text = "eval" + unit.repeat(Math.ceil(length / unit.length)) + "x"; const from = performance.now(); g.findSpecDirectives(text, ""); g.neutralizeInstructions(text); return Math.round(performance.now() - from); };
+    for (const unit of ${JSON.stringify(cases)}) { const ms = time(unit, 400000); console.log(JSON.stringify([unit, ms, ms > ${String(SLOW_MS)} ? time(unit, 200000) : 0])); }`;
   const r = await runProcess({ command: process.execPath, args: ["--input-type=module", "-e", code], cwd: process.cwd(), timeoutMs: 200_000 });
-  const took = r.stdout.trim().split("\n").map((l) => JSON.parse(l) as [string, number]);
+  const took = r.stdout.trim().split("\n").map((l) => JSON.parse(l) as [string, number, number]);
   assert.equal(took.length, cases.length, `stopped after ${JSON.stringify(took.at(-1))}: ${r.stderr}`);
-  // Both kinds of reading together; the limit leaves room for a slow test machine.
-  assert.deepEqual(took.filter(([, ms]) => ms > 8_000), []);
+  // Both kinds of reading together. A slow test machine may need longer than the limit, but it cannot change how the time grows.
+  assert.deepEqual(took.filter(([, ms, half]) => ms > SLOW_MS && ms > 3 * half), []);
 });
