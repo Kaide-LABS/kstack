@@ -1,0 +1,137 @@
+// Which process works on a run. One run has at most one owner at a time: the first terminal run, `harnessify resume`, or the server a run was started or
+// carried on in.
+//
+// Each time a process takes a run it creates the next numbered file `.osa/runs/<id>/owner.<n>.json` with an exclusive create, so of two processes that
+// want the same number exactly one gets it. The highest number is the owner now. The files are never deleted: a number that was used once can never be
+// created again by a process that looked long ago and acts late.
+//
+// The run is free again when the owner said so (`released`), when its process is gone, or when it has stopped giving a sign of life. The owner touches its
+// file every {@link OWNER_BEAT_MS}. A process that looks compares the file only with itself, never with a clock, and calls the owner gone after
+// {@link OWNER_SILENT_LOOKS} looks without a touch. That covers what a process number cannot tell: a number used again by another program after a restart, and
+// an owner on a machine that is no longer there. So a run is never locked for ever, whatever ended its owner.
+//
+// An owner that was only paused (a suspended terminal, a frozen machine) can lose its run that way. It finds the next number at its next beat, before it
+// records any result (`stillOwns`), and stops; it never takes the run back.
+
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { processLivenessVerdict } from "../util/lock.ts";
+
+export const OWNER_BEAT_MS = 2_000;
+/** Looks at a silent owner before it counts as gone: 30 s, many beats, so a busy machine does not lose a run that is being worked on. */
+export const OWNER_SILENT_LOOKS = 120;
+const LOOK_EVERY_MS = 250;
+
+/** What a process sees before it decides to carry a run on. */
+export interface RunLook {
+  /** The highest number used so far (0 = none). {@link takeRun} needs it: if anybody took the run in between, that number is no longer the highest. */
+  readonly number: number;
+  /** The process that works on the run now, in words, or null when the run is free. */
+  readonly heldBy: string | null;
+}
+
+export interface RunOwner {
+  /** False once another process has taken the run over. Read from disk, so it is right even just after this process was paused. */
+  stillOwns(): boolean;
+  /** Aborted when this process finds out that it lost the run. */
+  readonly lost: AbortSignal;
+  /** Gives the run free. A second call does nothing. */
+  release(): Promise<void>;
+}
+
+/** This process, told apart from any other that has or had the same number. */
+const THIS_PROCESS = randomUUID();
+/** The owner files this process holds now. */
+const held = new Set<string>();
+
+const ownerPath = (folder: string, n: number): string => join(folder, `owner.${String(n)}.json`);
+const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null)?.code;
+
+async function highestNumber(folder: string): Promise<number> {
+  const names = await readdir(folder).catch((err: unknown) => {
+    if (codeOf(err) === "ENOENT") return [];
+    throw err;
+  });
+  return Math.max(0, ...names.map((name) => Number(/^owner\.(\d{1,9})\.json$/.exec(name)?.[1] ?? 0)));
+}
+
+/** The owner a file names, "released", or null when the file cannot be read as one (its writer was killed, or is writing it now). */
+async function readOwner(path: string): Promise<{ readonly pid: number; readonly host: string; readonly process: string; readonly since: string } | "released" | null> {
+  try {
+    const v = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown> | null;
+    if (v?.["released"] === true) return "released";
+    const { pid, host, process: token, since } = v ?? {};
+    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && typeof host === "string" && typeof token === "string" && typeof since === "string" ? { pid, host, process: token, since } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether another process works on the run in `folder`. Changes nothing. Answers at once for a free run and for an owner whose process is gone, within a beat
+ * for a living one, and after the silence above for one that cannot be asked. `silentLooks` is for tests.
+ */
+export async function lookAtRun(folder: string, silentLooks = OWNER_SILENT_LOOKS): Promise<RunLook> {
+  const number = await highestNumber(folder);
+  if (number === 0) return { number, heldBy: null };
+  const path = ownerPath(folder, number);
+  let first: number | null = null;
+  for (let look = 0; look < silentLooks; look++) {
+    const owner = await readOwner(path);
+    if (owner === "released") return { number, heldBy: null };
+    if (owner?.process === THIS_PROCESS) return { number, heldBy: held.has(path) ? "this process" : null };
+    if (owner !== null && owner.host === hostname() && processLivenessVerdict(owner.pid) === "dead") return { number, heldBy: null };
+    const touched = await stat(path).then((s) => s.mtimeMs, () => null);
+    first ??= touched;
+    if (touched !== first && (await readOwner(path)) !== "released") return { number, heldBy: owner === null ? "another process" : `process ${String(owner.pid)} on ${owner.host}, since ${owner.since}` };
+    await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
+  }
+  return { number, heldBy: null };
+}
+
+/** Makes this process the owner of a run that {@link lookAtRun} found free, or null when another process took it since that look. */
+export async function takeRun(folder: string, look: RunLook): Promise<RunOwner | null> {
+  const path = ownerPath(folder, look.number + 1);
+  const next = ownerPath(folder, look.number + 2);
+  try {
+    await writeFile(path, JSON.stringify({ pid: process.pid, host: hostname(), process: THIS_PROCESS, since: new Date().toISOString() }) + "\n", { encoding: "utf8", flag: "wx" });
+  } catch (err) {
+    if (codeOf(err) === "EEXIST") return null;
+    throw err;
+  }
+  held.add(path);
+  const lost = new AbortController();
+  const stillOwns = (): boolean => {
+    if (!lost.signal.aborted && existsSync(next)) {
+      clearInterval(beat);
+      held.delete(path);
+      lost.abort();
+    }
+    return !lost.signal.aborted;
+  };
+  const beat = setInterval(() => {
+    if (!stillOwns()) return;
+    const now = new Date();
+    utimes(path, now, now).catch(() => undefined);
+  }, OWNER_BEAT_MS);
+  beat.unref();
+  return {
+    stillOwns,
+    lost: lost.signal,
+    release: async () => {
+      clearInterval(beat);
+      if (!held.has(path)) return;
+      // A file that cannot be written leaves an owner that gives no sign of life, or is gone: the run is free a little later.
+      await writeFile(path, JSON.stringify({ released: true }) + "\n", "utf8").catch(() => undefined);
+      held.delete(path);
+    },
+  };
+}
+
+/** Forgets what this process owns, as if it had been restarted (tests). The files stay as a killed process leaves them. */
+export function forgetOwnedRuns(): void {
+  held.clear();
+}

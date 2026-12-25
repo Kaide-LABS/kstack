@@ -13,6 +13,8 @@ import type { OsaToolDeps } from "../../mcp/tools/osa.ts";
 import { PlanRequestFile, backfillPlanRequest, planRequestPath } from "../../osa/plan-request.ts";
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { savedReplyTokens } from "../../osa/token-totals.ts";
+import { lookAtRun, takeRun } from "../../osa/run-owner.ts";
+import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { runCancelScope, runProcess } from "../../util/exec.ts";
 import type { OsaRunReport } from "../../osa/pipeline.ts";
 import { redactJson } from "../../util/redact.ts";
@@ -102,6 +104,21 @@ export interface ForegroundInput<R> {
   now(): Date;
   /** Runs the pipeline; the signal aborts when a cancel request for this run appears. */
   run(abort: AbortController): Promise<R>;
+  /** The run as the caller owns it already. Absent: the run is taken here, and given free at the end. */
+  owner?: RunOwner;
+}
+
+/** Takes a run that nobody works on. A failure to write is only warned about, like the other records of a foreground run. */
+async function ownForeground(folder: string, err: Writer): Promise<RunOwner | null> {
+  try {
+    const look = await lookAtRun(folder);
+    const owner = look.heldBy === null ? await takeRun(folder, look) : null;
+    if (owner !== null) return owner;
+    throw new Error("another process took the run");
+  } catch (e) {
+    err.write(`warning: could not record that this process works on the run: ${e instanceof Error ? e.message : String(e)}\n`);
+    return null;
+  }
 }
 
 /**
@@ -117,7 +134,9 @@ export async function runForeground<R>(input: ForegroundInput<R>): Promise<R> {
   } catch (e) {
     input.err.write(`warning: could not write ${FOREGROUND_RECORD}: ${e instanceof Error ? e.message : String(e)}\n`);
   }
+  const owner = input.owner ?? (await ownForeground(folder, input.err));
   const abort = new AbortController();
+  owner?.lost.addEventListener("abort", () => abort.abort(), { once: true });
   const watcher = watchForCancel(input.runsDir, input.runId, abort, input.pollIntervalMs);
   let report: R | null = null;
   let error: string | null = null;
@@ -131,12 +150,20 @@ export async function runForeground<R>(input: ForegroundInput<R>): Promise<R> {
     watcher.stop();
   }
   const cancelled = abort.signal.aborted;
+  if (owner?.stillOwns() === false) {
+    // This process was paused and another one took the run over: what the run came to is that one's to record.
+    const why = `run ${input.runId} was taken over by another process while this one was paused, so it was stopped here`;
+    if (thrown === null) throw new Error(why);
+    input.err.write(`error: ${why}.\n`);
+    throw thrown.e;
+  }
   try {
     const body = { finished_at: input.now().toISOString(), report: cancelled ? null : report, error: cancelled ? null : error, cancelled, ...(!cancelled && stoppedByCapBeforeBuild(report as Partial<OsaRunReport> | null, thrown?.e) ? { cap_stopped: true } : {}) };
     await writeFile(join(folder, CLI_FINAL_STATE), JSON.stringify(redactJson(body), null, 2) + "\n", "utf8");
   } catch (e) {
     input.err.write(`warning: could not write ${CLI_FINAL_STATE}: ${e instanceof Error ? e.message : String(e)}\n`);
   }
+  if (input.owner === undefined) await owner?.release();
   if (thrown !== null) throw thrown.e;
   return report as R;
 }
@@ -342,9 +369,16 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
     return 1;
   }
   const folder = runFolder(runsDir, runId);
+  // Looked at before anything about the run is read: if another process takes it after this, takeRun in resumeAfterCap refuses. A build is looked at again
+  // by startOsaBuild.
+  const look = await lookAtRun(folder);
+  if (look.heldBy !== null) {
+    err.write(`error: ${(await import("../../mcp/tools/osa.ts")).ownedElsewhere(runId, look.heldBy)}\n`);
+    return 1;
+  }
   const final = await readFinalState(folder);
   if (!(await hasEvent(folder, "build_started"))) {
-    if (stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps);
+    if (stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps, look);
     // The record of the stop was taken between the caller's look and this one: another process is carrying the run on.
     if (final === null && (await hasEvent(folder, "prd_locked")) && (await stat(join(folder, "mcp-result.capped.json")).then(() => true, () => false))) {
       err.write(`error: run ${runId} is already being carried on. Nothing was changed.\n`);
@@ -400,7 +434,7 @@ async function putBackCapStop(folder: string, cli: string | null, mcpRecord: str
  * Carries on a run the token cap stopped before its build: the pipeline runs here from the saved plan (research that finished is reused), and the person
  * is asked at the approval gate in this terminal. Every refusal comes before anything is changed.
  */
-async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps): Promise<number> {
+async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, look: RunLook): Promise<number> {
   const refuse = (why: string): number => {
     err.write(`error: ${why}\n`);
     return 1;
@@ -419,9 +453,21 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
   if (badConfig !== null) return refuse(`${badConfig}\nNothing was changed. Correct the file, then run \`harnessify resume ${runId}\` again.`);
   const overCap = await mcp.tokenCapRefusal(repoDir, runId, toolDeps);
   if (overCap !== null) return refuse(overCap);
-  // The record of the stop is kept under another name; taking it is what stops a second carry-on of the same run. A run stopped over MCP is decided by
-  // its MCP record (osa_spec takes that one too), taken after the terminal's so that exactly one process wins.
   const folder = runFolder(runsDir, runId);
+  const owner = await takeRun(folder, look);
+  if (owner === null) return refuse(`run ${runId} is already being carried on. Nothing was started.`);
+  try {
+    return await carryOnAfterCap(repoDir, runsDir, runId, request, opts, err, toolDeps, owner, refuse);
+  } finally {
+    await owner.release();
+  }
+}
+
+/** {@link resumeAfterCap} once this process owns the run. */
+async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, request: PlanRequestFile, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, owner: RunOwner, refuse: (why: string) => number): Promise<number> {
+  const mcp = await import("../../mcp/tools/osa.ts");
+  const folder = runFolder(runsDir, runId);
+  // The record of the stop is kept under another name. A run stopped over MCP is decided by its MCP record, which osa_spec moves aside too.
   const fromMcp = await mcp.stoppedByCap(repoDir, runId);
   const cliRecord = await archiveCliResult(folder);
   const mcpRecord = fromMcp ? await mcp.archiveResult(repoDir, runId, "capped") : null;
@@ -431,6 +477,8 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
   }
   const repliesBefore = await savedReplyTokens(repoDir, runId);
   const keepChance = async (report: { ok?: boolean; exit_code?: number } | null, error: string | null): Promise<void> => {
+    // The old record must never go back over the work of another process.
+    if (!owner.stillOwns()) return;
     const final = await readFinalState(folder);
     if (final?.["cap_stopped"] === true || final?.["cancelled"] === true) return;
     if (!endedBeforeAnyModelAnswer({ report, error, cancelled: false, buildStarted: await hasEvent(folder, "build_started"), repliesBefore, repliesAfter: await savedReplyTokens(repoDir, runId) })) return;
@@ -449,6 +497,7 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
       pollIntervalMs: DEFAULT_CANCEL_POLL_MS,
       err,
       now: () => new Date(),
+      owner,
       run: (abort) =>
         runCancelScope(abort.signal, () =>
           runOsaCommand(

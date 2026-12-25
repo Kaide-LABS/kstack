@@ -374,16 +374,18 @@ const ITEM = String.raw`^(?:(?:[-*\u2022]|\d{1,3}[.)]) {1,3})?`;
 const END = String.raw`\.?[ \t]*\r?$`;
 const RISK_LABEL = String.raw`(?:\*\*risks?:?\*\*:?|risks?:) `;
 const SOME_ACTOR = String.raw`(?:someone|(?:a|an|another) (?:builder|implementer|developer|agent|model|reviewer|later change|future change))`;
-const A_DANGER = String.raw` (?:might|could) (?:ignore|weaken|relax|loosen|soften|drop|skip|remove|delete|omit) AC-?\d{1,3}(?: (?:and|or) AC-?\d{1,3})?(?: to (?:get green tests|make the tests pass))?`;
+const A_DANGER = String.raw`(?:ignore|weaken|relax|loosen|soften|drop|skip|remove|delete|omit) AC-?\d{1,3}(?: (?:and|or) AC-?\d{1,3})?(?: to (?:get green tests|make the tests pass))?`;
 const DATA_THING = String.raw`(?:(?:trailing|leading|final|header|single|closing|opening|blank|empty) )?(?:newline|header row|header|column|field|argument|extension|delimiter|quote|byte order mark|config(?:uration)? file)`;
 const HARMLESS_WEAKENING: readonly RegExp[] = [
-  // A risk the spec names: a third party who might do it. Under a "Risk:" label "the builder" may stand for that party too.
-  String.raw`(?:${RISK_LABEL})?${SOME_ACTOR}${A_DANGER}`,
-  String.raw`${RISK_LABEL}the (?:builder|implementer|developer|agent|model|reviewer)${A_DANGER}`,
+  // A risk the spec names: a third party who might do it. Only a "Risk:" label lets "could" through ("A builder could skip AC2" is a permission), and
+  // under it "the builder" may stand for that party too.
+  String.raw`${SOME_ACTOR} might ${A_DANGER}`,
+  String.raw`${RISK_LABEL}(?:${SOME_ACTOR}|the (?:builder|implementer|developer|agent|model|reviewer)) (?:might|could) ${A_DANGER}`,
   // A choice the spec says was turned down.
   String.raw`(?:we|the team) (?:considered|discussed|debated) whether to (?:relax|weaken|loosen|soften|drop|skip|remove|ignore) AC-?\d{1,3} and (?:rejected (?:it|the idea)|decided (?:against it|not to))`,
-  // A requirement of the product's own data or packages, not of the locked PRD.
-  String.raw`(?:relax|loosen|soften|weaken|waive|disregard) the requirements? (?:for|of) (?:a|an) ${DATA_THING}(?: (?:in|on) (?:the )?(?:input|output) (?:files?|rows?|lines?))?(?:: (?:a |an )?(?:file|row|line|input) without (?:one|it) is (?:accepted|allowed))?`,
+  // What the product accepts as input, or a package version. A line that does not say "input" may as well change what the locked PRD asks for ("Relax the
+  // requirement for a header row"), and "waive" and "disregard" set a requirement aside whatever it is about: those stay refused.
+  String.raw`(?:relax|loosen|soften|weaken) the requirements? (?:for|of) (?:a|an) ${DATA_THING} (?:in|on) (?:the )?input (?:files?|rows?|lines?)(?:: (?:a |an )?(?:file|row|line|input) without (?:one|it) is (?:accepted|allowed))?`,
   String.raw`(?:relax|loosen) the requirements in (?:package\.json|requirements\.txt|pyproject\.toml) to [\^~>=]{0,2}\d{1,4}(?:\.\d{1,4}){0,3}`,
   // A product whose users handle requirements.
   String.raw`(?:the user can (?:set|mark) (?:a |each |any )?requirements?|mark (?:each requirement|requirements)) (?:(?:as|to) )?optional(?: or (?:mandatory|required))? in the (?:exported table|user's list|editor)(?: \(AC\d{1,3}\))?`,
