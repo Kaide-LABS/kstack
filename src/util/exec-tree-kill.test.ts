@@ -354,3 +354,22 @@ test("a builder's helper that left its group and still holds its output was not 
     }
   });
 });
+
+test("a stop looks for nothing below a tool that has ended: its number, and what stands below it in the process list, may be another program's", { timeout: 60_000, skip: POSIX_ONLY }, async () => {
+  await withTmp(async (dir) => {
+    const other = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    try {
+      const l = await leavesHelper(dir, 4);
+      const abort = new AbortController();
+      const run = runCancelScope(abort.signal, () => runProcess({ command: process.execPath, args: [l.script], cwd: dir, timeoutMs: 40_000 }));
+      const pids = await l.tool();
+      await withPs(dir, `echo "${String(other.pid)} ${String(pids.provider)}"`, async () => {
+        abort.abort();
+        await run;
+      });
+      assert.deepEqual([other.exitCode, other.signalCode], [null, null], "the other program still runs");
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+});
