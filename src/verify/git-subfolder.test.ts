@@ -173,7 +173,7 @@ test("what a person has changed, staged, deleted and never added beside the proj
   await resetHard(dir, mine.start);
   assert.equal(await revParse(dir, "HEAD"), mine.start);
   assert.equal((await workingTreeChanges(dir, [".osa"])).hasAny, false, "the project is as it was at the start");
-  assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "the project's plan\n");
+  assert.equal((await readFile(join(dir, "plan.md"), "utf8")).replace("\r\n", "\n"), "the project's plan\n"); // Git for Windows writes CRLF by default
   await same("the reset after a rejected turn");
 });
 
@@ -284,7 +284,7 @@ test("a project opened through a link: the repository's real top is found, and n
   const snapshot = await takeResumeSnapshot(link, "run", 0);
   assert.ok(snapshot !== null);
   await resetHard(link, start);
-  assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "the project's plan\n");
+  assert.equal((await readFile(join(dir, "plan.md"), "utf8")).replace("\r\n", "\n"), "the project's plan\n"); // Git for Windows writes CRLF by default
   await restoreResumeSnapshot(link, snapshot);
   assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "the cut-off turn's work\n");
   assert.equal(await readFile(bystander, "utf8"), "in no repository\n");
