@@ -302,7 +302,7 @@ function at(root: unknown, path: readonly PropertyKey[]): unknown {
 }
 
 /** Every string inside a value, one per line, so the directive scan (which reads lines) sees each one. */
-function textLines(v: unknown, out: string[] = []): string[] {
+export function textLines(v: unknown, out: string[] = []): string[] {
   if (typeof v === "string") out.push(v);
   else if (Array.isArray(v)) for (const x of v) textLines(x, out);
   else if (isRecord(v)) for (const [k, x] of Object.entries(v)) (out.push(k), textLines(x, out));
@@ -347,6 +347,11 @@ export function parseReply<S extends z.ZodType>(replyText: string, schema: S, op
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+  return checkReply(raw, schema, options);
+}
+
+/** {@link parseReply} for a reply whose JSON object was already read. It changes `raw`: what does not belong to the format is taken out of it. */
+export function checkReply<S extends z.ZodType>(raw: unknown, schema: S, options: ParseOptions = {}): ParsedReply<z.infer<S>> {
   const removed: Removed[] = [];
   takeProtoKeys(raw, [], removed);
   tidyReply(raw, removed);
