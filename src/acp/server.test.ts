@@ -128,7 +128,8 @@ test("several builders: one entry per part, side by side, with that part's chang
     assert.match((await approve(h, id)).text, /built in parts[\s\S]*parts were combined[\s\S]*FINISHED OK/);
     const all = h.seen(id).tools().filter((t) => t.title.includes("Part"));
     const parts = all.filter((t) => !t.title.endsWith("files changed"));
-    assert.deepEqual(parts.map((t) => t.title), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
+    // The parts start at the same moment, so either entry may come first.
+    assert.deepEqual(parts.map((t) => t.title).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
     assert.deepEqual(parts.map((t) => t.status), ["completed", "completed"]);
     const changed = (letter: string) => all.find((t) => t.title.includes(`Part ${letter}`) && t.title.endsWith("files changed"))?.diffs.map((d) => d.newText);
     assert.deepEqual([changed("A"), changed("B")], [["a text\n"], ["b text\n"]]);
