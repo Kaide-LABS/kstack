@@ -170,3 +170,46 @@ test("an honest tool in a folder with spaces is started, also when the project h
   assert.equal((await startIn(p.project, "kstool", monitored)).stdout.trim(), "honest");
   assert.deepEqual(await p.ran(), []);
 });
+
+test("a tool that is only inside the project is refused with a clear message, also when PATH names its folder in full", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "tools");
+  for (const ext of EXTENSIONS) await p.plant(inside, `kstool${ext}`);
+  setEnv(t, { PATH: `${inside}${delimiter}${process.env["PATH"] ?? ""}` });
+  const r = await startIn(p.project, "kstool");
+  assert.equal(r.exitCode, null);
+  assert.match(r.stderr, /KStack did not start kstool: it was found only at .*tools.*inside the project.*Install kstool outside the project/);
+  await p.tool(join(p.root, "outside"), "kstool", "honest");
+  setEnv(t, { PATH: `${inside}${delimiter}${join(p.root, "outside")}${delimiter}${process.env["PATH"] ?? ""}` });
+  assert.equal((await startIn(p.project, "kstool")).stdout.trim(), "honest", "the next one on PATH is taken");
+  assert.deepEqual(await p.ran(), []);
+});
+
+test("Windows: a program that lies only in the working folder is refused with the same message", { timeout: 60_000, ...onlyWindows }, async (t) => {
+  const p = await place(t);
+  await p.plant(p.project, "kstool.cmd");
+  assert.match((await startIn(p.project, "kstool")).stderr, /KStack did not start kstool: it was found only at .*kstool\.cmd/i);
+});
+
+test("the project's own approved command may run programs of the project", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  const inside = join(p.project, "venv", "bin");
+  await p.tool(inside, "kstool", "from the project");
+  await p.tool(p.project, "build-it", "built");
+  for (const path of [inside, join("venv", "bin")]) {
+    setEnv(t, { PATH: `${path}${delimiter}${process.env["PATH"] ?? ""}` });
+    assert.equal((await startIn(p.project, "kstool", { projectCommand: true })).stdout.trim(), "from the project");
+  }
+  // A script of the project that calls its neighbour as people write it: by the bare name on Windows.
+  const shell = WINDOWS ? { command: "cmd.exe", args: ["/d", "/c", "build-it"] } : { command: "sh", args: ["-c", "./build-it"] };
+  assert.equal((await runProcess({ ...shell, cwd: p.project, timeoutMs: 30_000, projectCommand: true })).stdout.trim(), "built");
+});
+
+test("the home folder as a Git repository (dotfiles) does not make the tools in it part of a project", { timeout: 60_000 }, async (t) => {
+  const p = await place(t);
+  await mkdir(join(p.root, ".git"));
+  setEnv(t, WINDOWS ? { USERPROFILE: p.root } : { HOME: p.root });
+  await p.tool(join(p.root, ".local", "bin"), "kstool", "honest");
+  setEnv(t, { PATH: `${join(p.root, ".local", "bin")}${delimiter}${process.env["PATH"] ?? ""}` });
+  assert.equal((await startIn(p.project, "kstool")).stdout.trim(), "honest");
+});

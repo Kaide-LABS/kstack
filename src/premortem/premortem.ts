@@ -310,7 +310,7 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
     if (!hasTestScript(pkg) || (declaresDependencies(pkg) && !existsSync(`${cloneDir}/node_modules`))) return "could_not_run";
     const cli = npmCliScript();
     if (cli === null) return "could_not_run";
-    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: cloneDir, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS });
+    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: cloneDir, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
     if (run.timedOut || run.exitCode === null) return "could_not_run";
     return run.exitCode === 0 ? "passed" : "failed";
   } catch {

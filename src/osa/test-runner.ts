@@ -281,6 +281,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
         timeoutMs: pin.timeout_ms,
         maxOutputBytes: MAX_CAPTURED_OUTPUT_BYTES,
         killTree: true,
+        projectCommand: true,
         ...(launch.verbatim ? { windowsVerbatimArguments: true } : {}),
       });
     } catch {
