@@ -8,9 +8,10 @@
 //
 // OSA never edits another tool's configuration, never runs CBM's own `install`, and only writes into <dir> (and, with --write-config, the project's and the person's own config).
 
-import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, constants, mkdir, readFile, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { writeDurably } from "../../dispatch/turn-ledger.ts";
 import { CBM_VERSION, CbmDownloadError, cbmAssetFor, downloadVerified } from "../../research/net/cbm-download.ts";
 import type { CbmAsset, DownloadDeps } from "../../research/net/cbm-download.ts";
 import { resolveConfigFile, userConfigPath } from "../../util/config-file.ts";
@@ -190,6 +191,27 @@ async function readConfigObject(path: string): Promise<Record<string, unknown>> 
   }
 }
 
+/** The file a write has to replace: the one a link points to, also when that does not exist yet. */
+async function behindLink(file: string): Promise<string> {
+  return realpath(file).catch(() => readlink(file).then((to) => resolve(dirname(file), to), () => file));
+}
+
+/** Refuses a file that cannot be replaced, before anything is written. */
+async function mustBeWritable(file: string): Promise<void> {
+  try {
+    if (await exists(file)) await access(file, constants.W_OK);
+    await access(dirname(file), constants.W_OK);
+  } catch (err) {
+    throw new Error(`${file} may not be changed (${err instanceof Error ? err.message : String(err)}). Nothing was written. Allow writing to this file and its folder and run the command again, or add the settings by hand.`);
+  }
+}
+
+/** Writes a config as a new file and puts it in the place of the old one, so that a full disk or a crash leaves the old one whole. */
+async function replaceConfig(file: string, value: unknown): Promise<void> {
+  const old = await stat(file).catch(() => undefined);
+  await writeDurably(file, `${JSON.stringify(value, null, 2)}\n`, {}, old);
+}
+
 /**
  * Turns the engine on for the project (in the config file it has, else a new `osa.config.json`) and writes where the program is into the person's own config,
  * the only place such a path counts (HOME_ONLY_SETTINGS in util/config-file.ts); paths an earlier version left in the project file are taken out. Everything
@@ -204,11 +226,15 @@ export async function writeCbmConfig(repoDir: string, config: NonNullable<Instal
   const homeIndex = section(home, "index");
   const index = section(project, "index");
   const { binaryPath: _oldPath, workDir: _oldDir, ...cbm } = section(index, "cbm");
-  const save = async (file: string, value: unknown): Promise<void> => writeFile(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await mkdir(dirname(userPath), { recursive: true });
-  await save(userPath, { ...home, index: { ...homeIndex, cbm: { ...section(homeIndex, "cbm"), binaryPath, workDir } } });
+  const [ownFile, projectFile] = [await behindLink(userPath), await behindLink(path)];
+  await mkdir(dirname(ownFile), { recursive: true });
+  await mustBeWritable(ownFile);
+  await mustBeWritable(projectFile);
+  await replaceConfig(ownFile, { ...home, index: { ...homeIndex, cbm: { ...section(homeIndex, "cbm"), binaryPath, workDir } } });
   const { cbm: _cbm, ...rest } = index;
-  await save(path, { ...project, index: { ...rest, engine: config.index.engine, ...(Object.keys(cbm).length > 0 ? { cbm } : {}) } });
+  await replaceConfig(projectFile, { ...project, index: { ...rest, engine: config.index.engine, ...(Object.keys(cbm).length > 0 ? { cbm } : {}) } }).catch((err: unknown) => {
+    throw new Error(`where the program is now stands in your own config, ${userPath}, but the project's file ${path} could not be written (${err instanceof Error ? err.message : String(err)}). It is as it was. Run the command again when that is settled, or set index.engine to "${config.index.engine}" in it by hand.`);
+  });
   return path;
 }
 
