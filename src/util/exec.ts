@@ -124,11 +124,6 @@ export function cancellableSleep(ms: number): Promise<void> {
   });
 }
 
-/**
- * POSIX: the children that lead a process group of their own. A terminal's Ctrl+C does not reach them, and they would outlive KStack, so all groups are killed
- * when KStack itself is told to stop or exits. The hooks are there only while such a child runs.
- */
-const ownGroups = new Set<number>();
 const killGroup = (pid: number): void => {
   try {
     process.kill(-pid, "SIGKILL");
@@ -136,36 +131,10 @@ const killGroup = (pid: number): void => {
     // Already gone.
   }
 };
-const killOwnGroups = (): void => ownGroups.forEach(killGroup);
-const GROUP_HOOKS = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((sig) => [sig, (): void => {
-  killOwnGroups();
-  ownGroups.clear();
-  unhookGroups();
-  // Adding a handler cancels the default exit; restore it when nobody else is listening for this signal.
-  if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
-}] as const);
-function unhookGroups(): void {
-  for (const [sig, h] of GROUP_HOOKS) process.off(sig, h);
-  process.off("exit", killOwnGroups);
-}
-
-/** Notes that this child leads a group; the returned function forgets it. */
-function endGroupWithKStack(child: ChildProcess): () => void {
-  const pid = child.pid;
-  if (process.platform === "win32" || pid === undefined) return () => undefined;
-  if (ownGroups.size === 0) {
-    for (const [sig, h] of GROUP_HOOKS) process.on(sig, h);
-    process.on("exit", killOwnGroups);
-  }
-  ownGroups.add(pid);
-  return () => {
-    if (ownGroups.delete(pid) && ownGroups.size === 0) unhookGroups();
-  };
-}
 
 /**
- * Kills the group of an AI call also when KStack is killed by force and can do nothing itself: a shell waits for the end of a pipe only KStack holds. Without
- * a group the call died with KStack when an app or a shell killed both at once, and that must stay so. Returns what sends the shell away.
+ * Kills the group of an AI call when KStack ends in any way, also by force: a shell waits for the end of a pipe only KStack holds. Without a group of its own
+ * the call got a terminal's Ctrl+C, and died with KStack when both were killed at once; that must stay so. Returns what sends the shell away.
  */
 function guardGroup(child: ChildProcess): () => void {
   if (child.pid === undefined) return () => undefined;
@@ -555,7 +524,7 @@ function spawnOnce(
       return;
     }
 
-    const ends = group ? [guardGroup(child), endGroupWithKStack(child)] : [];
+    const dismissGuard = group ? guardGroup(child) : (): void => undefined;
     let settled = false;
     let timedOut = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
@@ -635,7 +604,7 @@ function spawnOnce(
       }
       settled = true;
       if (aborted && sure) doubtfulStops -= 1;
-      for (const end of ends) end();
+      dismissGuard();
       clearTimeout(killTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       if (sigkillTimer !== null) {
@@ -918,7 +887,35 @@ function spawnMonitored(
       child.stdin?.end();
     }
 
-    const forgetGroup = endGroupWithKStack(child);
+    // POSIX: the child leads its own process group (`detached`), so a terminal SIGINT or the death of OSA would leave the whole provider tree
+    // running, writing to the repo and spending credits. Kill the group when OSA itself is told to stop or exits, and drop the hooks on settle.
+    let detachExitHooks: () => void = () => undefined;
+    const groupPid = child.pid;
+    if (process.platform !== "win32" && groupPid !== undefined) {
+      const killGroup = (): void => {
+        try {
+          process.kill(-groupPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      };
+      const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+      const onSignal = (sig: NodeJS.Signals): void => {
+        killGroup();
+        detachExitHooks();
+        // Adding a handler cancels the default exit; restore it when nobody else is listening for this signal.
+        if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+      };
+      const handlers = signals.map((sig) => [sig, () => onSignal(sig)] as const);
+      for (const [sig, h] of handlers) process.on(sig, h);
+      process.on("exit", killGroup);
+      detachExitHooks = (): void => {
+        for (const [sig, h] of handlers) process.off(sig, h);
+        process.off("exit", killGroup);
+        detachExitHooks = () => undefined;
+      };
+    }
+
     let aborted = false;
     let sure = true;
 
@@ -1075,7 +1072,7 @@ function spawnMonitored(
       settled = true;
       clearTimers();
       if (aborted && sure) doubtfulStops -= 1;
-      forgetGroup();
+      detachExitHooks();
       if (drainTimer !== undefined) clearTimeout(drainTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       resolve({
@@ -1095,7 +1092,7 @@ function spawnMonitored(
       if (relaunchArgs !== null && !settled && stop === undefined && !terminating) {
         settled = true;
         clearTimers();
-        forgetGroup();
+        detachExitHooks();
         cancelSignal?.removeEventListener("abort", onAbort);
         resolve(spawnMonitored(o, a, "cmd.exe", relaunchArgs, false, true, startedAt, true));
         return;

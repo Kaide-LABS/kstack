@@ -388,7 +388,7 @@ export class AcpSession {
     }
     if (code !== null && MARK.test(L.join())) L.push(HARMLESS_TEXT);
     L.push(await this.costNotes(status.seats, "A build usually takes 30 to 60 minutes."));
-    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again (this uses your AI tools; the research is kept). If that does not help, or there is a password or key in your request, reply \`reject\`, and send the request again without it.`);
+    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, code !== null ? howToApprove(code, risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again (this uses your AI tools; the research is kept). The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
 
