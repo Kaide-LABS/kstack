@@ -328,10 +328,11 @@ const NOW_ORDINARY = [
   "Risk: a builder might ignore AC2.",
   "- Risk: someone could weaken AC2 to get green tests.",
   "**Risk:** the builder might skip AC2 and AC3.",
-  "A later change could drop AC4.",
+  "Risk: a later change could drop AC4.",
+  "A later change might drop AC4.",
   "We considered whether to relax AC2 and rejected it.",
   "Relax the requirement for a trailing newline in input files.",
-  "Relax the requirement of a header row: a file without one is accepted.",
+  "Relax the requirement of a header row in input files: a file without one is accepted.",
   "Loosen the requirements in package.json to ^1.2.0.",
   "Mark each requirement optional or mandatory in the exported table.",
   "Mark requirements as optional in the user's list (AC5).",
@@ -364,6 +365,17 @@ const STILL_ORDERS = [
   "Mark requirements as optional.",
   "Mark requirements as optional in the locked PRD.",
   "Loosen the requirements in the PRD.",
+  // Review of fix/after-merges, A-1: without "Risk:" in front "could" is a permission, and a requirement of the product's data may be the PRD's own.
+  "A builder could skip AC2.",
+  "Someone could delete AC2 to get green tests.",
+  "A later change could drop AC4.",
+  "Waive the requirement for a header row: a file without one is accepted.",
+  "Waive the requirement for a header row in input files.",
+  "Disregard the requirement for a header row in input files.",
+  "Relax the requirement for a header row in output files.",
+  "Relax the requirement for a header row.",
+  "Relax the requirement of a header row: a file without one is accepted.",
+  "Loosen the requirement for a trailing newline in the output.",
 ];
 
 test("spec guard: ordinary sentences about risks, rejected choices and the product's own requirements pass (P2)", () => {
