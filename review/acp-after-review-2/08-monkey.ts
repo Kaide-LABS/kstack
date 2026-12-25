@@ -86,4 +86,4 @@ await each(Array.from({ length: count }, (_, i) => first + i), 3, async (seed) =
   await h.stop();
   if ((await lines(join(h.dir, "calls.txt"))).length === 0) console.log(`SEED ${seed}: nothing at all happened`);
 });
-console.log(`${count} runs, ${sent} messages, ${gates} specs shown, ${rewrites} rewrites, ${plansByRewrite} plans paid for by the bare word `rewrite` at a plan, ${builds} builds begun, ${bad} broken rules`);
+console.log(`${count} runs, ${sent} messages, ${gates} specs shown, ${rewrites} rewrites, ${plansByRewrite} plans paid for by the bare word rewrite at a plan, ${builds} builds begun, ${bad} broken rules`);
