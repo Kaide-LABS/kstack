@@ -1,0 +1,64 @@
+diff --git a/src/dispatch/parts-combine.ts b/src/dispatch/parts-combine.ts
+index d34e430..fd93404 100644
+--- a/src/dispatch/parts-combine.ts
++++ b/src/dispatch/parts-combine.ts
+@@ -236,7 +236,11 @@ async function mergeInto(repoDir: string, refs: readonly string[], own: ProjectI
+   const merged = await gitUninterruptible(repoDir, ["merge", "--no-ff", "--no-commit", ...refs], own?.env);
+   await deps.afterMerge?.(repoDir);
+   if (merged.exitCode === 0 && !currentRunCancelled()) {
+-    if (own !== null) await outsideCancelScope(() => own.adopt());
++    try {
++      if (own !== null) await outsideCancelScope(() => own.adopt());
++    } catch (err) {
++      return { ok: false, reason: `the merge could not be taken into the staging area: ${errorLine(err)}. ${await abortMerge(repoDir, own)}` };
++    }
+     return { ok: true };
+   }
+   if (merged.exitCode === 0) return { ok: false, reason: `The run was cancelled during the merge. ${await abortMerge(repoDir, own)}` };
+diff --git a/src/verify/git.ts b/src/verify/git.ts
+index 816c48d..42d478c 100644
+--- a/src/verify/git.ts
++++ b/src/verify/git.ts
+@@ -5,7 +5,7 @@
+ // (`-z`, `--format=%B`), because porcelain output is documented by git as subject to change.
+ 
+ import { createHash } from "node:crypto";
+-import { existsSync } from "node:fs";
++import { existsSync, realpathSync } from "node:fs";
+ import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join, posix, resolve } from "node:path";
+@@ -22,7 +22,14 @@ const GIT_TIMEOUT_MS = 30_000;
+ const READS_IN_PARALLEL = 6;
+ 
+ async function git(repoDir: string, args: readonly string[], extra: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string } = {}) {
+-  return runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS, ...extra });
++  return runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS, ...extra, ...(args[0] === "commit" && (await hasCommitHooks(repoDir)) ? { keepProjectPath: true } : {}) });
++}
++
++/** Whether the person has commit hooks switched on here. They are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal. */
++export async function hasCommitHooks(repoDir: string): Promise<boolean> {
++  const dir = await runProcess({ command: "git", args: ["rev-parse", "--git-path", "hooks"], cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS });
++  const hooks = resolve(repoDir, dir.stdout.replace(/\r?\n$/, ""));
++  return dir.exitCode === 0 && ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction"].some((h) => existsSync(join(hooks, h)));
+ }
+ 
+ /** `git --version`'s raw stdout, trimmed, or `null` if git is not found or fails to run. */
+@@ -719,7 +726,7 @@ export async function gitPathOf(repoDir: string, name: string): Promise<string>
+     throw new InternalError(`git rev-parse --git-path ${name} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, name, exitCode: result.exitCode, stderr: result.stderr });
+   }
+   // The path is printed relative to the working directory git ran in (repoDir) unless it is already absolute.
+-  return resolve(repoDir, result.stdout.trim());
++  return resolve(realpathSync.native(repoDir), result.stdout.trim());
+ }
+ 
+ /** {@link gitPathOf} for several names in ONE git call (`rev-parse` accepts repeated `--git-path`), in the order of `names`. */
+@@ -729,7 +736,7 @@ export async function gitPathsOf(repoDir: string, names: readonly string[]): Pro
+   if (result.exitCode !== 0 || lines.length !== names.length) {
+     throw new InternalError(`git rev-parse --git-path ${names.join(" --git-path ")} failed in ${repoDir}: ${result.stderr.trim()}`, { repoDir, names, exitCode: result.exitCode, stderr: result.stderr });
+   }
+-  return lines.map((line) => resolve(repoDir, line.trim()));
++  return lines.map((line) => resolve(realpathSync.native(repoDir), line.trim()));
+ }
+ 
+ /** True when `git ls-files -u -z` lists any unmerged index entry. */

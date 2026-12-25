@@ -9,6 +9,7 @@ const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, "src",
 const src = readFileSync(join(ROOT, "src/acp/fakes.test.ts"), "utf8");
 const patched = src
   .replace('"commit", "-q", "--allow-empty", "-m", `write ${rel}`', '"commit", "-q", "--allow-empty", "--only", "-m", `write ${rel}`, "--", rel')
+  .replace("env: { ...(process.env as Record<string, string>), ...GIT_ENV }, timeoutMs: 60_000 }", "env: { ...(process.env as Record<string, string>), ...GIT_ENV }, timeoutMs: 60_000, keepProjectPath: true }") // as the commands of a builder have it
   .replace("!/p1-[ab]$/.test(dir)", "!/p1-[ab](?=[\\\\/]|$)/.test(dir)")
   .replace('dir.slice(-1);', '(/p1-([ab])(?=[\\\\/]|$)/.exec(dir) as RegExpExecArray)[1];');
 if (patched.split("p1-").length !== src.split("p1-").length + 1 && !patched.includes("--only")) throw new Error("the fakes changed; look at this script");

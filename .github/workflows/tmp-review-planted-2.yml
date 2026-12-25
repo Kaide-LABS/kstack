@@ -4,7 +4,7 @@ on:
     branches: [review/planted-programs-2]
 permissions:
   contents: read
-concurrency: { group: tmp-review-planted-2, cancel-in-progress: true }
+concurrency: { group: tmp-review-planted-2b, cancel-in-progress: true }
 env:
   GIT_AUTHOR_NAME: ci
   GIT_AUTHOR_EMAIL: ci@example.invalid
@@ -20,18 +20,8 @@ jobs:
         include:
           - { os: ubuntu-latest, what: installs }
           - { os: macos-latest, what: installs }
-          - { os: windows-latest, what: win-installs }
           - { os: windows-latest, what: git-checks }
-          - { os: macos-latest, what: git-checks }
-          - { os: windows-latest, what: kills, n: single }
-          - { os: windows-latest, what: kills, n: parts }
-          - { os: macos-latest, what: kills, n: parts }
-          - { os: windows-latest, what: suite, n: 1/4 }
-          - { os: windows-latest, what: suite, n: 2/4 }
-          - { os: windows-latest, what: suite, n: 3/4 }
-          - { os: windows-latest, what: suite, n: 4/4 }
-          - { os: macos-latest, what: suite, n: 1/2 }
-          - { os: macos-latest, what: suite, n: 2/2 }
+          - { os: ubuntu-latest, what: suite, n: 1/1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
@@ -51,7 +41,7 @@ jobs:
           git show origin/review/planted-programs:review/planted-programs/start-probe.mjs > ../start-probe.mjs; git show origin/review/planted-programs:review/planted-programs/win-managers.ps1 > ../win-managers.ps1
       - name: Installs
         if: matrix.what == 'installs'
-        run: bash review/planted-programs-2/installs.sh "$PWD/../main" "$PWD/../br" "$(node -p process.execPath)"
+        run: WHAT="nvm_ corepack_ fnm_ conda_ nix_" bash review/planted-programs-2/installs.sh "$PWD/../main" "$PWD/../br" "$(node -p process.execPath)"
       - name: Windows package managers
         if: matrix.what == 'win-installs'
         shell: pwsh
@@ -64,7 +54,7 @@ jobs:
       - name: Git checks
         if: matrix.what == 'git-checks'
         run: |
-          S=review/planted-programs-2; git --version; node $S/layouts.mjs ../br || true; node $S/busy-index.mjs ../br || true; node $S/formatting-hook.mjs ../br || true
+          S=review/planted-programs-2; for c in main br; do node $S/planted-paths.mjs ../$c; done
           ROOT=$PWD/../main node $S/whole-runs.mjs || true; ROOT=$PWD/../br node $S/whole-runs.mjs || true
       - name: Kills
         if: matrix.what == 'kills'
