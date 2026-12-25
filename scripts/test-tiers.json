@@ -1718,6 +1718,11 @@
       "seconds": 0.12,
       "reason": "measured"
     },
+    "src/util/planted-programs.test.ts": {
+      "tier": "fast",
+      "seconds": 0.27,
+      "reason": "measured"
+    },
     "src/util/process-tree.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
@@ -1771,6 +1776,11 @@
     "src/verify/git-whole-commits.test.ts": {
       "tier": "fast",
       "seconds": 2.6,
+      "reason": "measured"
+    },
+    "src/verify/git-subfolder.test.ts": {
+      "tier": "fast",
+      "seconds": 1.05,
       "reason": "measured"
     },
     "src/verify/git.test.ts": {

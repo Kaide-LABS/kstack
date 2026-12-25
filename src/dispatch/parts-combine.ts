@@ -15,9 +15,9 @@ import { existsSync, type Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
-import { currentRunCancelled, runCancelScope, runProcess } from "../util/exec.ts";
+import { currentRunCancelled, outsideCancelScope, runCancelScope, runProcess } from "../util/exec.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
-import { workingTreeChanges, type WorkingTreeChanges } from "../verify/git.ts";
+import { projectNames, workingTreeChanges, type WorkingTreeChanges } from "../verify/git.ts";
 import { isSharedFile, normaliseDeclaredPath, overlapReason, overlappingPairs } from "./part-split.ts";
 import type { PartLetter } from "./parts-index.ts";
 import type { WorktreeEntry } from "./worktree-registry.ts";
@@ -165,7 +165,7 @@ export async function mergeInProgress(repoDir: string): Promise<boolean> {
 
 async function unmergedPaths(repoDir: string): Promise<string[]> {
   const result = await gitUninterruptible(repoDir, ["diff", "--name-only", "--diff-filter=U", "-z"]);
-  return result.stdout.split("\0").filter((p) => p !== "");
+  return result.stdout.split("\0").filter((p) => p !== "").map(await outsideCancelScope(() => projectNames(repoDir)));
 }
 
 /** What is still left in the main repository after a merge abort: MERGE_HEAD, an index lock, or changes to tracked files. Untracked files are not counted. */
@@ -277,7 +277,8 @@ async function partProblem(input: CombineInput, part: CombinePart, report: PartC
   }
   const diff = await git(part.worktreePath, ["diff", "--raw", "--no-renames", "-z", input.baseSha, tipSha]);
   if (diff.exitCode !== 0) return `could not read its changes: ${firstLine(diff.stderr)}`;
-  const entries = parseRaw(diff.stdout);
+  const nameOf = await projectNames(part.worktreePath);
+  const entries = parseRaw(diff.stdout).map((e) => ({ ...e, path: nameOf(e.path) }));
   report.changedFiles = [...new Set(entries.map((e) => e.path))].sort();
   const symlink = entries.find((e) => e.dstMode === "120000" && isDeclared(e.path, part.declaredFiles));
   if (symlink !== undefined) return `has a committed symlink (mode 120000) at ${symlink.path}, under a declared folder, so it is not merged`;
@@ -383,7 +384,7 @@ export async function combineParts(input: CombineInput, deps: CombineDeps = {}):
   if (staged.exitCode !== 0) {
     return finish(`The staged files could not be read: ${firstLine(staged.stderr)}. ${await abortMerge(input.repoDir)}`);
   }
-  const actual = new Set(staged.stdout.split("\0").filter((p) => p !== ""));
+  const actual = new Set(staged.stdout.split("\0").filter((p) => p !== "").map(await outsideCancelScope(() => projectNames(input.repoDir))));
   const extra = [...actual].filter((p) => !expected.has(p)).sort();
   const missing = [...expected].filter((p) => !actual.has(p)).sort();
   if (extra.length > 0 || missing.length > 0) {

@@ -6,7 +6,7 @@
 import type { ProviderId } from "../domain/run.ts";
 import { neutralizeInstructions } from "../osa/untrusted.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
-import { changedPaths, commitSummaries, commitsBetween, isOsaPath, revParse, uncommittedPaths } from "../verify/git.ts";
+import { changedPaths, commitSummaries, commitsBetween, isOsaPath, projectNames, revParse, uncommittedPaths } from "../verify/git.ts";
 import type { SpecFocus } from "./spec-focus.ts";
 
 export const TAKEOVER_NOTE_MAX_CHARS = 2000;
@@ -28,7 +28,8 @@ export async function takeoverFacts(repoDir: string, rewindTarget: string): Prom
   const head = await revParse(repoDir, "HEAD");
   const commits = await commitSummaries(repoDir, await commitsBetween(repoDir, rewindTarget, head));
   const committed = head === rewindTarget ? [] : await changedPaths(repoDir, rewindTarget, head);
-  const uncommitted = (await uncommittedPaths(repoDir, [OSA_DIR_NAME])).map((entry) => entry.path);
+  const nameOf = await projectNames(repoDir);
+  const uncommitted = (await uncommittedPaths(repoDir, [OSA_DIR_NAME])).map((entry) => nameOf(entry.path));
   const files = [...new Set([...committed, ...uncommitted])].filter((path) => !isOsaPath(path)).sort();
   return { commits, files };
 }

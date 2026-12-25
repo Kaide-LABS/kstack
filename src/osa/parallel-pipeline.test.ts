@@ -89,10 +89,10 @@ function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, ...GIT_ENV } }).trim();
 }
 
-function configWith(enabled: boolean, tests: Record<string, unknown>, worktreeRoot?: string, secondPass?: string, premortem: Record<string, unknown> = { mode: "off" }): OsaConfig {
+function configWith(enabled: boolean, tests: Record<string, unknown>, worktreeRoot?: string, secondPass?: string, premortem: Record<string, unknown> = { mode: "off" }, application = false): OsaConfig {
   return OsaConfig.parse({
     providers: { pair: ["codex-cli", "claude-code"] },
-    agents: { application: false },
+    agents: { application },
     memory: { global: { capture: false, reuse: { enabled: false } } },
     build: { parallel: { enabled, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}), ...(secondPass !== undefined ? { secondPass } : {}) } },
     // These tests were written before the pre-mortem existed and count warnings and turns; the pre-mortem's own cases are asked for with `options.premortem`.
@@ -152,6 +152,7 @@ class FakeBuild {
   /** Stops of a build, all off by default: the reviewer's provider call fails; a builder in this part's worktree halts; a builder also dirties the main folder. */
   failReviewer = false;
   haltPart: "a" | "b" | null = null;
+  files = { a: "a-p1.txt", b: "b-p1.txt" };
   strayFile: string | null = null;
   /** The first builder turn in this part's worktree ends "blocked", with nothing committed. */
   blockPart: "a" | "b" | null = null;
@@ -198,8 +199,8 @@ class FakeBuild {
       return ok();
     }
     const inWorktree = dir !== this.repo;
-    const letter = inWorktree ? (dir.endsWith("p1-b") ? "b" : "a") : req.provider === "codex-cli" ? "a" : "b";
-    const file = `${letter}-p1.txt`;
+    const letter = inWorktree ? (/p1-b(?![^/\\])/.test(dir) ? "b" : "a") : req.provider === "codex-cli" ? "a" : "b";
+    const file = this.files[letter];
     if (inWorktree && this.haltPart === letter) {
       await this.halted(req, head, base);
       return ok();
@@ -220,7 +221,7 @@ class FakeBuild {
       return ok();
     }
     const read: FileRef[] = [];
-    for (const rel of ["a-p1.txt", "b-p1.txt"]) {
+    for (const rel of [this.files.a, this.files.b]) {
       if (existsSync(join(dir, rel))) read.push({ path: rel, sha256: await sha256File(join(dir, rel)) });
     }
     const written = await this.commit(dir, file, `${letter} ${req.provider}\n`, `turn ${String(req.turnIndex)}`);
@@ -269,7 +270,7 @@ class FakeBuild {
     } catch {
       const out: FileRef[] = [];
       // A phase with one builder turn writes one of the two files only.
-      for (const rel of ["a-p1.txt", "b-p1.txt"]) if (existsSync(join(this.repo, rel))) out.push({ path: rel, sha256: await sha256File(join(this.repo, rel)) });
+      for (const rel of [this.files.a, this.files.b]) if (existsSync(join(this.repo, rel))) out.push({ path: rel, sha256: await sha256File(join(this.repo, rel)) });
       return out;
     }
   }
@@ -345,15 +346,27 @@ interface BuildOptions {
   readonly projectGateText?: string;
   readonly secondPass?: "never" | "when-blocked" | "always";
   readonly setup?: (world: FakeBuild) => void;
+  /** The folder of the project inside a larger repository. Default: the project is the whole repository. */
+  readonly subfolder?: string;
+  /** The names of the two files the builders write. Default: `a-p1.txt` and `b-p1.txt`. */
+  readonly files?: { readonly a: string; readonly b: string };
   /** Switches the pre-mortem on with this config and a scripted agent that always sends `reply`. */
   readonly premortem?: { readonly config: Record<string, unknown>; readonly reply: string };
 }
 
 async function buildWith(spec: string, enabled: boolean, gateRecord: ParallelGate | null, gateText: string | null = null, options: BuildOptions = {}): Promise<Built> {
-  const repo = await tempGitRepo();
+  const top = await tempGitRepo();
+  const repo = options.subfolder === undefined ? top : join(top, options.subfolder);
+  if (repo !== top) {
+    await mkdir(repo);
+    await writeFile(join(repo, "README.md"), "# the project\n", "utf8");
+    git(top, "add", "-A");
+    git(top, "commit", "-q", "-m", "a project in a subfolder");
+  }
   const suite = await fakeSuite();
   const world = new FakeBuild();
   world.repo = repo;
+  if (options.files !== undefined) world.files = options.files;
   options.setup?.(world);
   await setGate(gateRecord, gateText);
   if (options.projectGateText !== undefined) {
@@ -377,7 +390,7 @@ async function buildWith(spec: string, enabled: boolean, gateRecord: ParallelGat
     interactive: true,
     runId: RUN_ID,
     buildStamp: STAMP,
-    config: configWith(enabled, { command: suite }, worktreeRoot, options.secondPass, options.premortem?.config),
+    config: configWith(enabled, { command: suite }, worktreeRoot, options.secondPass, options.premortem?.config, options.subfolder !== undefined),
     textCall: options.premortem === undefined ? model.call : premortemCall,
     ...(options.premortem === undefined ? {} : { sandboxFactory: async () => ({ dir: await mkdtemp(join(tmpdir(), "osa-pp-sandbox-")), cleanup: () => Promise.resolve() }) }),
     research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
@@ -488,6 +501,23 @@ test(
     assert.ok(files(parallel.repo).includes("BUILD_COMPLETE.md"));
   },
 );
+
+for (const parts of [false, true]) {
+  test(`a project in a subfolder of a larger repository is built to the end, ${parts ? "in parts" : "by one builder at a time"}, with spaces and non-English letters in the names`, { timeout: E2E_TEST_MS }, async () => {
+    const files = { a: "zähler ä.txt", b: "données/été 数.txt" };
+    const spec = TWO_PARTS_ONE_PHASE.replace("Files: a-p1.txt", `Files: ${files.a}`).replace("Files: b-p1.txt", `Files: ${files.b}`);
+    const built = await buildWith(spec, parts, parts ? passedGate() : null, null, { subfolder: "mein prøjekt", files });
+    assert.equal(built.report.ok, true, JSON.stringify(built.report.problems));
+    assert.deepEqual(built.events.events.filter((e) => e.event === "parallel_decided").map((e) => e.data["parallel"]), parts ? [true] : []);
+    const handoff = await readFile(join(built.repo, "runs", RUN_ID, "step14", "phase-1-handoff.md"), "utf8");
+    for (const name of [files.a, files.b]) assert.ok(handoff.includes(`\n- ${name}\n`), `step 14 names ${name} as the project does:\n${handoff}`);
+    const names = git(built.repo, "ls-files", "-z", "--full-name", ":(top)").split("\0").filter((f) => f !== "" && !f.startsWith("mein prøjekt/runs/"));
+    assert.deepEqual(names.sort(), ["README.md", "mein prøjekt/README.md", ...["BUILD_COMPLETE.md", files.a, files.b].map((f) => `mein prøjekt/${f}`)].sort(), "everything is in the project's folder, and nothing of .osa/");
+    if (parts) assert.ok(built.world.calls.some((c) => c.repoDir !== built.repo), "the parts ran in their worktrees");
+    assert.equal(built.report.agents?.application?.passed, true);
+    assert.match(built.model.log.find((l) => l.purpose === "application")?.req.cwd ?? "", /mein prøjekt$/, "the application check worked in the project's folder of its copy");
+  });
+}
 
 test(
   "the pre-mortem on a phase built in parts: it runs once, after the parts were combined and reviewed, and its findings are carried to the run summary",

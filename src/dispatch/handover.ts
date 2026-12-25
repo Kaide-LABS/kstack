@@ -454,7 +454,8 @@ export interface CodeTurnHooks {
  */
 export function codeTurnFor(facts: HandoverFacts, mode: HandoverMode, hooks: CodeTurnHooks = {}): CodeTurn {
   const record = async (ctx: CodeRecordContext): Promise<HandoffRecord> => {
-    const changed = await changedPathsNoRenames(ctx.req.repoDir, ctx.headBefore, ctx.headAfter);
+    // A record names files of the project only.
+    const changed = (await changedPathsNoRenames(ctx.req.repoDir, ctx.headBefore, ctx.headAfter)).filter((p) => !p.startsWith("../"));
     return draftRecordOf(facts, mode, ctx, changed);
   };
   if (mode === "record") return { record };
