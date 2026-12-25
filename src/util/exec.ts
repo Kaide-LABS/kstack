@@ -88,7 +88,7 @@ export function outsideCancelScope<T>(fn: () => Promise<T>): Promise<T> {
 
 const wholeCommits = new AsyncLocalStorage<true>();
 
-/** Runs `fn` so that a commit KStack makes of its own files (`commitPaths`) is finished once it has begun, also when the run is cancelled meanwhile: a git process killed part-way leaves `.git/index.lock` behind. */
+/** Runs `fn` so that a commit KStack makes itself (`commitPaths`, `stageAllAndCommit`, `commitEmpty`) is finished once it has begun, also when the run is cancelled meanwhile: a git process killed part-way leaves `.git/index.lock` behind. */
 export function runWithWholeCommits<T>(fn: () => Promise<T>): Promise<T> {
   return wholeCommits.run(true, fn);
 }

@@ -1743,6 +1743,11 @@
       "seconds": 1.56,
       "reason": "measured"
     },
+    "src/verify/git-whole-commits.test.ts": {
+      "tier": "fast",
+      "seconds": 2.6,
+      "reason": "measured"
+    },
     "src/verify/git.test.ts": {
       "tier": "fast",
       "seconds": 3.66,

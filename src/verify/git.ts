@@ -363,6 +363,15 @@ export async function stageAllAndCommit(
   message: string,
   excludeDirs: readonly string[] = [],
 ): Promise<string> {
+  return wholeWhenAsked(() => addAllAndCommit(repoDir, message, excludeDirs));
+}
+
+/** Runs a commit of KStack's own so that it is finished once begun, when the surrounding run asked for that (`runWithWholeCommits`). */
+function wholeWhenAsked<T>(commit: () => Promise<T>): Promise<T> {
+  return commitsAreWhole() && !currentRunCancelled() ? outsideCancelScope(commit) : commit();
+}
+
+async function addAllAndCommit(repoDir: string, message: string, excludeDirs: readonly string[]): Promise<string> {
   const added = await git(repoDir, ["add", "-A", "--", ":(top)", SKIP_OSA_PATHSPEC]);
   if (added.exitCode !== 0) {
     throw new InternalError(`git add -A failed in ${repoDir}: ${added.stderr.trim()}`, {
@@ -401,7 +410,7 @@ export async function stageAllAndCommit(
  * found nothing left to change (see `runTurn`); it never stages or alters any file. Throws {@link InternalError} if git refuses.
  */
 export async function commitEmpty(repoDir: string, message: string): Promise<string> {
-  const committed = await git(repoDir, ["commit", "--quiet", "--allow-empty", "-m", message]);
+  const committed = await wholeWhenAsked(() => git(repoDir, ["commit", "--quiet", "--allow-empty", "-m", message]));
   if (committed.exitCode !== 0) {
     throw new InternalError(`git commit --allow-empty failed in ${repoDir}: ${committed.stderr.trim() || committed.stdout.trim()}`, {
       repoDir,
@@ -611,8 +620,7 @@ export async function commitPaths(repoDir: string, message: string, paths: reado
   if (osaPath !== undefined) {
     throw new InternalError(`refusing to commit "${osaPath}": files under ${OSA_DIR_NAME}/ are Harnessify's own and are never committed`, { repoDir, path: osaPath });
   }
-  const commit = (): Promise<string> => addAndCommit(repoDir, message, paths);
-  return commitsAreWhole() && !currentRunCancelled() ? outsideCancelScope(commit) : commit();
+  return wholeWhenAsked(() => addAndCommit(repoDir, message, paths));
 }
 
 async function addAndCommit(repoDir: string, message: string, paths: readonly string[]): Promise<string> {
