@@ -7,7 +7,8 @@
 
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import type { BabyPrd, ProcessAssessment } from "../domain/intake.ts";
+import { TASK_GRADES } from "../domain/intake.ts";
+import type { BabyPrd, ProcessAssessment, TaskGrade, TaskGradeReply } from "../domain/intake.ts";
 import { LightLimitsSchema } from "../domain/osa-config.ts";
 import type { LightLimits } from "../domain/osa-config.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
@@ -376,6 +377,84 @@ export function decideProcessLevel(classification: Classification, request: Leve
   return { ok: true, level, source, acknowledgement: { by: request.acceptLightRisk ? request.acknowledgedBy : "plan", signals: flagged }, riskNotes: reasons };
 }
 
+// ---- the task's grade: how difficult and big it is (docs/osa/TASK_GRADE.md) ----------------------------------------------------------
+//
+// Beside light/full, and never an input to it: risk decides light/full, difficulty decides the grade. Intake's model gives a grade and the facts behind it in
+// its one reply; the rule below checks that grade against what the plan holds. A grade that is too high costs money, one that is too low a weaker plan that
+// the person still reads before the build, so "large" needs the model AND support, and the code alone never makes a task large.
+
+/** What code counts in the plan. */
+export interface TaskCounts {
+  readonly criteria: number;
+  readonly inScope: number;
+  /** Declared files (a glob counts once). 0 = not known. */
+  readonly files: number;
+  readonly scope: BabyPrd["scope"];
+}
+
+/** From these numbers on, a count is a sign of a large task. The kept plans of real multi-part requests have 17 to 38 criteria and 8 to 19 in-scope lines. */
+export const GRADE_SIGNS = { criteria: 15, inScope: 8, files: 10, separateParts: 4, outsideServices: 2, unknowns: 3 } as const;
+/** A plan within all of these is tiny, and a tiny plan is never large. */
+export const GRADE_TINY = { criteria: 5, inScope: 3, files: 3 } as const;
+/** The points "large" needs: one per sign, two for the unknowns, because finding the way is what a debate is for. */
+export const GRADE_LARGE_POINTS = 2;
+
+/** Why the grade is what it is. The record keeps the id. */
+export const GRADE_REASONS = {
+  supported: "",
+  large_tiny_plan: "the AI said large, but the plan is tiny",
+  large_unsupported: "the AI said large, but the numbers do not support it",
+  small_raised: "the AI said small, but the plan holds more than that",
+  counts_look_larger: "the plan looks larger than the AI's grade",
+  no_ai_grade: "the AI gave no usable grade, so only the plan was counted",
+} as const;
+export type GradeReason = keyof typeof GRADE_REASONS;
+
+const Count = z.number().int().min(0);
+/** The grade as it is kept with the run: ids, numbers and fixed reasons; no text of the prompt or the model. */
+export const TaskGradeRecord = z.strictObject({
+  grade: z.enum(TASK_GRADES),
+  /** What the model said, or null when it gave no usable grade. */
+  ai_grade: z.enum(TASK_GRADES).nullable(),
+  reason: z.enum(Object.keys(GRADE_REASONS) as [GradeReason, ...GradeReason[]]),
+  counted: z.strictObject({ criteria: Count, in_scope: Count, files: Count, scope: z.enum(["narrow", "broad"]) }),
+  /** The model's facts; null for one it did not give. */
+  facts: z.strictObject({ separate_parts: Count.nullable(), unknowns: Count.nullable(), outside_services: Count.nullable(), code: z.enum(["new", "existing"]).nullable() }).nullable(),
+});
+export type TaskGradeRecord = z.infer<typeof TaskGradeRecord>;
+
+/** The counts of a plan. Pure. */
+export function countTask(prd: Pick<BabyPrd, "acceptanceCriteria" | "inScope" | "scope">, assessment: ProcessAssessment | null): TaskCounts {
+  return { criteria: prd.acceptanceCriteria.length, inScope: prd.inScope.length, files: new Set(assessment?.declaredPaths ?? []).size, scope: prd.scope };
+}
+
+/** Settles the grade from the model's reply and the counts. Pure: no I/O, no model call. */
+export function settleTaskGrade(reply: TaskGradeReply | null, counts: TaskCounts): TaskGradeRecord {
+  const at = (n: number | null, from: number): number => (n !== null && n >= from ? 1 : 0);
+  const counted = at(counts.criteria, GRADE_SIGNS.criteria) + at(counts.inScope, GRADE_SIGNS.inScope) + at(counts.files, GRADE_SIGNS.files) + (counts.scope === "broad" ? 1 : 0);
+  const told = reply === null ? 0 : at(reply.separateParts, GRADE_SIGNS.separateParts) + at(reply.outsideServices, GRADE_SIGNS.outsideServices) + 2 * at(reply.unknowns, GRADE_SIGNS.unknowns);
+  // Files that nobody named are not few files.
+  const tiny = counts.scope === "narrow" && counts.criteria <= GRADE_TINY.criteria && counts.inScope <= GRADE_TINY.inScope && counts.files > 0 && counts.files <= GRADE_TINY.files;
+  const settle = (): [TaskGrade, GradeReason] => {
+    if (reply === null) return [tiny ? "small" : "medium", "no_ai_grade"];
+    if (reply.grade === "large") return tiny ? ["medium", "large_tiny_plan"] : counted + told >= GRADE_LARGE_POINTS ? ["large", "supported"] : ["medium", "large_unsupported"];
+    if (counted >= GRADE_LARGE_POINTS) return ["medium", "counts_look_larger"];
+    return reply.grade === "small" && counted > 0 ? ["medium", "small_raised"] : [reply.grade, "supported"];
+  };
+  const [grade, reason] = settle();
+  return {
+    grade,
+    ai_grade: reply?.grade ?? null,
+    reason,
+    counted: { criteria: counts.criteria, in_scope: counts.inScope, files: counts.files, scope: counts.scope },
+    facts: reply === null ? null : { separate_parts: reply.separateParts, unknowns: reply.unknowns, outside_services: reply.outsideServices, code: reply.code },
+  };
+}
+
+/** What the person asked for in this run about the spec discussion; it wins over `spec.discussion.enabled`. */
+export const DISCUSSION_CHOICES = ["auto", "on", "off"] as const;
+export type DiscussionChoice = (typeof DISCUSSION_CHOICES)[number];
+
 /** The decision record: `.osa/runs/<run-id>/process-level.json`. */
 export const ProcessLevelRecord = z.strictObject({
   schema_version: z.literal(1),
@@ -401,6 +480,10 @@ export const ProcessLevelRecord = z.strictObject({
    * cleared when a carry-on resolves it (accepted, or carried on to full). Optional: absent on older records and when nothing is pending.
    */
   risk_stop: z.strictObject({ phase: z.number().int().min(1), paths: z.array(z.string()).min(1), at: z.string().min(1) }).optional(),
+  /** The task's grade. Absent on older records and when none was asked for (the spec discussion is off). One that cannot be read counts as absent: a grade never stops a run. */
+  task_grade: TaskGradeRecord.optional().catch(undefined),
+  /** What the person said in this run about the spec discussion. Absent = nothing, so the config decides. */
+  discussion_choice: z.enum(DISCUSSION_CHOICES).optional().catch(undefined),
   decided_at: z.string().min(1),
 });
 export type ProcessLevelRecord = z.infer<typeof ProcessLevelRecord>;
@@ -415,8 +498,10 @@ export function buildProcessLevelRecord(input: {
   readonly decidedAt: string;
   /** Light was asked for and refused: the record is full and keeps the refusal, so a later confirmation can switch it to light. */
   readonly refusal?: { readonly message: string; readonly hard: boolean; readonly riskNotes: readonly string[] };
+  readonly taskGrade?: TaskGradeRecord;
+  readonly discussionChoice?: DiscussionChoice;
 }): ProcessLevelRecord {
-  const { runId, classification, decision, limits, declaredPaths, decidedAt, refusal } = input;
+  const { runId, classification, decision, limits, declaredPaths, decidedAt, refusal, taskGrade, discussionChoice } = input;
   const light = decision.level === "light";
   return {
     schema_version: 1,
@@ -431,6 +516,8 @@ export function buildProcessLevelRecord(input: {
     ...(declaredPaths !== undefined ? { declared_paths: [...declaredPaths] } : {}),
     ...(decision.riskNotes.length > 0 ? { risk_notes: [...decision.riskNotes] } : refusal !== undefined ? { risk_notes: [...refusal.riskNotes] } : {}),
     ...(refusal !== undefined ? { light_refused: { message: refusal.message, hard: refusal.hard } } : {}),
+    ...(taskGrade !== undefined ? { task_grade: taskGrade } : {}),
+    ...(discussionChoice !== undefined ? { discussion_choice: discussionChoice } : {}),
     decided_at: decidedAt,
   };
 }
@@ -488,6 +575,14 @@ export async function writeProcessLevel(repoDir: string, record: ProcessLevelRec
   const existing = await readProcessLevel(repoDir, record.run_id);
   if (existing.kind === "unreadable") throw new Error(`${existing.path} exists but cannot be read (${existing.message}); it is not overwritten.`);
   await writeDurably(processLevelPath(repoDir, record.run_id), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/** Records what the person said about the spec discussion of a run whose plan is made. False when the run has no readable record. */
+export async function writeDiscussionChoice(repoDir: string, runId: string, choice: DiscussionChoice): Promise<boolean> {
+  const read = await readProcessLevel(repoDir, runId);
+  if (read.kind !== "ok") return false;
+  await writeProcessLevel(repoDir, { ...read.record, discussion_choice: choice });
+  return true;
 }
 
 /** The level a run is in force at: its record's level, or full when there is none. */

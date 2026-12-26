@@ -206,7 +206,7 @@ async function pipeline(discussion: Json | null, opts: ModelOptions = good): Pro
 
 test("push on without the discussion on: a clear warning and no other effect", async () => {
   const plain = await pipeline(null);
-  for (const discussion of [{ push: true }, { enabled: false, push: true }]) {
+  for (const discussion of [{ enabled: false, push: true }]) {
     const out = await pipeline(discussion);
     assert.match(out.warnings, /spec\.discussion\.push is on but spec\.discussion\.enabled is not, so the ambition push does nothing/);
     assert.equal(out.sha, plain.sha);

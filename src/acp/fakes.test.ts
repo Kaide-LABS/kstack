@@ -19,6 +19,7 @@ import type { FileRef, HandoffRecord } from "../domain/relay.ts";
 import { writeHandoffRecord } from "../domain/relay.ts";
 import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../domain/run.ts";
 import type { OsaToolDeps } from "../mcp/tools/osa.ts";
+import { discussionModel } from "../osa/spec-discussion-fixtures.test.ts";
 import { FAKE_LIGHT_SPEC_REPLY, FAKE_SPEC_REPLY, fakeModel, fakeSpecReply, researchFetch, samplePrd } from "../osa/fixtures.test.ts";
 import { writeParallelGate } from "../osa/parallel-gate.ts";
 import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
@@ -32,6 +33,8 @@ import { blobContentAt } from "../verify/git.ts";
 import { setAcpClockForTests, setAcpToolDepsForTests } from "./server.ts";
 
 export interface FakeScenario {
+  /** What intake's model says about the size of the task (`taskGrade`). With it, the debaters answer too. */
+  readonly grade?: unknown;
   readonly risky?: boolean;
   readonly broad?: boolean;
   readonly parts?: boolean;
@@ -236,7 +239,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
-  let model = fakeModel({ spec, prd }).call;
+  let model = fakeModel({ spec, prd: s.grade === undefined ? prd : ({ ...prd, taskGrade: s.grade } as never) }).call;
+  const debaters = discussionModel();
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
     appendFileSync(join(s.dir, "models.txt"), `${purpose} ${provider} ${req.modelOverride ?? "default"}\n`);
@@ -248,6 +252,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
     if (purpose === s.hang) await world.hang({ ownGroup: true });
+    if (s.grade !== undefined && (purpose.startsWith("spec-debate:") || (purpose === "spec" && req.prompt.includes("=== SETTLED POINTS ===")))) return debaters.call(provider, req, purpose);
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };

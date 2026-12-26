@@ -80,6 +80,7 @@ const SUMMARY_LABELS: readonly RegExp[] = [
   /^\*\*(What you're asking for:)\*\*()$/,
   /^\*\*(Plan:)\*\*( \d+ build phase\(s\))$/,
   /^\*\*(Process level:)\*\*(.*)$/,
+  /^\*\*(Task size:)\*\*(.*)$/,
   /^\*\*(Light was not started:|Risk to confirm \(a light run, so approving this plan accepts it\):)\*\*(.*)$/,
   /^\*\*(Acknowledgement:)\*\*(.*)$/,
   /^\*\*(Test command:)\*\*(.*)$/,

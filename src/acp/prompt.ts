@@ -120,6 +120,17 @@ const BARE_YES = /^(?:(?:ok|okay) )*(?:yes|y)(?: (?:please|thanks|thank you))*$/
 const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 
 /**
+ * The debate between AIs before the spec, switched at the plan: `debate`, `no debate`, `debate off`, `skip the debate`, each also with the go-ahead: `go
+ * without debate`, `no debate, go`. As with every decision, only when it is the whole message.
+ */
+const DEBATE = "(?:the |a |any )?debate(?: (?:it|the plan))?";
+const DEBATE_ON = `(?:(?:with|hold|have|do|start) ${DEBATE}|${DEBATE}(?: on)?|turn on ${DEBATE}|turn ${DEBATE} on)`;
+const DEBATE_OFF = `(?:(?:no|without|skip|drop|don't hold|do not hold) ${DEBATE}|${DEBATE} off|turn off ${DEBATE}|turn ${DEBATE} off)`;
+const GO_WORDS = "(?:go|go ahead|start)";
+const debateReply = (words: string): RegExp => new RegExp(`^${LEAD}(?:(${GO_WORDS}) (?:and |but )?)?${words}(?: (?:and |then )?(${GO_WORDS}))?(?: please)?$`);
+const DEBATES = [["on", debateReply(DEBATE_ON)], ["off", debateReply(DEBATE_OFF)]] as const;
+
+/**
  * What people say to be polite, or to say that they have read something, in English and in other widely spoken languages. It decides nothing, so it is never
  * taken as a change that pays for a new plan. Only thanks, praise and "I see" belong here: a word that can ask for something does not.
  */
@@ -216,6 +227,8 @@ export type PlanReply =
   /** An approval, or `rewrite`, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
+  /** The debate before the spec, on or off for this run; `go`: the message also starts it. */
+  | { readonly kind: "debate"; readonly choice: "on" | "off"; readonly go: boolean }
   /** "ok", "thanks", "looks good": see {@link isRemark}. */
   | { readonly kind: "remark" }
   | { readonly kind: "answers"; readonly answers: Readonly<Record<string, string>> }
@@ -231,6 +244,10 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   const go = GO_CODE.exec(words);
   if (go !== null || GO.test(words)) return { kind: "go", code: go?.[1] ?? null, bareYes: BARE_YES.test(words) };
   if (REJECT.has(k)) return { kind: "cancel" };
+  for (const [choice, pattern] of DEBATES) {
+    const m = pattern.exec(words);
+    if (m !== null) return { kind: "debate", choice, go: m[1] !== undefined || m[2] !== undefined };
+  }
   const gate = parseGateReply(text).kind;
   if (gate === "approve" || gate === "example" || parseContinue(text) !== null || isRewrite(text)) return { kind: "too_early" };
   if (isRemark(text) && !(questions.length === 1 && SHORT_ANSWER.has(k))) return { kind: "remark" };
