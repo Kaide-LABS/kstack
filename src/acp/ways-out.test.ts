@@ -18,12 +18,12 @@ const built = (dir: string): boolean => ["a-p1.txt", "b-p1.txt", "BUILD_COMPLETE
 /** As written, also where git checks text files out with other line ends (Windows). */
 const text = async (path: string): Promise<string> => (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
 
-/** The folders of the builders that were cut off: KStack never saw their turn end. */
+/** The folders of the builders that were cut off after their commit: KStack never saw their turn end. The kill may also hit the other one before it committed. */
 const cutOff = (home: string): string[] =>
   ["a", "b"].map((p) => join(home, "parts", `p1-${p}`)).filter((dir) => {
     const runs = join(dir, ".osa", "runs");
     const ledger = readdirSync(runs).map((r) => join(runs, r, "build-turns.json")).find((f) => existsSync(f));
-    return ledger !== undefined && (JSON.parse(readFileSync(ledger, "utf8")) as { entries: { state: string }[] }).entries.some((t) => t.state === "started");
+    return ledger !== undefined && (JSON.parse(readFileSync(ledger, "utf8")) as { entries: { state: string }[] }).entries.some((t) => t.state === "started") && git(dir, "log", "-1", "--format=%s").includes("-p1.txt");
   });
 
 for (const [name, parts] of [["one builder", false], ["several builders", true]] as const) {
