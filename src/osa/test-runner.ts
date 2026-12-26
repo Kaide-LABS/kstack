@@ -213,6 +213,25 @@ function classify(raw: RawInvocationResult | null, cancelled: boolean): SuiteRun
   return "failed";
 }
 
+/**
+ * For a command chosen before the project had tests (the spec's, or the standard library's runner): whether the run found no test at all. Each runner says
+ * that in its own way, some with exit code 0, which must not be read as a pass.
+ */
+async function ranNoTest(repoDir: string, argv: readonly string[], raw: RawInvocationResult): Promise<boolean> {
+  if (raw.timedOut || raw.exitCode === null) return false;
+  const output = raw.stdout + raw.stderr;
+  const missing = async (path: string): Promise<boolean> => !(await isFile(join(repoDir, path)));
+  if (argv.includes("unittest")) {
+    if (/^Ran 0 tests/m.test(output) && !/^(?:ERROR|FAIL)\b|^FAILED/m.test(output)) return true;
+    return raw.exitCode !== 0 && /Start directory is not importable/.test(output);
+  }
+  if (argv.includes("pytest")) return raw.exitCode === 5;
+  if (argv[0] === "node") return /^(?:#|ℹ) tests 0$/m.test(output) || /^Could not find /m.test(output);
+  if (argv[0] === "go") return (await missing("go.mod")) || (raw.exitCode === 0 && !/^ok\s/m.test(output));
+  if (argv[0] === "cargo") return (await missing("Cargo.toml")) || (raw.exitCode === 0 && !/^running [1-9]\d* tests?$/m.test(output));
+  return false;
+}
+
 export async function ensureSuiteOutputIgnore(outputDir: string): Promise<void> {
   const ignorePath = join(outputDir, ".gitignore");
   try {
@@ -255,7 +274,9 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const [program] = pin.argv ?? [];
   if (pin.argv === null || program === undefined) return unspawned("no_command");
   if (!pin.approved) return unspawned("could_not_start");
-  const env = testCommandEnv(input.env ?? processEnv());
+  const chosenEarly = pin.source === "spec" || pin.source === "unittest";
+  // Python would otherwise leave __pycache__ folders in the person's project.
+  const env = { ...testCommandEnv(input.env ?? processEnv()), ...(chosenEarly ? { PYTHONDONTWRITEBYTECODE: "1" } : {}) };
   if (!(await isResolvable(program, env))) return unspawned("could_not_start");
 
   const tested = await headOrNull(repoDir);
@@ -293,6 +314,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const raw: RawInvocationResult | null = first;
   const endedAt = now().toISOString();
   let result = classify(raw, currentRunCancelled());
+  if (chosenEarly && raw !== null && (result === "passed" || result === "failed") && (await ranNoTest(repoDir, pin.argv, raw))) result = "no_tests";
 
   const changedPaths = [...(await uncommittedSet(repoDir))].filter((p) => !before.has(p)).length;
 

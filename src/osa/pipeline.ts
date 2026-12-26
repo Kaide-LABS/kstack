@@ -5,6 +5,7 @@
 // Every collaborator that touches the outside world (model calls, terminal, clock) is injected, so the
 // whole pipeline is testable with fakes and no provider CLI.
 
+import { isRecordedTestCommand, recordNamedTestCommand } from "./spec-test-command.ts";
 import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -488,8 +489,10 @@ async function reportTestCommandDrift(repoDir: string, pin: TestCommandPin, conf
   }
 }
 
-async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig, events: EventSink): Promise<TestCommandPin> {
-  const pin = createPin(runId, await resolveTestCommand(repoDir, config), config, new Date());
+async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig, events: EventSink, named: string[] | null = null): Promise<TestCommandPin> {
+  let resolution = await resolveTestCommand(repoDir, config);
+  if (resolution.status === "none" && named !== null) resolution = { status: "detected", argv: named, source: "spec", script: null };
+  const pin = createPin(runId, resolution, config, new Date());
   await writePin(repoDir, pin);
   await events.emit("test_command_pinned", { status: pin.status, source: pin.source });
   return pin;
@@ -499,6 +502,11 @@ async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig,
 async function loadSavedTestPin(repoDir: string, runId: string, warnings: string[], unreadable: { value: boolean }): Promise<TestCommandPin | null> {
   try {
     const pin = await readPin(repoDir, runId);
+    if (pin !== null && pin.source === "spec" && !(await isRecordedTestCommand(repoDir, runId, pin.argv))) {
+      unreadable.value = true;
+      warnings.push("The saved test command is no longer the one the spec named and you were shown, so it is not run and the tests are unverified.");
+      return null;
+    }
     if (pin !== null) return pin;
   } catch {
     unreadable.value = true;
@@ -1457,7 +1465,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const prdMarkdown = await readFile(prdAbs, "utf8");
     const reportForSpec = await trimText("research-report", research.reportMd, briefOf(outcome.prd), trimDeps);
     const shape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false });
+    // A project with no test command yet (a new one): the spec names it, and the person sees it before approving.
+    const askTestCommand = config.tests.detect && config.tests.command === undefined && (await resolveTestCommand(opts.repoDir, config)).status === "none";
     const specInput: SpecStageInput = {
+      ...(askTestCommand ? { askTestCommand } : {}),
       shape,
       repoDir: opts.repoDir,
       runId,
@@ -1596,6 +1607,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
     if (discussion?.kind === "written") await appendDiscussionFindings(opts.repoDir, spec.specPath, discussion.criteriaLines);
     { const capStop = stoppedAtCap(); if (capStop !== null) return capStop; }
+    const named = askTestCommand ? await recordNamedTestCommand(opts.repoDir, runId, spec.testCommand) : { argv: null, refused: null };
     await commitPaths(opts.repoDir, `chore: spec for OSA run ${runId}`, [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : []), ...(discussion?.notesDir != null ? [discussion.notesDir] : [])]);
     await assertPrdUnchanged(opts.repoDir, runId, "after spec", events, pinned);
     try { await markProgress(opts.repoDir, runId, "spec", new Date().toISOString()); await events.emit("progress_marked", { stage: "spec" }); } catch (err) { warnings.push(`Could not persist spec progress: ${err instanceof Error ? err.message : String(err)}`); }
@@ -1610,7 +1622,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     } catch {
       // A size that cannot be read is simply not measured; the build goes on.
     }
-    const pin = await pinTestCommand(opts.repoDir, runId, config, events);
+    const pin = await pinTestCommand(opts.repoDir, runId, config, events, named.argv);
     testPin = pin;
 
     const researchSummary: NonNullable<OsaRunReport["research"]> = {
@@ -1638,7 +1650,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config.build.parallel), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
+      testCommandLines: [...(named.refused !== null && pin.argv === null ? [named.refused] : describeTestCommand(pin)), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config.build.parallel), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
       processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 
@@ -2600,6 +2612,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     application,
   });
 
+  // Said once from here on; the same array, because later steps still add to it.
+  warnings.splice(0, warnings.length, ...saidOnce(warnings));
   const exitCode = !driven.ok ? driven.exitCode : applicationFailed ? ExitCode.APPLICATION_CHECK_FAILED : finalCheckNotRun !== null ? ExitCode.RUN_HALTED : ExitCode.OK;
   return {
     ...base,
@@ -2622,7 +2636,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: application.unmet.length, could_not_run: application.couldNotRun },
     },
     summary_path: summaryPath,
-    warnings: saidOnce(warnings),
+    warnings,
     problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
   };
 }

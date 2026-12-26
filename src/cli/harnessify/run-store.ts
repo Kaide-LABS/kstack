@@ -105,7 +105,9 @@ export function testsState(suite: Record<string, unknown> | null): CheckState {
     latest.set(typeof o["phase"] === "number" ? o["phase"] : -1, typeof o["result"] === "string" ? o["result"] : "");
   }
   if (latest.size === 0) return sawBaseline ? "unverified" : "not recorded";
-  const results = [...latest.values()];
+  // A phase that had no test yet says nothing about a build whose later phases ran them: the last phase's run covers the whole project.
+  const lastRun = Math.max(...[...latest].filter(([, r]) => r !== "no_tests").map(([phase]) => phase));
+  const results = [...latest].filter(([phase, r]) => !(r === "no_tests" && phase < lastRun)).map(([, r]) => r);
   if (results.some((r) => r === "failed" || r === "timed_out")) return "failed";
   if (results.some((r) => r === "flaky")) return "flaky";
   return results.every((r) => r === "passed") ? "passed" : "unverified";

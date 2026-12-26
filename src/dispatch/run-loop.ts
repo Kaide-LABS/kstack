@@ -128,12 +128,13 @@ export interface RunTests {
   readonly reason: string | null;
 }
 
-export const UNVERIFIED_SENTENCES: Record<"no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout", string> = {
+export const UNVERIFIED_SENTENCES: Record<"no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout" | "no_tests", string> = {
   no_command: "no test command is configured or detected for this run",
   unknown_command: "the project's test command could not be identified",
   not_approved: "the test command was not approved",
   store_unreadable: "OSA could not read its test-suite record",
   queue_timeout: "The tests were not run: another test run held the shared test queue too long.",
+  no_tests: "the test command found no test to run",
 };
 
 const BASELINE_WORDS = { pre_existing: "pre-existing", new: "new", cannot_compare: "could not compare", cannot_tell: "cannot tell" } as const;

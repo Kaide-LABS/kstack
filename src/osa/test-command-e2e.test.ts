@@ -608,3 +608,52 @@ async function rewriteLastEntry(repo: string, entry: SuiteRunEntry): Promise<voi
   const runs = store.runs.map((r) => (r.id === entry.id ? entry : r));
   await writeFile(suiteRunsPath(repo, RUN_ID), `${JSON.stringify({ ...store, runs }, null, 2)}\n`, "utf8");
 }
+
+// ---- a new project: there is nothing to detect before the build, so the spec names the command (docs/osa/FIRST_REAL_RUN.md) ----
+
+const NAMES_UNITTEST = `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m unittest\n`;
+const UNITTEST_FILE = "import unittest\n\n\nclass WordCount(unittest.TestCase):\n    def test_two_words(self):\n        self.assertEqual(len(\"a b\".split()), 2)\n";
+
+/** The builder writes the project's first test while it builds. */
+const writesTests = async (repo: string): Promise<void> => {
+  if (existsSync(join(repo, "test_words.py"))) return;
+  await writeFile(join(repo, "test_words.py"), UNITTEST_FILE, "utf8");
+  git(repo, "add", "--", "test_words.py");
+  git(repo, "commit", "-q", "-m", "tests");
+};
+
+test("an empty project: the spec names the test command, the approval shows it, and KStack runs it after the build", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  world.beforeExecutor = writesTests;
+  const shown: string[] = [];
+  const report = await runOsaCommand(opts(repo, { yes: false }), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call, gateIo: gate(true, shown) }));
+  assert.equal(report.ok, true, report.problems.join("; "));
+  assert.match(shown.join("\n"), /KStack will run on this computer:\*\* `python3? -m unittest`/);
+  const pin = await readPin(repo, RUN_ID);
+  assert.equal(pin?.approved, true);
+  assert.equal(pin?.source, "spec");
+  const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
+  assert.ok(runs.length > 0 && runs.every((r) => r.kind === "phase" && r.result === "passed"), JSON.stringify(runs.map((r) => [r.kind, r.result])));
+});
+
+test("an empty project: without the approval the named test command is not run", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  const report = await runOsaCommand(opts(repo, { yes: false }), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call, gateIo: gate(false, []) }));
+  assert.equal(report.build, null);
+  assert.equal((await readPin(repo, RUN_ID))?.approved, false);
+  assert.equal(await readSuiteRuns(repo, RUN_ID), null);
+});
+
+test("an empty project: a build whose tests never appear is not called tested", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  const report = await runOsaCommand(opts(repo), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call }));
+  assert.equal(report.ok, true, report.problems.join("; "));
+  const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
+  assert.ok(runs.length > 0 && runs.every((r) => r.result === "no_tests"), JSON.stringify(runs.map((r) => r.result)));
+});

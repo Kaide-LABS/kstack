@@ -263,7 +263,7 @@ export class RunFollower {
         await this.showPlan();
         return;
       case "test_suite_run":
-        await say(d["kind"] === "baseline" ? `Tests before the build: ${inline(String(d["result"]))}.` : `Tests after phase ${phase}: ${inline(String(d["result"]))}.`);
+        await say(d["kind"] === "baseline" ? `Tests before the build: ${inline(String(d["result"]))}.` : `Tests after phase ${phase}: ${d["result"] === "no_tests" ? "no tests yet" : inline(String(d["result"]))}.`);
         return;
       case "turn_retried":
         await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${inline(String(d["reason"]))}).`);
