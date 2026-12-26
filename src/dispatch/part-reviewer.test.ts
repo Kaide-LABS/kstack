@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -473,4 +474,23 @@ test("build.parallel.partReviewers is off by default (a default config gains no 
   assert.deepEqual(Object.keys(defaultOsaConfig().build.parallel).sort(), ["enabled", "maxParts", "secondPass"]);
   assert.equal(OsaConfig.parse({ build: { parallel: { partReviewers: true } } }).build.parallel.partReviewers, true);
   assert.equal(OsaConfig.safeParse({ build: { parallel: { partReviewers: "yes" } } }).success, false);
+});
+
+test("partReviewers: a reviewer whose commit carries no mark of KStack's is undone all the same (the part folder is KStack's own)", { timeout: 120_000 }, async () => {
+  const { repoDir, baseSha, rootDir } = await makeRepo();
+  try {
+    const h = harness((part) => RUN_IDS[part] ?? RUN_A);
+    // As a tool that hides KStack's variables from git, or a repository without git's log of the branch.
+    h.review.edit = async ({ cwd }) => {
+      await writeFile(join(cwd, "not-declared.txt"), "x\n", "utf8");
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env["GIT_REFLOG_ACTION"];
+      for (const args of [["add", "not-declared.txt"], ["commit", "-q", "-m", "no mark"]]) execFileSync("git", args, { cwd, env });
+    };
+    const out = await runParts(swarmInput(repoDir, baseSha, rootDir, { secondPass: "never", partReviewers: true }), swarmDeps(h, { limits: BIG_LIMITS }));
+    for (const r of out.partReviews ?? []) assert.ok(r.kind === "done" && /outside the part's declared files; the change was undone/.test(r.reason ?? ""), JSON.stringify(r));
+    for (const p of out.parts) assert.equal((await git(p.worktreePath as string, ["log", "--format=%s", `${baseSha}..HEAD`])).trim().split("\n").length, 1);
+  } finally {
+    await cleanup(repoDir, rootDir);
+  }
 });

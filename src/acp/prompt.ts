@@ -4,9 +4,9 @@
 // `<..._instructions>...</..._instructions><user_request>...</user_request>` and appends a `<runtime_info>` block. That text is written for a general
 // coding agent. It is not the person's request and must never be read as their decision, so it is removed here.
 //
-// A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval. An approval must also repeat the
-// code shown with the spec, so words typed before the spec existed (an app may queue messages) can never approve it. `go` for a plan, and a new plan in a
-// chat that has had a build, need a code for the same reason.
+// A decision is recognised only when the WHOLE message is one of the phrases below. Anything else is never an approval. An app may hold back a message typed
+// before the plan or the spec was shown, so a plain `go` or `approve` counts only when it arrives a while after that text was sent (src/acp/session.ts). A
+// code, which those words may still carry, shows the same without waiting. A new plan in a chat that has had a build needs a code.
 
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -21,7 +21,12 @@ export interface ParsedPrompt {
   readonly text: string;
   /** Files the client attached by link: session-relative, forward slashes, each checked to be a real file inside the session folder. */
   readonly files: readonly string[];
+  /** False when the app marked the message as one no person typed: it may ask for a plan, and can never say go, approve or continue. */
+  readonly typed: boolean;
 }
+
+/** The line T3 Code puts, with an empty line after it, before a message that no person typed: sent through its tools, by another agent or by a scheduled task. */
+const NOT_TYPED_MARK = /^\s*\[T3 Code:[^\n]*\bnot (?:from )?the user\b[^\n]*\](?:[ \t\r]*\n|\s*$)/;
 
 const ENVELOPE = /^<([a-z0-9_]*instructions)>[\s\S]*?<\/\1>\s*<user_request>([\s\S]*)<\/user_request>\s*$/;
 
@@ -70,15 +75,26 @@ export async function fileInSession(sessionDir: string, uriOrPath: string): Prom
 export async function parsePrompt(blocks: readonly ContentBlock[], sessionDir: string): Promise<ParsedPrompt> {
   const texts: string[] = [];
   const files: string[] = [];
+  let typed = true;
+  const unmarked = (text: string): string => {
+    let out = text;
+    while (NOT_TYPED_MARK.test(out)) {
+      typed = false;
+      out = out.replace(NOT_TYPED_MARK, "");
+    }
+    return out;
+  };
   for (const b of blocks) {
     if (b.type === "text") {
-      const t = personText(b.text);
-      if (t !== null && t !== "") texts.push(t);
+      // The mark may stand before what the app wraps a message in, or inside it.
+      const t = personText(unmarked(b.text));
+      const own = t === null ? "" : unmarked(t).trim();
+      if (own !== "") texts.push(own);
     } else if (b.type === "resource_link") files.push(await fileInSession(sessionDir, b.uri));
     else if (b.type === "resource") files.push(await fileInSession(sessionDir, b.resource.uri));
     else throw new PromptProblem(`KStack cannot read ${b.type} attachments, so nothing was started. Describe it in words instead.`);
   }
-  return { text: texts.join("\n\n"), files: [...new Set(files)] };
+  return { text: texts.join("\n\n"), files: [...new Set(files)], typed };
 }
 
 // ---- replies ---------------------------------------------------------------------------------------------------------------------
@@ -88,13 +104,19 @@ export const CODE_LENGTH = 4;
 
 const keyword = (s: string): string => s.trim().toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ");
 
+/** Words that may stand before a go-ahead or an approval without changing it. Alone they decide nothing. */
+const LEAD = "(?:(?:ok|okay|k|yes|yep|yeah|sure|alright|all right|great|perfect|good|nice|looks good|sounds good|lgtm|thanks|thank you|please|then|now) )*";
+/** The words of a short reply, without the punctuation between them. */
+const spoken = (s: string): string => s.toLowerCase().replace(/’/g, "'").replace(/[,.!]+/g, " ").trim().replace(/\s+/g, " ");
 const REJECT = new Set(["reject", "rejected", "no", "n", "cancel", "decline", "stop"]);
 const RISKS = "(?:with|and accept)(?: all| the)? risks";
-/** `approve 7f3a`, `approve 7f3a with risks`, `approve with risks 7f3a`. The code may be missing: that is recognised, so it can be answered, and never enough. */
-const APPROVE = new RegExp(`^approved?(?: and build)?(?: (${RISKS}))?(?: ([0-9a-f]{${String(CODE_LENGTH)}}))?(?: (${RISKS}))?$`);
+/** `approve`, `yes, approve`, `approve and build`, each also `with risks`, and each also with the code: `approve 7f3a`. */
+const APPROVE = new RegExp(`^${LEAD}approved?(?: it)?(?: and (?:build|start|go))?(?: (${RISKS}))?(?: ([0-9a-f]{${String(CODE_LENGTH)}}))?(?: (${RISKS}))?(?: please)?$`);
 const CONTINUE_RISKS = new RegExp(`^continue ${RISKS}$`);
-const GO = new Set(["go", "go ahead", "yes", "y", "continue", "start"]);
-const GO_CODE = new RegExp(`^(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
+const GO = new RegExp(`^${LEAD}(?:go|go ahead|go on|go for it|start|let's go|lets go|yes|y|continue|do it|proceed)(?: (?:please|now|then|ahead|go|thanks|thank you))*$`);
+const GO_CODE = new RegExp(`^${LEAD}(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
+/** A "yes" and nothing but politeness, which can be the answer to a question as well. */
+const BARE_YES = /^(?:(?:ok|okay) )*(?:yes|y)(?: (?:please|thanks|thank you))*$/;
 const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 
 /**
@@ -141,7 +163,7 @@ export function parseNewCode(text: string): string | null {
 export const isRewrite = (text: string): boolean => keyword(text) === "rewrite";
 
 export type GateReply =
-  /** `code` is null when the message says approve without one: that is not an approval. */
+  /** `code` is null when the message says approve without one. */
   | { readonly kind: "approve"; readonly code: string | null; readonly acceptRisks: boolean; readonly accepted: readonly number[]; readonly corrections: readonly { readonly target: number; readonly correction: string }[] }
   | { readonly kind: "reject" }
   /** The printed example, with a correction nobody filled in. */
@@ -150,7 +172,7 @@ export type GateReply =
 
 /**
  * The decision in a reply at the approval gate. Every line must be understood and exactly one of them must say approve; otherwise it is "unclear". A bare
- * `yes` is unclear: an app may have held it back since before the spec existed. Whether the code is the right one is for the caller to check. Pure.
+ * `yes` or `go` is unclear: a spec is approved by the word. Whether the code is the right one, or the message came late enough, is for the caller. Pure.
  */
 export function parseGateReply(text: string): GateReply {
   if (REJECT.has(keyword(text))) return { kind: "reject" };
@@ -159,7 +181,7 @@ export function parseGateReply(text: string): GateReply {
   const corrections: { target: number; correction: string }[] = [];
   for (const line of text.split(/\r?\n/).filter((l) => l.trim() !== "")) {
     const k = keyword(line);
-    const approve = APPROVE.exec(k);
+    const approve = APPROVE.exec(spoken(line));
     const accept = /^accept (\d+(?:(?:\s*,\s*|\s+)(?:and )?\d+)*)$/.exec(k);
     const correct = /^\s*correct\s+(\d+)\s*[:-]\s*(\S.*)$/i.exec(line);
     if (approve !== null) {
@@ -172,6 +194,9 @@ export function parseGateReply(text: string): GateReply {
   if (corrections.some((c) => isExample(c.correction))) return { kind: "example" };
   return approval !== null ? { kind: "approve", ...approval, accepted, corrections } : { kind: "unclear" };
 }
+
+/** Whether a message that was not taken as an approval speaks of approving: then it mixes that with something else, and the person is told so. Pure. */
+export const speaksOfApproval = (text: string): boolean => /\bapproved?\b/i.test(text);
 
 /** `continue`, `continue with risks`, or null. Pure. */
 export function parseContinue(text: string): { readonly acceptRisks: boolean } | null {
@@ -186,8 +211,8 @@ export function isReplyWord(text: string): boolean {
 }
 
 export type PlanReply =
-  /** `code` is null for a bare `go` or `yes`: an app may have held it back since before the plan existed, so it starts nothing. */
-  | { readonly kind: "go"; readonly code: string | null }
+  /** `code` is null for plain words. `bareYes`: the message is just "yes" (or "yes please"), which can also be the answer to a question. */
+  | { readonly kind: "go"; readonly code: string | null; readonly bareYes: boolean }
   /** An approval, or `rewrite`, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
   | { readonly kind: "cancel" }
@@ -202,8 +227,9 @@ export type PlanReply =
  */
 export function parsePlanReply(text: string, questions: readonly string[]): PlanReply {
   const k = keyword(text);
-  const go = GO_CODE.exec(k);
-  if (go !== null || GO.has(k)) return { kind: "go", code: go?.[1] ?? null };
+  const words = spoken(text);
+  const go = GO_CODE.exec(words);
+  if (go !== null || GO.test(words)) return { kind: "go", code: go?.[1] ?? null, bareYes: BARE_YES.test(words) };
   if (REJECT.has(k)) return { kind: "cancel" };
   const gate = parseGateReply(text).kind;
   if (gate === "approve" || gate === "example" || parseContinue(text) !== null || isRewrite(text)) return { kind: "too_early" };

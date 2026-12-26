@@ -43,6 +43,11 @@
       "seconds": 90,
       "reason": "measured"
     },
+    "src/acp/chat-repair.test.ts": {
+      "tier": "slow",
+      "seconds": 90,
+      "reason": "measured"
+    },
     "src/acp/chat-text.test.ts": {
       "tier": "fast",
       "seconds": 0.3,
@@ -68,9 +73,19 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/acp/meanwhile.test.ts": {
+      "tier": "slow",
+      "seconds": 36,
+      "reason": "measured"
+    },
     "src/acp/one-run.test.ts": {
       "tier": "slow",
       "seconds": 87.7,
+      "reason": "measured"
+    },
+    "src/acp/plain-words.test.ts": {
+      "tier": "slow",
+      "seconds": 118,
       "reason": "measured"
     },
     "src/acp/prompt.test.ts": {
@@ -81,6 +96,11 @@
     "src/acp/quote.test.ts": {
       "tier": "fast",
       "seconds": 0.2,
+      "reason": "measured"
+    },
+    "src/acp/role-words.test.ts": {
+      "tier": "fast",
+      "seconds": 0.37,
       "reason": "measured"
     },
     "src/acp/server-stop.test.ts": {
@@ -1836,6 +1856,11 @@
     "src/verify/git.test.ts": {
       "tier": "fast",
       "seconds": 3.66,
+      "reason": "measured"
+    },
+    "src/verify/kept.test.ts": {
+      "tier": "slow",
+      "seconds": 5.32,
       "reason": "measured"
     },
     "src/verify/kiro-cli-path.test.ts": {

@@ -9,6 +9,7 @@ import { readHandoffRecord, redactHandoffText, writeHandoffRecord } from "../dom
 import { InternalError, IsolationLeakError, MissingHandoffError, RelaySchemaError, RunCancelledError } from "../domain/errors.ts";
 import type { ProviderAdapter } from "../ports/provider-adapter.ts";
 import { runProcess } from "../util/exec.ts";
+import { markedForBuild } from "../util/git-switches.ts";
 import type { ActivityProbe } from "../util/exec.ts";
 import type { ActivityProbeInput } from "./activity.ts";
 import { resolveNoProgressWindows } from "../domain/turn-limits.ts";
@@ -250,7 +251,7 @@ export async function runTurn(req: TurnRequest, deps: RunTurnDeps): Promise<RunT
   const { files, committed } = await outsideChanges(req.repoDir, { ...outside, head: req.reconcileFrom ?? outside.head });
   const notes = [
     ...(files.length > 0 ? [`While ${req.provider} worked on turn ${String(req.turnIndex)}, files outside the project's folder changed: ${someOf(files)}. KStack did not commit or undo them. If you did not change them yourself, look at them.`] : []),
-    ...(committed.length > 0 ? [`The commits ${req.provider} made in turn ${String(req.turnIndex)} hold files outside the project's folder: ${someOf(committed)}. KStack did not take them out. Look at them before you push.`] : []),
+    ...(committed.length > 0 ? [`Commits made while ${req.provider} worked on turn ${String(req.turnIndex)} hold files outside the project's folder: ${someOf(committed)}. KStack did not take them out. Look at them before you push.`] : []),
   ];
   return { ...result, chatLogWarnings: [...result.chatLogWarnings, ...notes] };
 }
@@ -293,7 +294,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
     return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, outcome: { ok: true, record: null, failure: null } });
   }
   const invocation = await isolateInvocation(deps.adapter.id, deps.adapter.buildInvocation(req));
-  const env = { ...withoutOsaSecrets(filteredProcessEnv()), ...invocation.env };
+  const env = markedForBuild({ ...withoutOsaSecrets(filteredProcessEnv()), ...invocation.env });
   const spawn = deps.runProcessFn ?? runProcess;
 
   // ---- CAPTURE POINT 1 [DET, FM15]: before the spawn (PHASE_10_SPEC.md §6.4). ----

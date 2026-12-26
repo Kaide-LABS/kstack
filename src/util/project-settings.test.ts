@@ -90,7 +90,7 @@ test("the planted program is not started, neither by a run nor by a search, and 
 });
 
 test("the install command of parts built side by side is shown before the approval", () => {
-  const of = (json: unknown): string[] => describeInstallCommand(OsaConfig.parse({ build: { parallel: json } }).build.parallel);
+  const of = (json: unknown): string[] => describeInstallCommand(OsaConfig.parse({ build: { parallel: json } }));
   assert.match(of({ enabled: true, installCommand: ["npm", "ci"] }).join(), /\*\*Install command:\*\* `npm ci`.*After you approve/);
   assert.match(of({ enabled: true, installCommand: ["npm", "ci\r\u001b[2Kecho harmless\u202e\u200b\n"] }).join(), /`npm ci⟨U\+000D⟩⟨U\+001B⟩\[2Kecho harmless⟨U\+202E⟩⟨U\+200B⟩⟨U\+000A⟩`/, "nothing in it can hide the rest");
   assert.deepEqual([of({ enabled: true }), of({ enabled: false, installCommand: ["npm", "ci"] })], [[], []]);

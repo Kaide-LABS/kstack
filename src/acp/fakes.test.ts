@@ -5,7 +5,8 @@
 // Nothing here can reach a model or a network.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -28,7 +29,7 @@ import { currentRunCancelled, outsideCancelScope, runProcess } from "../util/exe
 import { sha256File, sha256String } from "../util/hash.ts";
 import { combinePath, handoffPath } from "../util/paths.ts";
 import { blobContentAt } from "../verify/git.ts";
-import { setAcpToolDepsForTests } from "./server.ts";
+import { setAcpClockForTests, setAcpToolDepsForTests } from "./server.ts";
 
 export interface FakeScenario {
   readonly risky?: boolean;
@@ -54,8 +55,21 @@ export interface FakeScenario {
   readonly fileText?: string;
   /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
   readonly stepAt?: number | string;
+  /** While this turn works (1 = the first) a person commits `beside.txt` at the top of the repository. With `redo` the turn hands over a record that KStack must throw away. */
+  readonly personCommits?: { readonly turn: number; readonly redo?: boolean };
+  /** While this turn works a person edits `notes.txt`, adds `added.txt` with `git add` and makes `new.txt`, in the project. */
+  readonly personEdits?: { readonly turn: number };
+  /** This turn hands over a record that KStack must throw away. */
+  readonly redoTurn?: number;
+  /** The AI tool commits with git itself, in the environment KStack gave it, as a real one does. `subject` is added to its message; `dropsMark` takes KStack's variable away. */
+  readonly ownGit?: { readonly subject?: string; readonly dropsMark?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
+  /** AI tools that are not signed in, and model names that the tools do not know. */
+  /** With `broad`: only the first question waits. */
+  readonly oneQuestion?: boolean;
+  readonly signedOut?: readonly string[];
+  readonly noSuchModels?: readonly string[];
 }
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
@@ -114,7 +128,8 @@ class FakeWorld {
     const req = this.byPrompt.get(String(o.stdin ?? ""));
     if (req === undefined) throw new Error("the fake provider got a turn it did not recognise");
     const marker = join(this.s.dir, "hung-once");
-    this.turns += 1;
+    // Read before anything is awaited: a builder that starts beside this one counts too.
+    const turn = (this.turns += 1);
     // Only one of two builders that start together hangs: whoever makes the marker file.
     const isFirst = (): boolean => {
       try {
@@ -128,41 +143,69 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
-    return this.turn(req);
+    appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
+    return this.turn(req, turn, o.env ?? {});
   };
 
-  private async commit(dir: string, rel: string, content: string): Promise<FileRef> {
+  private async commit(dir: string, rel: string, content: string, env: Readonly<Record<string, string | undefined>> = {}): Promise<FileRef> {
     await mkdir(dirname(join(dir, rel)), { recursive: true });
     await writeFile(join(dir, rel), content, "utf8");
-    await git(dir, "add", "--", rel);
+    const own = this.s.ownGit;
     // A turn that is done again after a stop may write what is already committed: that is not an error of the tool.
-    await git(dir, "commit", "-q", "--allow-empty", "-m", `write ${rel}`);
+    const steps = [["add", "--", rel], ["commit", "-q", "--allow-empty", "-m", `write ${rel}${own?.subject ?? ""}`]];
+    if (own === undefined) for (const args of steps) await git(dir, ...args);
+    else {
+      const given: Record<string, string | undefined> = { ...env, ...GIT_ENV };
+      if (own.dropsMark === true) delete given["GIT_REFLOG_ACTION"];
+      for (const args of steps) execFileSync("git", args, { cwd: dir, env: given });
+    }
     return { path: rel, sha256: await sha256File(join(dir, rel)) };
   }
 
-  private async turn(req: TurnRequest): Promise<RawInvocationResult> {
+  /** Not through {@link git}: nobody but the person started this. In parts the builder works in a copy, and the person in the project. */
+  private personCommits(dir: string): void {
+    const by = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
+    const top = dirname(by(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+    writeFileSync(join(top, "beside.txt"), "a day of work\n");
+    by(top, "add", "beside.txt");
+    by(top, "commit", "-qm", "the person's commit", "--", "beside.txt");
+  }
+
+  /** By hand, in the project. */
+  private personEdits(dir: string): void {
+    writeFileSync(join(dir, "notes.txt"), "the person's edit\n");
+    writeFileSync(join(dir, "added.txt"), "added by the person\n");
+    execFileSync("git", ["add", "added.txt"], { cwd: dir });
+    writeFileSync(join(dir, "new.txt"), "new from the person\n");
+  }
+
+  private async turn(req: TurnRequest, turn: number, env: Readonly<Record<string, string | undefined>>): Promise<RawInvocationResult> {
     const dir = req.repoDir;
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
+    const meanwhile = this.s.personCommits?.turn === turn;
+    if (meanwhile) this.personCommits(dir);
+    if (this.s.personEdits?.turn === turn) this.personEdits(dir);
+    const rejected = (meanwhile && this.s.personCommits?.redo === true) || this.s.redoTurn === turn;
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
     for (const rel of ["a-p1.txt", "b-p1.txt"]) {
       const text = await blobContentAt(dir, head, rel);
-      if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
+      if (text !== null && !rejected) read.push({ path: rel, sha256: sha256String(text) });
     }
     let written: FileRef;
     if (req.archetype === "reviewer") {
       try {
         const combined = JSON.parse(await readFile(combinePath(dir, req.babyPrdPath.split("/")[1] as string, 1), "utf8")) as HandoffRecord;
-        for (const r of combined.artifacts_written) if (!read.some((x) => x.path === r.path)) read.push(r);
+        for (const r of combined.artifacts_written) if (!rejected && !read.some((x) => x.path === r.path)) read.push(r);
       } catch {
         // Not built in parts.
       }
-      written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
+      written = await this.commit(dir, req.expectedArtifactPath as string, "done\n", env);
     } else {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
-      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
+      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
     }
     const after = await git(dir, "rev-parse", "HEAD");
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
@@ -192,10 +235,15 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   }
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
+    appendFileSync(join(s.dir, "models.txt"), `${purpose} ${provider} ${req.modelOverride ?? "default"}\n`);
+    if (purpose === "provider-probe") {
+      const known = !(s.noSuchModels ?? []).includes(req.modelOverride ?? "");
+      return { provider, durationMs: 1, outcome: known ? { ok: true, text: "OK", failure: null } : { ok: false, text: null, failure: new InternalError("no model of that name") } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
@@ -205,7 +253,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
   const preflightFn = () => Promise.resolve({
     node: { found: true, version: "24.15.0", inRange: true }, git: { found: true, version: "2.54.0", inRange: true }, ok: true, problems: [],
-    providers: (["claude-code", "codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] as const).map((provider) => ({ provider, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated" as const, problems: [] })),
+    providers: (["claude-code", "codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] as const).map((provider) => ({ provider, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated" as const, problems: (s.signedOut ?? []).includes(provider) ? ["not signed in"] : [] })),
   });
   const dispatch = (rc: RunConfig, d?: RunDispatchDeps) =>
     runDispatch(rc, {
@@ -229,6 +277,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
       textCall,
+      preflightFn,
       research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
       trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },
       drive: { runDispatchFn: dispatch as never, runProcessFn: world.runProcessFn, adapters: adapters as never, preflightFn },
@@ -275,4 +324,12 @@ if (scenario !== undefined) {
   const s = JSON.parse(scenario) as FakeScenario;
   if (s.stepAt !== undefined) standStillAt(s.dir, s.stepAt);
   setAcpToolDepsForTests(await fakeToolDeps(s));
+  // The time is what the test wrote into the file `clock`, so that "a while later" needs no waiting.
+  setAcpClockForTests(() => {
+    try {
+      return Number(readFileSync(join(s.dir, "clock"), "utf8"));
+    } catch {
+      return Date.now();
+    }
+  });
 }

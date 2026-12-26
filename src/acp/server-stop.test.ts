@@ -6,7 +6,7 @@ import { appendFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { methods } from "@agentclientprotocol/sdk";
-import { TEST_MS, alive, assertProtocolOnly, codeOf, go, goOf, hangingPids, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { TEST_MS, alive, assertProtocolOnly, codeOf, folders, go, goOf, hangingPids, repo, say, startAgent, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 import type { FakeScenario } from "./fakes.test.ts";
 
@@ -121,12 +121,13 @@ test("Stop works when the client no longer reads what KStack writes", { timeout:
     const dir = await repo();
     send({ id: 2, method: "session/new", params: { cwd: dir, mcpServers: [] } });
     const { sessionId } = await reply(2);
+    folders.set(sessionId as string, dir);
     const prompt = async (id: number, text: string): Promise<void> => send({ id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } });
     await prompt(3, "make me a word counter");
     await reply(3);
-    await prompt(4, /Reply `(go [0-9a-f]{4})`/.exec(h.stdout())?.[1] ?? "?");
+    await prompt(4, goOf(h, sessionId as string));
     await reply(4);
-    await prompt(5, `approve ${/reply `approve ([0-9a-f]{4})/.exec(h.stdout())?.[1] ?? "?"}`);
+    await prompt(5, `approve ${codeOf(h, sessionId as string)}`);
     const pids = await hangingPids(h.dir);
     const [run] = await readdir(join(dir, "runs"));
     const events = join(dir, ".osa", "runs", run as string, "events.jsonl");
@@ -244,7 +245,7 @@ test("closing a session stops its work and not another session's", { timeout: TE
     await gone(pids);
     await assert.rejects(h.send(id, "hello"));
     await go(h, waiting);
-    assert.match(h.seen(waiting).text(), /reply `approve [0-9a-f]{4}`/);
+    assert.match(h.seen(waiting).text(), /say `approve`/);
   } finally {
     await h.stop();
   }

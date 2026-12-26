@@ -423,7 +423,7 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   // The ledger recorded where the cut-off turn stopped, so its commits are proven the turn's own and no acceptance was needed; its record covers the whole turn.
   const stoppedAt = git(s.repo, "log", "-1", "--format=%H", "--grep", "turn 1 part");
   assert.equal(cutOff?.head_after, stoppedAt, "the stop was recorded at the cut-off turn's last commit, before OSA's own closing commits");
-  assert.ok(report.warnings.some((w) => /commit\(s\) since the turn first started are counted as its work: Harnessify's record of where each attempt stopped/.test(w)), JSON.stringify(report.warnings));
+  assert.ok(report.warnings.some((w) => /commit\(s\) since the turn first started are counted as its work: by Harnessify's record they were made while it ran\. A commit that a person made in that time is counted too/.test(w)), JSON.stringify(report.warnings));
   const slot0 = after.find((e) => e.slot_index === 0 && e.state === "completed");
   const resumedRecord = JSON.parse(await readFile(handoffPath(s.repo, resumedEntry?.phase_run_id as string, 1, resumedEntry?.turn_index as number, "executor", "claude-code"), "utf8")) as HandoffRecord;
   assert.equal(resumedRecord.repo.head_before, slot0?.head_after, "reconciled from where the turn first started");

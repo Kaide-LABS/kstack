@@ -24,6 +24,8 @@ export interface IntakeFile {
 /** What intake works from. */
 export interface IntakeInput {
   readonly prompt: string;
+  /** For a chat, which says itself who does what: the plan must not speak of it. */
+  readonly noModelTalk?: boolean;
   readonly files: readonly IntakeFile[];
   /** Project memory block (WS8), or `null`. */
   readonly memory: string | null;
@@ -120,6 +122,7 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     `- Research plan: at most ${String(input.maxItems)} items. This plan is settled NOW; nothing will be asked later, so choose the outline,`,
     "  the time range and the modules yourself. Always list the official-docs targets for every named technology.",
     "- Links in the prompt that you cannot open are NOT to be guessed at: record an assumption saying so.",
+    ...(input.noModelTalk === true ? ["- Say nothing about which AI model or tool plans, builds or reviews this work: that is chosen and told to the person elsewhere."] : []),
     '- processAssessment: say "light" only when the work is clearly small (a few files), easy to reverse, and touches none of these risky areas:',
     "  process control, resume, data safety, git history, security or authentication, money, migrations, concurrency, verification itself, or anything",
     '  hard to undo. When unsure, say "full". List every file the work will touch in declaredPaths.',

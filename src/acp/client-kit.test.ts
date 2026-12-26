@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,9 @@ export class Seen {
   }
 }
 
+/** The folder of every session, of every agent a test started: ids are unique. */
+export const folders = new Map<string, string>();
+
 export interface Harness {
   readonly child: ChildProcessWithoutNullStreams;
   readonly connection: ClientConnection;
@@ -60,6 +63,8 @@ export interface Harness {
   readonly permissionRequests: RequestPermissionRequest[];
   seen(sessionId: string): Seen;
   open(cwd: string): Promise<string>;
+  /** The folder a session was opened or reopened in. */
+  folderOf(sessionId: string): string;
   send(sessionId: string, prompt: string | ContentBlock[]): Promise<PromptResponse>;
   stdout(): string;
   stderr(): string;
@@ -71,6 +76,7 @@ export interface Harness {
 export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, options: { readonly dir?: string; readonly raw?: boolean; readonly ps?: string } = {}): Promise<Harness> {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "kstack-acp-")));
   const env = fakeEnv();
+  if (!existsSync(join(dir, "clock"))) setClock({ dir }, T0);
   if (options.ps !== undefined) {
     await mkdir(join(dir, "bin"));
     await writeFile(join(dir, "bin", "ps"), `#!/bin/sh\n${options.ps}\n`, { mode: 0o755 });
@@ -105,7 +111,12 @@ export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, optio
   if (options.raw !== true) await connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
   return {
     child, connection, dir, permissionRequests, seen, exited,
-    open: async (cwd) => (await connection.agent.request(methods.agent.session.new, { cwd, mcpServers: [] })).sessionId,
+    folderOf: (id) => folders.get(id) as string,
+    open: async (cwd) => {
+      const { sessionId } = await connection.agent.request(methods.agent.session.new, { cwd, mcpServers: [] });
+      folders.set(sessionId, cwd);
+      return sessionId;
+    },
     send: (sessionId, prompt) => connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt }),
     stdout: () => out,
     stderr: () => err,
@@ -118,19 +129,29 @@ export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, optio
   };
 }
 
-/** The code of the spec the session was last shown; fails when none was shown. */
+/** What the chat remembers of the session, read from its file. */
+export function recordOf(h: Harness, sessionId: string): { plan_code: string | null; shown_spec_sha256: string | null; plan_shown_at: number | null; spec_shown_at: number | null; chosen_roles: Record<string, { provider: string; model: string | null }>; run_id: string | null } {
+  return JSON.parse(readFileSync(join(h.folderOf(sessionId), ".osa", "acp", `${sessionId}.json`), "utf8")) as ReturnType<typeof recordOf>;
+}
+
+/** The code of the spec the session was last shown; fails when none was shown. It is not printed any more, and still works. */
 export function codeOf(h: Harness, sessionId: string): string {
-  const code = [...h.seen(sessionId).text().matchAll(/To build this, reply `approve ([0-9a-f]{4})/g)].at(-1)?.[1];
-  assert.ok(code !== undefined, "a spec was shown with its approval code");
+  const code = recordOf(h, sessionId).shown_spec_sha256?.slice(0, 4);
+  assert.ok(code !== undefined, "a spec was shown");
   return code;
 }
 
 /** `go` with the code of the plan the session was last shown; fails when none was shown. */
 export function goOf(h: Harness, sessionId: string): string {
-  const code = [...h.seen(sessionId).text().matchAll(/Reply `(go [0-9a-f]{4})` to start research/g)].at(-1)?.[1];
-  assert.ok(code !== undefined, "a plan was shown with its code");
-  return code;
+  const code = recordOf(h, sessionId).plan_code;
+  assert.ok(code !== null, "a plan was shown whole");
+  return `go ${code}`;
 }
+
+/** The time of every agent in a test, until {@link setClock} changes it: no message comes "a while later" by accident of a slow machine. */
+export const T0 = Date.UTC(2026, 0, 1);
+/** Sets what time it is for the agent. */
+export const setClock = (h: { readonly dir: string }, ms: number): void => writeFileSync(join(h.dir, "clock"), String(ms));
 
 /** Sends a message; returns its reply and only the text it brought. */
 export async function say(h: Harness, id: string, prompt: string | ContentBlock[]): Promise<{ stop: string; text: string; usage: unknown }> {
@@ -226,6 +247,7 @@ export async function killAndReopen(h: Harness, id: string, dir: string, scenari
   for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ }
   const next = await startAgent(scenario, { dir: h.dir });
   await next.connection.agent.request(methods.agent.session.resume, { sessionId: id, cwd: dir, mcpServers: [] });
+  folders.set(id, dir);
   return next;
 }
 

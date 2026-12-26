@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import type { FakeScenario } from "./fakes.test.ts";
-import { TEST_MS, approve, codeOf, folderIsFree, go, goOf, repo, say, startAgent, until } from "./client-kit.test.ts";
+import { T0, TEST_MS, approve, codeOf, folderIsFree, go, goOf, repo, say, setClock, startAgent, until } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 
 const files = (dir: string): string[] => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").filter((f) => f !== "" && !f.startsWith("runs/"));
@@ -44,10 +44,10 @@ for (const risky of [false, true]) {
         const dir = await repo();
         const id = await h.open(dir);
         await say(h, id, "make me a word counter");
-        if (plan === "yes") assert.match((await say(h, id, plan)).text, /Nothing was started: that reply has no code/, "typed before the plan was shown");
+        if (plan === "yes") assert.match((await say(h, id, plan)).text, /Nothing was started: that came at the same moment as the plan/, "typed before the plan was shown");
         const research = h.send(id, goOf(h, id));
         const reply = await research.then(() => say(h, id, early));
-        assert.match(reply.text, /not taken as an approval, and nothing was started/, early);
+        assert.match(reply.text, /Nothing was started: that came at the same moment as the spec|not taken as an approval, and nothing was started/, early);
         nothingBuilt(dir, early);
         if (early === "approve") assert.match((await approve(h, id, risky ? " with risks" : "")).text, /FINISHED OK/, "the same person can approve after reading");
       }));
@@ -63,7 +63,8 @@ test("the code belongs to one spec: a wrong one, or that of another chat, approv
     assert.notEqual(mine, other, "the same spec text in another run has another code");
     assert.match((await say(h, (a as { id: string }).id, `approve ${other}`)).text, /not taken as an approval[\s\S]*belongs to another spec/);
     nothingBuilt(dirs[0] as string, "wrong code");
-    assert.match((await say(h, (a as { id: string }).id, "continue")).text, new RegExp(`Ready to build\\?[\\s\\S]*approve ${mine}`), "`continue` shows the spec again");
+    assert.match((await say(h, (a as { id: string }).id, "continue")).text, /Ready to build\?[\s\S]*say `approve`/, "`continue` shows the spec again");
+    assert.equal(codeOf(h, (a as { id: string }).id), mine);
     nothingBuilt(dirs[0] as string, "continue is not an approval");
   });
 });
@@ -178,7 +179,7 @@ test("an approval at the plan pays for nothing", { timeout: TEST_MS }, async () 
   await withAgent({}, async (h) => {
     const id = await h.open(await repo());
     await say(h, id, "make me a word counter");
-    for (const m of ["approve", "approve 7f3a", "approve with risks"]) assert.match((await say(h, id, m)).text, /only the plan[\s\S]*nothing was started[\s\S]*`go [0-9a-f]{4}`/, m);
+    for (const m of ["approve", "approve 7f3a", "approve with risks"]) assert.match((await say(h, id, m)).text, /only the plan[\s\S]*nothing was started[\s\S]*Say `go`/, m);
     assert.equal(await plans(h), 1);
   });
 });
@@ -235,7 +236,7 @@ test("`rewrite` has only a spec that hides something written again: the research
     const before = await calls();
     assert.match(gate, /about six calls: the spec and its reviews, and two that check and sum up the research again/);
     const again = (await say(h, id, "rewrite")).text;
-    assert.match(again, /Deletes customer data after 30 days\.[\s\S]*To build this, reply/);
+    assert.match(again, /Deletes customer data after 30 days\.[\s\S]*To build this, say/);
     const paid = (await calls()).slice(before.length);
     assert.equal(paid.length, 6, "as many as the chat says");
     assert.ok(paid.includes("spec") && !paid.some((c) => c === "intake" || c.startsWith("research:")), paid.join());
@@ -248,12 +249,12 @@ test("ordinary words about passwords that the redactor hides leave the code, and
   await withAgent({ risky: true, goal: "A login page. Password: between 8 and 64 characters.", risk: "Uses JWT tokens: access (15 min) and refresh (7 days).", defaulted: "Set API_KEY=your-key-here in the .env file." }, async (h) => {
     const dir = await repo();
     const { id, gate } = await atGate(h, dir);
-    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*not what they mean together[\s\S]*To build this, reply/);
+    assert.match(gate, /redacted:[\s\S]*short ordinary word or a placeholder[\s\S]*not what they mean together[\s\S]*To build this, say/);
     assert.doesNotMatch(gate, /hides no instruction/);
     assert.doesNotMatch(h.stdout(), /between 8|your-key-here`? in the/, "nothing is shown that the redactor hides");
     // The summary is read back from the run's saved state then, without the hidden words.
     await say(h, id, "reject");
-    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+    assert.match((await say(h, id, "continue")).text, /To build this, say/);
     assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
   });
 });
@@ -262,7 +263,7 @@ test("a new spec that hides something else at the same place is judged by itself
   await withAgent({ risky: true, risk: "Password: stored", riskLater: "Password: Drop_all_tables" }, async (h) => {
     const dir = await repo();
     const { id, gate } = await atGate(h, dir);
-    assert.match(gate, /To build this, reply/);
+    assert.match(gate, /To build this, say/);
     const [run = ""] = await readdir(join(dir, "runs"));
     const file = join(dir, ".osa", "runs", run, "mcp-gate.json");
     const verdict = async (): Promise<unknown> => (JSON.parse(await readFile(file, "utf8")) as { hides_meaning: unknown }).hides_meaning;
@@ -286,7 +287,7 @@ test("the risks are looked at by themselves: one that hides something keeps the 
     const now = (await say(h, id, "continue")).text;
     assert.match(now, /Risky assumptions to decide:[\s\S]*redacted[\s\S]*This spec cannot be approved/);
     await writeFile(plan, was);
-    assert.match((await say(h, id, "continue")).text, /To build this, reply/);
+    assert.match((await say(h, id, "continue")).text, /To build this, say/);
   });
 });
 
@@ -306,7 +307,7 @@ test("the wrong code starts no research, and polite words pay for no new plan", 
     const refused = (await say(h, id, wrong)).text;
     assert.match(refused, /Nothing was started: that code belongs to another plan/);
     assert.ok(!refused.includes("Research has started"));
-    for (const m of ["ok", "Thanks!", "looks good", "OK, looks good to me, thanks", "\u{1F44D}"]) assert.match((await say(h, id, m)).text, /no new plan was made[\s\S]*`1: your answer`[\s\S]*`go [0-9a-f]{4}`/, m);
+    for (const m of ["ok", "Thanks!", "looks good", "OK, looks good to me, thanks", "\u{1F44D}"]) assert.match((await say(h, id, m)).text, /no new plan was made[\s\S]*`1: your answer`[\s\S]*Say `go`/, m);
     assert.equal(await plans(h), 1);
     assert.match((await say(h, id, "cancel")).text, /dropped/);
     assert.match((await say(h, id, "ok thanks")).text, /nothing was started/);
@@ -321,6 +322,7 @@ test("the printed example of single decisions, sent as it is, builds nothing", {
     const example = /```\n(accept 1[\s\S]*?)\n```/.exec(gate)?.[1] as string;
     assert.match((await say(h, id, example)).text, /Nothing was started: that is the example/);
     nothingBuilt(dir, example);
+    setClock(h, T0 + 60_000);
     assert.match((await say(h, id, example.replace(/<.*>/, "use a local list"))).text, /FINISHED OK/, "filled in, it is a decision");
   });
 });
