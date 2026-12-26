@@ -3,6 +3,7 @@
 **Later changes:** this is a report of its time. The four branches of these days were joined since; what holds now is in `JOIN_FOUR_FIXES.md`. Point 5 of "What still can start a program" is closed: a project that names such a program is refused.
 **The upload program and `ext::` were not closed here, as this report says below; the last review before the merge found two ways around it.** They are closed since `JOIN_REPAIR.md`:
 before the approval git fetches nothing at all, whatever the settings say.
+**A folder copied with its `.git`** can still start programs before the approval (`JOIN_REPAIR_REVIEW.md`, blockers 1 and 2), so "starts nothing" below is too strong. This is a stated limit, see `JOIN_REPAIR_2.md`.
 
 Branch `fix/planted-programs`, last code commit `81cc101`. The review is `docs/osa/PLANTED_PROGRAMS_REVIEW_2.md` on `review/planted-programs-2`. Only fake AI tools were used, on a PATH checked for real ones.
 
@@ -88,7 +89,7 @@ Nothing was built for them. These files have other shapes and would not fit the 
 1. The project files of OpenCode, Copilot CLI and Antigravity, as above.
 2. `harnessify doctor` asks the installed AI tools for version and login in the folder it was started in. For Claude Code this is guarded, for the others not.
 3. git-lfs has settings of its own for programs that transfer files. KStack's calls transfer nothing, but the git of an AI tool might.
-4. An AI tool's own git inside a submodule: monitor and hooks are off there, but not a filter that the submodule names. The same if an AI tool removes KStack's settings from the environment. (KStack's own calls no longer look into a submodule, see `JOIN_REPAIR.md`.)
+4. An AI tool's own git inside a submodule: the monitor is off there, but not a hook or a filter that the submodule's settings name. The same if an AI tool removes KStack's settings from the environment. (KStack's own calls no longer look into a submodule, see `JOIN_REPAIR.md`.)
 5. Project settings of KStack itself, listed under P-8 in `PLANTED_PROGRAMS_FIXES_1.md` (`index.cbm.binaryPath`, `trim.binaryPath`).
 6. As before: `\\localhost\c$\...` in PATH, a project without Git, and `--repo-dir` from elsewhere.
 7. If Git learns a new setting that names a program, KStack does not know it.

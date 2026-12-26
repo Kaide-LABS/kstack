@@ -575,8 +575,8 @@ export interface TokenEstimate {
 }
 
 /** The paper estimate of the discussion in tokens, for `debaters` debaters and a shared prefix of `prefixTokens`. Tool use is not in it. Pure. */
-export function estimateDiscussionTokens(prefixTokens: number, debaters: number): TokenEstimate {
-  const brainstorm = prefixTokens + PAPER.debaterRules + PAPER.brainstormOut;
+export function estimateDiscussionTokens(prefixTokens: number, debaters: number, brainstormExtra = 0): TokenEstimate {
+  const brainstorm = prefixTokens + PAPER.debaterRules + PAPER.brainstormOut + brainstormExtra;
   const attack = prefixTokens + PAPER.debaterRules + PAPER.attackBoards + PAPER.attackOut;
   const defend = prefixTokens + PAPER.debaterRules + PAPER.defendBoard + PAPER.defendAttacks + PAPER.defendOut;
   const perDebater = brainstorm + attack + defend;

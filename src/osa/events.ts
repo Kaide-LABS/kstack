@@ -131,6 +131,9 @@ export const OSA_EVENT_NAMES = [
   "spec_discussion_budget_stop",
   "spec_discussion_fallback",
   "spec_discussion_done",
+  // the ambition push (`spec.discussion.push`); logged only when it is on
+  "spec_discussion_moves",
+  "spec_discussion_push_dropped",
 ] as const;
 
 /** A member of {@link OSA_EVENT_NAMES}. */

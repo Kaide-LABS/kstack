@@ -1115,6 +1115,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, limits) : null;
   if (partsPoolWarning !== null) warnings.push(partsPoolWarning);
   track.warnings = warnings;
+  if (config.spec?.discussion.push === true && !config.spec.discussion.enabled) warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
   const interactive = deps.interactive ?? (process.stdin.isTTY && process.stdout.isTTY);
   const measurements = await openMeasurements(opts, runId, config, warnings, events, deps.measurements);
   track.measurements = measurements;

@@ -53,6 +53,25 @@ The MIT licence text, as published by the upstream project:
 - Harnessify does **not** vendor, bundle or redistribute it. It shells out to a `trim` binary the operator installed
   themselves (see `TRIM1_NOTES.md`); when absent, a no-op trimmer runs and the skip is logged.
 
+## Idea sources for the spec discussion (the ambition push, `spec.discussion.push`, off by default)
+
+The push text (`src/osa/spec-discussion-push-text.ts`) is written in our own words from the ideas below. No sentence, script, word list or example is
+copied, and nothing of either project is run or shipped, so no licence notice is required; this is credit. Read on 2026-12-25.
+
+- Project: **antialgorithm** -- <https://github.com/mankidev/antialgorithm> (commit `71e13cd`). Licence: **MIT**, `Copyright (c) 2026 mankidev`.
+  - Adapted: name the obvious answer and move off it for a fact of this project; the well-known opposite is not a different answer; an escape
+    that is used again becomes the new obvious answer, so the debaters' moves are compared.
+  - Changed: applied to software design choices, which its own description does not name (it excludes code identifiers and choices the user
+    already made, and the push keeps both out). No Python scripts, no random seed, no cross-run history: one `moves.json` per run.
+- Project: **DannyMac180/skills** -- <https://github.com/DannyMac180/skills> (commit `5f9885d`). Licence: **MIT**, `Copyright (c) 2026 Dan McAteer`.
+  - `move-37`: rule out the obvious answers first, one candidate per structural axis, drop weak ones, allow the plain design to win, name the
+    sharpest failure and a cheap first test. Changed: no stop to ask the person; its ten-times bar for dropping a candidate is a target here, and the
+    bar is "beats the plain design on something counted".
+  - `be-delusional` (which credits Lauren Tan, @poteto): push one thing that matters by an order of magnitude, never scope, with an invariant, a
+    proof and an honest floor. Changed: it rewrites a prompt and stops; here the debater proposes.
+  - `be-ambitious` (which credits Felix Rieseberg): deeper, not bigger; a suggestion that makes the job larger is dropped; a check that is not the
+    author's own word.
+
 ## Public data sources (no keys bundled, no data redistributed)
 
 - **arXiv API** -- <https://info.arxiv.org/help/api/> -- used within arXiv's usage guidance (one connection,

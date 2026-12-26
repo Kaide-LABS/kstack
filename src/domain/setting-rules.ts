@@ -149,6 +149,7 @@ export const SETTING_RULES: Readonly<Record<string, SettingRule>> = {
   "build.parallel.sharedInstall": free,
   "build.parallel.partSpecFocus": free,
   "spec.discussion.enabled": off("the spec discussion, which costs more"),
+  "spec.discussion.push": off("the spec discussion's ambition push, which costs more"),
   "spec.discussion.debaters": lower,
   "spec.discussion.seats": ai,
   "spec.discussion.writer": ai,
