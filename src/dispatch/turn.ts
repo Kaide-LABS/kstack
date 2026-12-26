@@ -9,7 +9,7 @@ import { readHandoffRecord, redactHandoffText, writeHandoffRecord } from "../dom
 import { InternalError, IsolationLeakError, MissingHandoffError, RelaySchemaError, RunCancelledError } from "../domain/errors.ts";
 import type { ProviderAdapter } from "../ports/provider-adapter.ts";
 import { runProcess } from "../util/exec.ts";
-import { BUILD_MARK } from "../util/git-switches.ts";
+import { markedForBuild } from "../util/git-switches.ts";
 import type { ActivityProbe } from "../util/exec.ts";
 import type { ActivityProbeInput } from "./activity.ts";
 import { resolveNoProgressWindows } from "../domain/turn-limits.ts";
@@ -294,7 +294,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
     return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, outcome: { ok: true, record: null, failure: null } });
   }
   const invocation = await isolateInvocation(deps.adapter.id, deps.adapter.buildInvocation(req));
-  const env = { ...withoutOsaSecrets(filteredProcessEnv()), ...invocation.env, ...BUILD_MARK };
+  const env = markedForBuild({ ...withoutOsaSecrets(filteredProcessEnv()), ...invocation.env });
   const spawn = deps.runProcessFn ?? runProcess;
 
   // ---- CAPTURE POINT 1 [DET, FM15]: before the spawn (PHASE_10_SPEC.md §6.4). ----
