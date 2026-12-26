@@ -38,6 +38,8 @@ for (const { run, push } of key[idea.id]) {
   const seat = { provider: "claude-code", model: MODEL };
   const config = OsaConfig.parse({
     ...base,
+    // As the input says. With it left on, the spec writer refuses to write without documentation sources (found on idea 1).
+    research: { ...base.research, enabled: false },
     providers: { ...base.providers, pair: ["claude-code", "claude-code"], seatModels: [MODEL, MODEL], modelOverrides: { "claude-code": MODEL } },
     spec: { discussion: { enabled: true, push, debaters: 2, seats: [seat, seat], writer: seat, allowSingleProvider: true } },
   });
