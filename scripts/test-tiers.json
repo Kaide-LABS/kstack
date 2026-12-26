@@ -65,7 +65,7 @@
     },
     "src/acp/debate-words.test.ts": {
       "tier": "slow",
-      "seconds": 6.98,
+      "seconds": 13.73,
       "reason": "measured"
     },
     "src/acp/fakes.test.ts": {
@@ -904,8 +904,8 @@
       "reason": "measured"
     },
     "src/mcp/tools/osa-discussion.test.ts": {
-      "tier": "fast",
-      "seconds": 4.54,
+      "tier": "slow",
+      "seconds": 19.15,
       "reason": "measured"
     },
     "src/mcp/tools/osa-elsewhere.test.ts": {

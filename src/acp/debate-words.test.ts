@@ -142,3 +142,15 @@ for (const noMemory of [false, true]) test(`\`rewrite\` after a debate: the spec
     await h.stop();
   }
 });
+
+test("no config at all and one tool signed in: KStack picks the provider and both models by itself, and the chat names the ones that debate", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ grade: LARGE, ownConfig: { agents: { application: false }, premortem: { mode: "off" } }, signedOut: ["codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] });
+  try {
+    const id = await h.open(await repo());
+    assert.match(await at(h, id, T0, "make me a word counter"), /: claude-code \(opus\) and claude-code \(sonnet\)\. The debate costs more: usually 6 more AI calls/);
+    assert.match(await at(h, id, T0 + 20_000, "go"), /The AIs debated the plan/);
+    assert.deepEqual(await debaters(h), ["claude-code opus", "claude-code sonnet"]);
+  } finally {
+    await h.stop();
+  }
+});

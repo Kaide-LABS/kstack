@@ -173,3 +173,12 @@ test("a debate the person asked for over a config that has it off does not warn 
     assert.equal(/the ambition push does nothing/.test(kept), warns);
   }
 });
+
+test("models that came from a provider's own listing: the line made again from the saved run names those, not the ones KStack would guess", async () => {
+  const repoDir = await tempGitRepo();
+  const { deps } = setUp(LARGE, undefined, { pair: ["kiro-cli", "kiro-cli"] });
+  const listed: OsaToolDeps = { ...deps, pipeline: { ...deps.pipeline, kiroModels: () => Promise.resolve(["claude-opus-7", "qwen9-max"].map((id) => ({ id, description: "", kiroExcluded: false }))) } };
+  const plan = await planOsaRun({ repo_dir: repoDir, prompt: "make a word counter", files: [], answers: {} }, listed);
+  assert.match(plan.task_size?.line ?? "", /kiro-cli \((claude-opus-7|qwen9-max)\) and kiro-cli \((claude-opus-7|qwen9-max)\)\./);
+  assert.equal((await discussionOfRun(repoDir, plan.run_id, listed))?.line, plan.task_size?.line);
+});
