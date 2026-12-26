@@ -14,13 +14,13 @@
 
 import { RunCancelledError, StageError } from "../domain/errors.ts";
 import type { Seat } from "../domain/independence.ts";
-import { resolvePool } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { currentRunCancelled } from "../util/exec.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson, redactText } from "../util/redact.ts";
 import { readFile, writeFile } from "node:fs/promises";
+import { debaterSeatsFor, seatWithModel } from "./debater-seats.ts";
 import { plannerSeatOf, seatKey } from "./seats.ts";
 import { findSpecDirectives } from "./untrusted.ts";
 import type { SurplusBrace } from "./surplus-brace.ts";
@@ -50,7 +50,6 @@ import {
   attackTarget,
   capDiscussionAssumptions,
   checkWrittenSpec,
-  chooseDebaterSeats,
   countDifferentModels,
   debaterLabel,
   describeChecks,
@@ -235,26 +234,9 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   if (cfg === undefined || !cfg.enabled) return fallbackWith("the spec discussion is not enabled");
 
   // ---- seats and the start-up check ----
-  const pool = resolvePool(i.config, { pair: i.config.providers.pair, seatModels: i.config.providers.seatModels });
-  const modelFor = (s: Seat): string | null => s.model ?? i.config.providers.modelOverrides?.[s.provider] ?? null;
-  const withModel = (s: Seat): Seat => ({ provider: s.provider, model: modelFor(s) });
-  const { pair, seatModels, builderModel, reviewerModel } = i.config.providers;
-  const inUse: Seat[] = [
-    { provider: pair[0], model: reviewerModel ?? seatModels[0] },
-    { provider: pair[1], model: builderModel ?? seatModels[1] },
-    { provider: pair[0], model: seatModels[0] },
-    { provider: pair[1], model: seatModels[1] },
-    plannerSeatOf(i.config),
-  ];
-  chosen = chooseDebaterSeats({
-    count: cfg.debaters,
-    explicit: cfg.seats?.map((s) => withModel({ provider: s.provider, model: s.model ?? null })),
-    pool: pool.map(withModel),
-    allowSingleProvider: cfg.allowSingleProvider,
-    inUse: inUse.map(withModel),
-    listed: i.config.providers.models,
-  });
+  chosen = debaterSeatsFor(i.config, cfg);
   if (chosen.refusal !== null) return fallbackWith(chosen.refusal);
+  const modelFor = (s: Seat): string | null => seatWithModel(i.config, s).model;
   const { seats, picked } = chosen;
   pickedKey = picked === null ? null : seatKey(picked);
   // Kept back when KStack chose a model: if the provider refuses that model there was no discussion, and the fallback's one line says all of it.
