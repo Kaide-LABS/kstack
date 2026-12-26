@@ -8,6 +8,10 @@ import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
 import { projectPrefix } from "../verify/git.ts";
 import { codeBlock } from "./quote.ts";
+import { NOT_IN_QUOTES, shellWord } from "../util/shell-word.ts";
+import { UNFINISHED } from "../verify/kept.ts";
+
+export { shellWord };
 
 /** What exists only for an MCP client or in a terminal. */
 const NOT_HERE = /\bosa_(?:plan|spec|build|cancel|status)\b|\b(?:harnessify|osa) (?:acp|cancel|doctor|resume|run|status|stop|watch)\b|\baccept_[a-z_]+\b|\bsession_id\b/;
@@ -68,15 +72,6 @@ async function commitsInTheWay(repoDir: string, runId: string, why: string): Pro
   return null;
 }
 
-/** What double quotes do not make plain text: in sh, and on Windows in PowerShell or (`%`) in cmd. */
-const NOT_IN_QUOTES = process.platform === "win32" ? /[$`%“”„]/ : /[$`"\\!]/;
-
-/** A path or a branch as one word of a command line. Pure. */
-export function shellWord(text: string, windows = process.platform === "win32", special = NOT_IN_QUOTES): string {
-  if (!special.test(text)) return `"${text}"`;
-  // In PowerShell a quote inside single quotes is doubled, also a curly one. In sh the quotes are closed for it.
-  return `'${windows ? text.replace(/['‘’‚‛]/g, "$&$&") : text.replaceAll("'", "'\\''")}'`;
-}
 /** A branch as people write it: without quotes when it needs none. */
 const ref = (name: string): string => (/^[\w./:=-]+$/.test(name) ? name : shellWord(name));
 /** Windows' two shells share no way to quote such a name. */
@@ -92,7 +87,6 @@ async function askGit(dir: string, ...args: string[]): Promise<string | null> {
 const KEPT = /^kept-[0-9a-f]{7,8}(?:\.\d+)?-(.+)$/;
 /** The other end of a `git push` into the same folder, with git's own defaults, which a person may have changed. */
 const RECEIVE = '--receive-pack="git -c receive.denyCurrentBranch=refuse -c receive.denyNonFastForwards=false receive-pack"';
-const BUSY = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"];
 
 /**
  * The lines that take the commits from `target` on off the branch, or what the person has to do first when no line is safe.
@@ -110,7 +104,7 @@ async function takeOffLines(t: TakeOff): Promise<readonly string[] | string> {
   const at = (rev: string): Promise<string | null> => askGit(t.dir, "rev-parse", "--verify", "--quiet", "--short=12", `${rev}^{commit}`);
   const [target, tip, branch] = [await at(t.target), await at("HEAD"), await askGit(t.dir, "symbolic-ref", "--quiet", "--short", "HEAD")];
   if (target === null || tip === null) return `git cannot find these commits in ${dir} any more.`;
-  for (const name of BUSY) {
+  for (const name of UNFINISHED) {
     const path = await askGit(t.dir, "rev-parse", "--git-path", name);
     if (path !== null && existsSync(resolve(t.dir, path))) return `a merge or rebase of yours is not finished in ${dir}. Finish it, or stop it, and commit or copy what you want to keep.`;
   }
@@ -139,6 +133,19 @@ async function isOwnMerge(repoDir: string, runId: string): Promise<boolean> {
   const path = await askGit(repoDir, "rev-parse", "--git-path", "MERGE_HEAD");
   const merged = path === null ? "" : await readFile(resolve(repoDir, path), "utf8").catch(() => "");
   return merged !== "" && merged.trim().split(/\s+/).every((commit) => tips.includes(commit));
+}
+
+/** One line for every branch that holds commits taken off for this run: the ones from an earlier stop, and the one the lines shown now will make. */
+async function bringBackLines(off: readonly TakeOff[], lines: readonly string[]): Promise<readonly string[]> {
+  const out: string[] = [];
+  for (const t of off) {
+    const branch = await askGit(t.dir, "symbolic-ref", "--quiet", "--short", "HEAD");
+    const on = branch === null ? null : (KEPT.exec(branch)?.[1] ?? branch);
+    const earlier = on === null ? null : await askGit(t.dir, "for-each-ref", "--sort=creatordate", "--format=%(refname:short)", `--contains=${t.target}`, "--no-merged=HEAD", "refs/heads/");
+    for (const name of (earlier ?? "").split("\n")) if (KEPT.exec(name)?.[1] === on) out.push(`git -C ${shellWord(t.dir)} merge --no-edit ${ref(name)}`);
+  }
+  const next = lines.find((l) => l.includes(" checkout -b "))?.replace(" checkout -b ", " merge --no-edit ");
+  return next === undefined || out.includes(next) ? out : [...out, next];
 }
 
 /** The step that works when a plain `continue` would be refused again, or null when nothing of the kind stands in the way. */
@@ -176,12 +183,12 @@ export async function wayOutOf(repoDir: string, runId: string, why: string): Pro
   const where = WHICH_SHELL(found.off.map((t) => t.dir));
   // Only lines without a branch end with a plain commit to go to.
   const loose = lines.flat().some((l) => l.includes(" --detach "));
-  const kept = found.bringBack === true ? lines.flat().find((l) => l.includes(" checkout -b ")) : undefined;
+  const back = found.bringBack === true ? await bringBackLines(found.off, lines.flat()) : [];
   return [
     `**\`continue\` alone cannot go on yet:** ${found.what}`,
     `To see them, run this in a terminal${where}:\n${codeBlock(found.off.map((t) => `git -C ${shellWord(t.dir)} log --stat ${t.target}..HEAD`).join("\n"))}`,
     `To take them off, run these lines one by one. They show your own changes, keep the commits on a branch of their own, and go back to the point before them.${loose ? " **Keep to the order:** you are on no branch, and only the second line gives your commits a name." : ""}\n${codeBlock(lines.flat().join("\n"))}`,
     "Then reply `continue`. Changes of your own that are not committed stay. If git says that files would be overwritten, it has not touched them: copy the files it names somewhere else, undo your changes in them (delete a file git calls untracked), and run the last line again. A commit you make in between stays on the `kept-...` branch.",
-    ...(kept !== undefined ? [`When the build has finished, this brings your commits back:\n${codeBlock(kept.replace(" checkout -b ", " merge --no-edit "))}`] : []),
+    ...(back.length > 0 ? [`When the build has finished, ${back.length === 1 ? "this brings" : "these lines bring"} your commits back:\n${codeBlock(back.join("\n"))}`] : []),
   ].join("\n\n");
 }
