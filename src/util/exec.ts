@@ -65,7 +65,7 @@ import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
 import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
-import { BUILD_MARK, NO_FETCHING, NO_MONITOR, missingHistory, switchesFor, withGitSettings, withSafeOptions } from "./git-switches.ts";
+import { markedForBuild, NO_FETCHING, NO_MONITOR, missingHistory, switchesFor, withGitSettings, withSafeOptions } from "./git-switches.ts";
 import type { GitSwitches } from "./git-switches.ts";
 import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
 
@@ -802,7 +802,10 @@ export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
   if (o.command === "git") {
     // The hooks and filters of an approved build are the project's own programs and need its virtual environment or node_modules/.bin, as in a terminal.
     // Not for a reset: it makes no commit, and in git's log a person should still read where it went.
-    if (approvalGiven()) return start({ ...o, env: { ...withGitSettings(o.env ?? process.env, NO_MONITOR), ...(o.args[0] === "reset" ? {} : BUILD_MARK) }, keepProjectPath: true });
+    if (approvalGiven()) {
+      const env = withGitSettings(o.env ?? process.env, NO_MONITOR);
+      return start({ ...o, env: o.args[0] === "reset" ? env : markedForBuild(env), keepProjectPath: true });
+    }
     return startGuarded({ ...o, args: withSafeOptions(o.args) });
   }
   return o.guardGit === true ? startGuarded(o) : start(o);
