@@ -301,6 +301,98 @@ for (const sub of [false, true]) {
     });
   }
 
+  for (const [how, committed] of [["committed by the turn", true], ["only staged", false]] as const) {
+    for (const at of ["a.txt", "deep/a.txt"]) {
+      test(`a redo does nothing when the person's own repository stands where the file ${at} has to go and git has noted it as a link, ${how} (${where})`, async (t) => {
+        const { dir } = await project(sub, t);
+        await mkdir(join(dir, "deep"), { recursive: true });
+        await put(dir, at, "a\n");
+        person(dir, "add", at);
+        person(dir, "commit", "-qm", "with a");
+        const base = person(dir, "rev-parse", "HEAD");
+        tool(dir, "rm", "-q", at);
+        tool(dir, "commit", "-qm", "the tool removes a");
+        const own = join(dir, ...at.split("/"));
+        await mkdir(own, { recursive: true });
+        person(own, "init", "-q");
+        await put(own, "work.txt", "work\n");
+        person(own, "add", "work.txt");
+        person(own, "commit", "-qm", "work");
+        await put(own, "loose.txt", "loose\n");
+        tool(dir, "add", "-A", "--", ".");
+        if (committed) tool(dir, "commit", "-qm", "KStack's commit of leftovers");
+        assert.match(person(dir, "ls-files", "-s", "--", at), /^160000 /, "git noted a link");
+        const head = person(dir, "rev-parse", "HEAD");
+        await assert.rejects(redo(dir, base), /repository of its own/);
+        assert.equal(person(dir, "rev-parse", "HEAD"), head);
+        assert.ok(existsSync(join(own, ".git", "HEAD")));
+        assert.equal(await read(join(own, "work.txt")), "work\n");
+        assert.equal(await read(join(own, "loose.txt")), "loose\n");
+      });
+    }
+  }
+
+  // A named pipe stands for whatever git leaves out of a commit without a word.
+  test(`a redo does nothing when it cannot show that it kept everything it would take away (${where})`, { skip: process.platform === "win32" }, async (t) => {
+    const { dir } = await project(sub, t);
+    await put(dir, "a.txt", "a\n");
+    person(dir, "add", "a.txt");
+    person(dir, "commit", "-qm", "with a");
+    const base = person(dir, "rev-parse", "HEAD");
+    tool(dir, "rm", "-q", "a.txt");
+    tool(dir, "commit", "-qm", "the tool removes a");
+    await mkdir(join(dir, "a.txt"));
+    await put(dir, "a.txt/mine.txt", "mine\n");
+    execFileSync("mkfifo", [join(dir, "a.txt", "pipe")]);
+    const head = person(dir, "rev-parse", "HEAD");
+    await assert.rejects(redo(dir, base), /cannot show that it kept.*a\.txt\/pipe/);
+    assert.equal(person(dir, "rev-parse", "HEAD"), head);
+    assert.ok(existsSync(join(dir, "a.txt", "pipe")));
+    assert.equal(await read(join(dir, "a.txt", "mine.txt")), "mine\n");
+  });
+
+  test(`a redo goes on, and leaves it, where the person put a folder in place of a file the turn added (${where})`, async (t) => {
+    const { dir, base } = await project(sub, t);
+    await put(dir, "new.txt", "new\n");
+    tool(dir, "add", "new.txt");
+    tool(dir, "commit", "-qm", "the tool adds a file");
+    await rm(join(dir, "new.txt"));
+    await mkdir(join(dir, "new.txt"));
+    await put(dir, "new.txt/mine.txt", "mine\n");
+    assert.ok((await redo(dir, base)) !== null);
+    assert.equal(await read(join(dir, "new.txt", "mine.txt")), "mine\n");
+  });
+
+  // On Windows and a Mac both names are one file.
+  test(`a redo goes back over a rename that changes only the case of a name (${where})`, async (t) => {
+    const { dir, base } = await project(sub, t);
+    tool(dir, "mv", "-f", "tool.txt", "Tool.txt");
+    tool(dir, "commit", "-qm", "the tool renames");
+    assert.ok((await redo(dir, base)) !== null);
+    assert.equal(await read(join(dir, "tool.txt")), "base\n");
+  });
+
+  test(`after a redo over a turn that changed the line ends, git shows no change and a CRLF edit comes back or the note says how (${where})`, async (t) => {
+    const { dir, base } = await project(sub, t);
+    await put(dir, ".gitattributes", "*.txt text eol=crlf\n");
+    await put(dir, "tool.txt", "the tool's\r\n");
+    tool(dir, "add", ".gitattributes", "tool.txt");
+    tool(dir, "commit", "-qm", "the tool's commit");
+    const mine = "base\r\nmine\r\n";
+    await put(dir, "edited.txt", mine);
+    const kept = await redo(dir, base);
+    assert.ok(kept !== null);
+    assert.equal((await readFile(join(dir, "tool.txt"))).toString(), "base\n", "the line ends of the commit gone back to");
+    assert.equal(person(dir, "status", "--porcelain", "--", "."), "");
+    const note = keptNote(kept);
+    bringBack(note);
+    if ((await readFile(join(dir, "edited.txt"))).toString() === mine) return;
+    assert.match(note, /line ends/);
+    const exact = /`(git -C [^`]* cat-file blob [^`]*<file>[^`]*)`/.exec(note)?.[1];
+    assert.ok(exact !== undefined, note);
+    assert.equal(execSync(exact.replace("<file>", sub ? "pkg/edited.txt" : "edited.txt"), { encoding: "utf8", env: ENV }), mine);
+  });
+
   test(`the note says that conflicts are likely and how to see a kept file as it was (${where})`, async (t) => {
     const { dir, base } = await project(sub, t);
     await put(dir, "edited.txt", "the person's edit\n");

@@ -6,9 +6,10 @@
 import type { RawInvocationResult, TurnOutcome, TurnRequest } from "../domain/run.ts";
 import type { HandoffRecord } from "../domain/relay.ts";
 import { readHandoffRecord, redactHandoffText, writeHandoffRecord } from "../domain/relay.ts";
-import { InternalError, IsolationLeakError, MissingHandoffError, RelaySchemaError, RunCancelledError } from "../domain/errors.ts";
+import { InternalError, IsolationLeakError, MissingHandoffError, NotResetError, RelaySchemaError, RunCancelledError } from "../domain/errors.ts";
 import type { ProviderAdapter } from "../ports/provider-adapter.ts";
 import { runProcess } from "../util/exec.ts";
+import { shellWord } from "../util/shell-word.ts";
 import { markedForBuild } from "../util/git-switches.ts";
 import type { ActivityProbe } from "../util/exec.ts";
 import type { ActivityProbeInput } from "./activity.ts";
@@ -16,7 +17,7 @@ import { resolveNoProgressWindows } from "../domain/turn-limits.ts";
 import { defaultActivityProbes } from "./activity.ts";
 import { OSA_DIR_NAME, chatLogPath, handoffPath } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
-import { commitEmpty, commitLeftovers, isAncestor, outsideChanges, outsideState, revParse, workingTreeChanges } from "../verify/git.ts";
+import { branchOn, commitEmpty, commitLeftovers, isAncestor, outsideChanges, outsideState, revParse, workingTreeChanges } from "../verify/git.ts";
 import { withoutOsaSecrets } from "../util/safe-env.ts";
 import { labelFailure } from "./failure-kind.ts";
 import { liveEmit, startLiveTurnFromContext } from "./live-turn.ts";
@@ -165,7 +166,7 @@ export function buildAuditMarkerCommitMessage(req: TurnRequest): string {
  * causes are operator-environment defects (no `user.email`, a rejecting pre-commit hook), and
  * silently continuing would leave the turn to fail R3 later with a misleading diagnosis.
  */
-async function captureTurnLeftovers(req: TurnRequest, notes: string[], scratch: { readonly untrackedBefore: ReadonlySet<string>; readonly sinceCommit: string }): Promise<string | null> {
+async function captureTurnLeftovers(req: TurnRequest, notes: string[], scratch: { readonly untrackedBefore: ReadonlySet<string>; readonly sinceCommit: string; readonly startedOn: string | null }): Promise<string | null> {
   // An adversarial reviewer is told to keep its throwaway scripts outside the repository. One that left a script here anyway must not have it committed
   // under the project's name by the commit below, so it is moved under .osa/ first (kept, not deleted) and named in a warning and an event.
   if (req.setAsideScratch === true) {
@@ -180,7 +181,20 @@ async function captureTurnLeftovers(req: TurnRequest, notes: string[], scratch: 
   if (!changes.hasAny) {
     return null;
   }
+  // The person may have switched while the AI tool worked, and the edits here may be theirs: nothing is committed on a branch the build does not run on.
+  const now = await branchOn(req.repoDir);
+  if (now !== scratch.startedOn) throw switchedDuringTurn(req.repoDir, scratch.startedOn, now);
   return commitLeftovers(req.repoDir, buildFallbackCommitMessage(req), LEFTOVER_SCAN_EXCLUDES);
+}
+
+function switchedDuringTurn(repoDir: string, expected: string | null, now: string | null): NotResetError {
+  const git = `git -C ${shellWord(repoDir)}`;
+  const on = (branch: string | null): string => (branch === null ? "no branch" : `branch ${branch}`);
+  return new NotResetError(
+    `The project was on ${on(expected)} when the AI tool started and is on ${on(now)} now. KStack committed nothing there and stopped: what is not committed, yours and the AI tool's, is still in the folder. ` +
+      `Look with \`${git} status\`, keep your own changes (commit them or move them away), ${expected === null ? "check out where the build ran" : `go back with \`${git} switch ${shellWord(expected)}\``}, then carry the build on.`,
+    { repoDir },
+  );
 }
 
 /**
@@ -277,6 +291,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
     });
   }
   const ground = { branch: captured.branch, headBefore: req.reconcileFrom ?? captured.headBefore };
+  const startedOn = await branchOn(req.repoDir);
   // The untracked files that were here before the turn are the user's (or a cut-off attempt's, on a resumed turn, whose tree is the turn's own): the scratch
   // guard only looks at what the turn adds. A resumed turn takes no snapshot, so a script an earlier attempt left is still set aside.
   const untrackedBeforeTurn: ReadonlySet<string> =
@@ -291,7 +306,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
       if (err instanceof HandoverFallbackError) return { outcome: { ok: false, record: null, failure: err }, record: null, chatLogWarnings };
       throw err;
     }
-    return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, outcome: { ok: true, record: null, failure: null } });
+    return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, startedOn, outcome: { ok: true, record: null, failure: null } });
   }
   const invocation = await isolateInvocation(deps.adapter.id, deps.adapter.buildInvocation(req));
   const env = markedForBuild({ ...withoutOsaSecrets(filteredProcessEnv()), ...invocation.env });
@@ -351,7 +366,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
     return { outcome, record: null, chatLogWarnings };
   }
 
-  return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, outcome });
+  return finishTurn(req, deps, ground, { chatLogWarnings, untrackedBeforeTurn, startedAt, startedOn, outcome });
 }
 
 /** What {@link finishTurn} needs from the part of the turn before it: the provider's outcome (or the code-made turn's), the warnings so far, and the starting state. */
@@ -359,6 +374,8 @@ interface TurnTail {
   readonly chatLogWarnings: string[];
   readonly untrackedBeforeTurn: ReadonlySet<string>;
   readonly startedAt: string;
+  /** The branch HEAD was on before the turn, or null when it was on none. */
+  readonly startedOn: string | null;
   readonly outcome: TurnOutcome;
 }
 
@@ -369,7 +386,7 @@ interface TurnTail {
  */
 async function finishTurn(req: TurnRequest, deps: RunTurnDeps, ground: { readonly branch: string; readonly headBefore: string }, tail: TurnTail): Promise<RunTurnResult> {
   const { chatLogWarnings, untrackedBeforeTurn, outcome } = tail;
-  const leftovers = await captureTurnLeftovers(req, chatLogWarnings, { untrackedBefore: untrackedBeforeTurn, sinceCommit: ground.headBefore });
+  const leftovers = await captureTurnLeftovers(req, chatLogWarnings, { untrackedBefore: untrackedBeforeTurn, sinceCommit: ground.headBefore, startedOn: tail.startedOn });
 
   const path = handoffPath(req.repoDir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider);
 

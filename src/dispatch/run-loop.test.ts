@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BoundaryViolationError, ExitCode, InternalError, LooprArtifactBypassError, RunCancelledError, TurnTimeoutError } from "../domain/errors.ts";
 import type { FileRef, HaltSignal, HandoffRecord } from "../domain/relay.ts";
 import { readHandoffRecord, writeHandoffRecord } from "../domain/relay.ts";
@@ -3119,7 +3120,10 @@ for (const [what, missing] of [["a turn is done again", false], ["a turn without
     const dir = await freshRepoWithSpec();
     try {
       await git(dir, ["branch", "older"]);
-      const before = (await git(dir, ["rev-parse", "older"])).trim();
+      const older = (await git(dir, ["rev-parse", "older"])).trim();
+      // Where a turn is done again the person makes a branch of their own at the tip, so that only the branch tells the reset to stop.
+      const theirs = missing ? "older" : "mine";
+      let before = older;
       const build = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
       const claude = new RecordingFakeAdapter("claude-code");
       const codex = new RecordingFakeAdapter("codex-cli");
@@ -3143,20 +3147,54 @@ for (const [what, missing] of [["a turn is done again", false], ["a turn without
               draft({ artifactsRead: [artifacts.babyPrd, artifacts.context, artifacts.spec, { path: "foo.txt", sha256: "a".repeat(64) }] }),
             );
           }
-          await git(dir, ["checkout", "--quiet", "older"]);
+          await git(dir, ["checkout", "--quiet", ...(missing ? [] : ["-b"]), theirs]);
+          before = (await git(dir, ["rev-parse", "HEAD"])).trim();
         }
         return { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
       };
 
       const result = await runDispatch(baseConfig(dir), { adapters, runProcessFn, preflightFn: fakeHealthyPreflight });
 
-      assert.equal((await git(dir, ["rev-parse", "older"])).trim(), before, result.problems.join("\n"));
+      assert.equal((await git(dir, ["rev-parse", theirs])).trim(), before, result.problems.join("\n"));
       assert.equal(result.ok, false);
       const said = result.problems.join("\n");
-      assert.match(said, /branch older/);
+      assert.ok(said.includes(`branch ${theirs}`), said);
       assert.ok(said.includes(build) && /git -C [^`]* switch /.test(said), said);
     } finally {
       await cleanup(dir);
     }
   });
 }
+
+test("runDispatch commits none of the person's edits on a branch that they switched to while a turn ran", async () => {
+  const dir = await freshRepoWithSpec();
+  try {
+    const build = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+    const claude = new RecordingFakeAdapter("claude-code");
+    const artifacts = await looprArtifactRefs(dir);
+    let before = "";
+    const runProcessFn: typeof runProcess = async () => {
+      // Only the first turn does anything.
+      if (before !== "") return { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
+      await commitFile(dir, "foo.txt", "v1\n", "turn0");
+      await writeHandoffRecord(
+        handoffPath(dir, RUN_ID, 1, 0, "executor", "claude-code"),
+        draft({ artifactsRead: [artifacts.babyPrd, artifacts.context, artifacts.spec], artifactsWritten: [{ path: "foo.txt", sha256: "a".repeat(64) }] }),
+      );
+      await git(dir, ["checkout", "--quiet", "-b", "mine"]);
+      before = (await git(dir, ["rev-parse", "HEAD"])).trim();
+      await writeFile(join(dir, "foo.txt"), "the person's edit\n", "utf8");
+      return { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
+    };
+
+    const result = await runDispatch(baseConfig(dir), { adapters: { "claude-code": claude }, runProcessFn, preflightFn: fakeHealthyPreflight });
+
+    const said = result.problems.join("\n");
+    assert.equal(result.ok, false);
+    assert.equal((await git(dir, ["rev-parse", "mine"])).trim(), before, said);
+    assert.match(await git(dir, ["status", "--porcelain", "--", "foo.txt"]), /^ M foo\.txt/);
+    assert.ok(said.includes("branch mine") && said.includes(build) && /committed nothing/.test(said), said);
+  } finally {
+    await cleanup(dir);
+  }
+});
