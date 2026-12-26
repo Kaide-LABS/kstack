@@ -25,4 +25,6 @@
 4. A build in another container that is paused or too busy for over 30 seconds can lose its lock.
 5. After a part failed for good, the chat still ends with "Reply continue", which cannot help. Some other stops while joining are still called "on purpose". `main` has both.
 
+(Points 1 and 5 were repaired later on 26 December: see FIRST_BUILD_NOTES.md.)
+
 MERGE VERDICT: YES

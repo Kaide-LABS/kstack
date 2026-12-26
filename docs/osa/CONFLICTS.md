@@ -308,6 +308,7 @@ CommonJS, shebangs, `fs.readFileSync` and exit codes, against the directive's pl
 person. The spec's raw decisions are now rewritten by one short model call (`plain-choices`, at most 8 bullets, code ticks
 stripped). If that call fails, the plain part says only how many technical decisions were made; the raw text appears **only**
 under "For engineers (technical detail)" at the end. *(safe)*
+(Changed on 2026-12-26: at most 5 bullets, and the raw decisions stand in `choices.md` beside the summary, not in it; see DEFAULT_CHANGES.md, "The end of a build".)
 
 
 ## Added during WS10 (modular features: CBM and trim-1 off, one switch each)

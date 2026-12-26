@@ -9,7 +9,7 @@
 2. It writes a plain-language plan and a spec (this includes web research).
 3. You read the plan and confirm once (`--yes` skips this when nothing risky was assumed).
 4. It builds phase by phase, one model writing and another reviewing, and runs your project's tests.
-5. You get `runs/<run-id>/summary.md` and the code, committed in your repository.
+5. You get `runs/<run-id>/summary.md` (all the choices are in `choices.md` beside it) and the code, committed in your repository.
 
 It needs Node.js 22 or newer, git, and at least one supported AI coding tool installed and signed in (Claude Code, Codex CLI, Antigravity CLI, OpenCode, GitHub Copilot CLI; Kiro CLI is also supported and is chosen automatically when installed). It makes no calls to a paid API of its own, but your tools' usage counts against your own subscriptions.
 
@@ -152,10 +152,10 @@ The run lives inside the MCP server process, so keep the client open until it fi
 | 7 | **Build** | The dispatcher: per phase, executor / executor / reviewer turns across two seats (two providers, or two models of one), verified through git, file hashes and continuity checks. Around every phase: the PRD hash is re-verified, and **step 14** writes a trimmed handoff for the next phase plus a plain-language note for you. |
 | 7b | **Pre-mortem** | *On by default, not run at the light level (`premortem.mode: "off"` disables it).* After each finished build phase a separate agent assumes the build failed and tries to prove why, with commands, in a disposable copy. Proven findings go into the next phase, or into up to `premortem.fixPhases` extra fix phases after the last one; a finding closes only when its repro passes and the project's tests pass at that commit. Its own failures are warnings; a failed fix phase stops the build. Ported from [Harness Anything](https://github.com/AJ-505/harness-anything) (MIT). See [docs/osa/PREMORTEM.md](docs/osa/PREMORTEM.md). |
 | 8 | **Application check** | An agent *runs the finished project* in a disposable copy and tries each acceptance criterion. Unmet criteria **fail the run** (exit 24); a "met" without evidence doesn't count. |
-| 9 | **Summary + memory** | `runs/<id>/summary.md` (what was built, what was decided for you, what's uncertain, how it was checked) and facts saved to `.osa/memory/` for next time. |
+| 9 | **Summary + memory** | `runs/<id>/summary.md` (what was built, how to start it, whether the tests passed, what to look at, what's uncertain, at most five choices made for you), `choices.md` (all the choices) and facts saved to `.osa/memory/` for next time. |
 
 Everything it produces for a run lives in `runs/<run-id>/` in your repo (committed): `baby-prd.md`, `research/`
-(`outline.yaml`, `fields.yaml`, `results/*.json`, `report.md`), `spec/`, `step14/`, `premortem/`, `application/`, `summary.md`.
+(`outline.yaml`, `fields.yaml`, `results/*.json`, `report.md`), `spec/`, `step14/`, `premortem/`, `application/`, `summary.md`, `choices.md`.
 
 ### Flags
 
@@ -605,8 +605,8 @@ See `docs/osa/ANTIGRAVITY.md` for the status of Antigravity dispatch.
 Every `harnessify run` / `harnessify drive` invocation appends a log of each prompt and response to
 `.osa/chat-log/<id>.jsonl` in the target repo (failed, halted and timed-out turns included), gitignored by
 default via a managed `.gitignore`. Secret-shaped text (API keys, tokens, bearer headers, `password=` assignments, private
-keys, connection strings with passwords) is replaced with `[redacted:<reason>]` before it is written, and Harnessify warns when it
-did so. The match is by pattern, so it is not a guarantee: read a log before you set `"chat_log_gitignored": false` in a
+keys, connection strings with passwords) is replaced with `[redacted:<reason>]` before it is written, and Harnessify says so once for the
+whole run: what kind of secret, and where it came up. Counts of tokens and names of fields (`total_input_tokens = ...`) are kept. The match is by pattern, so it is not a guarantee: read a log before you set `"chat_log_gitignored": false` in a
 `run`/`drive` config to make it trackable.
 
 ## Documentation

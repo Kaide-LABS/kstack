@@ -78,11 +78,6 @@
       "seconds": 0.48,
       "reason": "measured"
     },
-    "src/acp/end-message.test.ts": {
-      "tier": "fast",
-      "seconds": 0.45,
-      "reason": "measured"
-    },
     "src/acp/costly-surprises.test.ts": {
       "tier": "slow",
       "seconds": 23.46,
@@ -91,6 +86,11 @@
     "src/acp/debate-words.test.ts": {
       "tier": "slow",
       "seconds": 13.73,
+      "reason": "measured"
+    },
+    "src/acp/end-message.test.ts": {
+      "tier": "fast",
+      "seconds": 0.45,
       "reason": "measured"
     },
     "src/acp/fakes.test.ts": {
@@ -113,6 +113,11 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/acp/lock-wait.test.ts": {
+      "tier": "slow",
+      "seconds": 35.56,
+      "reason": "measured"
+    },
     "src/acp/meanwhile.test.ts": {
       "tier": "slow",
       "seconds": 36,
@@ -121,6 +126,11 @@
     "src/acp/one-run.test.ts": {
       "tier": "slow",
       "seconds": 87.7,
+      "reason": "measured"
+    },
+    "src/acp/past-mending.test.ts": {
+      "tier": "fast",
+      "seconds": 3.4,
       "reason": "measured"
     },
     "src/acp/plain-words.test.ts": {
@@ -1108,6 +1118,11 @@
       "seconds": 0.14,
       "reason": "measured"
     },
+    "src/osa/first-build-summary.test.ts": {
+      "tier": "fast",
+      "seconds": 0.57,
+      "reason": "measured"
+    },
     "src/osa/first-real-run.test.ts": {
       "tier": "fast",
       "seconds": 1.21,
@@ -1931,6 +1946,11 @@
     "src/util/redact-fixtures.test.ts": {
       "tier": "fast",
       "seconds": 0.17,
+      "reason": "measured"
+    },
+    "src/util/redact-planted.test.ts": {
+      "tier": "fast",
+      "seconds": 0.33,
       "reason": "measured"
     },
     "src/util/redact.test.ts": {
