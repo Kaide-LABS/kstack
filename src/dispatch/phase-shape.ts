@@ -71,12 +71,15 @@ const GIVE_UP: readonly string[] = [
 const SECOND_CUT: readonly string[] = [
   "  LOOK FOR ANOTHER CUT before you choose (b). When your first cut does not meet (a), try one other cut into two: keep code that calls each other in ONE part, and look for work",
   "      that stands on its own (a separate module, tool or command with its own tests, fixes in other files, tests of what already exists) instead of 'the core first, the rest after it'.",
-  "      A name, a data shape or an interface that the contract can describe is NO reason for (b). A small first piece that both parts naturally need (a type or interface declaration, a constant,",
-  "      a data format) may be written in full in the contract, with one part as its owner; the other part must still pass its own tests without the owner's file in its copy.",
-  "  HONEST CUTS ONLY: a cut into two very unequal parts (one more than about three times the other), or a cut made only to have two, is worse than one builder. Do not make it: use (b).",
-  `  (b) no sound cut into two exists: write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line that names the file or function that prevents every cut, and why>'.`,
-  "      Use (b) ONLY after you looked for another cut and one file or function still stands in the way of every sound one: both parts would have to change it, one part cannot run its own tests without",
-  "      it, or it holds nearly all the work. A reason that names no file and no function counts as missing. Never use (b) just because the parts belong to one feature.",
+  "      A name, a data shape or an interface that the contract can describe is no reason for (b) by itself. It is one when a part's own tests must RUN the other part's code. A small first",
+  "      piece that both parts need only as a description (a type or interface declaration, a data format) may be written in full in the contract, with one part as its owner. A constant or a",
+  "      function that both must import while they run belongs in the part that uses it most; if both still need the file, use (b).",
+  "  HONEST CUTS ONLY: (b) is a good answer, not a failure. One builder is better than a cut into two very unequal parts (one more than about three times the other), a cut made only to have",
+  "      two, or a cut you are not sure of. In all three cases use (b).",
+  `  (b) no sound cut into two exists: write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line that names the file or function that prevents a sound cut, its name in backticks, and why>'.`,
+  "      Use (b) after you looked for one other cut and found no sound one: both parts would have to change the same file, one part cannot run its own tests without the other's code, or one file",
+  "      holds nearly all the work. When several files stand in the way, or the work is simply too small, name the most important one. Never invent a name. A reason that names no file and no",
+  "      function counts as missing. Never use (b) just because the parts belong to one feature.",
 ];
 
 const RULES_AFTER: readonly string[] = [

@@ -30,9 +30,9 @@ test("every prompt that writes a phase spec asks for another cut before giving u
   for (const [label, text] of [["author", author()], ["architecture rewrite", rewrite], ["next phase", nextPhasePartLines(ON).join("\n")]] as const) {
     const t = flat(text);
     assert.match(t, /LOOK FOR ANOTHER CUT before you choose \(b\)\. When your first cut does not meet \(a\), try one other cut into two: keep code that calls each other in ONE part/, label);
-    assert.match(t, /A name, a data shape or an interface that the contract can describe is NO reason for \(b\)/, label);
-    assert.match(t, /small first piece that both parts naturally need[^.]*may be written in full in the contract, with one part as its owner/, label);
-    assert.match(t, /Reason: <one line that names the file or function that prevents every cut, and why>/, label);
+    assert.match(t, /A name, a data shape or an interface that the contract can describe is no reason for \(b\) by itself\. It is one when a part's own tests must RUN the other part's code/, label);
+    assert.match(t, /small first piece that both parts need only as a description[^.]*may be written in full in the contract, with one part as its owner/, label);
+    assert.match(t, /Reason: <one line that names the file or function that prevents a sound cut, its name in backticks, and why>/, label);
     assert.match(t, /names no file and no function counts as missing/, label);
     assert.doesNotMatch(t, /ONLY when one part truly needs the other's code/, `${label}: the old line that pulled the other way is gone`);
   }
@@ -40,7 +40,7 @@ test("every prompt that writes a phase spec asks for another cut before giving u
 
 test("a very unequal cut, or one made only to have two, is called worse than one builder, and the size rule no longer says the opposite", () => {
   const t = flat(author());
-  assert.match(t, /a cut into two very unequal parts \(one more than about three times the other\), or a cut made only to have two, is worse than one builder/);
+  assert.match(t, /\(b\) is a good answer, not a failure\. One builder is better than a cut into two very unequal parts \(one more than about three times the other\), a cut made only to have two, or a cut you are not sure of/);
   assert.match(t, /for this reason\. The one exception is a cut into two that is as unequal as HONEST CUTS ONLY describes: that one is not made\./);
 });
 
@@ -87,6 +87,15 @@ test("the request for a second cut travels from the drive config to every phase,
 
 // ---- the check of the reason ----
 
+test("the planner is told that not cutting is a good answer, and never to invent a name", () => {
+  const t = flat(author());
+  assert.match(t, /When several files stand in the way, or the work is simply too small, name the most important one\. Never invent a name\./);
+});
+
+test("a product name is not taken for a file or a function", () => {
+  for (const reason of ["It is all TypeScript", "OpenCode and GitHub are used by both", "built on .NET and PowerShell", "both are .ts work"]) assert.equal(nameInReason(reason), null, reason);
+});
+
 test("a reason counts only when it names a file or a function", () => {
   for (const [reason, name] of [
     ["both parts must change src/dispatch/prompt.ts.", "src/dispatch/prompt.ts"],
@@ -98,6 +107,11 @@ test("a reason counts only when it names a file or a function", () => {
     ["parse_row holds nearly all the work", "parse_row"],
     ["every target is in the Makefile", "Makefile"],
     ["both change src\\store\\index.ts", "src\\store\\index.ts"],
+    ["the SessionStore class holds nearly all the work", "SessionStore"],
+    ["both parts change .gitignore", ".gitignore"],
+    ["the RunLoop holds it", "RunLoop"],
+    ["both add a gem to the Gemfile", "Gemfile"],
+    ["xValue is set by both", "xValue"],
   ] as const) assert.equal(nameInReason(reason), name, reason);
   for (const reason of [
     "Part B depends on Part A",
@@ -204,6 +218,44 @@ test("a build that is not split gives the person one plain sentence with the nam
   for (const s of [VAGUE, BARE]) {
     const d = decide(s);
     assert.match(d.parallel ? "" : (d.toPerson ?? ""), /^Phase 1 is built one part after the other[^.]*does not name the file or function that prevents a cut\.$/);
+  }
+  for (const [reason, shown] of [
+    ["/home/jane/secret-client/src/a.ts must change in both", "a.ts"],
+    ["both change C:\\Users\\Jane Doe\\p\\a.ts", "a.ts"],
+    ["src/a.ts serves /api/users \u001b[31mfor both", "src/a.ts serves /api/users for both"],
+  ] as const) {
+    const d = decide(spec(`Parts are not independent.\nReason: ${reason}`));
+    assert.ok((d.parallel ? "" : (d.toPerson ?? "")).endsWith(`: "${shown}".`), reason);
+    assert.equal(d.parallel ? "" : /jane|\u001b/i.test(d.reason), false);
+  }
+  // Every kind of private path: only the file's or function's own name is left, or nothing of the reason at all.
+  for (const [reason, shown] of [
+    ["\u001b[31m/home/jane/secret-client/a.ts\u001b[0m must change in both", "a.ts"],
+    ["both change /ho\u200bme/jane/secret-client/a.ts", "a.ts"],
+    ["both change /data/secret-client/a.ts", "a.ts"],
+    ["both change `/Users/jane/Secret Client/a.ts`", "a.ts"],
+    ["both change ~jane/secret-client/a.ts", "a.ts"],
+    ["both change \\\\jane-pc\\secret-client\\a.ts", "a.ts"],
+    ["`a.ts` is shared at //jane-pc/secret-client", "a.ts"],
+    ["both change file:///C:/jane/a.ts", "a.ts"],
+    ["both change $HOME/secret-client/a.ts", "a.ts"],
+    ["both change %USERPROFILE%\\secret-client\\a.ts", "a.ts"],
+    ["both change ../../secret-client/a.ts", "a.ts"],
+    ["both change \\Users\\jane\\a.ts", "a.ts"],
+    ["save() in /home/jane/secret-client", "save()"],
+    ["SessionStore under /home/jane/secret-client", "SessionStore"],
+    ["both write to /Users/john.smith", null],
+  ] as const) {
+    const d = decide(spec(`Parts are not independent.\nReason: ${reason}`));
+    const person = d.parallel ? "" : (d.toPerson ?? "");
+    assert.ok(person.endsWith(shown === null ? "names a place outside the project, so it is not shown." : `: "${shown}".`), `${reason} -> ${person}`);
+    assert.doesNotMatch(d.parallel ? "" : `${d.reason} ${person}`, /jane|john|secret.client|\u001b/i, reason);
+  }
+  // Paths inside the project and web routes are quoted whole.
+  for (const reason of ["src/a.ts and/or ./lib/b.ts hold it", "src/a.ts answers /api/users/list", "see https://example.com/x/y about src/a.ts"]) {
+    const d = decide(spec(`Parts are not independent.\nReason: ${reason}`));
+    assert.ok((d.parallel ? "" : (d.toPerson ?? "")).includes("src/a.ts"), reason);
+    assert.ok((d.parallel ? "" : (d.toPerson ?? "")).includes(reason.replace(/https:\S+/, "[url]")), reason);
   }
   const off = decide(NAMED, { setting: false });
   assert.equal(off.parallel ? "" : off.toPerson, undefined, "with parallel parts off nothing is said about cuts");
