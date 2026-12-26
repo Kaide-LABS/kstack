@@ -57,6 +57,12 @@ export interface FakeScenario {
   readonly stepAt?: number | string;
   /** While this turn works (1 = the first) a person commits `beside.txt` at the top of the repository. With `redo` the turn hands over a record that KStack must throw away. */
   readonly personCommits?: { readonly turn: number; readonly redo?: boolean };
+  /** While this turn works a person edits `notes.txt`, adds `added.txt` with `git add` and makes `new.txt`, in the project. */
+  readonly personEdits?: { readonly turn: number };
+  /** This turn hands over a record that KStack must throw away. */
+  readonly redoTurn?: number;
+  /** The AI tool commits with git itself, in the environment KStack gave it, as a real one does. `subject` is added to its message; `dropsMark` takes KStack's variable away. */
+  readonly ownGit?: { readonly subject?: string; readonly dropsMark?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
 }
@@ -132,15 +138,21 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
-    return this.turn(req, turn);
+    return this.turn(req, turn, o.env ?? {});
   };
 
-  private async commit(dir: string, rel: string, content: string): Promise<FileRef> {
+  private async commit(dir: string, rel: string, content: string, env: Readonly<Record<string, string | undefined>> = {}): Promise<FileRef> {
     await mkdir(dirname(join(dir, rel)), { recursive: true });
     await writeFile(join(dir, rel), content, "utf8");
-    await git(dir, "add", "--", rel);
+    const own = this.s.ownGit;
     // A turn that is done again after a stop may write what is already committed: that is not an error of the tool.
-    await git(dir, "commit", "-q", "--allow-empty", "-m", `write ${rel}`);
+    const steps = [["add", "--", rel], ["commit", "-q", "--allow-empty", "-m", `write ${rel}${own?.subject ?? ""}`]];
+    if (own === undefined) for (const args of steps) await git(dir, ...args);
+    else {
+      const given: Record<string, string | undefined> = { ...env, ...GIT_ENV };
+      if (own.dropsMark === true) delete given["GIT_REFLOG_ACTION"];
+      for (const args of steps) execFileSync("git", args, { cwd: dir, env: given });
+    }
     return { path: rel, sha256: await sha256File(join(dir, rel)) };
   }
 
@@ -153,7 +165,15 @@ class FakeWorld {
     by(top, "commit", "-qm", "the person's commit", "--", "beside.txt");
   }
 
-  private async turn(req: TurnRequest, turn: number): Promise<RawInvocationResult> {
+  /** By hand, in the project. */
+  private personEdits(dir: string): void {
+    writeFileSync(join(dir, "notes.txt"), "the person's edit\n");
+    writeFileSync(join(dir, "added.txt"), "added by the person\n");
+    execFileSync("git", ["add", "added.txt"], { cwd: dir });
+    writeFileSync(join(dir, "new.txt"), "new from the person\n");
+  }
+
+  private async turn(req: TurnRequest, turn: number, env: Readonly<Record<string, string | undefined>>): Promise<RawInvocationResult> {
     const dir = req.repoDir;
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
@@ -161,23 +181,25 @@ class FakeWorld {
     const read: FileRef[] = [];
     const meanwhile = this.s.personCommits?.turn === turn;
     if (meanwhile) this.personCommits(dir);
+    if (this.s.personEdits?.turn === turn) this.personEdits(dir);
+    const rejected = (meanwhile && this.s.personCommits?.redo === true) || this.s.redoTurn === turn;
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
     for (const rel of ["a-p1.txt", "b-p1.txt"]) {
       const text = await blobContentAt(dir, head, rel);
-      if (text !== null && !(meanwhile && this.s.personCommits?.redo === true)) read.push({ path: rel, sha256: sha256String(text) });
+      if (text !== null && !rejected) read.push({ path: rel, sha256: sha256String(text) });
     }
     let written: FileRef;
     if (req.archetype === "reviewer") {
       try {
         const combined = JSON.parse(await readFile(combinePath(dir, req.babyPrdPath.split("/")[1] as string, 1), "utf8")) as HandoffRecord;
-        for (const r of combined.artifacts_written) if (!read.some((x) => x.path === r.path)) read.push(r);
+        for (const r of combined.artifacts_written) if (!rejected && !read.some((x) => x.path === r.path)) read.push(r);
       } catch {
         // Not built in parts.
       }
-      written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
+      written = await this.commit(dir, req.expectedArtifactPath as string, "done\n", env);
     } else {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
-      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
+      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
     }
     const after = await git(dir, "rev-parse", "HEAD");
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {

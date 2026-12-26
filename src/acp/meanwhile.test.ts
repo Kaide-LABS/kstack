@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { approve, atGate, codeOf, git, killAndReopen, repo, repoInFolder, say, startAgent, takeOff } from "./client-kit.test.ts";
@@ -98,3 +98,82 @@ for (const sub of [false, true]) {
     }
   });
 }
+
+/** The line that brings back what a redo took away, as the chat shows it. */
+const bringBack = (text: string): string => {
+  const line = /`(git -C [^`]*cherry-pick[^`]*)`/.exec(text)?.[1];
+  assert.ok(line !== undefined, text);
+  return line;
+};
+
+for (const [where, scenario] of [["a whole repository", { personEdits: { turn: 2 }, redoTurn: 2 }], ["a folder of a larger repository", { personEdits: { turn: 2 }, redoTurn: 2 }], ["a build in parts", { parts: true, personEdits: { turn: 3 }, redoTurn: 3 }]] as const) {
+  test(`a turn that is done again keeps the person's uncommitted work, and the chat shows the line that brings it back (${where})`, { timeout: TEST_MS }, async () => {
+    const h = await startAgent(scenario);
+    try {
+      const { top, dir } = where.startsWith("a folder") ? await repoInFolder() : await repo().then((r) => ({ top: r, dir: r }));
+      await writeFile(join(dir, "notes.txt"), "first\n");
+      git(top, "add", "-A");
+      git(top, "commit", "-qm", "notes");
+      const end = (await approve(h, await atGate(h, dir))).text;
+      assert.match(end, /FINISHED OK/);
+      execSync(bringBack(end), { stdio: "pipe" });
+      assert.equal(await text(join(dir, "notes.txt")), "the person's edit\n");
+      assert.equal(await text(join(dir, "added.txt")), "added by the person\n");
+      assert.equal(await text(join(dir, "new.txt")), "new from the person\n");
+    } finally {
+      await h.stop();
+    }
+  });
+}
+
+for (const [what, ownGit, logOff] of [["as it is", {}, false], ["two spaces in its commit message", { subject: "  again" }, false], ["git's log of the branch is off", {}, true]] as const) {
+  test(`a turn is done again after the AI tool's own commit, without a stop (${what})`, { timeout: TEST_MS }, async () => {
+    const h = await startAgent({ ownGit, redoTurn: 2 });
+    try {
+      const dir = await repo();
+      if (logOff) {
+        git(dir, "config", "core.logAllRefUpdates", "false");
+        await rm(join(dir, ".git", "logs"), { recursive: true, force: true });
+      }
+      const end = (await approve(h, await atGate(h, dir))).text;
+      assert.match(end, /FINISHED OK/);
+      assert.equal(subjects(dir).filter((s) => s.startsWith("write b-p1.txt")).length, 1, "the rejected commit was taken back");
+    } finally {
+      await h.stop();
+    }
+  });
+}
+
+test("an AI tool that hides KStack's mark from git: the stop says it may be the tool's own commit, and `continue` finishes", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ ownGit: { dropsMark: true }, redoTurn: 2 });
+  try {
+    const id = await atGate(h, await repo());
+    const stopped = (await approve(h, id)).text;
+    assert.match(stopped, /the AI tool's own/);
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("two stops in a build in parts: the last message shows how to bring back the commits of both", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ parts: true, personCommits: { turn: 1 } });
+  try {
+    const dir = await repo();
+    const id = await atGate(h, dir);
+    for (const c of takeOff((await approve(h, id)).text)) execSync(c, { stdio: "ignore" });
+    await writeFile(join(dir, "later.txt"), "more work\n");
+    git(dir, "add", "later.txt");
+    git(dir, "commit", "-qm", "the person's second commit");
+    const stopped = (await say(h, id, "continue")).text;
+    for (const c of takeOff(stopped)) execSync(c, { stdio: "ignore" });
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    const merges = [...stopped.matchAll(/^git -C .* merge --no-edit .*$/gm)].map((m) => m[0]);
+    assert.equal(merges.length, 2, stopped);
+    for (const c of merges) execSync(c, { stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    assert.equal(await text(join(dir, "beside.txt")), "a day of work\n");
+    assert.equal(await text(join(dir, "later.txt")), "more work\n");
+  } finally {
+    await h.stop();
+  }
+});
