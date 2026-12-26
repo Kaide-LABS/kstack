@@ -32,11 +32,11 @@ test("a full run: plan, go, approve, build; progress as a plan and tool calls wi
     const id = await h.open(dir);
     const plan = await say(h, id, "make me a word counter");
     assert.equal(plan.stop, "end_turn");
-    assert.match(plan.text, /## The plan[\s\S]*counts words[\s\S]*Other assumptions[\s\S]*Cost notes[\s\S]*Reply `go [0-9a-f]{4}`/);
+    assert.match(plan.text, /## The plan[\s\S]*counts words[\s\S]*Other assumptions[\s\S]*Who does what[\s\S]*Say `go`/);
     assert.deepEqual(h.seen(id).plan().map((e) => e.status), ["in_progress", "pending", "pending", "pending", "pending", "pending"]);
 
     const gate = await go(h, id);
-    assert.match(gate.text, /Ready to build\?[\s\S]*Cost notes[\s\S]*To build this, reply `approve [0-9a-f]{4}`\. To stop here, reply `reject`/);
+    assert.match(gate.text, /Ready to build\?[\s\S]*Who does what[\s\S]*To build this, say `approve`\. To stop here, say `reject`/);
     assert.equal(h.seen(id).plan()[3]?.status, "in_progress", "the approval stage is the one under way");
     assert.deepEqual(files(dir), ["README.md"], "nothing is built before the approval");
 
@@ -65,7 +65,8 @@ test("only an exact approval in the chat starts the build; reject stops it, and 
     const id = await h.open(dir);
     await say(h, id, "make me a word counter");
     await go(h, id);
-    for (const m of ["looks good to me", "yes, but call it wc2", "go", "yes", "y", "approve", "approve and build", "approve 7f3", `> approve ${codeOf(h, id)}`]) assert.match((await say(h, id, m)).text, /not taken as an approval, and nothing was started/, m);
+    for (const m of ["looks good to me", "yes, but call it wc2", "go", "yes", "y", "approve 7f3", `> approve ${codeOf(h, id)}`]) assert.match((await say(h, id, m)).text, /(?:not taken as an approval, and nothing was started|Nothing was started: that message approves and also says something else)/, m);
+    for (const m of ["approve", "approve and build", "yes, approve"]) assert.match((await say(h, id, m)).text, /Nothing was started: that came at the same moment as the spec/, m);
     assert.match((await say(h, id, "reject")).text, /Rejected\. Nothing was built/);
     assert.deepEqual(files(dir), ["README.md"]);
     assert.match((await approve(h, id)).text, /unfinished run/, "a rejected spec is not approved without being shown again");
@@ -94,8 +95,8 @@ test("risky assumptions: a bare approve is refused; each one must be accepted or
     assert.match((await say(h, id, "make me a word counter")).text, /Risky assumptions[\s\S]*personal data/);
     assert.match((await go(h, id)).text, /Risky assumptions to decide[\s\S]*1\. Input files[\s\S]*2\. .*remote word list/);
     const ok = `approve ${codeOf(h, id)}`;
-    for (const m of [ok, `accept 1\n${ok}`]) assert.match((await say(h, id, m)).text, /remain unaccepted[\s\S]*approve [0-9a-f]{4} with risks/, m);
-    for (const m of ["approve with risks", "accept 1, 2\napprove"]) assert.match((await say(h, id, m)).text, /not taken as an approval[\s\S]*no code/, m);
+    for (const m of [ok, `accept 1\n${ok}`]) assert.match((await say(h, id, m)).text, /remain unaccepted[\s\S]*`approve with risks`/, m);
+    for (const m of ["approve with risks", "accept 1, 2\napprove"]) assert.match((await say(h, id, m)).text, /came at the same moment as the spec/, m);
     assert.match((await say(h, id, `accept 9\n${ok}`)).text, /cannot be applied/);
     assert.deepEqual(files(dir), ["README.md"]);
     assert.match((await say(h, id, `accept 1\ncorrect 2: use a local list\n${ok}`)).text, /FINISHED OK/);
@@ -159,18 +160,18 @@ test("two agent processes in one folder, as a client that starts one per chat ha
     await withAgent({}, async (second) => {
       const [a, b] = [await first.open(dir), await second.open(dir)];
       for (const [h, id] of [[first, a], [second, b]] as const) await say(h, id, "make me a word counter");
-      assert.match((await go(first, a)).text, /reply `approve [0-9a-f]{4}`/);
+      assert.match((await go(first, a)).text, /say `approve`/);
       assert.match((await go(second, b)).text, /Another KStack chat is working in this folder/);
       assert.match((await say(first, a, "reject")).text, /Rejected/);
       await until("the folder is free", () => folderIsFree(dir));
-      assert.match((await go(second, b)).text, /reply `approve [0-9a-f]{4}`/);
+      assert.match((await go(second, b)).text, /say `approve`/);
     });
   });
   // The second process ended while its spec waited: its lock does not outlive it.
   await withAgent({}, async (third) => {
     const c = await third.open(dir);
     await say(third, c, "make me a word counter");
-    assert.match((await go(third, c)).text, /reply `approve [0-9a-f]{4}`/);
+    assert.match((await go(third, c)).text, /say `approve`/);
   });
 });
 

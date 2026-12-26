@@ -6,7 +6,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,7 +29,7 @@ import { currentRunCancelled, outsideCancelScope, runProcess } from "../util/exe
 import { sha256File, sha256String } from "../util/hash.ts";
 import { combinePath, handoffPath } from "../util/paths.ts";
 import { blobContentAt } from "../verify/git.ts";
-import { setAcpToolDepsForTests } from "./server.ts";
+import { setAcpClockForTests, setAcpToolDepsForTests } from "./server.ts";
 
 export interface FakeScenario {
   readonly risky?: boolean;
@@ -59,6 +59,9 @@ export interface FakeScenario {
   readonly personCommits?: { readonly turn: number; readonly redo?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
+  /** AI tools that are not signed in, and model names that the tools do not know. */
+  readonly signedOut?: readonly string[];
+  readonly noSuchModels?: readonly string[];
 }
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
@@ -132,6 +135,7 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
+    appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
     return this.turn(req, turn);
   };
 
@@ -211,6 +215,11 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
+    appendFileSync(join(s.dir, "models.txt"), `${purpose} ${provider} ${req.modelOverride ?? "default"}\n`);
+    if (purpose === "provider-probe") {
+      const known = !(s.noSuchModels ?? []).includes(req.modelOverride ?? "");
+      return { provider, durationMs: 1, outcome: known ? { ok: true, text: "OK", failure: null } : { ok: false, text: null, failure: new InternalError("no model of that name") } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
@@ -220,7 +229,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
   const preflightFn = () => Promise.resolve({
     node: { found: true, version: "24.15.0", inRange: true }, git: { found: true, version: "2.54.0", inRange: true }, ok: true, problems: [],
-    providers: (["claude-code", "codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] as const).map((provider) => ({ provider, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated" as const, problems: [] })),
+    providers: (["claude-code", "codex-cli", "antigravity-cli", "opencode-cli", "copilot-cli"] as const).map((provider) => ({ provider, cliFound: true, version: "1.0.0", versionInRange: true, authenticated: true, authState: "authenticated" as const, problems: (s.signedOut ?? []).includes(provider) ? ["not signed in"] : [] })),
   });
   const dispatch = (rc: RunConfig, d?: RunDispatchDeps) =>
     runDispatch(rc, {
@@ -244,6 +253,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),
       textCall,
+      preflightFn,
       research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
       trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },
       drive: { runDispatchFn: dispatch as never, runProcessFn: world.runProcessFn, adapters: adapters as never, preflightFn },
@@ -290,4 +300,12 @@ if (scenario !== undefined) {
   const s = JSON.parse(scenario) as FakeScenario;
   if (s.stepAt !== undefined) standStillAt(s.dir, s.stepAt);
   setAcpToolDepsForTests(await fakeToolDeps(s));
+  // The time is what the test wrote into the file `clock`, so that "a while later" needs no waiting.
+  setAcpClockForTests(() => {
+    try {
+      return Number(readFileSync(join(s.dir, "clock"), "utf8"));
+    } catch {
+      return Date.now();
+    }
+  });
 }
