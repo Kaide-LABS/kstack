@@ -13,6 +13,7 @@ import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import type { EventSink } from "../osa/events.ts";
 import { extractJsonObject } from "../osa/intake.ts";
+import { readTestOutput } from "../osa/tests-passed.ts";
 import { UNTRUSTED_RULES, neutralizeInstructions, wrapUntrusted } from "../osa/untrusted.ts";
 import { createSandbox } from "../agents/application.ts";
 import type { Sandbox } from "../agents/application.ts";
@@ -332,7 +333,7 @@ function declaresDependencies(text: string | null): boolean {
  * The outcome of the project's `test` script at the repository's committed HEAD. It runs in a fresh copy of that commit,
  * never in the sandbox the agent worked in (the agent may have edited that one), with the copy's remotes removed and
  * credentials kept out of its environment. Nothing is installed: a project whose dependencies the copy does not have, or
- * that has no test script, or whose runner cannot be started, is `could_not_run`.
+ * that has no test script, whose runner cannot be started or whose output shows no test that ran, is `could_not_run`.
  */
 export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> {
   const dir = await mkdtemp(`${tmpdir()}/premortem-suite-`);
@@ -353,7 +354,8 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
     if (cli === null) return "could_not_run";
     const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: project, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
     if (run.timedOut || run.exitCode === null) return "could_not_run";
-    return run.exitCode === 0 ? "passed" : "failed";
+    const shown = readTestOutput(`${run.stdout}\n${run.stderr}`, run.exitCode);
+    return shown === "no_tests" ? "could_not_run" : shown;
   } catch {
     return "could_not_run";
   } finally {

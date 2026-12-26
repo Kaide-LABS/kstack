@@ -444,7 +444,7 @@ test("the approved test and install commands and the pre-mortem's test run find 
   const venv = join(repo, "venv", "bin");
   await p.tool(venv, "kstool", "from the environment");
   // Each command is node, which starts `kstool` by its bare name, as a test script does.
-  const calls = 'const r = require("node:child_process").spawnSync("kstool", { shell: true, encoding: "utf8" }); process.exit(r.stdout.includes("from the environment") ? 0 : 1);';
+  const calls = 'const r = require("node:child_process").spawnSync("kstool", { shell: true, encoding: "utf8" }); console.log("# pass 1"); process.exit(r.stdout.includes("from the environment") ? 0 : 1);';
   await writeFile(join(repo, "calls.cjs"), calls);
   await writeFile(join(repo, "package.json"), '{"scripts":{"test":"node calls.cjs"}}\n');
   for (const args of [["add", "calls.cjs", "package.json"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a test script"]]) {

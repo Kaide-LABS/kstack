@@ -132,5 +132,5 @@ test("UNVERIFIED_SENTENCES has a queue_timeout sentence that names the shared te
   const sentence = UNVERIFIED_SENTENCES.queue_timeout;
   assert.equal(typeof sentence, "string");
   assert.match(sentence, /shared test queue/);
-  assert.equal(sentence, "The tests were not run: another test run held the shared test queue too long.");
+  assert.equal(sentence, "the tests were not run: another test run held the shared test queue too long");
 });

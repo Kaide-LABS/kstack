@@ -38,3 +38,21 @@ test("a new project: the final message says in plain words what was made, where,
     await h.stop();
   }
 });
+
+for (const [fresh, expected] of [["no tests", /^## Finished[\s\S]*\*\*KStack cannot say that its tests pass\*\* \(the test command ran, but its output shows no test that ran\)/], ["failing", /^## Stopped before the end\n\nThe project's tests did not pass for a finished stage/]] as const) {
+  test(`a new project whose test file is of the kind "${fresh}" is not called tested`, { timeout: TEST_MS }, async () => {
+    const h = await startAgent({ fresh });
+    try {
+      const id = await h.open(await repo());
+      await say(h, id, "a small command line tool that counts the words in a text file and prints the total");
+      await go(h, id);
+      const end = (await approve(h, id)).text;
+      const message = end.slice(end.search(/^## (?:Finished|Stopped)/m));
+      if (process.env["KSTACK_SHOW"] !== undefined) await writeFile(`${process.env["KSTACK_SHOW"]}-${fresh.replace(" ", "-")}`, end);
+      assert.match(message, expected);
+      assert.doesNotMatch(message, /tests passed/i);
+    } finally {
+      await h.stop();
+    }
+  });
+}

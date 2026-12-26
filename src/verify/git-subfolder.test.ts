@@ -41,7 +41,7 @@ async function subfolder(t: TestContext): Promise<{ readonly top: string; readon
   await mkdir(dir, { recursive: true });
   await writeFile(join(top, "plan.md"), "the other plan\n");
   await writeFile(join(dir, "plan.md"), "the project's plan\n");
-  await writeFile(join(dir, "package.json"), '{"scripts":{"test":"node -e \\"process.exit(require(\'node:fs\').existsSync(\'plan.md\') ? 0 : 1)\\""}}\n');
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { test: `node -e "console.log('# pass 1'); process.exit(require('node:fs').existsSync('plan.md') ? 0 : 1)"` } }));
   git(top, "add", "-A");
   git(top, "commit", "-q", "-m", "start");
   return { top, dir, start: await revParse(dir, "HEAD") };

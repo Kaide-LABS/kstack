@@ -3,7 +3,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { renderOsaRunReport, type OsaRunReport } from "../osa/pipeline.ts";
+import { plainStop, renderOsaRunReport, type OsaRunReport } from "../osa/pipeline.ts";
 import { exampleOf, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
 import { FINDING_WORDS } from "../premortem/premortem.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
@@ -75,7 +75,7 @@ export async function stoppedMessage(cwd: string, osa: string, runId: string, re
       ? `The build paused after phase ${String(report.paused_after_phase)}.`
       : plain.length > 0
         ? plain.map((p) => inline(p.slice(0, 600))).join("\n\n")
-        : "KStack stopped on a technical problem.";
+        : plainStop(report.problems, report.exit_code);
   const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
   return ["## Stopped before the end", reason, "Work already saved stays in the folder.", ...(rest !== "" ? [rest] : [])].join("\n\n");
 }

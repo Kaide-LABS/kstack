@@ -18,7 +18,7 @@ const PASSED: Record<string, string> = {
   "node (tap)": "TAP version 13\n# Subtest: adds\nok 1 - adds\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n",
   "node (spec, coloured)": "\u001b[32m✔ adds \u001b[90m(0.4ms)\u001b[39m\u001b[39m\n\u001b[34mℹ tests 1\u001b[39m\n\u001b[34mℹ pass 1\u001b[39m\n\u001b[34mℹ fail 0\u001b[39m\n",
   tape: "TAP version 13\n# adds\nok 1 should be equal\n\n1..1\n# tests 1\n# pass  1\n\n# ok\n",
-  go: "ok  \texample.com/wc\t0.003s\n?   \texample.com/wc/cmd\t[no test files]\n",
+  go: "=== RUN   TestA\n--- PASS: TestA (0.00s)\nPASS\nok  \texample.com/wc\t0.003s\n?   \texample.com/wc/cmd\t[no test files]\n",
   cargo: "running 2 tests\ntest a ... ok\ntest b ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
   jest: "Test Suites: 1 passed, 1 total\nTests:       2 passed, 2 total\nSnapshots:   0 total\n",
   vitest: " Test Files  1 passed (1)\n      Tests  2 passed (2)\n   Start at  10:00:00\n",
@@ -42,6 +42,7 @@ const NO_TEST: Record<string, string> = {
   "node, a file without a test in it (node counts the file)": "TAP version 13\n# Subtest: a.test.js\nok 1 - a.test.js\n1..1\n# tests 1\n# pass 1\n# fail 0\n",
   "the same, for people": "✔ test/a.test.js (43.9ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0\n",
   "node, all skipped": "ok 1 - x # SKIP\n1..1\n# tests 1\n# pass 0\n# fail 0\n# skipped 1\n",
+  "go, all skipped": "=== RUN   TestA\n    x_test.go:3: no\n--- SKIP: TestA (0.00s)\nPASS\nok  \texample.com/wc\t0.004s\n",
   "go, no test files": "?   \texample.com/wc\t[no test files]\n",
   "go, no tests to run": "testing: warning: no tests to run\nPASS\nok  \texample.com/wc\t0.002s [no tests to run]\n",
   "cargo, none": "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
@@ -63,7 +64,7 @@ test("a failed test counts although the command hides it behind exit code 0", ()
 });
 
 test("a command that ended badly because there is nothing to test yet is not a failure; one whose code is broken is", () => {
-  for (const [code, output] of [[5, "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n"], [5, "no tests ran in 0.01s\n"], [1, "ImportError: Start directory is not importable: 'tests'\n"], [1, "Could not find 'test/*.test.js'\n"], [1, "pattern ./...: directory prefix . does not contain main module or its selected dependencies\n"], [101, "error: could not find `Cargo.toml` in `/x` or any parent directory\n"]] as const) {
+  for (const [code, output] of [[5, "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n"], [5, "no tests ran in 0.01s\n"], [5, "collected 0 items\n\n============================ no tests ran in 0.01s =============================\n"], [1, "ImportError: Start directory is not importable: 'tests'\n"], [1, "Could not find 'test/*.test.js'\n"], [1, "pattern ./...: directory prefix . does not contain main module or its selected dependencies\n"], [101, "error: could not find `Cargo.toml` in `/x` or any parent directory\n"]] as const) {
     assert.equal(readTestOutput(output, code), "no_tests", output);
   }
   for (const [code, output] of [[1, "Ran 0 tests in 0.000s\n\nFAILED (errors=1)\n"], [101, "error[E0308]: mismatched types\n"], [2, "1 error in 0.05s\n"], [1, ""]] as const) assert.equal(readTestOutput(output, code), "failed", output);

@@ -56,8 +56,8 @@ export interface FakeScenario {
   readonly stepAt?: number | string;
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
-  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. */
-  readonly fresh?: boolean;
+  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. `failing` and `no tests`: what its test file is like. */
+  readonly fresh?: true | "failing" | "no tests";
 }
 
 const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
@@ -171,7 +171,7 @@ class FakeWorld {
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
-    for (const rel of ["a-p1.txt", "b-p1.txt", ...(this.s.fresh === true ? Object.values(FRESH_FILES).flatMap((f) => Object.keys(f)) : [])]) {
+    for (const rel of ["a-p1.txt", "b-p1.txt", ...(this.s.fresh !== undefined ? Object.values(FRESH_FILES).flatMap((f) => Object.keys(f)) : [])]) {
       const text = await blobContentAt(dir, head, rel);
       if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
     }
@@ -187,15 +187,15 @@ class FakeWorld {
       written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
     } else {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
-      if (this.s.fresh === true) {
+      if (this.s.fresh !== undefined) {
         const files: FileRef[] = [];
-        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, content));
+        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, this.s.fresh === "failing" ? content.replace("(p), 3)", "(p), 4)") : this.s.fresh === "no tests" ? content.replace("def test_counts", "def counts") : content));
         extra.push(...files.slice(1));
         written = files[0] as FileRef;
       } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
     }
     const after = await git(dir, "rev-parse", "HEAD");
-    const fresh = this.s.fresh === true;
+    const fresh = this.s.fresh !== undefined;
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
       schema_version: 1, run_id: req.runId, phase: req.phase, turn_index: req.turnIndex, role: req.archetype as "executor" | "reviewer", provider: req.provider,
       model_tier: "high-volume-low-effort", started_at: "2026-12-01T10:00:00Z", completed_at: "2026-12-01T10:05:00Z",
@@ -221,7 +221,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
-  const fresh = s.fresh === true;
+  const fresh = s.fresh !== undefined;
   const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m unittest\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };

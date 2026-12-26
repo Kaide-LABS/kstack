@@ -258,8 +258,9 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   if (!pin.approved) return unspawned("could_not_start");
   // With NODE_TEST_CONTEXT (KStack itself started by a test) `node --test` would run nothing.
   const { NODE_TEST_CONTEXT: _outer, ...own } = testCommandEnv(input.env ?? processEnv());
-  // Python would leave __pycache__ folders in the person's project, and go would repeat a result it kept from somebody else's run.
-  const env = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1`.trim() };
+  // Python would leave __pycache__ folders in the person's project, and go would repeat a result it kept from somebody else's run,
+  // and without -v not say whether a test ran or was skipped.
+  const env = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1 -v`.trim() };
   if (!(await isResolvable(program, env))) return unspawned("could_not_start");
 
   const tested = await headOrNull(repoDir);

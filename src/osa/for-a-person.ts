@@ -2,8 +2,8 @@
 
 import type { FinalTests } from "./tests-passed.ts";
 
-/** What means nothing to the person: a run id, a commit or file hash, a phase's state mark. */
-export const INTERNAL_MARK = /[0-9a-f]{8}-[0-9a-f]{4}-|\b(?=[a-f]*\d)[0-9a-f]{7,64}\b|\b[A-Z]\d+_[A-Z_]{3,}\b/;
+/** What means nothing to the person: a run id, a commit or file hash, a phase's state mark, a function of KStack's own code. */
+export const INTERNAL_MARK = /[0-9a-f]{8}-[0-9a-f]{4}-|\b(?=[a-f]*\d)[0-9a-f]{7,64}\b|\b[A-Z]\d+_[A-Z_]{3,}\b|\b[a-z]\w*\(\)/;
 
 /** Whether the finished project's tests passed, in one sentence. The only place that says it to the person. */
 export function testsSentence(tests: FinalTests | undefined): string {

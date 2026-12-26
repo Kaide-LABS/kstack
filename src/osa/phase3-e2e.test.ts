@@ -256,7 +256,7 @@ async function fakeSuite(mode: Mode): Promise<{ argv: string[]; marker: string }
     'if (mode === "writes") fs.writeFileSync("gen-" + Date.now() + "-" + Math.random().toString(36).slice(2) + ".txt", "x");',
     'const code = mode === "fail" ? 1 : mode === "flag" ? (fs.existsSync("gate.flag") ? 0 : 1) : mode === "fail-after-first" ? (first ? 0 : 1) : 0;',
     'if (mode === "hang") setInterval(() => {}, 1000);',
-    "else process.exit(code);",
+    'else { console.log(code === 0 ? "# pass 1" : "# fail 1"); process.exitCode = code; }',
     "",
   ];
   await writeFile(script, lines.join("\n"), "utf8");

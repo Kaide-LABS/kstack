@@ -379,7 +379,7 @@ test("readOpenFindings: a secret-looking claim, location, command, output or reg
 test("suitePassesAtHead: the test script does not see a credential inherited from the parent, and the copy it runs in has no origin remote", async () => {
   const repoDir = await commitFiles(await tempGitRepo(), {
     "package.json": packageJson("node check-env.mjs"),
-    "check-env.mjs": 'import { execFileSync } from "node:child_process";\nconst remotes = execFileSync("git", ["remote"], { encoding: "utf8" }).trim();\nprocess.exit(process.env.PREMORTEM_FAKE_API_KEY === undefined && remotes === "" ? 0 : 1);\n',
+    "check-env.mjs": 'import { execFileSync } from "node:child_process";\nconst remotes = execFileSync("git", ["remote"], { encoding: "utf8" }).trim();\nconsole.log("# pass 1");\nprocess.exit(process.env.PREMORTEM_FAKE_API_KEY === undefined && remotes === "" ? 0 : 1);\n',
   });
   execFileSync("git", ["remote", "add", "origin", repoDir], { cwd: repoDir });
   process.env["PREMORTEM_FAKE_API_KEY"] = "fake-test-value";

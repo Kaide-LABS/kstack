@@ -2724,7 +2724,7 @@ export function plainStop(_problems: readonly string[], exitCode: number, stopRe
     case ExitCode.ISOLATION_LEAK:
       return "One AI tool passed along its private reasoning instead of just its results, which the build forbids, so it was stopped.";
     case ExitCode.TESTS_NOT_PASSED:
-      return "The project's tests did not pass for a finished stage, even after one fix attempt, so the build stopped with its tests unverified. All work is kept and the build can be carried on.";
+      return "The project's tests did not pass for a finished stage, even after one fix attempt, so the build stopped. All work is kept and the build can be carried on.";
     case ExitCode.LIGHT_RISK_STOP:
       return "This build runs light, and a file changed in a risky area or outside the paths its intake declared, so the stage was not accepted and the build stopped. All work is kept. Carry the build on from osa_build with level full, or with accept_light_risk to accept those paths.";
     case ExitCode.AC_MAPPING_INCOMPLETE:

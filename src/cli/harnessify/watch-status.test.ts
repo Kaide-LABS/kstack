@@ -18,8 +18,7 @@ test("AC4: watch on a completed run exits 0 with a DONE line carrying verificati
   const run = await makeFakeRun();
   t.after(() => run.cleanup());
   await run.appendEvent("run_started", { files: 0 });
-  await run.suite("passed");
-  await run.finish({ ok: true, review: "different model family" });
+  await run.finish({ ok: true, review: "different model family", tests: "passed" });
   const d = capturingDeps(run.runsDir);
   assert.equal(await runHarnessify(["watch", run.runId], d), 0);
   const last = lastLine(d.outText());

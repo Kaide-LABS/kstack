@@ -28,8 +28,7 @@ test("events plus a completed final state give completed", async (t) => {
   t.after(() => run.cleanup());
   await run.appendEvent("run_started");
   await run.appendEvent("seats_resolved");
-  await run.suite("passed");
-  await run.finish({ ok: true, review: "different model family", stage: "summary" });
+  await run.finish({ ok: true, review: "different model family", stage: "summary", tests: "passed" });
   const s = await readRunSnapshot(run.runsDir, run.runId);
   assert.ok(s);
   assert.equal(s.status, "completed");

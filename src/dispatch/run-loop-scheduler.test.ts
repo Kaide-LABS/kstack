@@ -324,15 +324,15 @@ function fakeBaselineSuite(calls: { count: number }): (input: RunTestSuiteInput)
   };
 }
 
-test("the baseline test run goes through the shared test queue exactly once", async () => {
+test("the baseline and the run on the finished files each go through the shared test queue exactly once", async () => {
   const repoDir = await tempGitRepo();
   const queue = { queued: 0 };
   const suite = { count: 0 };
   const scheduler = countingScheduler({}, queue);
   const report = await runOsaCommand(PIPELINE_OPTS(repoDir), pipelineDeps(repoDir, { scheduler, runTestSuiteFn: fakeBaselineSuite(suite) }));
   assert.equal(report.stage, "done", report.problems.join("; "));
-  assert.equal(queue.queued, 1);
-  assert.equal(suite.count, 1);
+  assert.equal(queue.queued, 2);
+  assert.equal(suite.count, 2);
 });
 
 test("a queue timeout at the baseline records no passed baseline, and the build goes on without it", async () => {

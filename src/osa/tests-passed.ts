@@ -25,9 +25,9 @@ const SUMMARIES: readonly (readonly [RegExp, (m: RegExpMatchArray) => readonly [
   [/^\s*(?:# |ℹ )?(?:fail +(\d+)|(\d+) fail(?:ing)?)$/gm, (m) => [Number(m[1] ?? m[2]), Number(m[1] ?? m[2])]],
   // node --test counts a file that holds no test as one test, named after the file
   [/^(?:ok \d+ - |✔ )\S+\.[cm]?[jt]sx?(?: \([\d.]+ms\))?$/gm, () => [-1, 0]],
-  // go (one line for each package), cargo
-  [/^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?!.*\[no tests to run\])/gm, () => [1, 0]],
-  [/^(?:--- FAIL: |FAIL\s+\S+\s)/gm, () => [1, 1]],
+  // go (with -v, see test-runner.ts: its "ok" line for a package does not tell that every test was skipped), cargo
+  [/^--- PASS: /gm, () => [1, 0]],
+  [/^(?:--- FAIL: |FAIL[ \t]+\S+[ \t](?!\[setup failed\]))/gm, () => [1, 1]],
   [/^test result: \w+\. (\d+) passed; (\d+) failed/gm, (m) => [Number(m[1]) + Number(m[2]), Number(m[2])]],
   // maven and gradle, dotnet, rspec, phpunit, minitest, deno
   [/Tests run: (\d+), Failures: (\d+), Errors: (\d+)(?:, Skipped: (\d+))?/g, (m) => [Number(m[1]) - Number(m[4] ?? 0), Number(m[2]) + Number(m[3])]],
@@ -39,7 +39,7 @@ const SUMMARIES: readonly (readonly [RegExp, (m: RegExpMatchArray) => readonly [
 ];
 
 /** What the runners say when they end with an error only because there is nothing to test yet, as in a new project. */
-const NOTHING_TO_TEST = /^NO TESTS RAN$|^no tests ran in |Start directory is not importable|^Could not find '|does not contain main module|go\.mod file not found|could not find `Cargo\.toml`/m;
+const NOTHING_TO_TEST = /^NO TESTS RAN$|^(?:=+ )?no tests ran in |Start directory is not importable|^Could not find '|does not contain main module|go\.mod file not found|could not find `Cargo\.toml`/m;
 
 /** What a run that ended by itself shows. Only `passed` is a pass, and it needs a test that ran: an exit code alone says nothing about tests. */
 export function readTestOutput(output: string, exitCode: number): Extract<SuiteRunResult, "passed" | "failed" | "no_tests"> {
@@ -53,7 +53,7 @@ export function readTestOutput(output: string, exitCode: number): Extract<SuiteR
     failed += f;
   }
   if (failed > 0) return "failed";
-  if (exitCode !== 0) return NOTHING_TO_TEST.test(text) ? "no_tests" : "failed";
+  if (exitCode !== 0) return ran <= 0 && NOTHING_TO_TEST.test(text) ? "no_tests" : "failed";
   return ran > 0 ? "passed" : "no_tests";
 }
 
