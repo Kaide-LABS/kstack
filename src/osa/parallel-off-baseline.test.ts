@@ -53,6 +53,8 @@ function git(repo: string, ...args: string[]): string {
 
 function configWith(tests: Record<string, unknown>): OsaConfig {
   return OsaConfig.parse({
+    // Off, as it was when the golden was recorded: so this is also the proof that a run with the discussion off is byte for byte what it was before tasks were graded.
+    spec: { discussion: { enabled: false } },
     providers: { pair: ["codex-cli", "claude-code"] },
     // The baseline was recorded before the adversarial reviewer existed; "standard" is the earlier reviewer prompt exactly (src/dispatch/review-style.test.ts),
     // so this test keeps proving that the sequential path is unchanged. The adversarial reviewer's own runs are in review-style-run.test.ts.

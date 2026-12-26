@@ -119,6 +119,11 @@ Commands:
                                             command) to paste into any other MCP client.
 `;
 
+/** What a run from the terminal needs beside the real defaults: its id, and a way to say one line while it works. Not stdout, which `--json` keeps for the report. */
+export function terminalDeps(runId: string, err: { write(text: string): unknown }): { readonly runId: string; readonly say: (line: string) => void } {
+  return { runId, say: (line) => void err.write(`${line.replaceAll("**", "")}\n`) };
+}
+
 /**
  * The MCP server entry for clients `osa setup` does not configure (everything except Claude Code): the JSON block most clients accept under
  * `mcpServers`, and the equivalent Claude Code command. The path is this installation's own entry file, so it keeps working however npm laid it out.
@@ -1023,7 +1028,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           pollIntervalMs: DEFAULT_CANCEL_POLL_MS,
           err: process.stderr,
           now: () => new Date(),
-          run: (abort) => runCancelScope(abort.signal, () => runOsaCommand(command, { runId, say: (line) => void process.stderr.write(`${line.replaceAll("**", "")}\n`) })),
+          run: (abort) => runCancelScope(abort.signal, () => runOsaCommand(command, terminalDeps(runId, process.stderr))),
           print: async (r) => writeFlushed(process.stdout, command.json ? safeJson(r) : redactText(renderOsaRunReport(r, await readTestsState(join(command.repoDir, ".osa", "runs", runId))))),
           notifyEnabled: async () => notifyFlag || (await loadNotifyConfig(command.repoDir, process.stderr)),
           notifier: realNotifier(),
