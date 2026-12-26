@@ -713,7 +713,7 @@ export interface BuildOutcome {
   readonly partsDecision?: { readonly parallel: boolean; readonly reason: string | null } | null;
   /** What the reviewer's hand-over records say, one line per review turn; [] when no review left a record. */
   readonly reviewSaid?: readonly string[];
-  /** The result of every test run on the joined work, in order. */
+  /** The result of every test run on the joined work, in order; for a finished build the last one is on the finished files, after the review. */
   readonly suiteResults?: readonly string[];
   /** The repair turns that ran after joining. */
   readonly repairTurns?: number;

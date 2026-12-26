@@ -30,3 +30,15 @@ test("before the approval the person reads what two builders at the same time ca
   assert.match(capped, /switched on, but this build will not use them, because a token limit is set\./);
   assert.match(unchecked, /switched on, but this build will not use them, because the parallel-parts gate record is not valid[^\n]*README says how to pass this check/);
 });
+
+test("a large task with two builders: before the approval each extra cost is said once, the debate's in calls already made; with neither, neither", { timeout: TEST_MS }, async () => {
+  const LARGE = { grade: "large", separateParts: 5, unknowns: 4, outsideServices: 1, code: "new", reason: "r" };
+  const [both, neither] = await Promise.all([gateText({ parts: true, grade: LARGE }), gateText({ grade: { ...LARGE, grade: "small" } })]);
+  const [plan, gate] = both.split("## Ready to build?");
+  const times = (text: string | undefined, re: RegExp): number => [...(text ?? "").matchAll(re)].length;
+  assert.equal(times(plan, /The debate costs more: usually 6 more AI calls/g), 1);
+  assert.equal(times(gate, /The debate about the plan has already taken 6 more AI calls, not counting repeated ones\./g), 1);
+  assert.equal(times(gate, /more AI calls/g), 1);
+  assert.equal(times(gate, /up to four times as many builder turns/g), 1);
+  assert.doesNotMatch(neither.split("## Ready to build?")[1] ?? "", /debate about the plan has|Two builders/);
+});

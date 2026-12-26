@@ -31,7 +31,7 @@ import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { checkParallelGate, runningBuildStamp } from "../osa/parallel-gate.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
-import { setAsideWrittenSpec } from "../osa/spec-discussion-store.ts";
+import { finishedDebateCalls, setAsideWrittenSpec } from "../osa/spec-discussion-store.ts";
 import type { DiscussionChoice } from "../osa/process-level.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
@@ -578,6 +578,12 @@ export class AcpSession {
     return `${who}\n${time} Your own AI subscriptions or credits pay; KStack cannot tell the price in advance. ${limit}`;
   }
 
+  /** What the debate has cost on top, said once more in numbers with the other costs before the approval. Empty when the run has had none. */
+  private async debateTaken(runId: string): Promise<string> {
+    const calls = await finishedDebateCalls(this.cwd, runId);
+    return calls === 0 ? "" : `\nThe debate about the plan has already taken ${String(calls)} more AI call${calls === 1 ? "" : "s"}, not counting repeated ones.`;
+  }
+
   /** What `build.parallel` means for this build, said before it is approved: whether it will be used, and what it can cost. Empty when it is off. */
   private async twoBuildersNote(): Promise<string> {
     const config = this.deps.pipeline?.config ?? (await loadOsaConfig(this.cwd)).config;
@@ -668,7 +674,7 @@ export class AcpSession {
       if (startable) L.push(`To build, each one needs your decision: say \`approve with risks\` to accept all of them, or decide one by one in one message, for example with your own words instead of \`<...>\`:\n\`\`\`\naccept 1\ncorrect 2: ${EXAMPLE_CORRECTION}\napprove\n\`\`\``);
     }
     if (startable && MARK.test(L.join())) L.push(HARMLESS_TEXT);
-    L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes.") + (await this.twoBuildersNote()));
+    L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes.") + (await this.debateTaken(status.run_id)) + (await this.twoBuildersNote()));
     L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about ${rewriteCalls} and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
