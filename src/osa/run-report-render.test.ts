@@ -17,13 +17,13 @@ function report(over: Partial<OsaRunReport> = {}): OsaRunReport {
 }
 
 test("finished OK: says so, with no stop wording and no approval question", () => {
-  const text = renderOsaRunReport(report(), "passed");
+  const text = renderOsaRunReport(report({ tests: { state: "passed", reason: null } }));
   assert.match(text, /^harnessify run -- FINISHED OK \(run 1111/);
   assert.doesNotMatch(text, /STOPPED|FAILED|Ready to build|Next:/);
 });
 
 test("failed build: names the stage, the first problem line, the exit code and the next command; never 'locked' or 'Ready to build?'", () => {
-  const text = renderOsaRunReport(report({ ok: false, exit_code: ExitCode.RUN_HALTED, stage: "build", build: { ok: false, exit_code: 11, phases_run: 1, final_state: "D1_RUN_ERRORED" }, problems: ["phase 2 dispatch failed\nsecond line", "later problem"] }), "passed");
+  const text = renderOsaRunReport(report({ ok: false, exit_code: ExitCode.RUN_HALTED, stage: "build", build: { ok: false, exit_code: 11, phases_run: 1, final_state: "D1_RUN_ERRORED" }, problems: ["phase 2 dispatch failed\nsecond line", "later problem"] }));
   const lines = text.split("\n");
   assert.equal(lines[0], `harnessify run -- FAILED while building (exit 11, run ${ID})`);
   assert.equal(lines[1], "First problem: phase 2 dispatch failed");
@@ -51,13 +51,15 @@ test("cancelled: says cancelled, that nothing further was started, and the carry
 
 test("unverified: a finished build whose tests were not run or were inconclusive says so plainly and never reads as a pass", () => {
   for (const view of ["unverified", "flaky", "not recorded"] as const) {
-    const text = renderOsaRunReport(report(), view);
+    const ended = report({ tests: { state: view, reason: "why" } });
+    const text = renderOsaRunReport(ended);
     assert.match(text, /^harnessify run -- FINISHED, TESTS NOT VERIFIED/, view);
     assert.match(text, /Tests: NOT verified \(/, view);
     assert.doesNotMatch(text, /FINISHED OK|tests: passed|Tests: passed/i, view);
-    assert.equal(endStateOf(report(), view), "unverified");
+    assert.equal(endStateOf(ended), "unverified");
   }
-  assert.equal(endStateOf(report({ build: null }), "not recorded"), "finished", "a run with no build has no tests to verify");
+  assert.equal(endStateOf(report()), "unverified", "a report that says nothing about tests is not a pass");
+  assert.equal(endStateOf(report({ build: null })), "finished", "a run with no build has no tests to verify");
 });
 
 test("a failed final check is reported as failed at the final check, with the summary to read", () => {

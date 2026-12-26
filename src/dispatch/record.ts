@@ -176,7 +176,7 @@ export interface TurnIdentity {
 export function groundTurnIdentity(draft: HandoffRecord, identity: TurnIdentity): { readonly record: HandoffRecord; readonly warnings: readonly string[] } {
   const warnings: string[] = [];
   const check = (field: string, written: string | number, actual: string | number): void => {
-    if (written !== actual) warnings.push(`The turn's hand-over record said ${field} ${JSON.stringify(written)}; OSA recorded ${JSON.stringify(actual)}, the value of the turn itself.`);
+    if (written !== actual) warnings.push(`The turn's hand-over record said ${field} ${JSON.stringify(written)}; KStack recorded ${JSON.stringify(actual)}, the value of the turn itself.`);
   };
   check("run_id", draft.run_id, identity.runId);
   check("phase", draft.phase, identity.phase);

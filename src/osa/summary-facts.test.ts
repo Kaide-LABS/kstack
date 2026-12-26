@@ -205,8 +205,8 @@ test("the run summary of a carried-on run reports each stage's tests and review 
       ],
     }),
   );
-  assert.match(text, /- Stage 1: passed at aaaaaaaaaaaa\./);
-  assert.match(text, /- Stage 2: did not pass at bbbbbbbbbbbb \(failed \(new/);
+  assert.match(text, /- Stage 1: passed\./);
+  assert.match(text, /- Stage 2: did not pass \(failed \(new/);
   assert.match(text, /## Review\n- Stage 1: a different AI reviewed this stage\.\n- Stage 2: the reviewer did not run for this stage/);
   assert.match(text, /A different AI reviewed 1 of 2 build stage\(s\); the others were not reviewed/);
   assert.doesNotMatch(text, /Every build stage was written by one AI and reviewed by a different one/);

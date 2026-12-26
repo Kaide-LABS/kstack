@@ -144,6 +144,13 @@ function rangeOf(turns: readonly TurnLedgerEntry[]): Item["range"] {
   return from === undefined || to === undefined ? null : { from, to };
 }
 
+/** The result of a test run in the words of the last message: what nobody can say is not said as a failure. */
+function testsWords(result: string, skipped: unknown): string {
+  if (result === "no_tests") return "no tests yet";
+  if (result === "could_not_start") return "KStack could not run them on this computer, so it cannot say";
+  return `${inline(result)}${typeof skipped === "number" ? `, ${String(skipped)} skipped` : ""}`;
+}
+
 export class RunFollower {
   readonly runId: string;
   private readonly repoDir: string;
@@ -263,7 +270,7 @@ export class RunFollower {
         await this.showPlan();
         return;
       case "test_suite_run":
-        await say(d["kind"] === "baseline" ? `Tests before the build: ${inline(String(d["result"]))}.` : `Tests after phase ${phase}: ${inline(String(d["result"]))}.`);
+        await say(`${d["kind"] === "baseline" ? "Tests before the build" : `Tests after phase ${phase}`}: ${testsWords(String(d["result"]), d["skipped"])}.`);
         return;
       case "turn_retried":
         await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${inline(String(d["reason"]))}).`);

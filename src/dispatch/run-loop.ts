@@ -40,7 +40,7 @@ import type { TurnSession } from "../domain/session.ts";
 import { newSessionId } from "../domain/session.ts";
 import type { TurnLedgerEntry, TurnState } from "./turn-ledger.ts";
 import { readTurnLedger, upsertTurnLedgerEntry } from "./turn-ledger.ts";
-import type { PhaseSuiteGate, SuiteVerdict } from "./suite-gate-types.ts";
+import type { PhaseSuiteGate, SuiteVerdict, UnverifiedReason } from "./suite-gate-types.ts";
 import type { Lease, ProviderHealth, Scheduler } from "./scheduler.ts";
 import { FALLBACK_KINDS } from "./scheduler.ts";
 import { buildTakeoverNote, takeoverFacts } from "./takeover-note.ts";
@@ -127,15 +127,23 @@ export interface RunTests {
   readonly state: "passed" | "flaky" | "unverified" | "not_passed";
   readonly commit: string | null;
   readonly reason: string | null;
+  /** Tests the runner skipped in a run that passed. Absent when there were none. */
+  readonly skipped?: number;
 }
 
-export const UNVERIFIED_SENTENCES: Record<"no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout", string> = {
+export const UNVERIFIED_SENTENCES: Record<UnverifiedReason, string> = {
   no_command: "no test command is configured or detected for this run",
   unknown_command: "the project's test command could not be identified",
   not_approved: "the test command was not approved",
-  store_unreadable: "OSA could not read its test-suite record",
-  queue_timeout: "The tests were not run: another test run held the shared test queue too long.",
+  store_unreadable: "KStack could not read its own record of the test runs",
+  queue_timeout: "the tests were not run: another test run held the shared test queue too long",
+  no_tests: "the test command ran, but its output shows no test that ran",
+  could_not_start: "the test command could not be started on this computer",
 };
+
+export function unverifiedSentence(verdict: Extract<SuiteVerdict, { kind: "unverified" }>): string {
+  return verdict.note?.replace(/\.$/, "") ?? UNVERIFIED_SENTENCES[verdict.reason];
+}
 
 const BASELINE_WORDS = { pre_existing: "pre-existing", new: "new", cannot_compare: "could not compare", cannot_tell: "cannot tell" } as const;
 
@@ -144,7 +152,7 @@ type GateVerdictOtherThanFailure = Exclude<SuiteVerdict, { kind: "not_passed" }>
 function suiteReviewFor(verdict: GateVerdictOtherThanFailure): SuiteReview {
   if (verdict.kind === "passed") return { kind: "passed", commit: verdict.testedCommit, durationMs: verdict.durationMs };
   if (verdict.kind === "flaky") return { kind: "flaky", commit: verdict.testedCommit, flakyTests: verdict.flakyTests };
-  return { kind: "unverified", reason: UNVERIFIED_SENTENCES[verdict.reason] };
+  return { kind: "unverified", reason: unverifiedSentence(verdict) };
 }
 
 /** What the reviewer is told about a suite that did not pass (SS1): which tests, how they compare with the baseline, and what the re-run did. */
@@ -160,15 +168,15 @@ function failedSuiteReview(verdict: Extract<SuiteVerdict, { kind: "not_passed" }
   };
 }
 
-/** A failed or timed-out suite still goes to the reviewer; a cancelled one or one that never started does not (there is nothing to tell the reviewer). */
+/** A failed or timed-out suite still goes to the reviewer; a cancelled one does not (there is nothing to tell the reviewer). */
 function reviewableFailure(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>): boolean {
   return verdict.result === "failed" || verdict.result === "timed_out";
 }
 
 function testsFor(verdict: GateVerdictOtherThanFailure): RunTests {
-  if (verdict.kind === "passed") return { state: "passed", commit: verdict.testedCommit, reason: null };
+  if (verdict.kind === "passed") return { state: "passed", commit: verdict.testedCommit, reason: null, ...(verdict.skipped !== undefined ? { skipped: verdict.skipped } : {}) };
   if (verdict.kind === "flaky") return { state: "flaky", commit: verdict.testedCommit, reason: `flaky: ${verdict.flakyTests.join(", ") || "tests not named"}` };
-  return { state: "unverified", commit: null, reason: UNVERIFIED_SENTENCES[verdict.reason] };
+  return { state: "unverified", commit: null, reason: unverifiedSentence(verdict) };
 }
 
 function notPassedTests(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>): RunTests {
@@ -232,6 +240,8 @@ export interface RunDispatchDeps {
    * stopped). Absent = that turn's note is exactly what it was.
    */
   readonly turnNote?: string;
+  /** A note added to the prompt of every turn: what a builder in a copy of the project must know (see parts-swarm.ts). */
+  readonly projectNote?: string;
   /** Tests only: overrides the build-turn stall window, poll interval and hard ceiling resolved from the config. */
   readonly monitorOverride?: { readonly stallMs?: number; readonly pollMs?: number; readonly ceilingMs?: number; readonly busyChildMs?: number; readonly churnChildMs?: number };
   /** Tests only: generates build-turn session ids instead of {@link newSessionId}. Used only for providers whose support is caller-chosen. */
@@ -577,6 +587,7 @@ interface DispatchOneAttemptInput {
   /** The reviewer's expected next-artifact path, computed once per run (PHASE_4_SPEC.md §6.4, new). */
   readonly nextArtifactPath: string;
   readonly retryNote: string | null;
+  readonly projectNote?: string;
   /**
    * This build's own customized loopr Step 11/12 prompt content, sanitized and selected for
    * `slot.archetype` by the caller (`runTurnLoop` reads and sanitizes both paths at most once per
@@ -837,7 +848,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
             retryNote: input.retryNote,
           })
         : null;
-  const prompt =
+  const slotPrompt =
     handoverPrompt ??
     buildPromptForSlot({
     slot,
@@ -874,6 +885,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
     nextPhaseShape,
     reviewerStyle: reviewerStyleOf(config),
     });
+  const prompt = input.projectNote === undefined ? slotPrompt : `${slotPrompt}\n\n${input.projectNote}`;
   const req: TurnRequest = {
     runId: config.run_id,
     phase: config.phase,
@@ -1353,6 +1365,7 @@ async function runTurnLoop(
       ...(deps?.monitorOverride !== undefined ? { monitorOverride: deps.monitorOverride } : {}),
       ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
       ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
+      ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
       ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(args.index) } : {}),
       ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
       ...(builderPart !== undefined ? { part: builderPart } : {}),
@@ -1602,7 +1615,7 @@ async function runTurnLoop(
     if (work !== undefined) {
       if (!cutOffWorkUsable(work)) {
         throw new InternalError(
-          `The unfinished turn of phase ${String(config.phase)} has ${String(work.unproven.length)} commit(s) that OSA cannot show belong to it (${work.why ?? "unproven"}), and no person accepted them. Nothing was run.`,
+          `The unfinished turn of phase ${String(config.phase)} has ${String(work.unproven.length)} commit(s) that KStack cannot show belong to it (${work.why ?? "unproven"}), and no person accepted them. Nothing was run.`,
           { base: work.base, unproven: work.unproven },
         );
       }
@@ -1864,6 +1877,7 @@ async function runTurnLoop(
         ...(deps?.monitorOverride !== undefined ? { monitorOverride: deps.monitorOverride } : {}),
         ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
         ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
+        ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
         ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(index) } : {}),
         ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
         ...(builderPart !== undefined ? { part: builderPart } : {}),

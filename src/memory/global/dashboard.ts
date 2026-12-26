@@ -179,13 +179,13 @@ export function renderDashboard(data: DashboardData): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Harnessify memory</title>
+<title>KStack memory</title>
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
 <main>
-<h1>Harnessify memory</h1>
-<p class="sub">What Harnessify remembers across your projects. This page is a snapshot from ${generated}; it reads nothing and sends nothing.</p>
+<h1>KStack memory</h1>
+<p class="sub">What KStack remembers across your projects. This page is a snapshot from ${generated}; it reads nothing and sends nothing.</p>
 <table>
 <thead><tr><th>Project</th><th>Facts</th><th>Last change</th></tr></thead>
 <tbody id="projects"></tbody>
@@ -258,7 +258,7 @@ export function importExport(fileText: string, opts: { readonly dbPath?: string;
     throw new UsageError("memory import: the file is not valid JSON.");
   }
   const parsed = ExportFile.safeParse(raw);
-  if (!parsed.success) throw new UsageError("memory import: the file is not an Harnessify memory export (expected format osa-memory-export, version 1).");
+  if (!parsed.success) throw new UsageError("memory import: the file is not an KStack memory export (expected format osa-memory-export, version 1).");
   let saved = 0;
   let deduped = 0;
   let refused = 0;

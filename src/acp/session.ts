@@ -22,11 +22,11 @@
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
+import { hasEvent } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
 import { UnclearedPartError } from "../osa/unstarted-parts.ts";
-import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
-import { renderOsaRunReport } from "../osa/pipeline.ts";
+import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import { finishedMessage, stoppedMessage } from "./end-message.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
@@ -47,12 +47,12 @@ import { checkClaudeSettings } from "../util/claude-settings.ts";
 import { EXAMPLE_MODELS } from "../adapters/model-words.ts";
 import { CHAT_ROLES, namesNotKnown, readRoleWords } from "./role-words.ts";
 import type { ChatRole, ChatRoles, RoleWords } from "./role-words.ts";
-import { endOfRun, forChat, wayOutOf } from "./chat-text.ts";
+import { forChat, wayOutOf } from "./chat-text.ts";
 import { claimFolder } from "./folder-claim.ts";
 import type { FolderClaim } from "./folder-claim.ts";
 import { CODE_LENGTH, EXAMPLE_CORRECTION, isRemark, isReplyWord, isRewrite, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem, speaksOfApproval } from "./prompt.ts";
 import type { ParsedPrompt } from "./prompt.ts";
-import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
+import { hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
 import { planUpdate, RunFollower, STAGE, textUpdate } from "./progress.ts";
 import type { AcpUsage, SendUpdate } from "./progress.ts";
 import { writeSessionRecord } from "./session-store.ts";
@@ -854,9 +854,8 @@ export class AcpSession {
   private async endMessage(status: StatusOutput): Promise<string> {
     const report = status.report as OsaRunReport | null;
     if (report === null || typeof report !== "object") return `The run has ended:\n\n${quote(forChat(status.message))}\n\n${await this.nextStep(status, status.message)}`;
-    const text = endOfRun(renderOsaRunReport(report, await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`)));
-    if (status.state === "finished") return `## Finished\n${codeBlock(text)}`;
-    return `## Stopped before the end\n${codeBlock(text)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
+    if (status.state === "finished") return finishedMessage(this.cwd, osaDir(this.cwd), status.run_id, report);
+    return `${await stoppedMessage(this.cwd, osaDir(this.cwd), status.run_id, report)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
   }
 
   /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */

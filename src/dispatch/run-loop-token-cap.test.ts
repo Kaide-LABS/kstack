@@ -428,7 +428,7 @@ function pipelineDeps(repoDir: string, extra: Partial<OsaDeps>): OsaDeps {
     io: { show: () => undefined, choose: () => Promise.resolve("lock"), edit: () => Promise.resolve() },
     interactive: true,
     runId: PIPELINE_RUN_ID,
-    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "0"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
+    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "console.log('# pass 1')"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
     textCall: fakeModel().call,
     research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
     trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },
@@ -451,7 +451,7 @@ test("(f) pipeline wiring: providers.maxRunTokens reaches the run's scheduler as
     return { ok: true, exitCode: 0, turns: [], halt: null, problems: [], warnings: [] };
   };
   const repoDir = await tempGitRepo();
-  const withCap = OsaConfig.parse({ providers: { maxRunTokens: WIRING_CAP }, tests: { command: [process.execPath, "-e", "0"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } });
+  const withCap = OsaConfig.parse({ providers: { maxRunTokens: WIRING_CAP }, tests: { command: [process.execPath, "-e", "console.log('# pass 1')"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } });
   await runOsaCommand(PIPELINE_OPTS(repoDir), pipelineDeps(repoDir, { config: withCap, drive: { runDispatchFn: dispatch } }));
   assert.ok(seen.length >= 1, "the fake dispatch should have run");
   assert.deepEqual(seen[0], { maxRunTokens: WIRING_CAP, capped: true });

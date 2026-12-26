@@ -5,6 +5,11 @@
 // Every collaborator that touches the outside world (model calls, terminal, clock) is injected, so the
 // whole pipeline is testable with fakes and no provider CLI.
 
+import { aboutOwnWork } from "./for-a-person.ts";
+import { howToTry } from "./how-to-try.ts";
+import { finalTests, type FinalTests } from "./tests-passed.ts";
+import { isRecordedTestCommand, recordNamedTestCommand, specNamedTestCommand } from "./spec-test-command.ts";
+import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -67,7 +72,7 @@ import type { NudgeIO } from "./terminal.ts";
 import { changedApprovedSpecFiles, writeSpecGate, verifyApprovedSpecIntact, verifySpecGate } from "./spec-gate.ts";
 import type { SpecGateRecord } from "./spec-gate.ts";
 import { planBuildResume } from "./build-resume.ts";
-import { archiveStaleBuildMarker } from "./stale-marker.ts";
+import { archiveStaleBuildMarker, keepMarkerWithRun } from "./stale-marker.ts";
 import { readResumeState, writeResumeState } from "./resume-state.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines } from "./spec-risky.ts";
 import type { ApprovedSpecRead } from "./spec-risky.ts";
@@ -339,6 +344,8 @@ export interface OsaRunReport {
    * (`--accept-light-risk`, or `accept_light_risk` with level light at the approval gate) continues it as light, or it continues as full.
    */
   readonly light_risk?: { readonly refused: true; readonly hard: boolean; readonly message: string; readonly reasons: readonly string[] };
+  /** Whether the tests passed on the finished files (see tests-passed.ts): the one answer every message reads. Absent until a build has ended. */
+  readonly tests?: FinalTests;
   /** Repo-relative path of the plain-language run summary, or `null`. */
   readonly summary_path: string | null;
   readonly warnings: readonly string[];
@@ -454,7 +461,7 @@ interface StopTracker {
 }
 
 const MEASUREMENT_FLUSH_WAIT_MS = 5_000;
-const MEASUREMENT_FLUSH_TIMEOUT_WARNING = "Harnessify could not finish writing this run's measurement record in time; the build itself was not affected.";
+const MEASUREMENT_FLUSH_TIMEOUT_WARNING = "KStack could not finish writing this run's measurement record in time; the build itself was not affected.";
 
 /** Ends every stage still open as stopped, then waits a bounded time for pending measurement writes; a hung write never holds up the run. */
 async function closeMeasurements(track: StopTracker): Promise<void> {
@@ -485,7 +492,7 @@ async function closeMeasurements(track: StopTracker): Promise<void> {
 async function reportTestCommandDrift(repoDir: string, pin: TestCommandPin, config: OsaConfig, events: EventSink, warnings: string[], phase: number): Promise<void> {
   try {
     for (const drift of await checkTestCommandDrift(repoDir, pin, config, phase)) {
-      warnings.push(`The approved test command or the script it runs changed during the build (${drift.kind}, phase ${String(phase)}); Harnessify keeps using the approved command.`);
+      warnings.push(`The approved test command or the script it runs changed during the build (${drift.kind}, phase ${String(phase)}); KStack keeps using the approved command.`);
       await events.emit("test_command_changed", { kind: drift.kind, phase });
     }
   } catch {
@@ -493,8 +500,10 @@ async function reportTestCommandDrift(repoDir: string, pin: TestCommandPin, conf
   }
 }
 
-async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig, events: EventSink): Promise<TestCommandPin> {
-  const pin = createPin(runId, await resolveTestCommand(repoDir, config), config, new Date());
+async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig, events: EventSink, named: string[] | null = null): Promise<TestCommandPin> {
+  let resolution = await resolveTestCommand(repoDir, config);
+  if (named !== null) resolution = { status: "detected", argv: named, source: "spec", script: null };
+  const pin = createPin(runId, resolution, config, new Date());
   await writePin(repoDir, pin);
   await events.emit("test_command_pinned", { status: pin.status, source: pin.source });
   return pin;
@@ -504,13 +513,19 @@ async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig,
 async function loadSavedTestPin(repoDir: string, runId: string, warnings: string[], unreadable: { value: boolean }): Promise<TestCommandPin | null> {
   try {
     const pin = await readPin(repoDir, runId);
+    // Whatever the saved file says about where its command comes from: once the spec named one, no other runs.
+    if (pin !== null && pin.argv !== null && (pin.source === "spec" || (await specNamedTestCommand(repoDir, runId))) && !(await isRecordedTestCommand(repoDir, runId, pin.argv))) {
+      unreadable.value = true;
+      warnings.push("The saved test command is no longer the one the spec named and you were shown, so it is not run and the tests are unverified.");
+      return null;
+    }
     if (pin !== null) return pin;
   } catch {
     unreadable.value = true;
     warnings.push("The test command saved for this run could not be read, so its tests are unverified; the saved file was left unchanged.");
     return null;
   }
-  warnings.push("This run was started by an earlier Harnessify version and has no saved test command, so its tests are unverified.");
+  warnings.push("This run was started by an earlier KStack version and has no saved test command, so its tests are unverified.");
   return null;
 }
 
@@ -530,7 +545,8 @@ async function refreshSavedLimit(repoDir: string, pin: TestCommandPin, config: O
 
 /** One line after the baseline: the phase limit that is in force when the user set none (the fallback is stated, not silent). */
 async function noteScaledLimit(repoDir: string, runId: string, pin: TestCommandPin, warnings: string[]): Promise<void> {
-  if (pinLimitIsExplicit(pin)) return;
+  // A command the spec named has no baseline by design, so there is nothing to say about one.
+  if (pinLimitIsExplicit(pin) || pin.source === "spec") return;
   try {
     const limit = phaseLimit(pin, (await readSuiteRuns(repoDir, runId))?.runs ?? null);
     if (limit.fallbackReason !== null) warnings.push(`The flat default test limit of ${String(Math.round(pin.timeout_ms / 60_000))} minutes applies to the phase runs: ${limit.fallbackReason}.`);
@@ -636,7 +652,7 @@ async function runBaseline(repoDir: string, runId: string, pin: TestCommandPin, 
     if (entry.result === "failed") {
       warnings.push(`The test suite was already failing before the build (baseline at ${(entry.tested_commit ?? "unknown").slice(0, 12)}).`);
     } else if (entry.result !== "passed") {
-      warnings.push(`Harnessify could not tell whether tests were failing before the build (${entry.result}).`);
+      warnings.push(`KStack could not tell whether tests were failing before the build (${entry.result}).`);
     }
     void measurements.endStage("baseline", "ok");
   } catch {
@@ -668,7 +684,7 @@ async function openMeasurements(opts: OsaCommandOptions, runId: string, config: 
   const recorder = await MeasurementRecorder.open(opts.repoDir, runId, measurementSessionKind(opts), {
     ...(mdeps ?? {}),
     onFailure: (message) => {
-      warnings.push(`Harnessify could not write this run's measurement record (${message}); the build itself was not affected.`);
+      warnings.push(`KStack could not write this run's measurement record (${message}); the build itself was not affected.`);
       void events.emit("measurements_write_failed", { reason: message });
     },
   });
@@ -1146,7 +1162,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   if (!opts.yes && !interactive) {
     throw new UsageError(
-      "Harnessify needs an interactive terminal to confirm the lock. Re-run in a terminal, or pass --yes for an " +
+      "KStack needs an interactive terminal to confirm the lock. Re-run in a terminal, or pass --yes for an " +
         "unattended run (it locks automatically only when there are no risky assumptions).",
     );
   }
@@ -1157,7 +1173,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const refusal = await gitRefusal(opts.repoDir);
     if (refusal !== null) throw new UsageError(refusal);
     throw new UsageError(
-      `"${opts.repoDir}" is not a git repository with at least one commit. Harnessify builds inside git (it verifies every ` +
+      `"${opts.repoDir}" is not a git repository with at least one commit. KStack builds inside git (it verifies every ` +
         "phase through git history): run `git init` and make an initial commit, then try again.",
       { repoDir: opts.repoDir },
     );
@@ -1484,7 +1500,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const prdMarkdown = await readFile(prdAbs, "utf8");
     const reportForSpec = await trimText("research-report", research.reportMd, briefOf(outcome.prd), trimDeps);
     const shape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false, secondCut: true });
+    // A project with no test command yet (a new one): the spec names it, and the person sees it before approving.
+    const askTestCommand = config.tests.detect && config.tests.command === undefined && (await resolveTestCommand(opts.repoDir, config)).status === "none";
     const specInput: SpecStageInput = {
+      ...(askTestCommand ? { askTestCommand } : {}),
       shape,
       repoDir: opts.repoDir,
       runId,
@@ -1623,6 +1642,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
     if (discussion?.kind === "written") await appendDiscussionFindings(opts.repoDir, spec.specPath, discussion.criteriaLines);
     { const capStop = stoppedAtCap(); if (capStop !== null) return capStop; }
+    const named = askTestCommand ? await recordNamedTestCommand(opts.repoDir, runId, spec.testCommand) : { argv: null, refused: null };
     await commitPaths(opts.repoDir, `chore: spec for OSA run ${runId}`, [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : []), ...(discussion?.notesDir != null ? [discussion.notesDir] : [])]);
     await assertPrdUnchanged(opts.repoDir, runId, "after spec", events, pinned);
     try { await markProgress(opts.repoDir, runId, "spec", new Date().toISOString()); await events.emit("progress_marked", { stage: "spec" }); } catch (err) { warnings.push(`Could not persist spec progress: ${err instanceof Error ? err.message : String(err)}`); }
@@ -1637,7 +1657,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     } catch {
       // A size that cannot be read is simply not measured; the build goes on.
     }
-    const pin = await pinTestCommand(opts.repoDir, runId, config, events);
+    const pin = await pinTestCommand(opts.repoDir, runId, config, events, named.argv);
     testPin = pin;
 
     const researchSummary: NonNullable<OsaRunReport["research"]> = {
@@ -1665,7 +1685,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...describeTestCommand(pin), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
+      testCommandLines: [...(named.refused !== null && pin.argv === null ? [named.refused] : describeTestCommand(pin)), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
       processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 
@@ -2109,7 +2129,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     warnings.push("The session id you gave was not used: the build was not carried on at an unfinished turn, so there was no conversation to reopen.");
   }
   if (opts.resumeAcceptHead !== undefined && buildResume !== null && buildResume.kind !== "refused" && turnResume?.cutOff?.acceptedByPerson !== true) {
-    warnings.push("The commit id you accepted was not used: the build had no commits of an unfinished turn that Harnessify could not show were that turn's own.");
+    warnings.push("The commit id you accepted was not used: the build had no commits of an unfinished turn that KStack could not show were that turn's own.");
   }
   // ---- pre-mortem (src/premortem, ported from Harness Anything): after each finished phase it tries to prove the build fails; open findings go to the next phase ----
   // On by default, off for a light run (and for the one phase a build carried on from light still has to finish as light). Nothing it does stops the build.
@@ -2231,12 +2251,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
             ? ""
             : cutOff.acceptedByPerson
               ? ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work.`
-              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: by Harnessify's record they were made while it ran. A commit that a person made in that time is counted too.`;
+              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: by KStack's record they were made while it ran. A commit that a person made in that time is counted too.`;
         if (cutOff?.acceptedByPerson === true) {
           const accepted = await commitSummaries(opts.repoDir, cutOff.unproven);
           const list = accepted.map((c) => `${c.id} ${c.subject}`).join("; ");
           warnings.push(
-            `A person accepted ${String(accepted.length)} commit(s) as the work of the cut-off turn ${String(unfinished.slotIndex + 1)} of phase ${String(k + 1)}, because Harnessify could not show they were its own (${cutOff.why ?? "unproven"}): ${list}. ` +
+            `A person accepted ${String(accepted.length)} commit(s) as the work of the cut-off turn ${String(unfinished.slotIndex + 1)} of phase ${String(k + 1)}, because KStack could not show they were its own (${cutOff.why ?? "unproven"}): ${list}. ` +
               `They were accepted by naming HEAD ${cutOff.unproven.at(-1) ?? cutOff.head}; the turn's record, checks and reviewer diff start at ${cutOff.base}.`,
           );
           await events.emit("build_turn_commits_accepted", { phase: k + 1, slot_index: unfinished.slotIndex, accepted_by: "person", head: cutOff.unproven.at(-1) ?? cutOff.head, base: cutOff.base, commits: [...cutOff.unproven], why: cutOff.why });
@@ -2379,7 +2399,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     onSpecSize: (phase, bytes) => void measurements.recordSpecSize(phase, bytes),
   });
   if (specCheck === null) {
-    warnings.push("This run's context has no acceptance-criteria mapping (it started before Harnessify checked it), so later phase specs are not checked.");
+    warnings.push("This run's context has no acceptance-criteria mapping (it started before KStack checked it), so later phase specs are not checked.");
   }
 
   const carriedOn = opts.resumeBuild === true;
@@ -2597,13 +2617,23 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const tb = acct.breakdown(null);
   // The accountant only knows this session; a carried-on build adds to the earlier sessions' totals instead of replacing them.
   const runTokens = await tokenLedger.record(tb.categories);
+  // The last thing before KStack writes its own files: nothing changes the project after this.
+  const lastPhase = stageNotes.at(-1)?.phase;
+  const tests: FinalTests | undefined =
+    !driven.ok || driven.pausedAfterPhase !== null || lastPhase === undefined
+      ? undefined
+      : suiteGate === null || testPin === null
+        ? { state: "not recorded", reason: savedPinUnreadable.value ? "the test command saved for this run could not be read" : "this run started before KStack ran test commands" }
+        : await finalTests({ repoDir: opts.repoDir, pin: testPin, gate: suiteGate, ownRunner: config.tests.runner !== "github-actions", phase: lastPhase, phaseRunId: runId });
   const summaryPath = await writeRunSummary(opts.repoDir, runId, {
     prd: outcome.prd,
     outcome: completed ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check against the requirements." : finalCheckNotRun,
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? (driven.problems.flatMap((p) => aboutOwnWork("stop", p) ?? [])[0] ?? plainStop(driven.problems, driven.exitCode, driven.stopReason)) : applicationFailed ? "The finished project did not pass the final check against the requirements." : finalCheckNotRun,
     stages: stageNotes,
     testLines,
+    ...(tests !== undefined ? { tests } : {}),
     reviewLines,
+    howToTry: completed ? await howToTry(opts.repoDir) : null,
     tokens: { total: runTokens.total, sessions: runTokens.sessions, thisSession: runTokens.thisSession, cap: config.providers.maxRunTokens ?? null },
     ...(testsMode === "legacy" ? { testsLegacy: true } : {}),
     lockedRiskyAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "risky").map((a) => a.text),
@@ -2612,8 +2642,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     ...(opts.acceptRisky === true ? { lockedDefaultedAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "defaulted").map((a) => a.text) } : {}),
     specDecisions: plain.rewritten ? plain.bullets : [`${String(rawDecisions.length)} technical decision(s) were made while writing the spec; they are listed under "For engineers" at the end.`],
     research: { ...researchSummary, degradedCheck: carried.research.degradedCheck },
-    warnings,
-    technicalDetail: [...driven.problems, ...rawDecisions.map((d) => `decision: ${d}`), `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
+    warnings: saidOnce(warnings),
+    technicalDetail: [...warnings.filter(isCredentialWarning), ...driven.problems, ...rawDecisions.map((d) => `decision: ${d}`), `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
     ...(application !== null ? { applicationNotes: applicationNotes(application) } : {}),
   }, stoppedInParts.size > 0 ? ".osa/runs" : "runs");
   // A build that stopped with a phase built in parts keeps its summary under .osa/ and commits nothing: a commit would move HEAD past the base or the merge
@@ -2621,6 +2651,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath]);
   void measurements.endStage("summary", "ok");
   await assertPrdUnchanged(opts.repoDir, runId, "end of run", events, pinned);
+  if (completed) {
+    try {
+      await keepMarkerWithRun({ repoDir: opts.repoDir, markerRel: "BUILD_COMPLETE.md", runId });
+    } catch (err) {
+      warnings.push(`BUILD_COMPLETE.md could not be moved to the run's folder and stays in the project: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   // A deliberate pause is not an outcome: recording it as "stopped" would put a planned stop into the project and global memory as a failure.
   if (driven.pausedAfterPhase === null) await recordMemory({
@@ -2629,6 +2666,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     application,
   });
 
+  // Said once from here on; the same array, because later steps still add to it.
+  warnings.splice(0, warnings.length, ...saidOnce(warnings));
   const exitCode = !driven.ok ? driven.exitCode : applicationFailed ? ExitCode.APPLICATION_CHECK_FAILED : finalCheckNotRun !== null ? ExitCode.RUN_HALTED : ExitCode.OK;
   return {
     ...base,
@@ -2650,6 +2689,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           ? null
           : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: application.unmet.length, could_not_run: application.couldNotRun },
     },
+    ...(tests !== undefined ? { tests } : {}),
     summary_path: summaryPath,
     warnings,
     problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
@@ -2716,7 +2756,7 @@ export function plainStop(_problems: readonly string[], exitCode: number, stopRe
     case ExitCode.ISOLATION_LEAK:
       return "One AI tool passed along its private reasoning instead of just its results, which the build forbids, so it was stopped.";
     case ExitCode.TESTS_NOT_PASSED:
-      return "The project's tests did not pass for a finished stage, even after one fix attempt, so the build stopped with its tests unverified. All work is kept and the build can be carried on.";
+      return "The project's tests did not pass for a finished stage, even after one fix attempt, so the build stopped. All work is kept and the build can be carried on.";
     case ExitCode.LIGHT_RISK_STOP:
       return "This build runs light, and a file changed in a risky area or outside the paths its intake declared, so the stage was not accepted and the build stopped. All work is kept. Carry the build on from osa_build with level full, or with accept_light_risk to accept those paths.";
     case ExitCode.AC_MAPPING_INCOMPLETE:
@@ -2748,13 +2788,10 @@ export function plainStop(_problems: readonly string[], exitCode: number, stopRe
 /** The end state of a run, as the terminal names it. Pure. */
 export type OsaEndState = "finished" | "unverified" | "gate" | "cancelled" | "failed";
 
-/** What the run's suite record shows (the same reading `harnessify status` uses): a build is "verified" only when it is "passed". */
-export type TestsView = "passed" | "failed" | "flaky" | "unverified" | "not recorded";
-
-export function endStateOf(report: OsaRunReport, tests: TestsView = "passed"): OsaEndState {
+export function endStateOf(report: OsaRunReport): OsaEndState {
   if (report.exit_code === ExitCode.LOCK_CANCELLED || report.exit_code === ExitCode.RUN_CANCELLED) return "cancelled";
   if (!report.ok) return report.build === null && (report.exit_code === ExitCode.PRD_LOCK_REFUSED || report.exit_code === ExitCode.PRD_LOCK_VIOLATION) ? "gate" : "failed";
-  return report.build !== null && tests !== "passed" ? "unverified" : "finished";
+  return report.build !== null && report.tests?.state !== "passed" ? "unverified" : "finished";
 }
 
 function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null {
@@ -2768,9 +2805,9 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
 }
 
 /** Plain-language rendering of an {@link OsaRunReport}. */
-export function renderOsaRunReport(report: OsaRunReport, tests: TestsView = "passed"): string {
+export function renderOsaRunReport(report: OsaRunReport): string {
   const lines: string[] = [];
-  const end = endStateOf(report, tests);
+  const end = endStateOf(report);
   const where = report.stage === "verify" ? "at the final check" : report.stage === "build" || report.build !== null ? "while building" : `at the ${report.stage} stage`;
   const first = report.problems.find((p) => p.trim() !== "")?.split(/\r?\n/).find((l) => l.trim() !== "")?.trim();
   const head = {
@@ -2782,7 +2819,8 @@ export function renderOsaRunReport(report: OsaRunReport, tests: TestsView = "pas
   }[end];
   lines.push(head);
   if (end === "failed" || end === "gate") lines.push(`First problem: ${first ?? "none was recorded; see the summary"}`);
-  if (end === "unverified") lines.push(`Tests: NOT verified (${tests === "not recorded" ? "no test result was recorded for this run" : tests === "flaky" ? "the suite failed once and only passed when the failed tests were run again alone, which is not a pass" : "the suite result was inconclusive"}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
+  if (end === "unverified") lines.push(`Tests: ${report.tests?.state === "failed" ? "did NOT pass" : "NOT verified"} (${report.tests?.reason ?? (report.tests?.state === "failed" ? "at least one test fails on the finished files" : "no test result was recorded for this run")}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
+  if (end === "finished" && report.tests?.skipped !== undefined) lines.push(`Tests: passed, but ${String(report.tests.skipped)} test(s) were skipped, so what they check is not tested.`);
   const next = nextCommandFor(report, end);
   if (next !== null && end !== "finished" && end !== "unverified") lines.push(`Next: ${next}`);
   if (end === "cancelled" && next !== null) lines.splice(1, 0, "Nothing further was started; work done so far is kept.");

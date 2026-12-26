@@ -487,21 +487,21 @@ export function parseKiroWhoamiResult(result: RawInvocationResult): AuthProbeRes
 }
 
 const NOT_FOUND_REMEDIATIONS: Readonly<Record<ProviderId, string>> = {
-  "claude-code": "Claude Code CLI was not found on PATH. Install it and sign in yourself; Harnessify never installs or signs in on your behalf.",
-  "codex-cli": "Codex CLI was not found on PATH. Install it and sign in yourself; Harnessify never installs or signs in on your behalf.",
-  "antigravity-cli": "Antigravity CLI (`agy`) was not found on PATH. Install it yourself; Harnessify never installs or signs in on your behalf.",
-  "opencode-cli": "OpenCode (`opencode`) was not found on PATH. Install it yourself; Harnessify never installs or signs in on your behalf.",
-  "copilot-cli": "GitHub Copilot CLI (`copilot`) was not found on PATH. Install it yourself; Harnessify never installs or signs in on your behalf.",
-  "kiro-cli": "Kiro CLI (`kiro-cli`) was not found on PATH or in its Windows install folder, and KIRO_CLI_PATH is not set. Install it yourself; Harnessify never installs or signs in on your behalf.",
+  "claude-code": "Claude Code CLI was not found on PATH. Install it and sign in yourself; KStack never installs or signs in on your behalf.",
+  "codex-cli": "Codex CLI was not found on PATH. Install it and sign in yourself; KStack never installs or signs in on your behalf.",
+  "antigravity-cli": "Antigravity CLI (`agy`) was not found on PATH. Install it yourself; KStack never installs or signs in on your behalf.",
+  "opencode-cli": "OpenCode (`opencode`) was not found on PATH. Install it yourself; KStack never installs or signs in on your behalf.",
+  "copilot-cli": "GitHub Copilot CLI (`copilot`) was not found on PATH. Install it yourself; KStack never installs or signs in on your behalf.",
+  "kiro-cli": "Kiro CLI (`kiro-cli`) was not found on PATH or in its Windows install folder, and KIRO_CLI_PATH is not set. Install it yourself; KStack never installs or signs in on your behalf.",
 };
 
 const AUTH_REMEDIATIONS: Readonly<Record<ProviderId, string>> = {
-  "claude-code": "Claude Code CLI is not authenticated. Run `claude --help` yourself to find its own sign-in flow; Harnessify only observes credential state and never signs you in.",
-  "codex-cli": "Codex CLI is not authenticated. Run `codex --help` yourself to find its own sign-in flow, or set CODEX_API_KEY / OPENAI_API_KEY; Harnessify only observes credential state and never signs you in.",
-  "antigravity-cli": "Antigravity CLI is not authenticated via either recognized mode: headless Gemini API key mode (both the modelProvider setting and the GEMINI_API_KEY environment variable) or a cached Google account (subscription) OAuth session (observed from ~/.gemini/oauth_creds.json). Consult `agy --help` and provider documentation; Harnessify only observes credential state.",
-  "opencode-cli": "OpenCode has no stored provider login. Run `opencode auth login` yourself to add one (its free built-in models work without a login but are not recognised by Harnessify's model classes); Harnessify only observes credential state and never signs you in.",
-  "copilot-cli": "GitHub Copilot CLI has no token in COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN. Sign in with `copilot` (its /login command) or set a fine-grained token with the \"Copilot Requests\" permission; Harnessify only observes credential state and never signs you in.",
-  "kiro-cli": "Kiro CLI is not signed in. Run `kiro-cli --help` yourself to find its own sign-in flow, or set KIRO_API_KEY; Harnessify only observes credential state and never signs you in.",
+  "claude-code": "Claude Code CLI is not authenticated. Run `claude --help` yourself to find its own sign-in flow; KStack only observes credential state and never signs you in.",
+  "codex-cli": "Codex CLI is not authenticated. Run `codex --help` yourself to find its own sign-in flow, or set CODEX_API_KEY / OPENAI_API_KEY; KStack only observes credential state and never signs you in.",
+  "antigravity-cli": "Antigravity CLI is not authenticated via either recognized mode: headless Gemini API key mode (both the modelProvider setting and the GEMINI_API_KEY environment variable) or a cached Google account (subscription) OAuth session (observed from ~/.gemini/oauth_creds.json). Consult `agy --help` and provider documentation; KStack only observes credential state.",
+  "opencode-cli": "OpenCode has no stored provider login. Run `opencode auth login` yourself to add one (its free built-in models work without a login but are not recognised by KStack's model classes); KStack only observes credential state and never signs you in.",
+  "copilot-cli": "GitHub Copilot CLI has no token in COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN. Sign in with `copilot` (its /login command) or set a fine-grained token with the \"Copilot Requests\" permission; KStack only observes credential state and never signs you in.",
+  "kiro-cli": "Kiro CLI is not signed in. Run `kiro-cli --help` yourself to find its own sign-in flow, or set KIRO_API_KEY; KStack only observes credential state and never signs you in.",
 };
 
 /**
@@ -512,8 +512,8 @@ const AUTH_REMEDIATIONS: Readonly<Record<ProviderId, string>> = {
  * how the Windows `cmd.exe` quoting defect stayed hidden while `doctor` looked plausible.
  */
 const INDETERMINATE_AUTH_REMEDIATIONS: Readonly<Record<ProviderId, (detail: string) => string>> = {
-  "claude-code": (detail) => `Claude Code CLI's credential state could NOT be determined -- this is not the same as being signed out, and signing in again will not fix it. The probe failed to produce a conclusive answer (${detail}). Run \`claude --help\` yourself and invoke that CLI's own status command directly to see what it actually reports; Harnessify only observes credential state and never signs you in.`,
-  "codex-cli": (detail) => `Codex CLI's credential state could NOT be determined -- this is not the same as being signed out, and signing in again will not fix it. The probe failed to produce a conclusive answer (${detail}). Run \`codex --help\` yourself and invoke that CLI's own status command directly to see what it actually reports; Harnessify only observes credential state and never signs you in.`,
+  "claude-code": (detail) => `Claude Code CLI's credential state could NOT be determined -- this is not the same as being signed out, and signing in again will not fix it. The probe failed to produce a conclusive answer (${detail}). Run \`claude --help\` yourself and invoke that CLI's own status command directly to see what it actually reports; KStack only observes credential state and never signs you in.`,
+  "codex-cli": (detail) => `Codex CLI's credential state could NOT be determined -- this is not the same as being signed out, and signing in again will not fix it. The probe failed to produce a conclusive answer (${detail}). Run \`codex --help\` yourself and invoke that CLI's own status command directly to see what it actually reports; KStack only observes credential state and never signs you in.`,
   "antigravity-cli": (detail) => `Antigravity CLI credential state could NOT be determined (${detail}). This is not the same as being signed out; inspect its settings, ~/.gemini/oauth_creds.json, and \`agy --help\` yourself.`,
   "opencode-cli": (detail) => `OpenCode's credential state could NOT be determined (${detail}). This is not the same as being signed out; run \`opencode auth list\` yourself.`,
   "copilot-cli": (detail) => `GitHub Copilot CLI's sign-in state cannot be observed from outside (${detail}). This is not the same as being signed out: if \`copilot\` already works for you, set COPILOT_GITHUB_TOKEN so osa can see it, or run it once and use /login.`,

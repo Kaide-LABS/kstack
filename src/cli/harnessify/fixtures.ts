@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TestsState } from "../../osa/tests-passed.ts";
 import type { HarnessifyDeps } from "./index.ts";
 
 export interface FakeRun {
@@ -8,7 +9,7 @@ export interface FakeRun {
   folder: string;
   runId: string;
   appendEvent(event: string, data?: unknown): Promise<void>;
-  finish(final: { ok?: boolean; error?: string | null; cancelled?: boolean; review?: string; stage?: string }): Promise<void>;
+  finish(final: { ok?: boolean; error?: string | null; cancelled?: boolean; review?: string; stage?: string; tests?: TestsState }): Promise<void>;
   suite(result: string): Promise<void>;
   cleanup(): Promise<void>;
 }
@@ -27,11 +28,11 @@ export async function makeFakeRun(runId = "run-1"): Promise<FakeRun> {
       await writeFile(events, JSON.stringify({ schema_version: 1, at: new Date().toISOString(), run_id: runId, event, data }) + "\n", { flag: "a" });
     },
     finish: async (f) => {
-      const report = f.error !== undefined && f.error !== null ? null : { ok: f.ok ?? true, stage: f.stage ?? "done", ...(f.review !== undefined ? { review: { author: "a", reviewer: "b", level: f.review, text: "t" } } : {}) };
+      const report = f.error !== undefined && f.error !== null ? null : { ok: f.ok ?? true, stage: f.stage ?? "done", ...(f.review !== undefined ? { review: { author: "a", reviewer: "b", level: f.review, text: "t" } } : {}), ...(f.tests !== undefined ? { tests: { state: f.tests, reason: null } } : {}) };
       await writeFile(join(folder, "mcp-result.json"), JSON.stringify({ finished_at: new Date().toISOString(), report, error: f.error ?? null, cancelled: f.cancelled ?? false }), "utf8");
     },
     suite: async (result) => {
-      await writeFile(join(folder, "suite-runs.json"), JSON.stringify({ schema_version: 1, run_id: runId, runs: [{ result }] }), "utf8");
+      await writeFile(join(folder, "suite-runs.json"), JSON.stringify({ schema_version: 1, run_id: runId, runs: [{ kind: "phase", phase: 1, result }] }), "utf8");
     },
     cleanup: () => rm(runsDir, { recursive: true, force: true }),
   };

@@ -32,7 +32,7 @@ import { contextListedIds } from "./criteria-map.ts";
 import { MemoryEventSink } from "./events.ts";
 import type { GateIO } from "./lock.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "./pipeline.ts";
-import { runOsaCommand } from "./pipeline.ts";
+import { renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
 import { buildSpecPrompt } from "./spec.ts";
 import { initialExecutorContext } from "./step14.ts";
 import { readSuiteRuns } from "./test-runner.ts";
@@ -256,7 +256,7 @@ async function fakeSuite(mode: Mode): Promise<{ argv: string[]; marker: string }
     'if (mode === "writes") fs.writeFileSync("gen-" + Date.now() + "-" + Math.random().toString(36).slice(2) + ".txt", "x");',
     'const code = mode === "fail" ? 1 : mode === "flag" ? (fs.existsSync("gate.flag") ? 0 : 1) : mode === "fail-after-first" ? (first ? 0 : 1) : 0;',
     'if (mode === "hang") setInterval(() => {}, 1000);',
-    "else process.exit(code);",
+    'else { console.log(code === 0 ? "# pass 1" : "# fail 1"); process.exitCode = code; }',
     "",
   ];
   await writeFile(script, lines.join("\n"), "utf8");
@@ -409,8 +409,7 @@ test("AC12: a failure that appeared during the build is reported as new", { time
 // ---- Part A test 7 through the pipeline: results that are not a pass, each stopping the run with the work kept ----
 
 const NOT_PASSED_CASES = [
-  { name: "a command that runs past its limit", result: "timed_out", mode: "hang" as Mode, argv: null },
-  { name: "a program that does not exist", result: "could_not_start", mode: "ok" as Mode, argv: ["osa-no-such-program-7731"] },
+  { name: "a command that runs past its limit", result: "timed_out", mode: "hang" as Mode },
 ] as const;
 
 for (const c of NOT_PASSED_CASES) {
@@ -420,13 +419,12 @@ for (const c of NOT_PASSED_CASES) {
     const world = new FakeWorld();
     world.repo = repo;
     world.fixLeaves = "scratch.txt";
-    const tests = c.argv !== null ? { command: [...c.argv], baseline: false } : { command: suite.argv, timeoutMs: 10_000, baseline: false };
+    const tests = { command: suite.argv, timeoutMs: 10_000, baseline: false };
     const report = await runOsaCommand(opts(repo), world.deps(configWith(tests), ONE_PHASE, { gateIo: gate() }));
     assert.equal(report.ok, false);
     assert.equal(report.build?.exit_code, ExitCode.TESTS_NOT_PASSED);
     assert.equal(world.log.filter((r) => r.prompt.includes("FIX NOTICE")).length, 1, "one fix turn");
-    // A timed-out suite is still reviewed; one that could not start has nothing to tell the reviewer, so the run stops without a review.
-    assert.equal(world.log.filter((r) => r.archetype === "reviewer").length, c.result === "timed_out" ? 1 : 0, "reviewer turns");
+    assert.equal(world.log.filter((r) => r.archetype === "reviewer").length, 1, "a timed-out suite is still reviewed");
     const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
     assert.ok(runs.length >= 1 && runs.every((r) => r.result === c.result), JSON.stringify(runs.map((r) => r.result)));
     assert.ok(report.problems.some((p) => p.includes(c.result)), report.problems.join("; "));
@@ -436,6 +434,23 @@ for (const c of NOT_PASSED_CASES) {
     assert.equal(await readFile(join(repo, "scratch.txt"), "utf8"), "half done\n", "the file the fix turn left uncommitted is still there");
   });
 }
+
+// The rule since docs/osa/FIRST_REAL_RUN_REVIEW.md: nobody can say then whether the tests pass, so it is told as that, and it stops nothing.
+test("a program that does not exist is recorded as could_not_start, never as a pass or a failure: no fix turn, a review, and the run ends as unverified", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  const report = await runOsaCommand(opts(repo), world.deps(configWith({ command: ["osa-no-such-program-7731"], baseline: false }), ONE_PHASE, { gateIo: gate() }));
+  assert.equal(report.ok, true, report.problems.join("; "));
+  assert.equal(world.log.filter((r) => r.prompt.includes("FIX NOTICE")).length, 0, "there is nothing to fix");
+  assert.equal(world.log.filter((r) => r.archetype === "reviewer").length, 1, "reviewer turns");
+  const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
+  assert.ok(runs.length >= 1 && runs.every((r) => r.result === "could_not_start"), JSON.stringify(runs.map((r) => r.result)));
+  assert.equal(report.tests?.state, "unverified");
+  assert.match(report.tests?.reason ?? "", /osa-no-such-program-7731.*not installed/);
+  assert.match(renderOsaRunReport(report), /^harnessify run -- FINISHED, TESTS NOT VERIFIED/);
+  assert.ok(existsSync(join(repo, "a-p1.txt")) && existsSync(join(repo, "b-p1.txt")));
+});
 
 // ---- test 5: AC19, no command ----
 
@@ -486,9 +501,9 @@ test("AC34: a run saved before the pin existed runs with no gate: no suite runs,
   assert.equal(prompt.includes("OSA ran the project's test command"), false);
   assert.equal(prompt.includes("OSA did not run the project's tests"), false);
   const summary = await summaryText(repo, second);
-  assert.match(summary, /Tests unverified: this run started before Harnessify ran test commands\./);
+  assert.match(summary, /Tests unverified: this run started before KStack ran test commands\./);
   assert.equal(/: passed at/.test(summary), false);
-  assert.match(await phaseNote(repo, 1), /Tests: unverified \(this run started before Harnessify ran test commands\)\./);
+  assert.match(await phaseNote(repo, 1), /Tests: unverified \(this run started before KStack ran test commands\)\./);
   const record = MeasurementRecord.parse(JSON.parse(await readFile(measurementsPath(repo, RUN_ID), "utf8")));
   assert.equal(record.osa_process.per_phase_full_suite, false);
 });
@@ -533,7 +548,7 @@ test("a test command that writes files gives one warning per run with a count an
   const report = await runOsaCommand(opts(repo), world.deps(configWith({ command: suite.argv }), ONE_PHASE, { gateIo: gate() }));
   assert.equal(report.ok, true, report.problems.join("; "));
   const changed = report.warnings.filter((w) => w.includes("The test command changed"));
-  assert.equal(changed.length, 2, "one for the baseline and one for the phase gate");
+  assert.ok(changed.length === 2 || /\(2 times\)$/.test(changed[0] ?? ""), "one for the baseline and one for the phase gate");
   for (const w of changed) {
     assert.match(w, /changed \d+ file\(s\) outside \.osa\/ while it ran; they were left in place\./);
     assert.equal(w.includes("gen-"), false);

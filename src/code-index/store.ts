@@ -102,7 +102,7 @@ const genKey = (repoDir: string): string => repoDir.split(String.fromCharCode(92
 export async function writeIndex(repoDir: string, meta: IndexMeta, linesByPath: ReadonlyMap<string, readonly string[]>): Promise<void> {
   const dir = indexDir(repoDir);
   await mkdir(dir, { recursive: true });
-  await writeFile(`${dir}/.gitignore`, "# Harnessify code index -- derived data, never committed.\n*\n", "utf8");
+  await writeFile(`${dir}/.gitignore`, "# KStack code index -- derived data, never committed.\n*\n", "utf8");
   const lines: string[] = [];
   for (const p of [...linesByPath.keys()].sort()) lines.push(...(linesByPath.get(p) ?? []));
   await atomicWrite(`${dir}/chunks.jsonl`, lines.length === 0 ? "" : `${lines.join("\n")}\n`);
