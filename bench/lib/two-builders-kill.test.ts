@@ -5,7 +5,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspectMeeting } from "../../evals/sw5/gate.ts";
 import { BuildSession, DEFAULT_SEATS, git, loadMeetingTask, SW5_DIR, type BuildOutcome, type BuildPlace } from "../../evals/sw5/lib.ts";
@@ -132,6 +132,28 @@ test("a person's commit, a person's edit and another branch on the join are neve
   const { outcome } = await carryOn(place);
   await finished(place, outcome);
   assert.equal(sideBranches(place.repo).length, 1);
+});
+
+test("a file that a person changed after the build was killed in the repair stays in the project: it stops with the reason; once it is put aside the build goes on", LONG, async () => {
+  const place = await killedAt("repair");
+  // The kill was a while ago: the last sign of life of the repair turn is older than the edit.
+  const live = join(place.repo, ".osa", "runs", place.runId, "live-turns.json");
+  const then = new Date((await stat(live)).mtimeMs - 60_000);
+  await utimes(live, then, then);
+  await writeFile(join(place.repo, "README.md"), "edited by a person\n");
+  const head = git(place.repo, "rev-parse", "HEAD");
+  const { outcome, session } = await carryOn(place);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.problems.join("\n"), /because README\.md changed after the build had stopped, so that change may be yours/);
+  assert.equal(await readFile(join(place.repo, "README.md"), "utf8"), "edited by a person\n");
+  assert.equal(git(place.repo, "rev-parse", "HEAD"), head);
+  assert.deepEqual(sideBranches(place.repo), []);
+  assert.equal(session.turnCalls().length, 0, "nothing was run");
+  git(place.repo, "checkout", "-q", "--", "README.md");
+  // A file that git does not know is not moved by going back, so it is not in the way.
+  await writeFile(join(place.repo, "mine.txt"), "mine\n");
+  await finished(place, (await carryOn(place)).outcome);
+  assert.equal(await readFile(join(place.repo, "mine.txt"), "utf8"), "mine\n");
 });
 
 test("a half that was killed after its commit goes on only when that commit is the build's own: with a person's commit on its branch it stops, and nothing moves", LONG, async () => {

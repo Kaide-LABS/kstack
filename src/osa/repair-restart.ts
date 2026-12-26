@@ -5,17 +5,23 @@
 // Only the repair turn's own commits are taken off. They must be shown to be that: the last review attempt has a repair turn in the build-turn ledger, every
 // commit after the join was made by KStack or by an AI tool it started (git's own log of the branch, `foreignCommits`), and none was made once the reviewer
 // had started. The project must be on the branch that was joined, and a finished turn must have left nothing uncommitted. Anything else is left exactly where
-// it is, with the reason. What the cut-off turn itself left uncommitted is kept by `resetHard`, which says how to bring it back.
+// it is, with the reason. What the cut-off turn itself left uncommitted is kept by `resetHard`, which says how to bring it back. A file that was changed after
+// the build had stopped is not the turn's: a person has it open, so nothing is moved.
 
+import { stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { liveTurnsPath } from "../dispatch/live-turn.ts";
 import { readTurnLedger, type TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import type { HandoffRecord } from "../domain/relay.ts";
 import { runProcess } from "../util/exec.ts";
 import { OSA_DIR_NAME, worktreeRunPrefix } from "../util/paths.ts";
-import { branchOn, commitSummaries, commitsBetween, foreignCommits, isAncestor, resetHard, revParse, uncommittedPaths } from "../verify/git.ts";
+import { branchOn, commitSummaries, commitsBetween, foreignCommits, isAncestor, resetHard, revParse, uncommittedPaths, workingTreeChanges } from "../verify/git.ts";
 import { keptNote } from "../verify/kept.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_SIDE_BRANCHES = 100;
+/** The live record of a running turn is written every 5 s, and once more when the turn ends. A change this much later than its last write came after the turn. */
+const AFTER_TURN_MS = 8_000;
 
 export type RepairRestart =
   /** There was no repair turn to go back over: the caller stops as it did before. */
@@ -36,6 +42,15 @@ export interface RepairRestartInput {
 async function listed(repoDir: string, commits: readonly string[]): Promise<string> {
   const shown = (await commitSummaries(repoDir, commits.slice(0, 5))).map((c) => `${c.id} ${c.subject}`).join("; ");
   return `${shown}${commits.length > 5 ? ` and ${String(commits.length - 5)} more` : ""}`;
+}
+
+/** The files among `paths` that were changed after KStack last saw a turn of the run at work. For a deleted file its folder tells. None without a live record. */
+async function changedAfterStop(repoDir: string, osaRunId: string, paths: readonly string[]): Promise<string[]> {
+  const seen = await stat(liveTurnsPath(repoDir, osaRunId)).then((s) => s.mtimeMs, () => null);
+  if (seen === null) return [];
+  const changedAt = (path: string): Promise<number> => stat(path).then((s) => Math.max(s.mtimeMs, s.ctimeMs), () => stat(dirname(path)).then((s) => s.mtimeMs, () => 0));
+  const times = await Promise.all(paths.map((path) => changedAt(join(repoDir, path))));
+  return paths.filter((_path, i) => (times[i] as number) > seen + AFTER_TURN_MS);
 }
 
 /** Puts a branch of its own on `tip` and returns its name. A branch that an earlier, cut-off attempt already put there is used again. */
@@ -88,6 +103,10 @@ async function goBack(input: RepairRestartInput): Promise<RepairRestart> {
   const cutOff = turns.at(-1)?.state !== "completed";
   const loose = (await uncommittedPaths(repoDir, [OSA_DIR_NAME])).map((p) => p.path).filter((p) => !p.startsWith(`runs/${osaRunId}/`));
   if (!cutOff && loose.length > 0) return refuse(`the project has changes that are not committed and that this build did not leave: ${loose.slice(0, 5).join(", ")}${loose.length > 5 ? ` and ${String(loose.length - 5)} more` : ""}`);
+  // Going back leaves files that git does not know where they are, so only the others count.
+  const unknown = new Set((await workingTreeChanges(repoDir, [OSA_DIR_NAME])).untracked);
+  const later = await changedAfterStop(repoDir, osaRunId, loose.filter((p) => !unknown.has(p)));
+  if (later.length > 0) return refuse(`${later.slice(0, 5).join(", ")}${later.length > 5 ? ` and ${String(later.length - 5)} more` : ""} changed after the build had stopped, so ${later.length === 1 ? "that change" : "those changes"} may be yours, and going back would take ${later.length === 1 ? "it" : "them"} out of the project`);
 
   const commits = await commitsBetween(repoDir, join, head);
   const side = await keepOnSideBranch(input, head);
