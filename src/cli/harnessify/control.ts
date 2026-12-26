@@ -17,7 +17,7 @@ import { lookAtRun, takeRun } from "../../osa/run-owner.ts";
 import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { runCancelScope, runProcess } from "../../util/exec.ts";
 import type { OsaRunReport } from "../../osa/pipeline.ts";
-import { UsageError } from "../../domain/errors.ts";
+import { OsaError, UsageError } from "../../domain/errors.ts";
 import { redactJson } from "../../util/redact.ts";
 
 export interface CancelRequest { runId: string; requestedAt: string }
@@ -159,8 +159,8 @@ export async function runForeground<R>(input: ForegroundInput<R>): Promise<R> {
     throw thrown.e;
   }
   try {
-    // A run whose AI tools were gone did nothing (planRunSeats): like after a cap stop, `harnessify resume` can carry it on.
-    const toolsGone = thrown?.e instanceof UsageError && thrown.e.details["toolsGone"] === true;
+    // A run whose AI tools or planner's model were gone began no build work: like after a cap stop, `harnessify resume` can carry it on.
+    const toolsGone = thrown?.e instanceof OsaError && thrown.e.details["toolsGone"] === true;
     const body = { finished_at: input.now().toISOString(), report: cancelled ? null : report, error: cancelled ? null : error, cancelled, ...(!cancelled && (toolsGone || stoppedByCapBeforeBuild(report as Partial<OsaRunReport> | null, thrown?.e)) ? { cap_stopped: true } : {}) };
     await writeFile(join(folder, CLI_FINAL_STATE), JSON.stringify(redactJson(body), null, 2) + "\n", "utf8");
   } catch (e) {

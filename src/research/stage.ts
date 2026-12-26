@@ -28,7 +28,7 @@ import type { DocsReport } from "./docs.ts";
 import { runGithubLookup } from "./github-lookup.ts";
 import type { PriorArtResult } from "./github-lookup.ts";
 import type { HttpDeps, MinIntervalLimiter } from "./net/http.ts";
-import { limitNote, limitResearch } from "./limit.ts";
+import { limitNote, limitResearch, withoutDoubles } from "./limit.ts";
 import type { AlreadyRead } from "./limit.ts";
 import { buildFields, buildOutline, docsItemTitle, docsTargetOf, writeOutlineFiles } from "./outline.ts";
 import { flagsOf, screenUntrusted } from "../osa/untrusted.ts";
@@ -86,7 +86,7 @@ export interface ResearchStageResult {
 /** What an interrupted run left in `resultsDir`: a result per item, named after the item as the whole plan names it. */
 async function alreadyRead(prd: BabyPrd, config: OsaConfig, resultsDir: string): Promise<AlreadyRead> {
   const files = new Set(await readdir(resultsDir));
-  const found = buildOutline(prd, config).items.filter((it) => files.has(`${it.slug}.json`));
+  const found = buildOutline(withoutDoubles(prd), config).items.filter((it) => files.has(`${it.slug}.json`));
   const free = new Set(found.filter((it) => it.kind === "research").map((it) => it.title));
   const docs = new Set(found.flatMap((it) => (it.kind === "docs" ? [it.title] : [])));
   return { item: (i) => free.has(i.title), target: (t) => docs.has(docsItemTitle(t)) };

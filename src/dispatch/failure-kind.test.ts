@@ -336,3 +336,10 @@ test("KIRO: the tail rule applies only to a Kiro run with a finished status; oth
 test("KIRO: 'Too many requests have been sent recently' is a rate_limit", () => {
   assert.equal(classifyFailure(raw({ exitCode: 1, stderr: "Too many requests have been sent recently, please wait and try again later" })).kind, "rate_limit");
 });
+
+test("a project's own \"model 'User' not found\" is not a missing AI model when a usage limit or a missing sign-in is the cause", () => {
+  const stdout = "not ok 3 - loads a user\n  Error: model 'User' not found\n";
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout, stderr: "You've hit your usage limit." })).kind, "rate_limit");
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout, stderr: "Not logged in. Please run /login" })).kind, "auth");
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout })).kind, "model_missing", "with no other cause it reads as before");
+});

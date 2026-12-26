@@ -595,7 +595,8 @@ function normalisePlan(raw: BabyPrd): BabyPrd {
 function withResearchLimit(prd: BabyPrd, maxItems: number): BabyPrd {
   const cut = limitResearch(prd, maxItems);
   // A plan holds at least one free item. With a single place, which documentation has, the research makes the cut, and the approval message says so.
-  return cut.skipped.length === 0 || cut.prd.researchPlan.items.length === 0 ? prd : { ...cut.prd, assumptions: [...cut.prd.assumptions, { text: limitNote(cut, maxItems), risk: "safe" }] };
+  if (cut.skipped.length === 0) return cut.prd;
+  return cut.prd.researchPlan.items.length === 0 ? prd : { ...cut.prd, assumptions: [...cut.prd.assumptions, { text: limitNote(cut, maxItems), risk: "safe" }] };
 }
 
 /**

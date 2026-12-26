@@ -11,6 +11,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
+import { labelFailure } from "../dispatch/failure-kind.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -248,6 +249,11 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       return { provider, durationMs: 1, outcome: known ? { ok: true, text: "OK", failure: null } : { ok: false, text: null, failure: new InternalError("no model of that name") } } as unknown as Awaited<ReturnType<TextCall>>;
     }
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
+    // A call on a model that is not there fails as the tool says it, and is read by the real classifier.
+    if ((s.noSuchModels ?? []).includes(req.modelOverride ?? "")) {
+      const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` } as unknown as RawInvocationResult;
+      return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
     if (purpose === s.hang) await world.hang({ ownGroup: true });

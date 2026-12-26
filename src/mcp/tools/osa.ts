@@ -869,7 +869,7 @@ const STILL_SHUTTING_DOWN = "the cancelled job is still shutting down; try again
  * abandoned cancel before the build was approved keeps being carried on at once (the old job's late finish is ignored, see launchRunJob).
  */
 async function stoppedRun(repoDir: string, runId: string, result: z.infer<typeof ResultFile> | null, eventNames: readonly string[]): Promise<StoppedRun> {
-  // A job that found the run's AI tools gone did nothing at all, so the run is where it was.
+  // A job that stopped because the run's AI tools or the planner's model were gone began no build work, so the run can be carried on.
   const toolsGone = result?.tools_gone === true;
   if (result === null || (!toolsGone && (!eventNames.includes("prd_locked") || !(result.cancelled || declinedAtGate(result, eventNames))))) return { beforeBuild: false, finalBecause: null };
   const work = await buildWorkEvidence(repoDir, runId, eventNames);
@@ -1082,7 +1082,7 @@ function launchRunJob(a: { readonly repoDir: string; readonly runId: string; rea
       const unused = a.afterCapStop === true && !capStop && endedBeforeAnyModelAnswer({ report, error, cancelled, buildStarted: (await readEventNames(a.repoDir, a.runId)).includes("build_started"), repliesBefore, repliesAfter: await savedReplyTokens(a.repoDir, a.runId) });
       const stillOpen = `No AI model answered, so the run can still be carried on: correct the problem, then call osa_spec again with run_id ${a.runId} and the same plan_sha256, or run \`harnessify resume ${a.runId}\` in a terminal.`;
       const kept = !unused ? { report, error } : error !== null ? { report, error: `${error} ${stillOpen}` } : { report: report === null ? null : { ...report, problems: [...report.problems, stillOpen] }, error };
-      await writeFile(resultPath, JSON.stringify(redactJson({ finished_at: new Date().toISOString(), report: cancelled ? null : kept.report, error: cancelled ? null : kept.error, cancelled, ...(capStop || unused ? { cap_stopped: true } : {}), ...(!cancelled && thrown instanceof UsageError && thrown.details["toolsGone"] === true ? { tools_gone: true } : {}) }), null, 2) + "\n", "utf8");
+      await writeFile(resultPath, JSON.stringify(redactJson({ finished_at: new Date().toISOString(), report: cancelled ? null : kept.report, error: cancelled ? null : kept.error, cancelled, ...(capStop || unused ? { cap_stopped: true } : {}), ...(!cancelled && thrown instanceof OsaError && thrown.details["toolsGone"] === true ? { tools_gone: true } : {}) }), null, 2) + "\n", "utf8");
     } finally {
       await a.owner.release();
       jobs.delete(a.runId);

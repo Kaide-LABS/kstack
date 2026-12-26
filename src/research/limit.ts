@@ -38,8 +38,23 @@ export function namedInRequirements(prd: BabyPrd, target: string): boolean {
   return telling.every((w) => said.has(w));
 }
 
-/** The plan cut to `max` research runs in all, by the rule at the top of this file. Pure. */
-export function limitResearch(prd: BabyPrd, max: number, read: AlreadyRead = NOTHING_READ): LimitedResearch {
+const sameTopic = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** The first of each name; `Node` and `node ` are one topic, `C#` and `C++` are two. */
+function firstOfEach<T>(list: readonly T[], name: (t: T) => string): T[] {
+  const seen = new Set<string>();
+  return list.filter((t) => !seen.has(sameTopic(name(t))) && seen.add(sameTopic(name(t))) !== undefined);
+}
+
+/** The plan with each free item (by title) and each documentation target once. A double would be counted once and could be looked up twice. Pure. */
+export function withoutDoubles(prd: BabyPrd): BabyPrd {
+  const plan = prd.researchPlan;
+  return { ...prd, researchPlan: { ...plan, items: firstOfEach(plan.items, (i) => i.title), docsTargets: firstOfEach(plan.docsTargets, (t) => t) } };
+}
+
+/** The plan without doubles, cut to `max` research runs in all, by the rule at the top of this file. Pure. */
+export function limitResearch(whole: BabyPrd, max: number, read: AlreadyRead = NOTHING_READ): LimitedResearch {
+  const prd = withoutDoubles(whole);
   const { items, docsTargets } = prd.researchPlan;
   const planned = items.length + docsTargets.length;
   if (planned <= max) return { prd, skipped: [], planned };

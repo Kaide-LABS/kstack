@@ -41,14 +41,14 @@ test("documentation the requirements speak of comes first, then the plan's order
   assert.deepEqual(cut.skipped, ["Zod (documentation)", "TypeScript (documentation)"]);
 });
 
-test("what was read before the stop is kept and takes a place; nothing more is read than the limit allows, and a target named twice counts twice", () => {
+test("what was read before the stop is kept and takes a place; nothing more is read than the limit allows, and a target named twice is one", () => {
   const prd = plan(4, names(6));
   const cut = limitResearch(prd, 4, { item: () => false, target: (t) => ["Tool3", "Tool4", "Tool5"].includes(t) });
   assert.deepEqual(cut.prd.researchPlan.docsTargets, ["Tool3", "Tool4", "Tool5"]);
   assert.equal(cut.prd.researchPlan.items.length, 1);
   const all = limitResearch(prd, 2, { item: () => false, target: () => true });
   assert.deepEqual(sizes(all.prd), [0, 6], "all of it is there already, and nothing new is started");
-  assert.deepEqual(sizes(limitResearch(plan(1, ["Zod", "Zod", "Zod"]), 3).prd), [1, 2]);
+  assert.deepEqual(sizes(limitResearch(plan(1, ["Zod", "Zod", "Zod"]), 3).prd), [1, 1]);
 });
 
 test("the note names what is left out, fits an assumption however long the names are, and is found again in the plan", () => {
@@ -70,3 +70,13 @@ test("the person is told what is read and what is left out, also by a light run 
   assert.match(light.join("\n"), /reads 6 topics[\s\S]*Not read because this is a light run \(process\.light\): Free 3; Free 4; Tool3 \(documentation\); Tool4 \(documentation\)\./);
   assert.match(researchToApprove(plan(2, []), { ...limits, enabled: false }).join(), /switched off/);
 });
+
+test("doubles are taken out before the limit is counted, so a carried-on research never passes it", () => {
+  const prd = plan(0, ["Node", "node", "Node ", "Zod", "C#", "C++"]);
+  const readNode = { item: () => false, target: (t: string) => t.trim().toLowerCase() === "node" };
+  const cut = limitResearch(prd, 3, readNode);
+  assert.deepEqual(cut.prd.researchPlan.docsTargets, ["Node", "Zod", "C#"]);
+  assert.equal(cut.planned, 4);
+  assert.deepEqual(limitResearch(plan(0, ["Zod", "zod"]), 20).prd.researchPlan.docsTargets, ["Zod"]);
+});
+

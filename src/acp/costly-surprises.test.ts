@@ -136,3 +136,82 @@ test("AI tools KStack picked itself stay the ones the plan was shown with: when 
     await h.stop();
   }
 });
+
+/** Seats that name no model: the person gave one for each tool, as `providers.modelOverrides`. */
+async function perToolConfig(): Promise<Record<string, unknown>> {
+  const { roles: _roles, ...config } = await ownConfig({ providers: { pair: ["codex-cli", "claude-code"], modelOverrides: { "codex-cli": "gpt-cheap", "claude-code": CHEAP } } });
+  return config;
+}
+
+const PER_TOOL = ["turn-executor codex-cli gpt-cheap", `turn-executor claude-code ${CHEAP}`, "turn-reviewer codex-cli gpt-cheap"];
+
+/** A build with models per tool, stopped in its turn `hangAt`, then made into the record an older KStack left: no role-settings.json. */
+async function stoppedOldRun(hangAt: number): Promise<{ h: Harness; id: string; dir: string; runDir: string }> {
+  const dir = await repo();
+  const h = await startAgent({ hang: "turn-once", hangAt, ownConfig: await perToolConfig() });
+  const id = await atGate(h, dir);
+  const build = approve(h, id);
+  await hangingPids(h.dir);
+  await cancel(h, id);
+  await build;
+  const runDir = join(dir, ".osa", "runs", await runOf(dir));
+  await rm(join(runDir, "role-settings.json"));
+  return { h, id, dir, runDir };
+}
+
+for (const [hangAt, where] of [[1, "its first builder turn"], [2, "its second builder turn"], [3, "its review"]] as const) {
+  test(`an older run with models per tool, stopped in ${where}, goes on with the right models`, { timeout: TEST_MS }, async () => {
+    const { h, id } = await stoppedOldRun(hangAt);
+    try {
+      assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+      assert.deepEqual(await turns(h), PER_TOOL);
+    } finally {
+      await h.stop();
+    }
+  });
+}
+
+test("an older run whose record does not tell which model wrote the first turn is still refused, and no model takes a turn", { timeout: TEST_MS }, async () => {
+  const { h, id, runDir } = await stoppedOldRun(2);
+  try {
+    // The ledger says the first turn was written by a tool that no seat of this run has.
+    const file = join(runDir, "build-turns.json");
+    const ledger = JSON.parse(await readFile(file, "utf8")) as { entries: { provider: string; turn_index: number }[] };
+    const first = ledger.entries.find((e) => e.turn_index === 0);
+    assert.ok(first !== undefined);
+    first.provider = "copilot-cli";
+    await writeFile(file, JSON.stringify(ledger));
+    assert.match((await say(h, id, "continue")).text, /saved seats do not give the models/);
+    assert.deepEqual(await turns(h), PER_TOOL.slice(0, 1));
+  } finally {
+    await h.stop();
+  }
+});
+
+test("the planner's model is gone when the spec is written: the message and `continue` agree, and no research topic is read again", { timeout: TEST_MS }, async () => {
+  const planner = "claude-fable-5-2";
+  const dir = await repo();
+  const own = await ownConfig();
+  const config = { ...own, roles: { ...(own["roles"] as Record<string, unknown>), planner: { provider: "claude-code", model: planner } } };
+  let h: Harness = await startAgent({ ownConfig: config });
+  try {
+    const id = await h.open(dir);
+    await say(h, id, "make me a word counter");
+    h = await killAndReopen(h, id, dir, { ownConfig: config, noSuchModels: [planner] });
+    const stopped = (await go(h, id)).text;
+    const read = async (): Promise<string[]> => (await lines(h, "calls.txt")).filter((c) => c.startsWith("research:"));
+    const before = await read();
+    assert.ok(before.length > 0, "the research was paid for");
+    assert.match(stopped, /The AI model this work was approved with is not available[\s\S]*carry the run on/);
+    assert.match(stopped, /Reply `continue`/);
+    assert.doesNotMatch(stopped, /cannot be carried on/);
+    assert.match((await say(h, id, "continue")).text, /Reply `continue`/, "still gone: still the same run");
+    h = await killAndReopen(h, id, dir, { ownConfig: config });
+    await say(h, id, "continue");
+    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.deepEqual(await read(), before, "no topic was read again");
+  } finally {
+    await h.stop();
+  }
+});
+

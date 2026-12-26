@@ -101,7 +101,7 @@ const NETWORK_TEXT = [
 ];
 // The tool says that the model it was told to use is not there for this account: Claude Code ("There's an issue with the selected model (x). It may not
 // exist or you may not have access to it."), an API's not_found_error for a model, Codex ("The model `x` does not exist", "is not supported when using
-// Codex with a ChatGPT account"). Read like a limit message: stderr, and the end of stdout of a run that did not succeed.
+// Codex with a ChatGPT account"). Read in stderr and the end of stdout of a run that did not succeed, after the other causes are ruled out.
 const MODEL_TEXT = [
   /\bissue with the selected model\b/i,
   /\bnot_found_error\b[^\n]{0,80}\bmodel: /i,
@@ -149,9 +149,6 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
     }
     return { kind: "cli_missing", plain: "The AI tool isn't installed on this computer, or it could not be started." };
   }
-  if ((raw.exitCode !== 0 || opts.failedRun === true) && MODEL_TEXT.some((re) => re.test(`${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`))) {
-    return { kind: "model_missing", plain: "The AI model this work was approved with is not available to your account (any more). The run stopped, and no other model took over the work. When the model is available again, carry the run on; to use another model, start a new run and name it." };
-  }
   const failedRunTail = opts.failedRun === true ? `\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}` : "";
   if (AUTH_TEXT.some((re) => re.test(text + failedRunTail))) {
     return { kind: "auth", plain: "The AI provider isn't signed in on this computer, or its sign-in expired. Sign in with the provider's own app, then run again." };
@@ -162,6 +159,10 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
   const limitText = raw.exitCode === 0 && opts.failedRun !== true ? raw.stderr : `${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`;
   if (RATE_TEXT.some((re) => re.test(text)) || LIMIT_MESSAGE_TEXT.some((re) => re.test(limitText))) {
     return { kind: "rate_limit", plain: "The AI provider is limiting requests right now (a usage limit, or it is busy). Wait a while, then run again." };
+  }
+  // After sign-in, network and limits: a project's own output can say "model 'User' not found" when one of those is why the tool failed.
+  if ((raw.exitCode !== 0 || opts.failedRun === true) && MODEL_TEXT.some((re) => re.test(`${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`))) {
+    return { kind: "model_missing", plain: "The AI model this work was approved with is not available to your account (any more). The run stopped, and no other model took over the work. When the model is available again, carry the run on; to use another model, start a new run and name it." };
   }
   if (opts.malformed === true || (raw.exitCode === 0 && text.trim() !== "")) {
     return { kind: "malformed_output", plain: "The AI provider's reply wasn't in the expected form." };

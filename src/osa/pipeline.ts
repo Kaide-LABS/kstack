@@ -1006,6 +1006,10 @@ async function firstBuilderThatRan(repoDir: string, runId: string): Promise<{ re
 /**
  * The settings of a build recorded before they were kept: those under which the turn planner gives the saved builder (the turn that writes the diff under
  * review) and reviewer, and, where the turn ledger shows it, the model that wrote the first builder turn. Null when none does.
+ *
+ * Tried twice. The first time with the models the seats and roles agree on for each tool. A run that was given its models per tool
+ * (providers.modelOverrides) has seats that name none and roles that name one, so they agree on nothing: the second time the builder's and reviewer's own
+ * models are the ones for their tools, and the builder turns name none of their own.
  */
 function settingsFromRecord(saved: SavedSeats, builder: Seat, reviewer: Seat, rolesChosen: boolean, firstRan: Awaited<ReturnType<typeof firstBuilderThatRan>>): RoleSettings | null {
   const [p0, p1] = saved.pair;
@@ -1015,9 +1019,14 @@ function settingsFromRecord(saved: SavedSeats, builder: Seat, reviewer: Seat, ro
   // builder_model applies to BOTH executor turns, so it is set only when the seats alone do not give the saved builder's model.
   const builderModels: readonly (string | undefined)[] = builder.model !== null ? [undefined, builder.model] : [undefined];
   const seats = [...saved.pair.map((provider, i) => ({ provider, model: saved.seatModels[i] ?? null })), ...ROLE_NAMES.map((n) => saved.roles[n]).filter((s): s is Seat => s !== null)];
-  for (const a of options) {
+  const agreed = pinnedOverrides(seats);
+  const passes = [
+    { overrides: agreed, models: builderModels, perTool: false },
+    { overrides: { ...agreed, ...pinnedOverrides([builder, reviewer]) }, models: [undefined], perTool: true },
+  ];
+  for (const { overrides, models, perTool } of passes) for (const a of options) {
     for (const b of options) {
-      for (const builderModel of builderModels) {
+      for (const builderModel of models) {
         const pins: Partial<Record<ProviderId, RolePin>> = {};
         if (a !== undefined) pins[p0] = a;
         if (b !== undefined) pins[p1] = b;
@@ -1031,9 +1040,12 @@ function settingsFromRecord(saved: SavedSeats, builder: Seat, reviewer: Seat, ro
         const author = turns[1];
         const turnReviewer = turns[2];
         if (author === undefined || turnReviewer === undefined) continue;
-        if (!sameSeat({ provider: author.provider, model: author.model ?? null }, builder) || !sameSeat({ provider: turnReviewer.provider, model: turnReviewer.model ?? null }, reviewer)) continue;
-        let modelOverrides = pinnedOverrides(seats);
+        const authorModel = perTool ? resumingModelOf(author, overrides) : (author.model ?? null);
+        if (!sameSeat({ provider: author.provider, model: authorModel }, builder) || !sameSeat({ provider: turnReviewer.provider, model: turnReviewer.model ?? null }, reviewer)) continue;
+        let modelOverrides = overrides;
         const first = turns[0] as TurnPlan;
+        // Per tool, a first turn on a tool that is neither the builder's nor the reviewer's has a model only the ledger can give.
+        if (perTool && first.model === undefined && overrides?.[first.provider] === undefined && firstRan?.model === undefined) continue;
         if (firstRan !== null) {
           if (firstRan.provider !== first.provider) continue;
           // A seat that names no model ran on the model the settings gave for its tool.
