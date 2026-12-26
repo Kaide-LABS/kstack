@@ -9,7 +9,7 @@ import type { DocsReport } from "../research/docs.ts";
 import type { SpecExtraSection } from "./spec.ts";
 import { UNTRUSTED_RULES, wrapUntrusted } from "./untrusted.ts";
 import { LIMITS, POINTS, POINT_TITLES, RISK_CLASSES, type PointId, type Proposal } from "./spec-discussion-schemas.ts";
-import { PUSH_BLOCK } from "./spec-discussion-push-text.ts";
+import { PUSH_BLOCK, PUSH_FIELD_FORMAT } from "./spec-discussion-push-text.ts";
 import { debaterLabel, type AttackRecord, type DebaterBoard, type PointSettlement, type MergedAssumption } from "./spec-discussion-rules.ts";
 
 /** What every debater call starts from. */
@@ -119,14 +119,15 @@ export function buildDebatePrefix(ctx: DebateContext): string {
 const lim = (n: number): string => `at most ${String(n)} characters`;
 
 /** The proposal format, field by field. Shared by the brainstorm prompt and the defend prompt (a revised proposal has the same shape). */
-const PROPOSAL_FORMAT = [
-  "Every proposal is an object with these 6 fields, all required, all strings:",
+const proposalFormat = (extra: readonly string[] = []): string[] => [
+  `Every proposal is an object with these ${String(6 + extra.length)} fields, all required, all strings:`,
   '  "point": "P1", "P2" or "P3"',
   `  "approach": what you propose (${lim(LIMITS.approach)})`,
   `  "why": why this is right for THIS project; cite an AC id or a repository fact (${lim(LIMITS.why)})`,
   `  "invariant": what must stay true whatever else changes (${lim(LIMITS.invariant)})`,
   `  "proof": a test or command that shows the proposal holds (${lim(LIMITS.proof)})`,
   `  "risk": the sharpest way it could fail (${lim(LIMITS.risk)})`,
+  ...extra,
   "and then ONE more field, the one for its point, and none of the fields of the other points:",
   `  P1 adds "parts": { "A": "what Part A builds", "B": "what Part B builds" } (each ${lim(LIMITS.parts)}),`,
   `     and EITHER "files": { "A": [paths], "B": [paths] } (1 to ${String(LIMITS.files)} paths per part) OR "notIndependent": { "reason": "one line" } (${lim(LIMITS.reason)}). Exactly one of the two, never both.`,
@@ -184,20 +185,23 @@ const ASSUMPTION_FORMAT = [
   `  "riskClass" is only for a "risky" assumption and is then required: one of ${RISK_CLASSES.join(", ")}. For the others leave the field out (do not write null).`,
 ];
 
-/** The step 1 reply format, as the brainstorm prompt prints it. Exported so a test can check it against the schema. */
-export const BRAINSTORM_FORMAT: readonly string[] = [
+/** The step 1 reply format. `extra` are the lines of the fields a pushed reply adds to every proposal; the example leaves those out. */
+const brainstormFormat = (extra: readonly string[] = []): readonly string[] => [
   "=== REPLY FORMAT (exact) ===",
   "Reply with ONE JSON object and nothing before or after it. It has exactly two fields. Any other field is thrown away, and a field that tells the builders to do something makes the whole reply refused.",
   '"proposals": a list of exactly 3 proposals, in the order P1, P2, P3.',
-  ...PROPOSAL_FORMAT,
+  ...proposalFormat(extra),
   ...ASSUMPTION_FORMAT,
   "A field longer than its limit refuses the whole reply, so keep every field under its limit. Put every explanation inside the fields above: there is no place for notes, comments or extra keys.",
   "",
-  "A valid reply (short; yours must be specific to this project):",
+  extra.length === 0 ? "A valid reply (short; yours must be specific to this project):" : `An example of the shape (short; yours must be specific to this project). It leaves out the ${String(extra.length)} fields "default" to "firstCheck", which every proposal of yours must have:`,
   BRAINSTORM_EXAMPLE,
 ];
 
-/** The step 1 prompt: the debater alone, with its lens. With `push` the ambition text follows, and this is the only prompt that ever carries it. Pure. */
+/** The step 1 reply format without the push, as the brainstorm prompt prints it. Exported so a test can check it against the schema. */
+export const BRAINSTORM_FORMAT: readonly string[] = brainstormFormat();
+
+/** The step 1 prompt: the debater alone, with its lens. With `push` the format names the extra fields and the ambition text follows; no other prompt carries either. Pure. */
 export function buildBrainstormPrompt(prefix: string, debater: number, push = false): string {
   return [
     prefix,
@@ -208,7 +212,7 @@ export function buildBrainstormPrompt(prefix: string, debater: number, push = fa
     "Give exactly one proposal for each of P1, P2 and P3, and what you decided where the request is silent.",
     "Backtick every name that both parts mention (`like_this`) in `parts`, `tests` and the contract, so the code can see which shared names the contract lists.",
     "",
-    ...BRAINSTORM_FORMAT,
+    ...(push ? brainstormFormat(PUSH_FIELD_FORMAT) : BRAINSTORM_FORMAT),
     ...(push ? ["", ...PUSH_BLOCK] : []),
   ].join("\n");
 }
@@ -304,7 +308,7 @@ export const DEFEND_FORMAT: readonly string[] = [
   '  Several attacks on one point: write one answer for each of them (each with its own "attack" id), and put "revised" on only one of those answers. The others are plain answers without "revised".',
   "  A revised proposal must stay within the limits below: shorten what you can instead of making \"approach\" longer.",
   "A revised proposal has the same fields as a proposal in the brainstorm, and only the extra field of its own point:",
-  ...PROPOSAL_FORMAT,
+  ...proposalFormat(),
   "A field longer than its limit refuses the whole reply. There is no place for notes, comments or extra keys.",
   "",
   "A valid reply:",

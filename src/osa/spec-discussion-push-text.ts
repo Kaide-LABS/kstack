@@ -18,12 +18,16 @@ export const PUSH_BLOCK: readonly string[] = [
   '4. It must beat the obvious design on the counted thing. If none does, the plain design wins: axis "none" is a good answer, not a failure.',
   'Your proposal is what you kept (the obvious design when the axis is "none"): approach, parts, files, contract and tests describe it. Keep every name a criterion gives.',
   "",
-  "Every proposal in this reply ALSO has these 6 string fields. They belong to the format, although the example above leaves them out:",
+  'The fields "default" to "firstCheck" in the REPLY FORMAT above record this, in every proposal.',
+  'And in the fields you already have: "invariant" keeps the acceptance criteria and the contract names unchanged, "proof" is a count, test or command, "risk" is the sharpest way it fails.',
+];
+
+/** The fields a pushed reply carries beyond today's, as lines of the reply format itself, so that the format lists every field it asks for. */
+export const PUSH_FIELD_FORMAT: readonly string[] = [
   `  "default": the design most people would write first, one line (${lim(PUSH_LIMITS.default)})`,
   `  "banned": the three obvious answers you ruled out (${lim(PUSH_LIMITS.banned)})`,
   `  "axis": one of ${PUSH_AXES.map((a) => `"${a}"`).join(", ")}`,
   `  "move": what you kept and the count it wins on; for "none", why the plain design wins (${lim(PUSH_LIMITS.move)})`,
   `  "floor": where the target meets a real limit, and the best you can show there (${lim(PUSH_LIMITS.floor)})`,
   `  "firstCheck": the cheapest check that would show the choice is wrong (${lim(PUSH_LIMITS.firstCheck)})`,
-  'And in the fields you already have: "invariant" keeps the acceptance criteria and the contract names unchanged, "proof" is a count, test or command, "risk" is the sharpest way it fails.',
 ];
