@@ -65,8 +65,9 @@ copied, and nothing of either project is run or shipped, so no licence notice is
     already made, and the push keeps both out). No Python scripts, no random seed, no cross-run history: one `moves.json` per run.
 - Project: **DannyMac180/skills** -- <https://github.com/DannyMac180/skills> (commit `5f9885d`). Licence: **MIT**, `Copyright (c) 2026 Dan McAteer`.
   - `move-37`: rule out the obvious answers first, one candidate per structural axis, drop weak ones, allow the plain design to win, name the
-    sharpest failure and a cheap first test. Changed: no stop to ask the person; its ten-times bar for dropping a candidate is a target here, and the
-    bar is "beats the plain design on something counted".
+    sharpest failure and a cheap first test. Changed: no stop to ask the person. Its bar for keeping a candidate is a step change, with about ten times
+    as one example; here about ten times is only a target, and the bar is "beats the plain design on something counted". Its axis "change the product
+    rule or SLA" became the narrower `remove-seam`, because the push may not change what the product does.
   - `be-delusional` (which credits Lauren Tan, @poteto): push one thing that matters by an order of magnitude, never scope, with an invariant, a
     proof and an honest floor. Changed: it rewrites a prompt and stops; here the debater proposes.
   - `be-ambitious` (which credits Felix Rieseberg): deeper, not bigger; a suggestion that makes the job larger is dropped; a check that is not the
