@@ -20,7 +20,7 @@ The check always uses 2 parts; its build also passes with `maxParts` 4. Comparis
 
 *Proposal, not built:* ask first for one other cut that keeps code that calls each other in one part; say that a name the contract can describe is no reason; require the reason to name the file or function that prevents every cut. The safety rules stay. Fake builders cannot show how a model reacts to new words, so this needs a small real trial.
 
-**Tests.** Types, build and test list pass. Full suite in two halves: 4269 tests, 0 failed, 46 skipped. The check's own tests: 28 of 28. Online: run 51947758651 on commit `9019538` (Ubuntu and Windows, Node 22) was still waiting for a machine when this was written. macOS and Node 24 run only on a pull request or on main, so not here.
+**Tests.** Types, build and test list pass. Full suite in two halves: 4269 tests, 0 failed, 46 skipped. The check's own tests: 28 of 28. Online: run 51947758651 on commit `9019538` (Ubuntu and Windows, Node 22: the fast tests and the slow ones this change touches) is green in all jobs, first attempt. macOS and Node 24 run only on a pull request or on main, so not here.
 
 **Price of the real check.** `npm run build && node evals/sw5/gate.ts --real --yes-spend --install-gate`. The failed run cost 3.4 cents for 3 turns; a full check has 13, so **about 15 cents**. By tokens, `COST_ESTIMATE.md` gives 9 (low), 29 (expected) and 195 cents (high). Prices: `src/cost/prices.json` in harnessify; this repository has no price list.
 
