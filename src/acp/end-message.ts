@@ -24,12 +24,14 @@ const after = (warnings: readonly string[], words: string): string[] => warnings
 
 /** What happened to the person's own files and commits, in full. */
 const ownWork = (report: OsaRunReport): string[] => report.warnings.flatMap((w) => aboutOwnWork("note", w) ?? []).map((w) => withCommands(forChat(w)));
+/** The common tests of two builders' halves that were made weaker or switched off. */
+const joinedTests = (report: OsaRunReport): string[] => report.warnings.flatMap((w) => aboutJoinedTests("note", w) ?? []).map((w) => inline(forChat(w)));
 const attentionList = (items: readonly string[]): string[] => (items.length === 0 ? [] : [`**What needs your attention:**\n${items.map((a) => `- ${a.replaceAll("\n", "\n  ")}`).join("\n")}`]);
 
 function needsAttention(report: OsaRunReport): string[] {
   const out = ownWork(report);
   out.push(...after(report.warnings, FINDING_WORDS.open).map((claim) => `A second AI found a problem that is still there: ${inline(claim)}`));
-  out.push(...report.warnings.flatMap((w) => aboutJoinedTests("note", w) ?? []).map((w) => inline(forChat(w))));
+  out.push(...joinedTests(report));
   const check = report.agents?.application;
   if (check != null && check.could_not_run !== null) out.push("The final check, trying the finished project against what you asked for, could not be carried out.");
   if (report.warnings.some((w) => w.startsWith("The application check is switched off"))) out.push("Nobody tried the finished project against what you asked for: that check is switched off.");
@@ -90,5 +92,5 @@ export async function stoppedMessage(cwd: string, osa: string, runId: string, re
           ? plain.map((p) => inline(p.slice(0, 600))).join("\n\n")
           : forChat(plainStop(report.problems, report.exit_code));
   const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
-  return ["## Stopped before the end", reason, "Work already saved stays in the folder.", ...attentionList(ownWork(report)), ...(rest !== "" ? [rest] : [])].join("\n\n");
+  return ["## Stopped before the end", reason, "Work already saved stays in the folder.", ...attentionList([...ownWork(report), ...joinedTests(report)]), ...(rest !== "" ? [rest] : [])].join("\n\n");
 }
