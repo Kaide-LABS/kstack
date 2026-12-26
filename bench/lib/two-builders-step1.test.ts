@@ -21,9 +21,9 @@ interface Built {
   readonly prompt: (who: "a" | "b" | "repair" | "review") => string;
 }
 
-async function build(t: { after: (fn: () => Promise<void>) => void }, task: TaskDef, more: Partial<BuildSpec> = {}): Promise<Built> {
+async function build(t: { after: (fn: () => Promise<void>) => void }, task: TaskDef, more: Partial<BuildSpec> = {}, told?: BuildSpec["onEvent"]): Promise<Built> {
   const events: string[] = [];
-  const session = new BuildSession({ task, parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS, oneProvider: true, onEvent: (e) => void events.push(e), ...more });
+  const session = new BuildSession({ task, parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS, oneProvider: true, onEvent: (e, data) => (events.push(e), told?.(e, data)), ...more });
   t.after(() => session.cleanup());
   await session.prepare();
   await session.invoke();
@@ -167,8 +167,11 @@ for (const [words, why] of [
   ["Error: too many concurrent sessions for this account", "did not let two builders work at the same time, so p1-[ab] waited until the other builder had ended and then went on"],
   ["You've hit your weekly limit", "was limiting requests \\(a usage limit, or it was busy\\), so p1-[ab] waited until the other builder had ended and then tried again"],
 ] as const) {
+  const limited: unknown[] = [];
+  const onEvent = (event: string, data: Readonly<Record<string, unknown>>): void => void (event === "part_waits_for_provider" && limited.push(data["limited"]));
   test(`a provider that refuses a second session or has reached a limit ("${words}"): that builder waits for the other, the person is told the real reason, and nothing fails`, LONG, async (t) => {
-    const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: words } });
+    const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: words } }, onEvent);
+    assert.deepEqual(limited, [words.includes("limit")], "what the chat is told");
     allTrue(outcome);
     assert.equal(events.filter((e) => e === "part_waits_for_provider").length, 1);
     assert.equal(events.includes("part_retried"), false, "waiting is no retry of failed work");

@@ -490,6 +490,8 @@ const passingBy = (looks: number): KillProbeFn => {
 /** Touches the lock as a holder at work does, until the returned function is called. */
 function holderAtWork(dir: string): () => void {
   const beat = setInterval(() => void utimes(runLockPath(dir), new Date(), new Date()).catch(() => undefined), 50);
+  // A test that fails before it stops the holder still ends.
+  beat.unref();
   return () => clearInterval(beat);
 }
 
