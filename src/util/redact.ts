@@ -60,12 +60,14 @@ const PATTERNS: readonly { readonly reason: string; readonly re: RegExp; readonl
   { reason: "an Authorization header", re: new RegExp(AUTH_HEADER_SOURCE, "gi") },
   { reason: "a webhook URL", re: new RegExp(WEBHOOK_URL_SOURCE, "g") },
   { reason: "a cloud account key", re: new RegExp(CLOUD_KEY_SOURCE, "gi") },
+  { reason: "a credential assignment", re: new RegExp(String.raw`${ASSIGNED_NAME}["']?\s*[:=]\s*${ASSIGNED_VALUE}`, "gi"), logAccept: plausibleAssignment },
+  // Also in JSON that is quoted inside JSON, as an AI tool's reply holds it: `\"api_key\":\"...\"`. A rule of its own beside the one above: a quote that is never closed
+  // (a line that was cut off) makes this one run on over the next name, and only the other then still finds that name's value.
   {
     reason: "a credential assignment",
-    re: new RegExp(String.raw`${ASSIGNED_NAME}["']?\s*[:=]\s*${ASSIGNED_VALUE}`, "gi"),
-    // Also in JSON that is quoted inside JSON, as an AI tool's reply holds it: `\"api_key\":\"...\"`.
-    logRe: new RegExp(String.raw`${ASSIGNED_NAME}(?:\\*["'])?\s*[:=]\s*(?:\\+"(?:[^"\\\n]|\\+[^"\\\n])*|${ASSIGNED_VALUE})`, "gi"),
-    logAccept: (match, text, start) => plausibleSecretValue(match, text.slice(Math.max(0, start - NAME_SUFFIX_MAX), start), text.slice(start + match.length, start + match.length + 60)),
+    re: new RegExp(String.raw`${ASSIGNED_NAME}(?:\\*["'])?\s*[:=]\s*(?:\\+"(?:[^"\\\n]|\\+[^"\\\n])*|${ASSIGNED_VALUE})`, "gi"),
+    logOnly: true,
+    logAccept: plausibleAssignment,
   },
   // `mysql --password hunter2x`, `docker login --token abc123def`: a long option followed by its value, with a space instead of `=`. Log profile only (global memory keeps its rule set): the value must not be a placeholder or a plain lowercase word.
   { reason: "a credential passed as an option", re: /(?<![\w-])--(?:password|passwd|pass|pwd|token|secret|api[_-]?key|auth[_-]?token|access[_-]?key|client[_-]?secret)[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'-][^\s"']{5,})/gi, logOnly: true, logAccept: plausibleOptionValue },
@@ -84,12 +86,17 @@ const PATTERNS: readonly { readonly reason: string; readonly re: RegExp; readonl
   },
 ];
 
+/** Log profile: {@link plausibleSecretValue} with the text around the match. */
+function plausibleAssignment(match: string, text: string, start: number): boolean {
+  return plausibleSecretValue(match, text.slice(Math.max(0, start - NAME_SUFFIX_MAX), start), text.slice(start + match.length, start + match.length + 60));
+}
+
 /** Log profile: `the token is base64-encoded` and `token = cache_5m_input_tokens` state no credential. */
 function plausibleStatedValue(match: string): boolean {
   const m = /^(\S[\s\S]*?)\s+(?:is|was|are|=|:)\s+["']?([^\s"']*)$/i.exec(match);
   if (m === null) return true;
   const [name, v] = [m[1] ?? "", m[2] ?? ""];
-  return !isEncodingWord(v) && !(/^token$/i.test(name) && isTokenTalk(name, "", v, ""));
+  return !isEncodingWord(v) && !(/^token$/i.test(name) && isTokenTalk(name, "", v, "", /["']/.test(match)));
 }
 
 /** Log profile: whether the value after `--password ` can be a credential: six or more characters, not a placeholder, and not a plain lowercase word. */
@@ -136,7 +143,7 @@ function plausibleSecretValue(match: string, before = "", after = ""): boolean {
     if (!SECRET_NAME.test(fullName.replace(/[_.-]/g, ""))) {
       if (COUNT_VALUE.test(v) || BARE_NUMBER.test(v)) return false; // a token count
       if (TOKEN_LABEL_NAME.test(name) && /^[a-z][a-z_-]{0,19}$/.test(v)) return false; // `token_source: estimated`
-      if (isTokenTalk(prefix + (m[1] ?? ""), before.slice(0, before.length - prefix.length), v, after)) return false; // `total_input_tokens = cache_read_input_tokens`
+      if (isTokenTalk(prefix + (m[1] ?? ""), before.slice(0, before.length - prefix.length), v, after, quoted)) return false; // `total_input_tokens = cache_read_input_tokens`
     }
   }
   // `for token in tokens:` then an indented line of code: a word on the NEXT line, with no digit, is the block's first word, not a token's value.
@@ -182,7 +189,7 @@ function looksLikeIdentifier(text: string, start: number, tok: string): boolean 
   const after = text[start + tok.length] ?? "";
   if (after === "/" || after === "\\" || (after === "." && /[A-Za-z0-9]/.test(text[start + tok.length + 1] ?? ""))) return true;
   if (tok.length >= 40 && isCamelCaseName(tok)) return true; // 32-39 characters is where keys are; names that long are rare
-  if (isLongFieldName(tok)) return true;
+  if (isLongFieldName(tok, text.slice(Math.max(0, start - 80), start), text.slice(start + tok.length, start + tok.length + 40))) return true;
   const parts = tok.split(/[-_]/);
   return parts.length >= 4 && parts.every((p) => p.length <= 16);
 }

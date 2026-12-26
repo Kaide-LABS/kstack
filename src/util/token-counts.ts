@@ -12,7 +12,7 @@ const FIELD_WORDS = new Set(
 );
 /** What may stand before `tokens` in the name of a count. `access`, `session`, `api` and other kinds of keys are not here. */
 const COUNT_WORDS = new Set("input output cache cached caching creation read write written total max maximum min minimum num prompt completion thinking reasoning used usage remaining budget context ephemeral estimated sum fresh new message messages".split(" "));
-const KEY_KIND_BEFORE = /\b(?:api|access|refresh|session|auth|oauth|bearer|secret|security|personal|deploy|bot|csrf|xsrf|login|user|admin|service|github|gitlab|slack|npm|jwt|id|private|signing|device|push|reset|invite|root|master)[ _-]+$/i;
+const KEY_KIND_BEFORE = /(?<![A-Za-z])(?:api|access|refresh|session|auth|oauth|bearer|secret|security|personal|deploy|bot|csrf|xsrf|login|user|admin|service|github|gitlab|slack|npm|jwt|id|private|signing|device|push|reset|invite|root|master)[ _-]+$/i;
 const COUNTED_ALONE = /^(?:estimated|measured|counted|reported|unknown|unlimited|unmeasured|none)[.,;)]*$/i;
 /** The words a sentence about counting begins with. Any other word after `tokens:` could be a secret made of letters. */
 const COUNTING_WORD =
@@ -52,10 +52,19 @@ function onlyFieldsAndNumbers(value: string): boolean {
 /** `transcript lines summed`: the value begins a sentence about counting. `after`: the text behind it. */
 const beginsSentence = (value: string, after: string): boolean => COUNTING_WORD.test(value) && /^[ \t]+[a-z]+[ \t]+[a-z]+(?!\w)/.test(after);
 
-/** Whether `value`, given to the token name `name`, is a field, a sum of fields or a sentence, and so no key. */
-export function isTokenTalk(name: string, before: string, value: string, after: string): boolean {
-  if (onlyFieldsAndNumbers(value)) return true;
-  return countsTokens(name, before) && (COUNTED_ALONE.test(value) || beginsSentence(value, after));
+/** Whether the name says what kind of key it is (`access_token`, `botTokens`, `X-Session-Token`): what it is given may be a password made of any words. */
+function namesAKey(name: string, before: string): boolean {
+  const spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+  return KEY_KIND_BEFORE.test(before + spaced.slice(0, Math.max(0, spaced.toLowerCase().lastIndexOf("token"))).replaceAll(".", "_"));
+}
+
+/** Whether `value`, given to the token name `name`, is a field, a sum of fields or a sentence, and so no key. `quoted`: the value stands in quotes, so it is a text and not the name of a variable. */
+export function isTokenTalk(name: string, before: string, value: string, after: string, quoted = false): boolean {
+  if (namesAKey(name, before)) return false;
+  const counts = countsTokens(name, before);
+  // `token = inputOutput`, `token: "nextToken"` and `tokens: "new model result"` may be passwords made of words; `token = nextToken` and `tokens: contextWindow` name a field.
+  if (onlyFieldsAndNumbers(value)) return counts ? /token/i.test(value) || !/\s/.test(value) : !quoted && /token/i.test(value);
+  return counts && (COUNTED_ALONE.test(value) || beginsSentence(value, after));
 }
 
 /** `password: required`: what is said about a password, not one. */
@@ -68,11 +77,20 @@ export function isEncodingWord(value: string): boolean {
   return /^(?:base64(?:url)?|utf-?8|sha-?(?:1|256|512)|md5|hs256|rs256|aes-?(?:128|256))-(?:encoded|hashed|signed|encrypted|based)[.,;)]*$/i.test(value);
 }
 
-/** A camelCase name of 32 to 39 characters with at most one number in it. Random letters of that length have more numbers, more capitals or shorter runs. */
-export function isLongFieldName(tok: string): boolean {
+/** A word for a password or key, anywhere near: `passw` is also in other languages, `key` is one only as a word of its own (`apiKey`, not `monkey`). */
+const CREDENTIAL_NEAR = /passw|pass[ _-]?(?:phrase|code)|pwd|secret|credential|bearer|(?<![A-Za-z])(?:pass|pw|pin|login|auth|key)s?(?![a-z])|[a-z]Keys?(?![a-z])|(?<![\w-])(?:-u|--user)[ =]/;
+const near = (text: string): boolean =>
+  CREDENTIAL_NEAR.test(text) || CREDENTIAL_NEAR.test(text.toLowerCase()) || (text.match(/[A-Za-z0-9_]*token[A-Za-z0-9_]*/gi) ?? []).some((name) => /^tokens$/i.test(name) || !countsTokens(name, ""));
+
+/**
+ * A camelCase name of 32 to 39 characters with at most one number in it. Random letters of that length have more numbers, more capitals or shorter runs.
+ * A password made of words looks the same (`fourPlainWordsAndANumber7`), so beside a word for a password or key (`before`, `after`: the text around it) it is not taken for a name.
+ */
+export function isLongFieldName(tok: string, before: string, after: string): boolean {
   if (isFieldName(tok)) return true;
   if (!/^[a-zA-Z]+(?:\d{1,2}[a-zA-Z]*)?$/.test(tok)) return false;
   const words = tok.match(/[A-Z]?[a-z]+|\d+/g) ?? [];
   const letters = words.filter((w) => !/\d/.test(w));
-  return words.join("").length === tok.length && letters.length >= 4 && letters.length <= tok.length / 4 && letters.every((w) => w.length <= 14 && /[aeiouy]/i.test(w) && !/[^aeiouy]{5}/i.test(w));
+  const isName = words.join("").length === tok.length && letters.length >= 4 && letters.length <= tok.length / 4 && letters.every((w) => w.length <= 14 && /[aeiouy]/i.test(w) && !/[^aeiouy]{5}/i.test(w));
+  return isName && !near(before) && !near(after);
 }

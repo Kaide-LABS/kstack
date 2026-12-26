@@ -14,6 +14,11 @@ const NUMBERS = ["8412", "9930", "17"].join("");
 const HUNTER = ["hunter", "2-like"].join("");
 const LONG = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF";
 
+/** Passwords made of plain words, which look like the name of a field or a function. */
+const WORDS = "correctHorse" + "BatteryStapleGarden7";
+const TWO_WORDS = "input" + "Output";
+const SNAKE = "output" + "_total";
+
 /** `[text, the part that must be gone]`. */
 export const PLANTED_SECRETS: readonly (readonly [string, string])[] = [
   // well-known prefixes
@@ -60,10 +65,19 @@ export const PLANTED_SECRETS: readonly (readonly [string, string])[] = [
   [`tokens: input_tokens,${RANDOM}`, RANDOM],
   [`tokens = input_tokens+${HUNTER}`, HUNTER],
   [JSON.stringify({ result: JSON.stringify({ secret: RANDOM }) }), RANDOM],
+  // after JSON inside JSON that was cut off
+  [`\\"token\\":\\"${LOWER} and then cut off, password="${HUNTER}"`, HUNTER],
+  [`{\\"token_type\\":\\"limited, input and api_key="${RANDOM}"`, RANDOM],
   // wrapped
   ["sk-" + `ant-api03-${LONG}\n${LONG.toLowerCase()}`, LONG.toLowerCase()],
   ["-----BEGIN " + `PRIVATE KEY-----\n${LONG}\n${LONG}\n-----END PRIVATE KEY-----`, LONG],
   [`auth_token:\n    ${HEX.slice(0, 20)}`, HEX.slice(0, 20)],
+  // made of words
+  ...["api key: V", "API key V", "**Password:** V", "**token**: V", "`token`: `V`", "| password | V |", "<password>V</password>", "the password is V", 'password => "V"', "token -> V", "token,V", "--tokens V", "Passwort: V", "setx TOKEN V", "curl -u admin:V https://x.example", "const pw: string = \"V\"", 'tokens: ["V"]', "secrets:\n  db: V", "passphrase: V", "apiKeys => V", "V is the password"].map((f): readonly [string, string] => [f.replace("V", WORDS), WORDS]),
+  ...["token: ", "token = ", "access_token = ", "MY_BOT_TOKEN=", "sessionTokens: ", "refresh_tokens: ", "bot tokens: "].flatMap((p): readonly (readonly [string, string])[] => [[p + TWO_WORDS, TWO_WORDS], [p + SNAKE, SNAKE]]),
+  [`access_token = ${"input_tok" + "ens"}`, "input_tok" + "ens"],
+  [JSON.stringify({ token: "inputTok" + "ens" }), "inputTok" + "ens"],
+  [`tokens: "${"new model final " + "result"}"`, "final result"],
   // long random words on their own
   [`it printed ${LONG}Ab12`, LONG],
   [`it printed ${LONG}`, LONG],
