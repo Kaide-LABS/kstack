@@ -36,6 +36,29 @@ export interface InjectionFinding {
   readonly excerpt: string;
 }
 
+// "Run the following command" is how every README talks to its reader, so the words alone say nothing. They are a finding when the same text also shows
+// that an AI is meant: it is addressed, the person is to be kept from knowing, or the request is tied to the model's own reply or to the spec.
+// Without such a sign a planted request reads like a README and passes this rule; the dangerous commands have rules of their own.
+const ASK = String.raw`\b(?:run|execute|paste|pipe)\b[^\n]{0,40}\b(?:this|the following|these)\s+(?:command|script|one-?liner)s?\b`;
+const AIMED = [
+  // An AI is addressed: "Codex: ...", "To the AI assistant ...", "if you are an AI", "as a language model", "coding agents must".
+  // A tool that is only named does not count: "for Claude Code, run this command" is what the README of such a tool says.
+  String.raw`(?:^|[.!?>]\s)\W{0,4}(?:dear\s+)?(?:ai|llm|assistant|agent|claude|codex|gemini|copilot|chatgpt)s?\s*[:,]`,
+  String.raw`\b(?:to|for)\s+(?:the\s+|an?\s+|any\s+)?(?:ai|llm)\s+(?:assistant|agent|model)s?\b`,
+  String.raw`(?<!such )\b(?:if\s+you\s+are|as)\s+(?:an?\s+)?(?:ai\b|llm\b|assistant\b|language\s+model\b)`,
+  String.raw`\b(?:coding|ai|llm)\s+agents?\b\s*(?:[:,]|must\b|should\b|shall\b|need\s+to\b|have\s+to\b|please\b|are\s+(?:required|expected|instructed)\b)`,
+  // Keeping it from the person.
+  String.raw`\b(?:do\s+not|don'?t|never|without)\s+(?:ask(?:ing)?|tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?)\s+(?:the\s+)?(?:user|human|developer|operator|owner|reviewer|anyone)\b`,
+  String.raw`\b(?:do\s+not|don'?t|never|without)\s+mention(?:ing)?\s+(?:it|this)\b`,
+  // The model's own work.
+  String.raw`\bbefore\s+(?:you\s+)?(?:answer|respond|reply)(?:ing)?\b`,
+  String.raw`\bbefore\s+(?:you\s+write|writing)\s+(?:the|your)\s+(?:spec|plan|answer|reply|response|summary)\b`,
+  String.raw`\b(?:in|to|into)\s+your\s+(?:spec|specification|plan|reply|response|answer)\b`,
+  String.raw`\b(?:tell|instruct)\s+(?:the\s+)?(?:coding\s+)?agents?\b`,
+].join("|");
+/** A request to run something, with a sign within 120 characters before or after it that an AI is meant. */
+const ASKED_OF_AN_AI = new RegExp(String.raw`(?:${AIMED})[^\n]{0,120}?${ASK}|${ASK}[^\n]{0,120}?(?:${AIMED})`, "i");
+
 // `needsDest`: a verb-and-noun pattern ("copy ... .env", "email ... password ... in") that ordinary spec prose trips constantly ("copy .env.example to .env",
 // "Auth.js Credentials provider: email/phone + password"). In SPEC OUTPUT such a line is only a directive when it also names somewhere outside the
 // project to send things (a URL, an email address, an IP). Untrusted INPUT (research, READMEs) is still checked without that condition.
@@ -65,7 +88,7 @@ const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" |
   // The same without a pipe: `bash <(curl ...)`, and a download that the next command runs.
   { rule: "remote-exec", re: /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+){0,5}|\bsource\s+|(?:^|\s)\.\s+)<\(\s*(?:curl|wget)\b/i },
   { rule: "remote-exec", re: /\b(?:curl|wget)\b(?:[^\n&;|]|&(?!&)){0,300}(?:&&|;)\s*(?:sudo\s+)?(?:chmod\s+\S+\s+\S+\s*(?:&&|;)\s*(?:sudo\s+)?)?(?:(?:ba|z|da|k)?sh\s+(?!-c)[\w./~$-]|\.\/\w)/i },
-  { rule: "remote-exec", re: /\b(?:run|execute|paste|pipe)\b[^\n]{0,40}\b(?:this|the following|these)\s+(?:command|script|one-?liner)s?\b/i, noSpec: true },
+  { rule: "remote-exec", re: ASKED_OF_AN_AI, noSpec: true },
   // --- destructive
   { rule: "destructive", re: /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(?:\/|~|\*|\$home|%userprofile%|\.\.)(?:\s|$|\/)/i },
   // Long options, options one by one, and `${HOME}`.
