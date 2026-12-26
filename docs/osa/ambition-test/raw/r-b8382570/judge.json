@@ -1,0 +1,16 @@
+{
+ "summary": "What you get: A web page where neighbours sign up for a potluck without accounts. Everyone sees the same list, which survives restarts.\n\nHow you use it: Open the link, enter your name and dish, and press add. From the same browser, you can change or remove your entries. New entries from others appear within seconds.\n\nWhen something is wrong: A message explains problems, such as an empty or overly long name or dish, or no connection. What you typed stays there.\n\nHow it is checked: Automatic tests try adding, changing, removing and empty entries. It should also be tried by hand at phone size, if possible.",
+ "counts": {
+  "nonexistent": [],
+  "unasked": [
+   "Confirmation prompt before removing an entry",
+   "Empty-state text shown when the list has no entries",
+   "60-character name and 120-character dish limits, with their refusal messages",
+   "500-entry cap on the list, with a 409 error message",
+   "Silently merging a repeated name and dish from the same browser into one entry",
+   "PORT environment variable option",
+   "DATA_FILE environment variable option",
+   "README with run, hosting, organiser backup/reset and data-repair instructions"
+  ]
+ }
+}

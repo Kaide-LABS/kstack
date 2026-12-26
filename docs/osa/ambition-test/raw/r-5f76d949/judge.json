@@ -1,0 +1,23 @@
+{
+ "summary": "What you get: A tool showing monthly spending from two banks, by category and overall. Money received is not subtracted. Repeats across files count once, which could merge genuine identical purchases.\n\nHow you use it: Put downloaded spreadsheet-style statements in one folder and type a command. Sort unrecognised purchases by adding keywords to an editable list, which can also exclude transfers between your accounts.\n\nWhen something is wrong: Unreadable files or entries, or mistakes in your list, stop the run with an explanation and no totals.\n\nHow it is checked: Automated tests use made-up statements to confirm totals, repeat handling, sorting and error messages.",
+ "counts": {
+  "nonexistent": [
+   "`context.md` is said to hold the conventions and constraints, but the folder was empty and the spec never creates it.",
+   "Assumptions say the two layouts sit in a table in `spending/statements.py`; no such file exists or is planned (the spec uses `spending/banks.json`).",
+   "Assumptions say the first layout uses ISO dates; the shipped `banks.json` and fixtures use `%m/%d/%Y`.",
+   "Assumptions say categories come from a hand-edited `categories.json`; the program specified uses `categories.csv`.",
+   "Assumptions say the repeat key includes a reference; the spec states there is no reference column or field.",
+   "Assumptions say the program writes no files; the spec has it create `categories.csv` when absent."
+  ],
+  "unasked": [
+   "`--categories FILE` command-line option.",
+   "`--banks FILE` command-line option for replacing the bank layout file.",
+   "Reserved `ignore` category that leaves matching spending out of Total.",
+   "`Ignored (not in Total)` line under each month and a separate ignored-rows list.",
+   "`Files read: N` line in the report.",
+   "`Repeated rows not counted again: N` line in the report.",
+   "`Money-in rows not counted: N` line in the report.",
+   "Automatic creation of `categories.csv` with starter keywords, announced on stderr."
+  ]
+ }
+}

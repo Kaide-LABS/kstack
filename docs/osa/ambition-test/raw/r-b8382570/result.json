@@ -1,0 +1,486 @@
+{
+ "idea": 2,
+ "status": "written",
+ "detail": "",
+ "ms": 356675,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P3": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "On weak mobile signal, POST /api/entries saves the entry but the 201 is lost. The only copy of the token was in that response, so this browser can never change or remove the entry. The page keeps the typed text, the visitor retries, and duplicates are allowed: two rows, one of them orphaned until an organiser stops the server and edits the file.",
+    "test": "AC3: POST, discard the response, then GET. The entry is listed, but no request the visitor can make will PUT or DELETE it (403 without the token).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "app.js has a syntax error, a misspelled element id or a wrong client.js import name. Every button is dead, yet `npm test` passes: page tests only GET /app.js for a 200 and search its text, and drive client.js instead. The element-id check named under the risk is in neither part's test list, and the only manual check covers refresh during an edit.",
+    "test": "Add a stray `}` to public/app.js and run `npm test`: it stays green while AC1-AC4 all fail in a browser.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "One form serves add and edit. A visitor taps Edit on 'Sam / Salad', then wants to add a second dish for a partner: they type 'Alex / Bread' and submit. It goes out as PUT, so Sam's salad is silently replaced. The plan names no Cancel control, no edit-mode button label and no rule for leaving edit mode, also when the PUT returns 404. No test covers any of this.",
+    "test": "Case: add, start edit, decide not to edit, then add another entry. Expect two rows. Nothing in the plan makes that possible short of a reload.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "A name or dish made only of invisible characters, such as U+200B pasted from a chat app, survives String.prototype.trim and has length 1. It is accepted and shows as a blank row. The listed AC4 cases (empty, spaces only, missing, non-string) all pass.",
+    "test": "POST {\"name\":\"\\u200B\",\"dish\":\"\\u200B\"} returns 201; AC4 says an empty name or dish is refused with a message.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "Part B's README must tell an organiser how to remove an entry and back up the list, which means hand-editing the data file, but the contract says its contents are private to A and gives no shape. B must guess it or dig it out of store.js. Whether the server must be stopped first (cached list overwriting the edit) is also not part of the contract.",
+    "test": "Follow the README with the server running: delete a row from the data file, add an entry, and see whether the deleted row comes back.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "B's public/app.js has a syntax error, imports a wrong name from view.js, or looks up an id that index.html lacks. Page tests only fetch it, grep it for innerHTML, and test view.js and the API, so `npm test` passes while add, edit and remove do nothing (AC1, AC3).",
+    "test": "Add a stray `}` to public/app.js, or rename the list element's id in index.html, then run `npm test`: every listed test still passes.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The disk write fails after A's store has updated its in-memory list. POST returns 500, but GET shows the entry. The visitor retries, the same-name-and-dish rule answers 200 from memory, and the entry vanishes on restart (AC2). No contract or test covers a failed write.",
+    "test": "Point DATA_FILE where writes fail, POST {name:'Ann',dish:'Pie'} twice, GET the list, restart, GET again. Required: both POSTs fail and the list never shows the entry.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The contract says only the four static files are served and any other path is 404, but not that query strings are ignored. If A matches req.url exactly, a shared link that gains `?fbclid=...` or `?utm_source=chat` returns 404 to neighbours. All listed tests request bare paths and pass.",
+    "test": "GET /?fbclid=abc through createServer must return 200 with index.html; also GET /api/entries?t=1 must return the list.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "POST or PUT with Content-Type application/json and body `null` is valid JSON. A handler that destructures {name, dish} from it throws; in an async request handler that can end the process and take the page down for everyone. The tests list only 'bad JSON', and the contract gives no response for non-object bodies.",
+    "test": "POST /api/entries with body `null`, then `[]`: each must return 400 in a stated shape (`error` or `errors`), and a following GET must still return 200.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-5",
+    "from": 1,
+    "to": 0,
+    "point": "P1",
+    "severity": "minor",
+    "scenario": "P1 says B edits none of A's files and also that B fixes any API defect with a test. A fix needs src/server.js and test/api.test.js, both A's. If B's page test finds a wrong static route or content type, one builder reading stops and another edits A's files.",
+    "test": "Read D1's P1: 'B edits none of A's files. If B finds an API defect, it fixes it with a test.' Compare with 'Files A: ... src/server.js ... test/api.test.js'.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A2-5",
+     "point": "P1",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "P1 says B edits none of A's files and also that B fixes any API defect with a test. A fix needs src/server.js and test/api.test.js, both A's. If B's page test finds a wrong static route or content type, one builder reading stops and another edits A's files.",
+     "test": "Read D1's P1: 'B edits none of A's files. If B finds an API defect, it fixes it with a test.' Compare with 'Files A: ... src/server.js ... test/api.test.js'."
+    },
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "On weak mobile signal, POST /api/entries saves the entry but the 201 is lost. The only copy of the token was in that response, so this browser can never change or remove the entry. The page keeps the typed text, the visitor retries, and duplicates are allowed: two rows, one of them orphaned until an organiser stops the server and edits the file.",
+     "test": "AC3: POST, discard the response, then GET. The entry is listed, but no request the visitor can make will PUT or DELETE it (403 without the token)."
+    },
+    {
+     "id": "A1-5",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "Part B's README must tell an organiser how to remove an entry and back up the list, which means hand-editing the data file, but the contract says its contents are private to A and gives no shape. B must guess it or dig it out of store.js. Whether the server must be stopped first (cached list overwriting the edit) is also not part of the contract.",
+     "test": "Follow the README with the server running: delete a row from the data file, add an entry, and see whether the deleted row comes back."
+    },
+    {
+     "id": "A2-3",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The contract says only the four static files are served and any other path is 404, but not that query strings are ignored. If A matches req.url exactly, a shared link that gains `?fbclid=...` or `?utm_source=chat` returns 404 to neighbours. All listed tests request bare paths and pass.",
+     "test": "GET /?fbclid=abc through createServer must return 200 with index.html; also GET /api/entries?t=1 must return the list."
+    },
+    {
+     "id": "A1-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "app.js has a syntax error, a misspelled element id or a wrong client.js import name. Every button is dead, yet `npm test` passes: page tests only GET /app.js for a 200 and search its text, and drive client.js instead. The element-id check named under the risk is in neither part's test list, and the only manual check covers refresh during an edit.",
+     "test": "Add a stray `}` to public/app.js and run `npm test`: it stays green while AC1-AC4 all fail in a browser."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "One form serves add and edit. A visitor taps Edit on 'Sam / Salad', then wants to add a second dish for a partner: they type 'Alex / Bread' and submit. It goes out as PUT, so Sam's salad is silently replaced. The plan names no Cancel control, no edit-mode button label and no rule for leaving edit mode, also when the PUT returns 404. No test covers any of this.",
+     "test": "Case: add, start edit, decide not to edit, then add another entry. Expect two rows. Nothing in the plan makes that possible short of a reload."
+    },
+    {
+     "id": "A1-4",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "A name or dish made only of invisible characters, such as U+200B pasted from a chat app, survives String.prototype.trim and has length 1. It is accepted and shows as a blank row. The listed AC4 cases (empty, spaces only, missing, non-string) all pass.",
+     "test": "POST {\"name\":\"\\u200B\",\"dish\":\"\\u200B\"} returns 201; AC4 says an empty name or dish is refused with a message."
+    },
+    {
+     "id": "A2-1",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "B's public/app.js has a syntax error, imports a wrong name from view.js, or looks up an id that index.html lacks. Page tests only fetch it, grep it for innerHTML, and test view.js and the API, so `npm test` passes while add, edit and remove do nothing (AC1, AC3).",
+     "test": "Add a stray `}` to public/app.js, or rename the list element's id in index.html, then run `npm test`: every listed test still passes."
+    },
+    {
+     "id": "A2-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The disk write fails after A's store has updated its in-memory list. POST returns 500, but GET shows the entry. The visitor retries, the same-name-and-dish rule answers 200 from memory, and the entry vanishes on restart (AC2). No contract or test covers a failed write.",
+     "test": "Point DATA_FILE where writes fail, POST {name:'Ann',dish:'Pie'} twice, GET the list, restart, GET again. Required: both POSTs fail and the list never shows the entry."
+    },
+    {
+     "id": "A2-4",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "POST or PUT with Content-Type application/json and body `null` is valid JSON. A handler that destructures {name, dish} from it throws; in an async request handler that can end the process and take the page down for everyone. The tests list only 'bad JSON', and the contract gives no response for non-object bodies.",
+     "test": "POST /api/entries with body `null`, then `[]`: each must return 400 in a stated shape (`error` or `errors`), and a following GET must still return 200."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "Entries are kept in a JSON file on the server, written atomically by a single process, and survive restarts. Hosting therefore needs a persistent disk and one instance; the README says so. A corrupt file stops the server instead of being overwritten.",
+     "tag": "risky",
+     "riskClass": "data-loss",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "'Own entry' means added from the same browser, recognised by a year-long cookie. After clearing cookies or switching device a visitor cannot edit it, and there is no organiser override.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Anyone who has the link can read the list and add to it, with no passcode. Only the typed name, dish and a random owner id are stored.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "An open page updates by itself every 5 seconds and on return to the tab, with no reload needed.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Names are limited to 60 characters, dishes to 120 and the list to 500 entries. Spaces-only counts as empty.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "One browser may add several entries (for example for a family member), and different people may bring the same dish. Only an exact repeat of name and dish from the same browser is merged, so a double tap makes one entry.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "There is one potluck and one list, in English, oldest first, with no event date, title settings or reset button. The organiser starts over by stopping the server and deleting the data file.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Built with Node 20 or newer and no npm dependencies, with plain HTML, CSS and JavaScript.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "\"Own entry\" means the browser that added it: each entry gets a secret token kept in localStorage. Clearing browser data or switching device loses the ability to change it; an organiser then stops the server and edits the data file.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The list lives in one JSON file written by a single server process (temporary file then rename). The host must keep that disk between restarts, or the sign-ups are lost.",
+     "tag": "risky",
+     "riskClass": "data-loss",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "There is no password, invite code or rate limit: anyone who has the page address can read the names and dishes and add entries, and no one can moderate from the page.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Name and dish are trimmed and limited to 100 characters each; duplicate names and dishes are allowed, and one visitor may add several entries.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "\"Up-to-date\" means the page reloads the list every 5 seconds, when the tab becomes visible again, and right after the visitor's own change; no live push.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The app is plain Node 18 or later with no packages and serves plain HTTP; choosing a host and providing HTTPS are outside Phase 1.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "There is one potluck with one list, and the page is in English.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[risky] Entries are kept in a JSON file on the server, written atomically by a single process, and survive restarts. Hosting therefore needs a persistent disk and one instance; the README says so. A corrupt file stops the server instead of being overwritten.",
+    "[risky] The list lives in one JSON file written by a single server process (temporary file then rename). The host must keep that disk between restarts, or the sign-ups are lost.",
+    "[risky] 'Own entry' means added from the same browser, recognised by a year-long cookie. After clearing cookies or switching device a visitor cannot edit it, and there is no organiser override.",
+    "[risky] \"Own entry\" means the browser that added it: each entry gets a secret token kept in localStorage. Clearing browser data or switching device loses the ability to change it; an organiser then stops the server and edits the data file.",
+    "[risky] Anyone who has the link can read the list and add to it, with no passcode. Only the typed name, dish and a random owner id are stored.",
+    "[risky] There is no password, invite code or rate limit: anyone who has the page address can read the names and dishes and add entries, and no one can moderate from the page.",
+    "[defaulted] \"Up-to-date\" means the page reloads the list every 5 seconds, when the tab becomes visible again, and right after the visitor's own change; no live push.",
+    "[defaulted] Name and dish are trimmed and limited to 100 characters each; duplicate names and dishes are allowed, and one visitor may add several entries.",
+    "[defaulted] Names are limited to 60 characters, dishes to 120 and the list to 500 entries. Spaces-only counts as empty.",
+    "[defaulted] One browser may add several entries (for example for a family member), and different people may bring the same dish. Only an exact repeat of name and dish from the same browser is merged, so a double tap makes one entry.",
+    "[defaulted] The app is plain Node 18 or later with no packages and serves plain HTTP; choosing a host and providing HTTPS are outside Phase 1.",
+    "[safe] There is one potluck with one list, and the page is in English.",
+    "[defaulted] The debaters tied on Parts (D1, D2); the spec writer chose between their proposals.",
+    "[defaulted] The debaters tied on Seams (D1, D2); the spec writer chose between their proposals.",
+    "[defaulted] The debaters tied on Tests and risks (D1, D2); the spec writer chose between their proposals."
+   ],
+   "downgraded": []
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 62389,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 10912,
+     "ms": 123783
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 15350,
+     "ms": 56282
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 16505,
+     "ms": 89350
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 19622,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 27322,
+    "writer": 20609,
+    "total": 75253,
+    "perExtraDebater": 32122
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

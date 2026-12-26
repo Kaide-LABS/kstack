@@ -1,0 +1,486 @@
+{
+ "idea": 5,
+ "status": "written",
+ "detail": "",
+ "ms": 397629,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [
+     {
+      "name": "load_statements",
+      "shape": "spending.statements.load_statements(paths: Sequence[str | os.PathLike]) -> LoadResult. Reads all files together. Money-in rows included. A header-only file adds nothing. Raises StatementError; never returns a partial result.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "LoadResult",
+      "shape": "spending.statements.LoadResult, a NamedTuple (transactions: list[Transaction], skipped: list[Transaction]). transactions is de-duplicated. skipped holds one entry per row dropped as a cross-file duplicate. Both sorted by (date, bank, description, amount). B prints, only if skipped is non-empty, to stderr: 'note: skipped N rows already counted from another file:' then one line per row (date, bank, description, amount). Exit stays 0.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "LAYOUTS",
+      "shape": "spending.statements.LAYOUTS: tuple of dataclass Layout(bank: str, date_column: str, date_format: str (strptime), description_column: str, amount_column: str|None=None, debit_column: str|None=None, credit_column: str|None=None, spent_is_negative: bool=True). A layout has amount_column, or both debit_column and credit_column. spent_is_negative applies to amount_column only. All parsing is driven by these fields. B's README explains how to edit them.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "python3 -m unittest discover -s tests",
+      "shape": "Run from the repository root; standard-library unittest, test files named tests/test_*.py, no third-party packages and no install step.",
+      "owner": "A",
+      "usedBy": "B"
+     }
+    ],
+    "notes": []
+   },
+   "P3": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "`load_statements` returns only the kept list, so B cannot know or print how many rows were merged. A current account and a card export from bank_a each hold `2026-01-05,TFL,-2.80`: one is dropped, January is 2.80 short and stdout gives no hint. This also happens with two same-day fares split across partial exports.",
+    "test": "Pass two different files, each with that one row: the total is 2.80 and nothing says a row was dropped. D2's own invariant allows a drop only under a stated rule; a README note does not show which run hit it.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "No rule or test covers a row whose cell count differs from the header. `2026-01-05,PAYMENT REF 12,345,-20.00` (unquoted comma) gives Amount=345, read as money in, so the 20.00 purchase silently vanishes (AC2). A bank_b row `07/01/2026,Shell Fuel,40.00` gives Credit=None with DictReader and can crash instead of raising `StatementError`.",
+    "test": "Feed both rows to `load_statements` and require `StatementError` with the line number. Every test D2 lists can pass without this.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "D2 calls unmatched headers the likeliest failure, and the remedy is B's README explaining how to edit A's layout table. The contract gives that table no name or shape. A may hardcode two parsing branches, with ISO dates and the sign flip in code; a real export with MM/DD/YYYY dates or positive-means-spent then cannot be fixed by editing a table (AC1).",
+    "test": "Read the P2 contracts: no entry says which fields a layout has (columns, date format, amount or debit/credit, sign) or where B finds them.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The binding rules make A read utf-8 only and reject any currency sign. A bank export saved as cp1252 with `CAF\u00c9 NERO` (byte 0xC9), or an amount cell `\u00a312.50`, aborts the whole run, so no month is shown and the person must hand-edit each download.",
+    "test": "`load_statements` on a bank_a file encoded cp1252 containing `CAF\u00c9 NERO`, and on one with amount `-\u00a312.50`: both raise `StatementError` under D2's rules (AC1).",
+    "answer": {
+     "kind": "split",
+     "evidence": "Accept cp1252: a \u00e9 in one payee should not block AC2; add a utf-8-sig then cp1252 fallback (in the P2 revision). Keep rejecting symbols: the layouts are invented, so no real cell format is known, and stripping them would let \u20ac and \u00a3 rows add into one AC2 total. The error names the file and line, so nothing is silently wrong."
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P1",
+    "severity": "minor",
+    "scenario": "Neither part owns a .gitignore. The person's real downloads get dropped beside the code to run `python3 -m spending *.csv`, and their own keywords go into the tracked root `categories.json`; `git add -A` then commits bank statements and personal payee names.",
+    "test": "D2's Files A and Files B lists: no .gitignore entry, and `categories.json` is a shipped file the person is told to edit.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "D1 states no money grammar and no sign rule for Debit. A strips commas to accept 1,234.56, so a cell \"12,50\" is read as 1250.00. Or a bank_b export writes Debit as -40.00; A negates it to +40.00, B treats it as money in, and the purchase drops out of Total. Every listed test still passes: none has a decimal comma or a signed Debit.",
+    "test": "`read_statement` on bank_b rows `13/01/2026,X,\"12,50\",` and `14/01/2026,Y,-40.00,`: each needs a stated result, such as StatementError. D1's test list has neither case (AC2).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The person edits categories.csv in a spreadsheet and leaves a row `,Transport` (blank keyword). Under substring matching, '' is in every description, so all otherwise unmatched spending is filed under Transport and the unsorted list is empty. D1 gives no rule for blank keywords, blank rows, a BOM or a malformed category file; exit 2 covers only StatementError and no statements. All listed tests pass.",
+    "test": "Add the line `,Transport` to the temporary category file and run on both fixtures: MYSTERY SHOP 7.50 must still be listed as unsorted (AC3), or the run must exit 2.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "`transfer,ignore` is added, or ships as a starter keyword. `TRANSFER TO LANDLORD` 900.00 matches and vanishes: no category, not in Total, not in the unsorted list, and the footer counts only files, repeats and money-in rows. Total is 900 short with nothing on screen saying so, and the test `ignore category left out` passes. Whether `Ignore` equals `ignore` is also unstated.",
+    "test": "Run the fixtures with `mystery,ignore`: stdout should list or at least count the excluded 7.50. As planned it disappears without trace, so AC2's overall total cannot be checked.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The merge key includes `reference`, an optional field. With a layout that maps it, two overlapping downloads of one purchase, one with the reference cell empty (pending) and one filled (posted), give keys '' and 'R123'. Both are kept and the purchase is counted twice. The fixtures have no reference column, so every test passes.",
+    "test": "Call `merge_statements` on two one-row lists equal except reference='' and reference='R123': it returns 2 rows, against AC4.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-5",
+     "point": "P1",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "Neither part owns a .gitignore. The person's real downloads get dropped beside the code to run `python3 -m spending *.csv`, and their own keywords go into the tracked root `categories.json`; `git add -A` then commits bank statements and personal payee names.",
+     "test": "D2's Files A and Files B lists: no .gitignore entry, and `categories.json` is a shipped file the person is told to edit."
+    },
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "`load_statements` returns only the kept list, so B cannot know or print how many rows were merged. A current account and a card export from bank_a each hold `2026-01-05,TFL,-2.80`: one is dropped, January is 2.80 short and stdout gives no hint. This also happens with two same-day fares split across partial exports.",
+     "test": "Pass two different files, each with that one row: the total is 2.80 and nothing says a row was dropped. D2's own invariant allows a drop only under a stated rule; a README note does not show which run hit it."
+    },
+    {
+     "id": "A1-3",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "D2 calls unmatched headers the likeliest failure, and the remedy is B's README explaining how to edit A's layout table. The contract gives that table no name or shape. A may hardcode two parsing branches, with ISO dates and the sign flip in code; a real export with MM/DD/YYYY dates or positive-means-spent then cannot be fixed by editing a table (AC1).",
+     "test": "Read the P2 contracts: no entry says which fields a layout has (columns, date format, amount or debit/credit, sign) or where B finds them."
+    },
+    {
+     "id": "A1-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The binding rules make A read utf-8 only and reject any currency sign. A bank export saved as cp1252 with `CAF\u00c9 NERO` (byte 0xC9), or an amount cell `\u00a312.50`, aborts the whole run, so no month is shown and the person must hand-edit each download.",
+     "test": "`load_statements` on a bank_a file encoded cp1252 containing `CAF\u00c9 NERO`, and on one with amount `-\u00a312.50`: both raise `StatementError` under D2's rules (AC1)."
+    },
+    {
+     "id": "A2-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The merge key includes `reference`, an optional field. With a layout that maps it, two overlapping downloads of one purchase, one with the reference cell empty (pending) and one filled (posted), give keys '' and 'R123'. Both are kept and the purchase is counted twice. The fixtures have no reference column, so every test passes.",
+     "test": "Call `merge_statements` on two one-row lists equal except reference='' and reference='R123': it returns 2 rows, against AC4."
+    },
+    {
+     "id": "A1-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "No rule or test covers a row whose cell count differs from the header. `2026-01-05,PAYMENT REF 12,345,-20.00` (unquoted comma) gives Amount=345, read as money in, so the 20.00 purchase silently vanishes (AC2). A bank_b row `07/01/2026,Shell Fuel,40.00` gives Credit=None with DictReader and can crash instead of raising `StatementError`.",
+     "test": "Feed both rows to `load_statements` and require `StatementError` with the line number. Every test D2 lists can pass without this."
+    },
+    {
+     "id": "A2-1",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "D1 states no money grammar and no sign rule for Debit. A strips commas to accept 1,234.56, so a cell \"12,50\" is read as 1250.00. Or a bank_b export writes Debit as -40.00; A negates it to +40.00, B treats it as money in, and the purchase drops out of Total. Every listed test still passes: none has a decimal comma or a signed Debit.",
+     "test": "`read_statement` on bank_b rows `13/01/2026,X,\"12,50\",` and `14/01/2026,Y,-40.00,`: each needs a stated result, such as StatementError. D1's test list has neither case (AC2)."
+    },
+    {
+     "id": "A2-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The person edits categories.csv in a spreadsheet and leaves a row `,Transport` (blank keyword). Under substring matching, '' is in every description, so all otherwise unmatched spending is filed under Transport and the unsorted list is empty. D1 gives no rule for blank keywords, blank rows, a BOM or a malformed category file; exit 2 covers only StatementError and no statements. All listed tests pass.",
+     "test": "Add the line `,Transport` to the temporary category file and run on both fixtures: MYSTERY SHOP 7.50 must still be listed as unsorted (AC3), or the run must exit 2."
+    },
+    {
+     "id": "A2-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "`transfer,ignore` is added, or ships as a starter keyword. `TRANSFER TO LANDLORD` 900.00 matches and vanishes: no category, not in Total, not in the unsorted list, and the footer counts only files, repeats and money-in rows. Total is 900 short with nothing on screen saying so, and the test `ignore category left out` passes. Whether `Ignore` equals `ignore` is also unstated.",
+     "test": "Run the fixtures with `mystery,ignore`: stdout should list or at least count the excluded 7.50. As planned it disappears without trace, so AC2's overall total cannot be checked."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "The two banks are not named, so two generic layouts ship (signed Amount with month/day dates; Debit/Credit with day/month dates) in an editable layout file. Date order comes from the layout and is never guessed. A file matching no layout stops the run and shows its headers.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Rows in different files with the same bank, date, amount, description and reference are one transaction. Repeats within one file are all counted. Two accounts at one bank with identical rows would be merged; the number of repeats ignored is printed.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Spending means money out. Money in (salary, refunds) is not subtracted, and the report says how many such rows it left out. Transfers and card payments between the person's own accounts can be excluded by giving them the category ignore.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A command-line program in Python 3 using only the standard library, printing a text report. By default it reads every CSV in a statements/ folder.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The person sorts unlisted spending by adding keyword,category lines to categories.csv, editable in a spreadsheet, and running again. It is created with starter keywords only when absent and never overwritten.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Any unreadable row or unrecognised file stops the whole run with the file and line, rather than showing totals that are quietly short.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "All statements are in one currency, with a dot as the decimal mark. No currency conversion.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Real statements and the person's category file are kept out of git by .gitignore, and the program makes no network calls.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "No sample statements or bank names were given, so the two layouts are invented: Date/Description/Amount (ISO dates) and Transaction Date/Details/Debit/Credit (DD/MM/YYYY). They sit in one table in spending/statements.py, the README says how to change them, and an unrecognised header stops the run instead of guessing.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Rows equal in bank, date, description and amount across different files are treated as the same transaction (kept at the highest count found in one file). Two accounts at one bank with identical rows, or equal same-day purchases split across partial exports, would be counted once.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Spending means money out. Salary, refunds and other money in are left out and do not reduce category totals.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The category name Ignore is reserved: matching purchases, such as transfers between the person's own two banks, are left out of category and overall totals and listed separately so nothing is hidden.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Categories come from a hand-edited categories.json of keywords. The person sorts an uncategorised purchase by adding a keyword and running again; there is no interactive prompt.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The program is a Python 3 command-line tool that prints text, keeps no database and writes no files. Every run recomputes from the files given.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Both banks use the same single currency, with a dot as the decimal mark; no conversion is done.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[defaulted] was risky (against-the-ask): No sample statements or bank names were given, so the two layouts are invented: Date/Description/Amount (ISO dates) and Transaction Date/Details/Debit/Credit (DD/MM/YYYY). They sit in one table in spending/statements.py, the README says how to change them, and an unrecognised header stops the run instead of guessing.",
+    "[defaulted] was risky (against-the-ask): Rows equal in bank, date, description and amount across different files are treated as the same transaction (kept at the highest count found in one file). Two accounts at one bank with identical rows, or equal same-day purchases split across partial exports, would be counted once.",
+    "[defaulted] was risky (against-the-ask): Rows in different files with the same bank, date, amount, description and reference are one transaction. Repeats within one file are all counted. Two accounts at one bank with identical rows would be merged; the number of repeats ignored is printed.",
+    "[defaulted] was risky (against-the-ask): Spending means money out. Money in (salary, refunds) is not subtracted, and the report says how many such rows it left out. Transfers and card payments between the person's own accounts can be excluded by giving them the category ignore.",
+    "[defaulted] was risky (against-the-ask): The two banks are not named, so two generic layouts ship (signed Amount with month/day dates; Debit/Credit with day/month dates) in an editable layout file. Date order comes from the layout and is never guessed. A file matching no layout stops the run and shows its headers.",
+    "[defaulted] A command-line program in Python 3 using only the standard library, printing a text report. By default it reads every CSV in a statements/ folder.",
+    "[defaulted] All statements are in one currency, with a dot as the decimal mark. No currency conversion.",
+    "[safe] Any unreadable row or unrecognised file stops the whole run with the file and line, rather than showing totals that are quietly short.",
+    "[defaulted] Both banks use the same single currency, with a dot as the decimal mark; no conversion is done.",
+    "[defaulted] Categories come from a hand-edited categories.json of keywords. The person sorts an uncategorised purchase by adding a keyword and running again; there is no interactive prompt.",
+    "[defaulted] Spending means money out. Salary, refunds and other money in are left out and do not reduce category totals.",
+    "[defaulted] The category name Ignore is reserved: matching purchases, such as transfers between the person's own two banks, are left out of category and overall totals and listed separately so nothing is hidden.",
+    "[safe] The person sorts unlisted spending by adding keyword,category lines to categories.csv, editable in a spreadsheet, and running again. It is created with starter keywords only when absent and never overwritten.",
+    "[safe] The program is a Python 3 command-line tool that prints text, keeps no database and writes no files. Every run recomputes from the files given."
+   ],
+   "downgraded": [
+    "No sample statements or bank names were given, so the two layouts are invented: Date/Description/Amount (ISO dates) and Transaction Date/Details/Debit/Credit (DD/MM/YYYY). They sit in one table in spending/statements.py, the README says how to change them, and an unrecognised header stops the run instead of guessing.",
+    "Rows equal in bank, date, description and amount across different files are treated as the same transaction (kept at the highest count found in one file). Two accounts at one bank with identical rows, or equal same-day purchases split across partial exports, would be counted once.",
+    "Rows in different files with the same bank, date, amount, description and reference are one transaction. Repeats within one file are all counted. Two accounts at one bank with identical rows would be merged; the number of repeats ignored is printed.",
+    "Spending means money out. Money in (salary, refunds) is not subtracted, and the report says how many such rows it left out. Transfers and card payments between the person's own accounts can be excluded by giving them the category ignore.",
+    "The two banks are not named, so two generic layouts ship (signed Amount with month/day dates; Debit/Credit with day/month dates) in an editable layout file. Date order comes from the layout and is never guessed. A file matching no layout stops the run and shows its headers."
+   ]
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 59232,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 10639,
+     "ms": 108068
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 14741,
+     "ms": 83494
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 16260,
+     "ms": 85533
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 17592,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 27403,
+    "writer": 20641,
+    "total": 75447,
+    "perExtraDebater": 32203
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

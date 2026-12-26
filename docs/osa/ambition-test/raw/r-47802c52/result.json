@@ -1,0 +1,457 @@
+{
+ "idea": 2,
+ "status": "written",
+ "detail": "",
+ "ms": 363642,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "not-independent",
+    "eliminated": [],
+    "notIndependent": {
+     "by": "D2",
+     "reason": "Parts are not independent."
+    },
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P3": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "Fresh clone, `npm start`, first Add. The default file is `data/entries.json`, `data/` is gitignored so it does not exist, and the save rule (temp file, rename, then memory) never says to create the folder. The temp write throws ENOENT and nobody can sign up (AC1). Tests pass because their temp data file sits in a directory that already exists.",
+    "test": "Start `createApp({dataFile: join(tmp,'missing','entries.json')})`, POST name=Ana&dish=Soup, expect 303 and the entry on GET /. Spec needs: create the parent folder before writing.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The builder renders the list with no Change link or Remove button, or compares owner wrongly so they show on other people's entries. Every listed AC3 check posts straight to the routes (A succeeds, B gets 403), so `npm test` passes while a visitor on the page cannot change or remove their own entry, or is offered controls on a neighbour's.",
+    "test": "After A adds, A's GET / must contain `/entries/<id>/edit` and the form action `/entries/<id>/delete` for that id; B's GET / must contain neither (AC3).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The inline 5 s script, written inside a server.js string, has a quoting or syntax slip, or swaps the wrong element. `node --test` never parses or runs it, and the only check is 'by hand with two windows', which the coding agents cannot do. An open page stays stale (AC2) and the build is reported green.",
+    "test": "Take the `<script>` text from GET /, run it with `node:vm` against stubbed setInterval, fetch and document, fire one tick, and assert the `#list` content is replaced and a non-200 reply leaves it alone.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "No per-field length limit, only a 10 KB body cap. A visitor pastes a 9,000-character unbroken string as the dish: it is accepted, stretches the shared list sideways on every phone, is re-fetched every 5 s, and only that browser can remove it since there is no organiser override.",
+    "test": "POST /entries with dish = 'x' repeated 9000: the plan expects 303. Spec should fix a maximum per field, its refusal message and a 400, checked on add and change.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The cookie is set only 'on any page response'. A POST /entries with no `visitor` cookie answers 303, not a page, so the owner is left to guess: undefined (dropped by JSON, leaving a record without `owner` that a shape check may reject at next startup) or a fresh id never sent back. Either way the sender cannot change or remove that entry (AC3). Tests that GET first never see it.",
+    "test": "POST /entries with no Cookie header; expect Set-Cookie `visitor` on the 303, then GET / with it shows Change and Remove on that entry, and the app restarts on the same file.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A's add pushes to the in-memory array, then writes the file. The write fails (disk full or read-only). B shows 'not saved', yet every visitor's GET lists the entry until a restart drops it. P2 forbids this, but no test in either part makes a write fail or checks the 500, so all pass.",
+    "test": "Part A: openStore(tmp+'/d/e.json'), then create a regular file at tmp+'/d'; add must throw and list() stay []. Do the same for update and remove. Part B: the same fault over HTTP gives 500 and GET omits the entry.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "B sets the visitor cookie without Max-Age and Path=/. A neighbour adds a dish, closes the phone browser, returns next day and has no Save or Remove buttons (AC3). The HTTP tests copy the cookie value by hand between requests, so they pass: the plan only asserts that a cookie is received.",
+    "test": "In test/server.test.js, assert that Set-Cookie on the first response contains HttpOnly, SameSite=Lax, Path=/ and Max-Age=31536000, and that a request sending that cookie gets no new Set-Cookie token.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "Ana leaves the page open on a phone. Ben adds 'lasagne'. Ana looks at the same tab later, sees no lasagne and decides to cook it too. With no script, refresh or reload hint the list stays old indefinitely. The tests only compare fresh GETs, so AC2 passes. D1 itself names this as a risk that could be read as failing AC2.",
+    "test": "Read AC2, 'Everyone sees the same up-to-date list': open two windows, add in one, wait a minute without touching the other; it still shows the old list.",
+    "answer": {
+     "kind": "split",
+     "evidence": "AC2 asks for no push or JSON API: every load shows the one server list. But Ana returning to an open tab is realistic and cheap to fix: one inline script reloads an untouched GET page. A half-typed form is left alone, so the attack's case is covered only for untouched tabs."
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The contract makes data/entries.json relative to the working directory. After a week of sign-ups the host restarts with `node /srv/potluck/src/server.js` from another directory (a service file or cron job). A missing file means an empty list, so everyone sees an empty page with no error and new sign-ups go to a second file.",
+    "test": "Add an entry after `npm start`, stop, then run `cd /tmp && node <repo>/src/server.js` and GET /: the entry is gone. The default should resolve from the project folder, not process.cwd().",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "Fresh clone, `npm start`, first Add. The default file is `data/entries.json`, `data/` is gitignored so it does not exist, and the save rule (temp file, rename, then memory) never says to create the folder. The temp write throws ENOENT and nobody can sign up (AC1). Tests pass because their temp data file sits in a directory that already exists.",
+     "test": "Start `createApp({dataFile: join(tmp,'missing','entries.json')})`, POST name=Ana&dish=Soup, expect 303 and the entry on GET /. Spec needs: create the parent folder before writing."
+    },
+    {
+     "id": "A1-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "No per-field length limit, only a 10 KB body cap. A visitor pastes a 9,000-character unbroken string as the dish: it is accepted, stretches the shared list sideways on every phone, is re-fetched every 5 s, and only that browser can remove it since there is no organiser override.",
+     "test": "POST /entries with dish = 'x' repeated 9000: the plan expects 303. Spec should fix a maximum per field, its refusal message and a 400, checked on add and change."
+    },
+    {
+     "id": "A1-5",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The cookie is set only 'on any page response'. A POST /entries with no `visitor` cookie answers 303, not a page, so the owner is left to guess: undefined (dropped by JSON, leaving a record without `owner` that a shape check may reject at next startup) or a fresh id never sent back. Either way the sender cannot change or remove that entry (AC3). Tests that GET first never see it.",
+     "test": "POST /entries with no Cookie header; expect Set-Cookie `visitor` on the 303, then GET / with it shows Change and Remove on that entry, and the app restarts on the same file."
+    },
+    {
+     "id": "A2-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The contract makes data/entries.json relative to the working directory. After a week of sign-ups the host restarts with `node /srv/potluck/src/server.js` from another directory (a service file or cron job). A missing file means an empty list, so everyone sees an empty page with no error and new sign-ups go to a second file.",
+     "test": "Add an entry after `npm start`, stop, then run `cd /tmp && node <repo>/src/server.js` and GET /: the entry is gone. The default should resolve from the project folder, not process.cwd()."
+    },
+    {
+     "id": "A1-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The builder renders the list with no Change link or Remove button, or compares owner wrongly so they show on other people's entries. Every listed AC3 check posts straight to the routes (A succeeds, B gets 403), so `npm test` passes while a visitor on the page cannot change or remove their own entry, or is offered controls on a neighbour's.",
+     "test": "After A adds, A's GET / must contain `/entries/<id>/edit` and the form action `/entries/<id>/delete` for that id; B's GET / must contain neither (AC3)."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The inline 5 s script, written inside a server.js string, has a quoting or syntax slip, or swaps the wrong element. `node --test` never parses or runs it, and the only check is 'by hand with two windows', which the coding agents cannot do. An open page stays stale (AC2) and the build is reported green.",
+     "test": "Take the `<script>` text from GET /, run it with `node:vm` against stubbed setInterval, fetch and document, fire one tick, and assert the `#list` content is replaced and a non-200 reply leaves it alone."
+    },
+    {
+     "id": "A2-1",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "A's add pushes to the in-memory array, then writes the file. The write fails (disk full or read-only). B shows 'not saved', yet every visitor's GET lists the entry until a restart drops it. P2 forbids this, but no test in either part makes a write fail or checks the 500, so all pass.",
+     "test": "Part A: openStore(tmp+'/d/e.json'), then create a regular file at tmp+'/d'; add must throw and list() stay []. Do the same for update and remove. Part B: the same fault over HTTP gives 500 and GET omits the entry."
+    },
+    {
+     "id": "A2-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "B sets the visitor cookie without Max-Age and Path=/. A neighbour adds a dish, closes the phone browser, returns next day and has no Save or Remove buttons (AC3). The HTTP tests copy the cookie value by hand between requests, so they pass: the plan only asserts that a cookie is received.",
+     "test": "In test/server.test.js, assert that Set-Cookie on the first response contains HttpOnly, SameSite=Lax, Path=/ and Max-Age=31536000, and that a request sending that cookie gets no new Set-Cookie token."
+    },
+    {
+     "id": "A2-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "Ana leaves the page open on a phone. Ben adds 'lasagne'. Ana looks at the same tab later, sees no lasagne and decides to cook it too. With no script, refresh or reload hint the list stays old indefinitely. The tests only compare fresh GETs, so AC2 passes. D1 itself names this as a risk that could be read as failing AC2.",
+     "test": "Read AC2, 'Everyone sees the same up-to-date list': open two windows, add in one, wait a minute without touching the other; it still shows the old list."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "\"Own entry\" means added from this browser, remembered by a one-year cookie and enforced by the server. Clearing cookies, private browsing or another device loses the ability to change it, and there is no organiser override.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The list is saved in a file on the server and survives restarts. If that file is damaged the server refuses to start instead of beginning an empty list over it.",
+     "tag": "risky",
+     "riskClass": "data-loss",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Up-to-date means current each time the page is loaded or after your own action. There is no live push or timed refresh, which also avoids wiping what someone is typing.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A field of only spaces counts as empty. Name and dish are trimmed and limited to 100 characters each, with a message when longer.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "One person may sign up several dishes and two people may bring the same dish. Only an exact repeat from the same browser (a double tap) is stored once.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Anyone who has the address can read the list and add to it; there is no password or invite link, and no spam protection.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "There is one potluck and one list, oldest first, all shown on one page, with no event date, categories or reset control.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "It runs as a single Node 20+ process with no packages. Choosing where to host it, and HTTPS, are left to whoever runs it.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A visitor's 'own' entry means one added from the same browser, recognised by a cookie and checked on the server. No PIN, edit link or organiser override, so a lost cookie means that entry cannot be changed or removed in the page.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The page runs as one long-running Node process with a persistent local disk, keeping the list in a JSON file. On serverless or ephemeral-disk hosting, or with several instances, the list would be lost or would differ between visitors.",
+     "tag": "risky",
+     "riskClass": "data-loss",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Anyone who can reach the page may read the list and add entries; there is no invite code or rate limit. The app serves plain HTTP and leaves TLS to whatever hosts it, so the cookie has no Secure flag.",
+     "tag": "risky",
+     "riskClass": "security",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Node 18 or newer with built-in modules only; no framework, database or build step.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "An already-open page refreshes its list every 5 seconds, so 'up-to-date' does not depend on a manual reload.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "One potluck, one list. A visitor may add several entries, and duplicate names or dishes are allowed.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Page text and messages are in English.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[risky] The list is saved in a file on the server and survives restarts. If that file is damaged the server refuses to start instead of beginning an empty list over it.",
+    "[risky] The page runs as one long-running Node process with a persistent local disk, keeping the list in a JSON file. On serverless or ephemeral-disk hosting, or with several instances, the list would be lost or would differ between visitors.",
+    "[risky] \"Own entry\" means added from this browser, remembered by a one-year cookie and enforced by the server. Clearing cookies, private browsing or another device loses the ability to change it, and there is no organiser override.",
+    "[risky] A visitor's 'own' entry means one added from the same browser, recognised by a cookie and checked on the server. No PIN, edit link or organiser override, so a lost cookie means that entry cannot be changed or removed in the page.",
+    "[risky] Anyone who can reach the page may read the list and add entries; there is no invite code or rate limit. The app serves plain HTTP and leaves TLS to whatever hosts it, so the cookie has no Secure flag.",
+    "[defaulted] A field of only spaces counts as empty. Name and dish are trimmed and limited to 100 characters each, with a message when longer.",
+    "[defaulted] An already-open page refreshes its list every 5 seconds, so 'up-to-date' does not depend on a manual reload.",
+    "[defaulted] Anyone who has the address can read the list and add to it; there is no password or invite link, and no spam protection.",
+    "[defaulted] It runs as a single Node 20+ process with no packages. Choosing where to host it, and HTTPS, are left to whoever runs it.",
+    "[defaulted] Node 18 or newer with built-in modules only; no framework, database or build step.",
+    "[defaulted] One potluck, one list. A visitor may add several entries, and duplicate names or dishes are allowed.",
+    "[defaulted] There is one potluck and one list, oldest first, all shown on one page, with no event date, categories or reset control.",
+    "[defaulted] Up-to-date means current each time the page is loaded or after your own action. There is no live push or timed refresh, which also avoids wiping what someone is typing."
+   ],
+   "downgraded": []
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 53545,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 12272,
+     "ms": 126874
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 13121,
+     "ms": 63471
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 13813,
+     "ms": 77798
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 14339,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 28835,
+    "writer": 20609,
+    "total": 78279,
+    "perExtraDebater": 33635
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

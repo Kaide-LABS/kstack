@@ -1,0 +1,156 @@
+{
+ "idea": 3,
+ "status": "failed",
+ "detail": "fewer than two debaters are left (D1 dropped at defend: the reply was refused twice: The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.)",
+ "ms": 274617,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "fallback",
+  "reason": "fewer than two debaters are left (D1 dropped at defend: the reply was refused twice: The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it.)",
+  "wastedTokens": 41073,
+  "dropped": [
+   {
+    "debater": "D1",
+    "step": "defend",
+    "reason": "the reply was refused twice: The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it."
+   }
+  ],
+  "refusals": [
+   {
+    "debater": "D1",
+    "step": "defend",
+    "attempt": 1,
+    "reasons": [
+     "The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it."
+    ]
+   },
+   {
+    "debater": "D1",
+    "step": "defend",
+    "attempt": 2,
+    "reasons": [
+     "The model reply held more than one JSON value: reply with exactly ONE JSON object and nothing after it."
+    ]
+   }
+  ],
+  "ignoredFields": [],
+  "steps": [
+   {
+    "step": "brainstorm",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 9284,
+    "ms": 108874
+   },
+   {
+    "step": "attack",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 11920,
+    "ms": 57665
+   },
+   {
+    "step": "defend",
+    "calls": 3,
+    "replayed": 0,
+    "tokens": 19869,
+    "ms": 108075
+   }
+  ],
+  "calls": 7,
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "D2's messages quote the whole input with repr, and the AC2 tests accept a message naming 'the offending fragment or reason'. The fragment is always inside the quoted input, so raising \"invalid duration: '30m 1h'\" for every bad string passes those checks (apart from 'number too large') while never saying what was wrong.",
+    "test": "Replace every parse reason with 'invalid duration: ' + repr(text) and check '1.5h', '1w', '1h 2h', '30m 1h' for their fragments: all pass, yet AC2 ('says what was wrong') is not met.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The AC2 test requires 5000 nines before 's' to raise DurationError 'number too large', but the only trigger is int() refusing it. Python without the digit limit (e.g. 3.9.6, or PYTHONINTMAXSTRDIGITS=0) returns an int, so a build that follows the spec fails its own test. The plan names no minimum Python version.",
+    "test": "`PYTHONINTMAXSTRDIGITS=0 python3 -m unittest -v test_duration`: the 5000-nines case gets a number instead of DurationError.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "P2 says a non-str argument raises TypeError, but the listed TypeError tests (1.5, True) sit with the format cases and none calls parse_duration with a non-str. A parser that starts with text.strip() raises AttributeError for None, and one given b'1h' fails in whatever way its regex happens to, with every test still green.",
+    "test": "`python3 -c \"from duration import parse_duration; parse_duration(None)\"` must raise TypeError; no listed test checks it.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "parse_duration('30m 1h') and parse_duration('1H 30M') raise DurationError. Both are text made of hours and minutes with one unambiguous value, 5400. Neither the PRD nor the request sets an order or a letter case, so the plan turns away input that AC1 can reasonably be read to cover.",
+    "test": "Read AC1 ('Text made of days, hours, minutes and seconds gives the right number of seconds') against parse_duration('30m 1h'): the plan gives an error, not 5400.",
+    "answer": {
+     "kind": "split",
+     "evidence": "Order: agreed, '30m 1h' has one value (AC1), so any order is now read. Case: the request writes '1h 30m', and in some duration syntaxes (systemd.time) 'M' means months while 'm' means minutes. Reading '1M' as 60 could give a wrong number; an error naming the unit does not."
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P1",
+    "severity": "major",
+    "scenario": "The plan says the parts share no files and lists only README.md and test_acceptance.py for B, yet tells B to change duration.py where it fails a contract item. If A writes `missing unit after 90` without quotes, B's exact-message test fails. A spec built from the file lists bars B from the fix, so B must leave the suite red or loosen the test.",
+    "test": "Compare 'Files B: README.md, test_acceptance.py' and 'no shared files' with 'B changes the `duration` module only where it fails a contract item'.",
+    "answer": null
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The messages are fixed as \"unexpected 'X' in T\" with T = repr(text), but X is not said to be raw between literal quotes or repr(X). For parse_duration(\"1h '\"), A using f\"'{X}'\" gives three quote marks, while repr(X) gives a quote inside double quotes. A backslash in X differs too. B, writing exact assertions from the spec, has to guess which.",
+    "test": "`python3 -c \"x=chr(39); print(repr(x)); print(x+x+x)\"` prints two different quotings for the same X.",
+    "answer": null
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "B must assert the exact message for all five parse reasons, but the contract gives no digit count that triggers 'number too long'. int() raises only above 4300 digits, and not at all on Python before 3.10.7 or with the limit raised. B using '9'*1000+'s' gets a number and may add a cap to duration.py that the contract never states. A's own test allows either an int or an error.",
+    "test": "`python3 -c \"print(int('9'*1000) > 0)\"` succeeds, so no 'number too long' is raised for that input.",
+    "answer": null
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "AC4's test only imports duration under -I -S. A module with `try: import regex as re` / `except ImportError: import re`, or a third-party import inside a function body that AC4's run never calls, imports cleanly and passes while the library still depends on something outside the language.",
+    "test": "Add the try/except import above to duration.py: `python3 -I -S` import still exits 0. An ast walk over every Import node in duration.py would catch it (AC4).",
+    "answer": null
+   }
+  ]
+ }
+}

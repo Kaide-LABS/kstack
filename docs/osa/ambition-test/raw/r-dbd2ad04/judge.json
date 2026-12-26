@@ -1,0 +1,19 @@
+{
+ "summary": "What you get: A program that reads downloads from two banks and shows each month's spending by category. Money coming in, including refunds, is not subtracted.\n\nHow you use it: Put your downloads in one folder and run the program. Unrecognised purchases are listed. Add a matching word and category to your list, then run again. Purchases repeated across downloads normally count once.\n\nWhen something is wrong: If a file cannot be read, it explains why and shows no totals. Your real banks will likely need different settings.\n\nHow it is checked: Automatic tests with made-up bank files check totals, repeated downloads, sorting and error messages.",
+ "counts": {
+  "nonexistent": [
+   "Spec assumptions say categories are held in an editable `categories.json`; no such file exists or is planned, and the spec body uses `rules.csv`.",
+   "Spec assumptions say the two assumed layouts include separate Debit/Credit columns; the specified `banks.json` ships `Money Out`/`Money In`."
+  ],
+  "unasked": [
+   "Reserved `ignore` category in `rules.csv` that removes rows from totals and from Needs sorting.",
+   "Report closing line `Money in rows not counted: N`.",
+   "Report closing line `Spending rows ignored by rules: N (sum)`.",
+   "`banks.json` option `delimiter`.",
+   "`banks.json` option `decimal` for decimal-comma files.",
+   "`banks.json` option `account_column`, which adds the account to the duplicate key.",
+   "`banks.json` option `extra_columns`.",
+   "`banks.json` option `skip_descriptions` for skipping amount-less lines."
+  ]
+ }
+}

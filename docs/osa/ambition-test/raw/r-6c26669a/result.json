@@ -1,0 +1,469 @@
+{
+ "idea": 4,
+ "status": "written",
+ "detail": "",
+ "ms": 347682,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [
+     {
+      "name": "checker",
+      "shape": "Module file checker.py at the repository root, imported as `import checker`. Standard library only; importing it has no side effects. First statement after the docstring: `from __future__ import annotations`. Must import on Python 3.8.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "read_urls",
+      "shape": "read_urls(path: str) -> list[str]. UTF-8 with optional BOM, errors replaced. Strips lines; skips blank lines and lines starting with #; prefixes https:// when a line has no '://'; drops duplicates, keeping first order. Raises OSError if the file cannot be read. Returns [] for an empty file.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "check_all",
+      "shape": "check_all(urls: list[str], timeout: float) -> dict[str, str | None] (annotation postponed). One key per input, the input string unchanged, in input order, even if probed in an encoded form. None = up; non-empty one-line string = down reason. Never raises for any address. timeout is total seconds allowed per address.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "DEFAULT_TIMEOUT",
+      "shape": "float constant, 10.0 seconds; the default of B's --timeout option.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "tests layout",
+      "shape": "unittest files under tests/ with no __init__.py needed, run from the repository root with python3 -m unittest discover -s tests. Local servers bind 127.0.0.1 port 0; tests set no_proxy=127.0.0.1,localhost; no test uses the internet.",
+      "owner": "A",
+      "usedBy": "B"
+     }
+    ],
+    "notes": []
+   },
+   "P3": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "check_url runs the request in a daemon thread. A server replies 'garbage' (BadStatusLine), or the address is http://a..b (UnicodeError). Neither is wrapped in URLError. If the thread catches only URLError/OSError it dies, the result slot stays at its initial None, and the dead address reads as up. The contract never says an unfinished or crashed thread means down, and A's listed bad inputs may all pass.",
+    "test": "A 127.0.0.1 server replies b'garbage\\r\\n\\r\\n': check_url must return a string. Same for check_url('http://a..b', 1).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The owner adds a comment or address holding one Latin-1 byte (e.g. '# caf\\xe9') to urls.txt. load_urls is contracted to raise UnicodeDecodeError, so every run exits 1 and no address is checked at all until someone notices. One bad line stops all the others.",
+    "test": "AC4 reading. printf '# caf\\351\\nhttp://127.0.0.1:1\\n' > u.txt; python3 notifier.py --urls u.txt --state s.json must still print DOWN for the closed port.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "B writes argparse defaults as the relative 'urls.txt' and 'state.json'. All listed tests pass: main() is given temp paths, and the one other-directory subprocess run also passes explicit paths. Under cron the cwd is the owner's home, so the list is not found and nothing is ever checked. The cron working-directory edge is listed but no test exercises it.",
+    "test": "Copy notifier.py, checker.py and a urls.txt to a temp dir, then run it with no --urls/--state from a different cwd. It must read that list and write state.json beside the script.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "Without --notify-cmd, B print()s the DOWN line and saves state at once. Under cron stdout is a pipe or file and is buffered, so the write can fail only at exit (broken pipe, full disk) after the address is already recorded as told. The owner never hears of it. The in-process main() tests capture stdout and cannot see this; P2 never requires a flush.",
+    "test": "Run notifier.py with a dead address and stdout on /dev/full: state.json must not list the address and the exit code must be non-zero.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "--notify-cmd hangs past 30 s, or names a missing program. subprocess raises TimeoutExpired or FileNotFoundError rather than returning non-zero. The only listed failure test is a non-zero exit, so B can leave these uncaught: in the per-address loop the run dies at the first change and later addresses are never checked, run after run.",
+    "test": "main() with --notify-cmd /no/such/bin and two dead addresses: both must be checked, state stays empty, no traceback.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "D1 targets Python 3.8+ but gives `check_all(...) -> dict[str, str | None]`. A copies that annotation literally and builds on a newer Python, so tests pass. On 3.8 or 3.9 (e.g. the macOS system python3) it raises TypeError when checker.py is imported, so every cron run crashes and no address is checked.",
+    "test": "`python3.9 -c 'import checker'` with `def check_all(urls: list[str], timeout: float) -> dict[str, str | None]` and no `from __future__ import annotations`.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The list holds `https://example.com/caf\u00e9`, pasted from a browser. read_urls keeps it as written, and urllib raises UnicodeEncodeError on the non-ASCII path. check_all's never-raise rule turns this into a down reason, so a healthy page is announced DOWN and never UP. No listed test has a valid non-ASCII address.",
+    "test": "Local server answering 200; `check_all(['http://127.0.0.1:PORT/caf\u00e9'], 2)` must give None (the path has to be percent-encoded before the request).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "`--notify-command` is never said to be run through a shell or split into arguments. If B passes the whole string as the program name, a test using a one-word script path passes, but a real `mail -s alert owner@example.com` raises FileNotFoundError every run and the owner is never told.",
+    "test": "Run sitewatch.py with `--notify-command 'python3 /tmp/x/record.py --tag a'` against a dead address; record.py must receive the DOWN line on stdin.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "A run starts while the owner's editor has truncated urls.txt during a save. read_urls returns [], so B forgets every removed address and saves empty state. On the next run, a site that was already down is announced DOWN a second time, against AC2.",
+    "test": "Run with one dead address, then with an empty urls.txt, then restore it and run: the third run prints DOWN again. AC2 says the owner is told once.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "check_url runs the request in a daemon thread. A server replies 'garbage' (BadStatusLine), or the address is http://a..b (UnicodeError). Neither is wrapped in URLError. If the thread catches only URLError/OSError it dies, the result slot stays at its initial None, and the dead address reads as up. The contract never says an unfinished or crashed thread means down, and A's listed bad inputs may all pass.",
+     "test": "A 127.0.0.1 server replies b'garbage\\r\\n\\r\\n': check_url must return a string. Same for check_url('http://a..b', 1)."
+    },
+    {
+     "id": "A1-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The owner adds a comment or address holding one Latin-1 byte (e.g. '# caf\\xe9') to urls.txt. load_urls is contracted to raise UnicodeDecodeError, so every run exits 1 and no address is checked at all until someone notices. One bad line stops all the others.",
+     "test": "AC4 reading. printf '# caf\\351\\nhttp://127.0.0.1:1\\n' > u.txt; python3 notifier.py --urls u.txt --state s.json must still print DOWN for the closed port."
+    },
+    {
+     "id": "A2-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "D1 targets Python 3.8+ but gives `check_all(...) -> dict[str, str | None]`. A copies that annotation literally and builds on a newer Python, so tests pass. On 3.8 or 3.9 (e.g. the macOS system python3) it raises TypeError when checker.py is imported, so every cron run crashes and no address is checked.",
+     "test": "`python3.9 -c 'import checker'` with `def check_all(urls: list[str], timeout: float) -> dict[str, str | None]` and no `from __future__ import annotations`."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "B writes argparse defaults as the relative 'urls.txt' and 'state.json'. All listed tests pass: main() is given temp paths, and the one other-directory subprocess run also passes explicit paths. Under cron the cwd is the owner's home, so the list is not found and nothing is ever checked. The cron working-directory edge is listed but no test exercises it.",
+     "test": "Copy notifier.py, checker.py and a urls.txt to a temp dir, then run it with no --urls/--state from a different cwd. It must read that list and write state.json beside the script."
+    },
+    {
+     "id": "A1-4",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "Without --notify-cmd, B print()s the DOWN line and saves state at once. Under cron stdout is a pipe or file and is buffered, so the write can fail only at exit (broken pipe, full disk) after the address is already recorded as told. The owner never hears of it. The in-process main() tests capture stdout and cannot see this; P2 never requires a flush.",
+     "test": "Run notifier.py with a dead address and stdout on /dev/full: state.json must not list the address and the exit code must be non-zero."
+    },
+    {
+     "id": "A1-5",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "--notify-cmd hangs past 30 s, or names a missing program. subprocess raises TimeoutExpired or FileNotFoundError rather than returning non-zero. The only listed failure test is a non-zero exit, so B can leave these uncaught: in the per-address loop the run dies at the first change and later addresses are never checked, run after run.",
+     "test": "main() with --notify-cmd /no/such/bin and two dead addresses: both must be checked, state stays empty, no traceback."
+    },
+    {
+     "id": "A2-2",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The list holds `https://example.com/caf\u00e9`, pasted from a browser. read_urls keeps it as written, and urllib raises UnicodeEncodeError on the non-ASCII path. check_all's never-raise rule turns this into a down reason, so a healthy page is announced DOWN and never UP. No listed test has a valid non-ASCII address.",
+     "test": "Local server answering 200; `check_all(['http://127.0.0.1:PORT/caf\u00e9'], 2)` must give None (the path has to be percent-encoded before the request)."
+    },
+    {
+     "id": "A2-3",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "`--notify-command` is never said to be run through a shell or split into arguments. If B passes the whole string as the program name, a test using a one-word script path passes, but a real `mail -s alert owner@example.com` raises FileNotFoundError every run and the owner is never told.",
+     "test": "Run sitewatch.py with `--notify-command 'python3 /tmp/x/record.py --tag a'` against a dead address; record.py must receive the DOWN line on stdin."
+    },
+    {
+     "id": "A2-4",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "A run starts while the owner's editor has truncated urls.txt during a save. read_urls returns [], so B forgets every removed address and saves empty state. On the next run, a site that was already down is announced DOWN a second time, against AC2.",
+     "test": "Run with one dead address, then with an empty urls.txt, then restore it and run: the third run prints DOWN again. AC2 says the owner is told once."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "The owner is told through stdout (which cron can mail) or, if --notify-command is given, by running that command with the message on stdin. The README must say that cron mail needs a working mail setup and give a command example, or the owner may never hear anything. Address text is never put into the command line.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "An address is down on no reply within the limit, a DNS, connection or TLS error, an invalid address, or HTTP status 500 and above. Any status below 500, including 401, 403 and 404, counts as answering.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "One failed check is enough to report down; there are no retries or consecutive-failure thresholds. The default time limit is 10 seconds, changeable with --timeout.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "On the first run, addresses that are up produce no message and addresses that are already down are announced once.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The list is urls.txt beside the script, one address per line, # for comments, bare hosts treated as https. Duplicates are checked and reported once.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The target is Linux or macOS with cron and Python 3.8 or later, with no third-party packages. Overlap protection uses fcntl, so Windows is not supported.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "An address removed from the list is dropped from state without a message; if added again it starts fresh.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The owner is told by one line on stdout, which cron mails via MAILTO, or by a command the owner supplies with --notify-cmd. No built-in email, SMS or chat sender and no stored credentials. On a machine without working cron mail and without --notify-cmd, alerts reach nobody; the README must say so.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "An HTTP status below 500, including 401, 403 and 404, counts as answering; 5xx counts as down.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The target is Linux or macOS with Python 3.9+ and cron; the script does one pass and exits, and does not schedule itself.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The default time limit is 10 seconds per address, changeable with --timeout; addresses are checked one after another.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "One failed check is enough to report DOWN; there is no retry or consecutive-failure threshold.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "A failed delivery is not recorded and is retried on the next run; if the site recovers before any DOWN alert got through, neither DOWN nor UP is sent.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[risky] The owner is told by one line on stdout, which cron mails via MAILTO, or by a command the owner supplies with --notify-cmd. No built-in email, SMS or chat sender and no stored credentials. On a machine without working cron mail and without --notify-cmd, alerts reach nobody; the README must say so.",
+    "[risky] The owner is told through stdout (which cron can mail) or, if --notify-command is given, by running that command with the message on stdin. The README must say that cron mail needs a working mail setup and give a command example, or the owner may never hear anything. Address text is never put into the command line.",
+    "[safe] A failed delivery is not recorded and is retried on the next run; if the site recovers before any DOWN alert got through, neither DOWN nor UP is sent.",
+    "[defaulted] An address is down on no reply within the limit, a DNS, connection or TLS error, an invalid address, or HTTP status 500 and above. Any status below 500, including 401, 403 and 404, counts as answering.",
+    "[safe] An address removed from the list is dropped from state without a message; if added again it starts fresh.",
+    "[defaulted] An HTTP status below 500, including 401, 403 and 404, counts as answering; 5xx counts as down.",
+    "[defaulted] On the first run, addresses that are up produce no message and addresses that are already down are announced once.",
+    "[defaulted] One failed check is enough to report down; there are no retries or consecutive-failure thresholds. The default time limit is 10 seconds, changeable with --timeout.",
+    "[defaulted] One failed check is enough to report DOWN; there is no retry or consecutive-failure threshold.",
+    "[defaulted] The default time limit is 10 seconds per address, changeable with --timeout; addresses are checked one after another.",
+    "[defaulted] The list is urls.txt beside the script, one address per line, # for comments, bare hosts treated as https. Duplicates are checked and reported once.",
+    "[defaulted] The target is Linux or macOS with cron and Python 3.8 or later, with no third-party packages. Overlap protection uses fcntl, so Windows is not supported.",
+    "[defaulted] The target is Linux or macOS with Python 3.9+ and cron; the script does one pass and exits, and does not schedule itself."
+   ],
+   "downgraded": []
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 53340,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 10066,
+     "ms": 112526
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 13583,
+     "ms": 68948
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 14208,
+     "ms": 63846
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 15483,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 27427,
+    "writer": 20651,
+    "total": 75505,
+    "perExtraDebater": 32227
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

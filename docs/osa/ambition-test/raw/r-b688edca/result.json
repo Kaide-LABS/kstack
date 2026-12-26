@@ -1,0 +1,481 @@
+{
+ "idea": 4,
+ "status": "written",
+ "detail": "",
+ "ms": 391795,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "not-independent",
+    "eliminated": [],
+    "notIndependent": {
+     "by": "D1",
+     "reason": "One small script: checking, state and messages share one list and one down set."
+    },
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P3": {
+    "winner": "D2",
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The list holds a login-protected page that answers 401. Run 1 prints DOWN and saves it in LIST.down. Later the host really stops answering. The address is already in the down set, so nothing is printed and the owner is never told. The same applies to a 403 bot block or a 404 root. The server was answering all along, yet the PRD asks about addresses that stop answering.",
+    "test": "Local server returns 401: run main (prints DOWN), close the server, run again: no output. PRD: 'tells the owner when one stops answering'; AC2.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "P2 allows Python 3.8+. Before 3.11, urllib does not follow 308 and raises HTTPError(308). One builder sentence says a status under 400 is up, the next says any exception is down. A builder who treats exceptions as down reports a healthy site that answers 308 Permanent Redirect as DOWN, and its later real outage is then never announced.",
+    "test": "On Python 3.10, a local server answers 308 with Location pointing to a 200 page. Run main: it must print nothing.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "Every listed test calls main([path]) in-process. A build that resolves the default urls.txt from the current directory, has no __main__ guard, or passes sys.argv (with the program name) to main([path]) passes them all. Under cron it then exits 2 every run, does nothing, or reads check.py itself as the address list.",
+    "test": "Subprocess test: copy check.py and a urls.txt with one closed port to a temp dir, run `python3 <dir>/check.py` with cwd elsewhere; expect one DOWN line, exit 0, and <dir>/urls.txt.down.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The owner adds an address with a non-ASCII path, such as https://example.com/caf\u00e9. P2 percent-encodes nothing, and urllib raises UnicodeEncodeError while building the request line. 'Any exception means down', so a page that opens in a browser is reported DOWN permanently, and a later real outage of it is silent.",
+    "test": "List http://127.0.0.1:<port>/caf\u00e9 against a local server that answers 200 to every path, then run main: it prints DOWN, though the server is up.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P1",
+    "severity": "minor",
+    "scenario": "urls.txt is committed, and the owner is meant to edit that same tracked file (AC1). A later update that touches its comment lines makes git pull refuse, and the usual fix, git checkout urls.txt, discards the owner's addresses. A fresh checkout run by cron also watches nothing and prints nothing, which looks the same as all sites being up.",
+    "test": "Clone, add an address to urls.txt, change its comment line upstream, then git pull: it aborts on the local change.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "51 addresses, the first one never answers. The plan starts batches of 50 and joins each against 'one overall deadline of 10 seconds'. A builder who shares that deadline across batches leaves batch 2 with no time, so healthy address 51 is reported DOWN. A builder who restarts it per batch behaves differently. No listed test uses more than 50 addresses, and the invariant stops at 50.",
+    "test": "Patch the limit to 0.5 s; list one silent socket, 49 good URLs, then a good 51st. Only the silent one may print DOWN (AC3, AC4).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The README offers piping into the owner's notifier. A pipeline starts the notifier on every run, even with zero bytes of output. `monitor.py | mail -s 'site down' me` can send an empty-body mail every 5 minutes with common mail tools, and `| curl -d @- <hook>` posts every run. An owner who follows the README is notified on every run, although every script test passes.",
+    "test": "AC2 reading: run the README pipe line with all sites up and a stub notifier that logs each start. It must log nothing.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The owner pastes a page address with a non-ASCII path, such as https://en.wikipedia.org/wiki/Z\u00fcrich. urllib raises UnicodeEncodeError before sending anything; the thread turns it into a reason, so a healthy page is reported DOWN. It then stays in the .down set, so a real outage later produces no message. The plan says nothing about percent-encoding.",
+    "test": "List a local server URL with path /\u00fc that answers 200; the run must print nothing (AC2, AC3).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "Output order is not fixed: changes are defined as the set differences N minus D and D minus N. A builder using Python sets prints lines in an order that varies between runs through hash randomisation. The main test compares line for line and its first run has several DOWN lines (silent socket, closed port, malformed line), so it fails intermittently.",
+    "test": "Run the sequence test repeatedly with different PYTHONHASHSEED values; the spec should say the lines follow list order.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-5",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "The owner saves urls.txt with one Latin-1 byte, for example in a comment '# caf\u00e9'. Reading it as UTF-8 fails for the whole file, so it is treated as an unreadable list: exit 2 and no address is checked. One bad line stops all the others, and the AC4 test only covers a malformed URL in valid UTF-8.",
+    "test": "Write b'# caf\\xe9\\nhttp://127.0.0.1:1\\n' as the list; the closed port must still be reported DOWN (AC4).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-5",
+     "point": "P1",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "urls.txt is committed, and the owner is meant to edit that same tracked file (AC1). A later update that touches its comment lines makes git pull refuse, and the usual fix, git checkout urls.txt, discards the owner's addresses. A fresh checkout run by cron also watches nothing and prints nothing, which looks the same as all sites being up.",
+     "test": "Clone, add an address to urls.txt, change its comment line upstream, then git pull: it aborts on the local change."
+    },
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The list holds a login-protected page that answers 401. Run 1 prints DOWN and saves it in LIST.down. Later the host really stops answering. The address is already in the down set, so nothing is printed and the owner is never told. The same applies to a 403 bot block or a 404 root. The server was answering all along, yet the PRD asks about addresses that stop answering.",
+     "test": "Local server returns 401: run main (prints DOWN), close the server, run again: no output. PRD: 'tells the owner when one stops answering'; AC2."
+    },
+    {
+     "id": "A1-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "P2 allows Python 3.8+. Before 3.11, urllib does not follow 308 and raises HTTPError(308). One builder sentence says a status under 400 is up, the next says any exception is down. A builder who treats exceptions as down reports a healthy site that answers 308 Permanent Redirect as DOWN, and its later real outage is then never announced.",
+     "test": "On Python 3.10, a local server answers 308 with Location pointing to a 200 page. Run main: it must print nothing."
+    },
+    {
+     "id": "A1-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The owner adds an address with a non-ASCII path, such as https://example.com/caf\u00e9. P2 percent-encodes nothing, and urllib raises UnicodeEncodeError while building the request line. 'Any exception means down', so a page that opens in a browser is reported DOWN permanently, and a later real outage of it is silent.",
+     "test": "List http://127.0.0.1:<port>/caf\u00e9 against a local server that answers 200 to every path, then run main: it prints DOWN, though the server is up."
+    },
+    {
+     "id": "A2-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The README offers piping into the owner's notifier. A pipeline starts the notifier on every run, even with zero bytes of output. `monitor.py | mail -s 'site down' me` can send an empty-body mail every 5 minutes with common mail tools, and `| curl -d @- <hook>` posts every run. An owner who follows the README is notified on every run, although every script test passes.",
+     "test": "AC2 reading: run the README pipe line with all sites up and a stub notifier that logs each start. It must log nothing."
+    },
+    {
+     "id": "A2-3",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The owner pastes a page address with a non-ASCII path, such as https://en.wikipedia.org/wiki/Z\u00fcrich. urllib raises UnicodeEncodeError before sending anything; the thread turns it into a reason, so a healthy page is reported DOWN. It then stays in the .down set, so a real outage later produces no message. The plan says nothing about percent-encoding.",
+     "test": "List a local server URL with path /\u00fc that answers 200; the run must print nothing (AC2, AC3)."
+    },
+    {
+     "id": "A2-4",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "Output order is not fixed: changes are defined as the set differences N minus D and D minus N. A builder using Python sets prints lines in an order that varies between runs through hash randomisation. The main test compares line for line and its first run has several DOWN lines (silent socket, closed port, malformed line), so it fails intermittently.",
+     "test": "Run the sequence test repeatedly with different PYTHONHASHSEED values; the spec should say the lines follow list order."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "Every listed test calls main([path]) in-process. A build that resolves the default urls.txt from the current directory, has no __main__ guard, or passes sys.argv (with the program name) to main([path]) passes them all. Under cron it then exits 2 every run, does nothing, or reads check.py itself as the address list.",
+     "test": "Subprocess test: copy check.py and a urls.txt with one closed port to a temp dir, run `python3 <dir>/check.py` with cwd elsewhere; expect one DOWN line, exit 0, and <dir>/urls.txt.down."
+    },
+    {
+     "id": "A2-1",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "51 addresses, the first one never answers. The plan starts batches of 50 and joins each against 'one overall deadline of 10 seconds'. A builder who shares that deadline across batches leaves batch 2 with no time, so healthy address 51 is reported DOWN. A builder who restarts it per batch behaves differently. No listed test uses more than 50 addresses, and the invariant stops at 50.",
+     "test": "Patch the limit to 0.5 s; list one silent socket, 49 good URLs, then a good 51st. Only the silent one may print DOWN (AC3, AC4)."
+    },
+    {
+     "id": "A2-5",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The owner saves urls.txt with one Latin-1 byte, for example in a comment '# caf\u00e9'. Reading it as UTF-8 fails for the whole file, so it is treated as an unreadable list: exit 2 and no address is checked. One bad line stops all the others, and the AC4 test only covers a malformed URL in valid UTF-8.",
+     "test": "Write b'# caf\\xe9\\nhttp://127.0.0.1:1\\n' as the list; the closed port must still be reported DOWN (AC4)."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "The owner is told through the script's standard output, which cron mails to MAILTO (or the owner pipes it to their own notifier). The script sends no email or chat message itself and holds no credentials. It needs working mail or a pipe target on the owner's machine.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A server error (status 500 to 599), a refused connection, a failed name lookup or a bad certificate counts as down, as the owner of a down notifier would expect. Any other HTTP status, including 401, 403 and 404, counts as answering.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "On the first run, addresses already down are reported and working ones are silent. An address removed from the list is forgotten without a message.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The time limit is a 10 second constant in the script. One failed check is enough to report DOWN, with no retries, so a brief blip gives a DOWN and then an UP message.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The owner may write an address without http:// or https://, and https:// is assumed. A typo that cannot be opened is reported once as DOWN with the reason, so it does not go unnoticed.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The list is urls.txt beside the script unless a path is given. A missing list is reported as an error on every run until fixed, since nothing is being watched.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Cron does the scheduling and the script does a single pass. A run that starts while another is still going exits silently, so one change is not reported twice.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The script targets Python 3 on Linux or macOS with the standard library only.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The owner is told by lines printed to stdout, which cron emails to MAILTO. The script sends nothing itself, so a host without working cron mail delivers no notice.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "A final HTTP status of 400 or higher counts as down, although the server did reply. A page that needs a login (401 or 403) is therefore reported down.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The script is written in Python 3 (3.8 or newer) with the standard library only, since the repository has no existing language or dependencies.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The time limit is 10 seconds, set as a constant in the script. One failed check counts as down, with no retries.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "The script checks once and exits. The README schedules it with cron every 5 minutes.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "An address written without a scheme is checked over https.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "An address already down the first time it is checked is reported once. One removed from the list while down is forgotten without a message.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[risky] A final HTTP status of 400 or higher counts as down, although the server did reply. A page that needs a login (401 or 403) is therefore reported down.",
+    "[risky] A server error (status 500 to 599), a refused connection, a failed name lookup or a bad certificate counts as down, as the owner of a down notifier would expect. Any other HTTP status, including 401, 403 and 404, counts as answering.",
+    "[defaulted] was risky (against-the-ask): The owner is told by lines printed to stdout, which cron emails to MAILTO. The script sends nothing itself, so a host without working cron mail delivers no notice.",
+    "[defaulted] was risky (against-the-ask): The owner is told through the script's standard output, which cron mails to MAILTO (or the owner pipes it to their own notifier). The script sends no email or chat message itself and holds no credentials. It needs working mail or a pipe target on the owner's machine.",
+    "[safe] An address already down the first time it is checked is reported once. One removed from the list while down is forgotten without a message.",
+    "[safe] Cron does the scheduling and the script does a single pass. A run that starts while another is still going exits silently, so one change is not reported twice.",
+    "[defaulted] On the first run, addresses already down are reported and working ones are silent. An address removed from the list is forgotten without a message.",
+    "[defaulted] The list is urls.txt beside the script unless a path is given. A missing list is reported as an error on every run until fixed, since nothing is being watched.",
+    "[defaulted] The owner may write an address without http:// or https://, and https:// is assumed. A typo that cannot be opened is reported once as DOWN with the reason, so it does not go unnoticed.",
+    "[defaulted] The script is written in Python 3 (3.8 or newer) with the standard library only, since the repository has no existing language or dependencies.",
+    "[defaulted] The script targets Python 3 on Linux or macOS with the standard library only.",
+    "[defaulted] The time limit is 10 seconds, set as a constant in the script. One failed check counts as down, with no retries.",
+    "[defaulted] The time limit is a 10 second constant in the script. One failed check is enough to report DOWN, with no retries, so a brief blip gives a DOWN and then an UP message."
+   ],
+   "downgraded": [
+    "The owner is told by lines printed to stdout, which cron emails to MAILTO. The script sends nothing itself, so a host without working cron mail delivers no notice.",
+    "The owner is told through the script's standard output, which cron mails to MAILTO (or the owner pipes it to their own notifier). The script sends no email or chat message itself and holds no credentials. It needs working mail or a pipe target on the owner's machine."
+   ]
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 50968,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 11919,
+     "ms": 137493
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 12462,
+     "ms": 69223
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 13631,
+     "ms": 77898
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 12956,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 28940,
+    "writer": 20651,
+    "total": 78531,
+    "perExtraDebater": 33740
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

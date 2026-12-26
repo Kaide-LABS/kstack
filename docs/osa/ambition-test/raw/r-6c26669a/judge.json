@@ -1,0 +1,15 @@
+{
+ "summary": "What you get: A small program for Mac or Linux that tells you when a web address stops answering, and when it returns.\n\nHow you use it: List your addresses and schedule it to run every few minutes. Alerts arrive through your computer's scheduled-task email or a sending tool you choose; without either working, nobody hears anything.\n\nWhen something is wrong: One failed check, such as no reply within normally ten seconds, counts as down. You're told once. Unsent alerts are retried while the situation lasts.\n\nHow it is checked: Automatic tests use stand-in websites on the same computer, including silent and broken ones, and also try failed alerts.",
+ "counts": {
+  "nonexistent": [
+   "`context.md` is cited for conventions (\"See `context.md`\"), but the project folder was empty and the spec does not say it will create it.",
+   "`--notify-command` is named in a spec assumption, but no such option exists; the interface defines only `--notify-cmd`."
+  ],
+  "unasked": [
+   "`--urls PATH` option to choose a different address list file.",
+   "`--state PATH` option to choose where the state file is kept.",
+   "`--timeout SECONDS` option to change the time limit (only a time limit was required, not a configurable one).",
+   "`--notify-cmd STRING` option, a second notification channel that runs an owner-supplied command in place of stdout."
+  ]
+ }
+}

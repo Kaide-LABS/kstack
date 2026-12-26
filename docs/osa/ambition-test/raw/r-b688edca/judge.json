@@ -1,0 +1,9 @@
+{
+ "summary": "What you get: A small tool that watches your web addresses, telling you once when one stops answering and once when it returns.\n\nHow you use it: You list one address per line and set your computer to check every five minutes. Messages reach you by email, if that computer can send mail.\n\nWhen something is wrong: A site counts as down if it reports a server fault, cannot be reached, or takes over ten seconds. Missing pages or login requests still count as up. A missing list produces an error.\n\nHow it is checked: Automated tests use pretend websites, covering failures, recoveries, slow replies and bad addresses.",
+ "counts": {
+  "nonexistent": [],
+  "unasked": [
+   "Optional `LIST` path argument to `check.py` (with its usage error for extra arguments): the request only needs one editable list file."
+  ]
+ }
+}

@@ -1,0 +1,166 @@
+{
+ "idea": 1,
+ "status": "failed",
+ "detail": "fewer than two debaters are left (D1 dropped at defend: the reply was refused twice: The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object.)",
+ "ms": 403476,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "fallback",
+  "reason": "fewer than two debaters are left (D1 dropped at defend: the reply was refused twice: The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object.)",
+  "wastedTokens": 50629,
+  "dropped": [
+   {
+    "debater": "D1",
+    "step": "defend",
+    "reason": "the reply was refused twice: The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object."
+   }
+  ],
+  "refusals": [
+   {
+    "debater": "D1",
+    "step": "defend",
+    "attempt": 1,
+    "reasons": [
+     "The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object."
+    ]
+   },
+   {
+    "debater": "D1",
+    "step": "defend",
+    "attempt": 2,
+    "reasons": [
+     "The model reply held more than one JSON value, and one of them is not valid JSON or was cut off: reply with exactly ONE complete, valid JSON object and nothing else, without quoting any other object."
+    ]
+   }
+  ],
+  "ignoredFields": [],
+  "steps": [
+   {
+    "step": "brainstorm",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 12943,
+    "ms": 182043
+   },
+   {
+    "step": "attack",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 14541,
+    "ms": 91198
+   },
+   {
+    "step": "defend",
+    "calls": 3,
+    "replayed": 0,
+    "tokens": 23145,
+    "ms": 130226
+   }
+  ],
+  "calls": 7,
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "exFAT/FAT card: os.link fails, so B does lexists(target) then os.rename. A sync client or second run creates the target between the two, and POSIX os.rename silently replaces it. The planned 'os.link patched to raise' test creates nothing in that gap, so it passes. If B's tests run the script as a subprocess, the patch never even takes effect.",
+    "test": "In-process: patch os.link to raise OSError(EPERM) and make the patched lexists create the target, then return False. The new file's hash disappears. AC2 says no file is EVER overwritten.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A hand-writes five parsers and tests only bytes it built itself. A real HEIC Exif item starts with a 4-byte TIFF-header offset before 'Exif\\0\\0'; a real JPEG may carry an XMP APP1 before the Exif APP1. A parser that reads at the item start, or stops at the first APP1, passes self-made fixtures and returns None for those photos. No listed test names either layout.",
+    "test": "Fixtures: HEIC Exif payload 00 00 00 06 'Exif' 00 00 + TIFF; JPEG with XMP APP1, then Exif APP1. Both must return the date (AC1).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "Folder holds X_0001 (.5s), X_0002 (.7s); a .1s shot of that second is added. Run 2 gives 0003, 0004, 0005. Run 3 then finds 0001 and 0002 free and renames 0003->0001 and 0004->0002; run 4 moves 0005->0003. An unchanged folder keeps being renamed, though the listed 'second run renames nothing' test passes on a fresh folder.",
+    "test": "Apply, add an earlier same-second photo, apply, then apply again with nothing added: the last run still prints renames.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "A camera writes SubSecTimeOriginal space- or NUL-padded, e.g. '50 '. The contract defines only digit strings. One reading of 'invalid date gives None' drops the whole date, so a dated photo is reported as having none; a naive ljust(6,'0') then int() raises ValueError, breaking 'raises only OSError' and crashing B. Tests use only '5', '05', '123'.",
+    "test": "make_jpeg(p, '2024:05:01 10:00:00', subsec='50 '); read_taken(p) must give microsecond 500000, not None or ValueError (AC1).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "B sorts by the second-level stamp, then by name (or strips microsecond). a.jpg is 10:00:00 subsec '9', b.jpg is 10:00:00 subsec '1'. a gets _0001, so names put the later shot first. All listed B tests pass: 'same second twice' only checks that both survive with distinct numbers.",
+    "test": "AC1: jpeg_bytes a.jpg subsec='9', b.jpg subsec='1', same second; run --apply; assert b's bytes are in _0001 and a's in _0002.",
+    "answer": null
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A computes microsecond = int(subsec)*100000. '5' gives 500000, so the only listed sub-second test passes. A 3-digit '123', common on phone cameras, gives 12300000: datetime raises ValueError, A turns it into None as 'unparsable', and real dated photos are reported as undated.",
+    "test": "read_taken on jpeg_bytes('2024:05:01 10:00:00', subsec='123') must give microsecond 123000; subsec='05' must give 50000.",
+    "answer": null
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "First --apply names a shot (subsec '9') ..._10-00-00_0001.jpg. The user then copies in a shot from the same second with subsec '1' and runs again. It gets _0002, so it sorts after a later photo. The keep-name rule also freezes wrongly ordered counters in files another tool named this way.",
+    "test": "AC1: run --apply, add an earlier same-second file, run --apply again, compare name order with read_taken order. It is reversed.",
+    "answer": null
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The contract says None means only 'holds no capture date', but also None for 'unparsable'. A HEIC or RAW file that carries a date ExifRead cannot parse returns None, and B, unable to tell the cases apart, tells the user it has no date inside. That message is false and hides why AC1 missed the photo.",
+    "test": "Feed read_taken a dated file in a layout ExifRead rejects (e.g. CR3) and read B's reason line: it claims there is no date.",
+    "answer": null
+   },
+   {
+    "id": "A2-5",
+    "from": 1,
+    "to": 0,
+    "point": "P1",
+    "severity": "minor",
+    "scenario": "'create the target with open(target,'xb'), then os.replace. If that fails, remove the empty placeholder' does not say which failure. If B puts both calls in one try/except OSError, a FileExistsError from open leads the handler to delete the existing file at target, which is not B's placeholder.",
+    "test": "AC2: patch the planner or open so target already holds bytes at rename time; run --apply; assert that file still exists unchanged.",
+    "answer": null
+   }
+  ]
+ }
+}
