@@ -1,0 +1,9 @@
+{
+ "summary": "What you get: A small tool for programmers that turns written time, like \"1h 30m\", into seconds, and back again, with a short guide.\n\nHow you use it: Programs give it days, hours, minutes or seconds, largest first, to get total seconds. Or they give it seconds to get tidy text.\n\nWhen something is wrong: Input such as a bare number, decimal, weeks or repeated units is refused, not guessed. Messages about unreadable text say why and, unless it's blank, which part failed.\n\nHow it is checked: Automated tests try good and bad examples, convert every number from 0 to 199,999 to text and back, and confirm nothing extra needs installing.",
+ "counts": {
+  "nonexistent": [],
+  "unasked": [
+   "`README.md` with usage, grammar, error descriptions and interactive examples (Part B, Deliverable 2): neither the request nor the acceptance criteria asks for documentation."
+  ]
+ }
+}
