@@ -15,6 +15,7 @@ import { BUILD_MARK } from "../util/git-switches.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
 import { isRefusal } from "../util/program-path.ts";
+import { keepBeforeReset, type Kept } from "./kept.ts";
 import { readOwnCommits, recordOwnCommit } from "./own-commits.ts";
 
 const GIT_TIMEOUT_MS = 30_000;
@@ -24,6 +25,12 @@ const READS_IN_PARALLEL = 6;
 
 async function git(repoDir: string, args: readonly string[], extra: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string } = {}) {
   return runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS, ...extra });
+}
+
+/** The folder of the repository's main checkout, from any of its worktrees. */
+export async function mainFolder(repoDir: string): Promise<string> {
+  const r = await git(repoDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return r.exitCode === 0 ? resolve(r.stdout.trim(), "..") : repoDir;
 }
 
 /** `git --version`'s raw stdout, trimmed, or `null` if git is not found or fails to run. */
@@ -510,20 +517,26 @@ export async function commitEmpty(repoDir: string, message: string): Promise<str
  * In a subfolder of a larger repository only the project's folder is put back, in the index and on disk. HEAD moves as above, but a file outside the
  * folder keeps its content and its place in the index, also when a discarded commit had changed it.
  *
+ * Before that, what is about to be taken away is kept ({@link keepBeforeReset}); the return value says where, or null when there was nothing. With `own`
+ * the folder is one of KStack's own part folders, where nobody else works: it is put back as it is, without the check and without keeping. `also` are
+ * files the caller writes over afterwards. A submodule is left as it is, whatever `submodule.recurse` says.
+ *
  * A non-zero exit throws {@link InternalError}, exactly as {@link revParse} does. Every realistic
  * cause (a bad object, an unwritable index, a locked file) is a genuinely unexpected operator- or
  * environment-level condition, not a modelled outcome this wrapper should report by returning.
  */
-export async function resetHard(repoDir: string, rev: string): Promise<void> {
+export async function resetHard(repoDir: string, rev: string, options: { readonly own?: boolean; readonly also?: readonly string[]; readonly lineDir?: string } = {}): Promise<Kept | null> {
+  const own = options.own === true;
+  if (!own) await refuseOverForeignCommits(repoDir, rev);
+  const target = await revParse(repoDir, rev);
+  const kept = own ? null : await keepBeforeReset(repoDir, target, options.also, options.lineDir);
   if ((await projectPrefix(repoDir)) !== "") {
-    const target = await revParse(repoDir, rev);
-    await resetSoft(repoDir, target);
-    const restored = await git(repoDir, ["restore", `--source=${target}`, "--staged", "--worktree", "--", PROJECT_FOLDER]);
+    await softReset(repoDir, target);
+    const restored = await git(repoDir, ["restore", `--source=${target}`, "--staged", "--worktree", "--no-recurse-submodules", "--", PROJECT_FOLDER]);
     if (restored.exitCode !== 0) throw new InternalError(`git restore --source=${target} failed in ${repoDir}: ${restored.stderr.trim()}`, { repoDir, rev, stderr: restored.stderr });
-    return;
+    return kept;
   }
-  await refuseOverForeignCommits(repoDir, rev);
-  const result = await git(repoDir, ["reset", "--hard", "--quiet", rev]);
+  const result = await git(repoDir, ["reset", "--hard", "--quiet", "--no-recurse-submodules", target]);
   if (result.exitCode !== 0) {
     throw new InternalError(`git reset --hard ${rev} failed in ${repoDir}: ${result.stderr.trim()}`, {
       repoDir,
@@ -532,6 +545,7 @@ export async function resetHard(repoDir: string, rev: string): Promise<void> {
       stderr: result.stderr,
     });
   }
+  return kept;
 }
 
 /**
@@ -545,6 +559,10 @@ export async function resetHard(repoDir: string, rev: string): Promise<void> {
  */
 export async function resetSoft(repoDir: string, rev: string): Promise<void> {
   await refuseOverForeignCommits(repoDir, rev);
+  await softReset(repoDir, rev);
+}
+
+async function softReset(repoDir: string, rev: string): Promise<void> {
   const result = await git(repoDir, ["reset", "--soft", "--quiet", rev]);
   if (result.exitCode !== 0) {
     throw new InternalError(`git reset --soft ${rev} failed in ${repoDir}: ${result.stderr.trim()}`, {
@@ -575,8 +593,9 @@ export async function foreignCommits(repoDir: string, rev: string): Promise<read
  */
 function madeUnderMark(entry: string, subject: string): boolean {
   if (!entry.startsWith(BUILD_MARK.GIT_REFLOG_ACTION)) return false;
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
   const said = /^(?: \([a-z ]+\))?: (.+)$/.exec(entry.slice(BUILD_MARK.GIT_REFLOG_ACTION.length))?.[1];
-  return said !== undefined && (subject.startsWith(said) || said.startsWith("Merge made by "));
+  return said !== undefined && (flat(subject).startsWith(flat(said)) || said.startsWith("Merge made by "));
 }
 
 /** No reset takes a commit off the branch that KStack did not make: it may be a person's, made while an AI tool worked. */
@@ -586,7 +605,8 @@ async function refuseOverForeignCommits(repoDir: string, rev: string): Promise<v
   const shown = (await commitSummaries(repoDir, foreign.slice(0, 5))).map((c) => `${c.id} ${c.subject}`).join("; ");
   throw new ForeignCommitsError(
     `The last AI tool's work has to be done again, but meanwhile commits that KStack did not make came onto the branch: ${shown}${foreign.length > 5 ? ` and ${String(foreign.length - 5)} more` : ""}. ` +
-      "KStack takes no such commit off the branch, so it stopped, and nothing was changed.",
+      "KStack takes no such commit off the branch, so it stopped, and nothing was changed. " +
+      "Some AI tools hide KStack's mark from git: if these commits are the AI tool's own, nothing is wrong, and the build goes on from them when you carry it on.",
     { repoDir, rev, commits: foreign },
   );
 }

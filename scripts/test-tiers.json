@@ -1838,6 +1838,11 @@
       "seconds": 3.66,
       "reason": "measured"
     },
+    "src/verify/kept.test.ts": {
+      "tier": "slow",
+      "seconds": 5.32,
+      "reason": "measured"
+    },
     "src/verify/kiro-cli-path.test.ts": {
       "tier": "fast",
       "seconds": 0.11,
