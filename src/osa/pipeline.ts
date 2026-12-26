@@ -1522,7 +1522,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     void measurements.startStage("spec");
     const prdMarkdown = await readFile(prdAbs, "utf8");
     const reportForSpec = await trimText("research-report", research.reportMd, briefOf(outcome.prd), trimDeps);
-    const shape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false });
+    const shape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false, secondCut: true });
     const specInput: SpecStageInput = {
       shape,
       repoDir: opts.repoDir,
@@ -2088,12 +2088,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // A build carried on after an interruption keeps the context the finished phases already handed on; only a new build starts it.
   // The settings every phase of the drive shares; the slot plan for a turn-level resume is built from exactly these.
   // The next phase spec the reviewer writes describes a phase built at the level of the rest of the build (not of a resumed phase).
-  const nextShape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false });
+  const nextShape = phaseShape({ level: processLevel, parallelEnabled: config.build.parallel.enabled, maxParts: config.build.parallel.maxParts, balanced: config.build.parallel.similarSizedParts !== false, secondCut: true });
   const sharedDriveSettings = {
     ...(nextShape.parts === 1 ? { next_phase_single_part: true as const } : {}),
     ...(nextShape.requireFiles ? { next_phase_files_required: true as const } : {}),
     ...(nextShape.maxParts !== undefined ? { next_phase_max_parts: nextShape.maxParts } : {}),
     ...(nextShape.balanced === true && nextShape.requireFiles ? { next_phase_balanced: true as const } : {}),
+    ...(nextShape.secondCut === true ? { next_phase_second_cut: true as const } : {}),
     repo_dir: opts.repoDir,
     baby_prd_path: prdPath,
     context_path: carried.spec.contextPath,
@@ -2493,7 +2494,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       if (inParts) return stopInParts(phase, `Phase ${String(phase)} was built in parts, so it cannot go on one part at a time: ${decision.reason}`);
       if (!parallelReasonWarned) {
         parallelReasonWarned = true;
-        warnings.push(`Parallel parts were not used for phase ${String(phase)}: ${decision.reason}`);
+        warnings.push(decision.toPerson ?? `Parallel parts were not used for phase ${String(phase)}: ${decision.reason}`);
       }
       return sequentialDispatch(runConfig, phaseDeps);
     }

@@ -24,6 +24,7 @@ import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
+import { UnclearedPartError } from "../osa/unstarted-parts.ts";
 import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
@@ -752,12 +753,20 @@ export class AcpSession {
     const full = this.record.end_told && (await recordedRiskStop(this.cwd, runId)) !== null;
     await this.save({ approved_spec_sha256: specSha256, end_told: false });
     // Stopped after the approval but before anything of the build was there: it starts from the approved spec instead.
-    if (!turn.abort.signal.aborted) await releaseUnstartedBuild(this.cwd, runId);
+    let uncleared: string | null = null;
+    if (!turn.abort.signal.aborted) {
+      try {
+        await releaseUnstartedBuild(this.cwd, runId);
+      } catch (err) {
+        if (!(err instanceof UnclearedPartError)) throw err;
+        uncleared = err.message;
+      }
+    }
     const build = (): ReturnType<typeof startOsaBuild> => startOsaBuild(
       { repo_dir: this.cwd, run_id: runId, spec_sha256: specSha256, decision: "lock", accept_risky_assumptions: d.acceptRisks, accepted_assumptions: [...d.accepted], assumption_corrections: [...d.corrections], ...(full ? { level: "full" as const } : {}) },
       this.deps,
     );
-    let r = turn.abort.signal.aborted ? null : await build();
+    let r = turn.abort.signal.aborted ? null : uncleared !== null ? { refusal: uncleared } : await build();
     // The person changed who does what while the run waited, and everything else about the approval is in order: the run stops waiting, and the build is
     // set up anew from the saved spec, with the seats as they are now. Nothing of research or spec is paid for again.
     if (r !== null && "refusal" in r && r.refusal.startsWith("The seats changed") && this.record.roles_changed && waiting !== null) {
@@ -769,6 +778,7 @@ export class AcpSession {
     if ("refusal" in r && before !== specSha256) await this.save({ approved_spec_sha256: before });
     if ("refusal" in r && r.refusal.startsWith("The seats changed")) return this.refused(r.refusal, "Reply `reject`, then `continue`, and approve again: the build then uses the AI tools your config names now.");
     if ("refusal" in r && r.refusal.startsWith("The spec_sha256 does not match")) return this.refused(r.refusal, "Undo the change in the spec files and reply `continue`, or start your message with `new:` to ask for something else.");
+    if (uncleared !== null) return this.refused(uncleared, "Reply `continue` to try again.");
     if ("refusal" in r) return this.refused(r.refusal, RISKS_OPEN.test(r.refusal) ? `To accept every risky assumption, reply \`${withRisks}\`.` : "");
     this.offers.clear();
     await this.save({ roles_changed: false, rejected: false });

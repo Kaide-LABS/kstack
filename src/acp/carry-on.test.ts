@@ -188,6 +188,33 @@ test("a spec changed after its approval is not built by `continue`, and no reply
   }
 });
 
+test("a part that cannot be cleared away is said plainly and nothing is built; `continue` builds it once it can", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ parts: true, stepAt: "^rename .*/parts\\.json" });
+  try {
+    const dir = await repo();
+    const id = await atGate(h, dir);
+    writeFileSync(join(h.dir, "armed"), "");
+    const build = h.send(id, `approve ${codeOf(h, id)}`);
+    await until("the step", () => existsSync(join(h.dir, "at-step")));
+    rmSync(join(h.dir, "armed"));
+    await cancel(h, id);
+    await build;
+    // A second checkout of a part's branch: git will not delete the branch.
+    const git = (...args: string[]): string => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    const branch = git("branch", "--list", "osa/*p1-a", "--format=%(refname:short)").trim();
+    const other = join(h.dir, "elsewhere");
+    git("worktree", "add", "-q", "-f", other, branch);
+    const paid = (await lines(h, "calls.txt")).length;
+    const text = (await say(h, id, "continue")).text;
+    assert.match(text, /That was not done[\s\S]*Part p1-a was set up[\s\S]*Nothing was built[\s\S]*Reply `continue` to try again/);
+    assert.equal((await lines(h, "calls.txt")).length, paid, "no AI tool was used");
+    git("worktree", "remove", other);
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("no message that waited during a build starts a plan, however many there are and however slowly they come", { timeout: TEST_MS }, async () => {
   let h = await startAgent({});
   try {

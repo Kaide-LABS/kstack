@@ -53,6 +53,11 @@
       "seconds": 90,
       "reason": "measured"
     },
+    "src/acp/chat-text-plan-reason.test.ts": {
+      "tier": "fast",
+      "seconds": 0.22,
+      "reason": "measured"
+    },
     "src/acp/chat-text.test.ts": {
       "tier": "fast",
       "seconds": 0.3,
@@ -1016,6 +1021,11 @@
     "src/osa/baby-prd.test.ts": {
       "tier": "fast",
       "seconds": 0.3,
+      "reason": "measured"
+    },
+    "src/osa/better-cut.test.ts": {
+      "tier": "fast",
+      "seconds": 0.45,
       "reason": "measured"
     },
     "src/osa/build-resume-parts.test.ts": {

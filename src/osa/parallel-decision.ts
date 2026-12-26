@@ -2,10 +2,11 @@
 // the submodules, the worktree root and the pool, and passes the results in. The checks run in the order of section 3; the first one that fails gives
 // the reason, as one plain sentence. Nothing is decided here that a later check would have to undo.
 
-import { CONTRACT_MISSING_REASON, hasContractSection, planPartSplit, type PartDeclaration } from "../dispatch/part-split.ts";
+import { CONTRACT_MISSING_REASON, hasContractSection, nameInReason, notIndependentStatement, planPartSplit, type PartDeclaration } from "../dispatch/part-split.ts";
 import { PART_LETTERS, type PartLetter } from "../dispatch/parts-index.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { ParallelGateCheck } from "./parallel-gate.ts";
+import { safeExcerpt } from "./untrusted.ts";
 
 /** "A", "A and B", "A, B and C". */
 function joinLetters(letters: readonly string[]): string {
@@ -82,7 +83,72 @@ export interface ParallelDecisionInput {
   readonly tokenCap: boolean;
 }
 
-export type ParallelDecision = { readonly parallel: true; readonly parts: readonly PartDeclaration[]; /** Set when the pool limits stop some parts running at once (they wait for a slot). */ readonly warning?: string } | { readonly parallel: false; readonly reason: string };
+export type ParallelDecision = { readonly parallel: true; readonly parts: readonly PartDeclaration[]; /** Set when the pool limits stop some parts running at once (they wait for a slot). */ readonly warning?: string } | {
+      readonly parallel: false;
+      readonly reason: string;
+      /** The whole sentence for the person, when the plan itself said that its parts cannot be built at the same time. Absent = the caller words it from `reason`. */
+      readonly toPerson?: string;
+    };
+
+/** The longest reason of a plan that is shown to the person. */
+const SHOWN_REASON_CHARS = 300;
+
+/**
+ * What marks a path that can lie outside the project: `~`, a drive letter, a network path, `file://`, a home variable, `../`, or a path from the root with two
+ * parts or more (a web route that starts with `/api/` or `/v1/` is not one).
+ */
+const PRIVATE_PATH: readonly RegExp[] = [
+  /(?<![\w~])~(?:[A-Za-z_][\w.-]*)?[\\/]/,
+  /(?<![A-Za-z])[A-Za-z]:[\\/]/,
+  /\\\\[^\\\s]/,
+  /(?<![\w:/\\])\/\/[\w$.-]+\/[\w$.-]/,
+  /file:\/\//i,
+  /\$(?:\{?HOME\b|env:[A-Za-z_])|%(?:USERPROFILE|HOMEPATH|HOMEDRIVE|APPDATA|LOCALAPPDATA)%/i,
+  /\.\.[\\/]/,
+  /(?<![\w.\\/<-])[\\/](?!api\/|v\d+\/)[^\s\\/"'()<>]+[\\/]/,
+];
+
+/** File names that are safe to show without their folder. A name with another ending can be a person or a server (`john.smith`). */
+const PLAIN_FILE = /(?:\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|ps1|md|json|ya?ml|toml|html|css|scss|sql|vue|svelte|txt|xml|proto|lock|gradle)|^\.git[a-z]+|^[A-Z][a-z]+file)$/;
+
+/**
+ * The plan's reason (already without control characters, see `notIndependentStatement`) as it may be shown. A reason with a path that can name a person or a client is not quoted (the sentence also
+ * goes into the committed summary): only the file or function it names is given, without its folder. Null when not even that is safe to show. Pure.
+ */
+function shownReason(reason: string, named: string): string | null {
+  // Only the start of a long reason is shown, so only that is looked at.
+  const seen = reason.slice(0, 2000).replace(/https?:\/\/\S+/gi, "[url]").replace(/`/g, "");
+  if (!PRIVATE_PATH.some((re) => re.test(seen))) return safeExcerpt(reason, SHOWN_REASON_CHARS).replace(/[.\s]+$/, "");
+  const name = named.split(/[\\/]/).at(-1) ?? "";
+  const bare = !/[\\/~:]/.test(named) && nameInReason(named) === named;
+  return PLAIN_FILE.test(name) || /^[\w$.]+\(\)$/.test(name) || bare ? safeExcerpt(name, SHOWN_REASON_CHARS) : null;
+}
+
+/**
+ * The refusal for a spec that says its parts are not independent, with the reason the plan names; null when the spec does not say so. The reason is model text, so it
+ * is cut to one line of plain text. Pure.
+ */
+function notSplitByPlan(phase: number, specMd: string, splitReason: string): ParallelDecision | null {
+  const said = notIndependentStatement(specMd);
+  if (said === null) return null;
+  const sequential = `Phase ${String(phase)} is built one part after the other, not two parts at the same time, because`;
+  if (said.reason === null || said.named === null) {
+    return {
+      parallel: false,
+      reason: `Parallel parts are not used: ${splitReason} The plan names no file or function that prevents a cut.`,
+      toPerson: `${sequential} the plan says its parts depend on each other, but it does not name the file or function that prevents a cut.`,
+    };
+  }
+  const shown = shownReason(said.reason, said.named);
+  if (shown === null) {
+    return {
+      parallel: false,
+      reason: `Parallel parts are not used: ${splitReason} The plan's reason names a place outside the project, so it is not shown.`,
+      toPerson: `${sequential} the plan found no sound way to cut the work in two. Its reason names a place outside the project, so it is not shown.`,
+    };
+  }
+  return { parallel: false, reason: `Parallel parts are not used: ${splitReason} The plan's reason: "${shown}".`, toPerson: `${sequential} the plan found no sound way to cut the work in two: "${shown}".` };
+}
 
 /** The decision for one phase. Pure. */
 export function decideParallel(input: ParallelDecisionInput): ParallelDecision {
@@ -92,7 +158,7 @@ export function decideParallel(input: ParallelDecisionInput): ParallelDecision {
   if (input.light) return no("Parallel parts are not used on a light run.");
   if (input.startedSequentially) return no(`Phase ${String(input.phase)} already started building one part at a time, so it stays sequential.`);
   const split = planPartSplit(input.specMd);
-  if (!split.parallel) return no(`Parallel parts are not used: ${split.reason}`);
+  if (!split.parallel) return notSplitByPlan(input.phase, input.specMd, split.reason) ?? no(`Parallel parts are not used: ${split.reason}`);
   // Two parts built at once work from the spec's contract between parts alone; without one they are built one after another.
   if (!hasContractSection(input.specMd)) return no(`Parallel parts are not used: ${CONTRACT_MISSING_REASON}`);
   const queue = queueDecision(input.phase, split.parts, input);

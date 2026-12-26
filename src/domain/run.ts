@@ -134,6 +134,8 @@ const RunConfigShape = z.strictObject({
   next_phase_max_parts: z.number().int().min(3).max(MAX_PARTS).optional(),
   /** The NEXT phase's spec is also asked for parts of similar size (`build.parallel.similarSizedParts`). Absent = no size rule, as before. */
   next_phase_balanced: z.literal(true).optional(),
+  /** Only with `next_phase_files_required`: the reviewer looks for one other sound cut into two before it says the parts are not independent, and names what prevents it. */
+  next_phase_second_cut: z.literal(true).optional(),
   /** `build.testScope` as this phase started with it. Absent = "full": the builder and fix prompts are worded as before. */
   test_scope: TestScope.optional(),
   /** `build.reviewDuringSuite` as this phase started with it: the suite gate and the reviewer turn run at the same time. Absent or false = one after the other, as before. */

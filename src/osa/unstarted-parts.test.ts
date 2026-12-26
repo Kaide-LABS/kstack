@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { forgetPart, readPartsIndex, upsertPart } from "../dispatch/parts-index.ts";
 import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
-import { acquireLockAt } from "../util/lock.ts";
+import { acquireLockAt, releaseLockAt } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
 import { createPartWorktree } from "../verify/worktree.ts";
 import { tempGitRepo } from "./fixtures.test.ts";
@@ -129,4 +129,52 @@ test("a part with any sign of work, a live lock, or a record that cannot be read
   const built = await setUp("built");
   assert.deepEqual(await clearUnstartedParts(built.repoDir, built.runId), []);
   await assert.rejects(forgetPart(built.repoDir, built.runId, "p1-a"), /is built/);
+});
+
+/** A folder held for a moment, as Windows does right after a kill: the move fails that many times. */
+const held = (times: number): typeof rename => {
+  let left = times;
+  return async (from, to) => {
+    if (left-- > 0) throw Object.assign(new Error(`EPERM: ${String(from)}`), { code: "EPERM" });
+    await rename(from, to);
+  };
+};
+
+test("a part whose folder is held for a moment is cleared on a later try", async () => {
+  const r = await setUp("pending");
+  await writeFile(join(r.path, "from-the-install.txt"), "keep me\n");
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { rename: held(2), waitsMs: [1, 1, 1] }), ["p1-a"]);
+  assert.equal((await createPartWorktree({ repoDir: r.repoDir, root: r.root, runId: r.runId, part: "p1-a", baseSha: git(r.repoDir, "rev-parse", "HEAD") })).created, true);
+});
+
+test("a part that stays held is said plainly, without a path, and nothing is deleted", async () => {
+  const r = await setUp("pending");
+  await writeFile(join(r.path, "from-the-install.txt"), "keep me\n");
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { rename: held(99), waitsMs: [1, 1] }), (err: Error) => {
+    assert.match(err.message, /^Part p1-a was set up, and KStack could not clear it away[^\n]*\(EPERM\)[^\n]*Nothing was built\.$/);
+    assert.ok(!err.message.includes(r.root) && !err.message.includes(r.repoDir), err.message);
+    return true;
+  });
+  assert.equal(await readFile(join(r.path, "from-the-install.txt"), "utf8"), "keep me\n");
+});
+
+test("a part branch that git will not delete stops the clearing with a reason, and it is finished once the branch is free", async () => {
+  const r = await setUp();
+  const other = join(r.root, "elsewhere");
+  git(r.repoDir, "worktree", "add", "-q", "-f", other, r.branch);
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), /git would not delete its branch/);
+  git(r.repoDir, "worktree", "remove", other);
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), ["p1-a"]);
+  assert.equal(branches(r.repoDir), "");
+});
+
+test("a part that is not in the parts index and cannot be checked stops the build with the reason; a lock let go in time does not", async () => {
+  const r = await setUp("none");
+  const lock = partLockPath(r.repoDir, r.runId, "p1-a");
+  await mkdir(dirname(lock), { recursive: true });
+  await acquireLockAt(lock, r.runId);
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), /Part p1-a was set up[^\n]*\(another process seems to hold its lock\)/);
+  assert.ok(existsSync(r.path));
+  setTimeout(() => void releaseLockAt(lock), 100);
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [200, 400, 800] }), ["p1-a"]);
 });

@@ -15,7 +15,9 @@ export { shellWord };
 
 /** What exists only for an MCP client or in a terminal. */
 const NOT_HERE = /\bosa_(?:plan|spec|build|cancel|status)\b|\b(?:harnessify|osa) (?:acp|cancel|doctor|resume|run|status|stop|watch)\b|\baccept_[a-z_]+\b|\bsession_id\b/;
-const sentencesFor = (line: string): string => line.split(/(?<=[.;:!?])\s+/).filter((part) => !NOT_HERE.test(part)).join(" ");
+/** KStack's sentence that quotes a plan's reason. A command named inside the quotes is the plan's word, not advice to the person, so the sentence stays whole. */
+const QUOTES_THE_PLAN = /^Phase \d+ is built one part after the other, .*: ".*"\.$/;
+const sentencesFor = (line: string): string => (QUOTES_THE_PLAN.test(line) ? line : line.split(/(?<=[.;:!?])\s+/).filter((part) => !NOT_HERE.test(part)).join(" "));
 
 /**
  * Leaves out the sentences that name a tool or command. Only for sentences KStack wrote: never for the summary a person approves (see gateMessage in

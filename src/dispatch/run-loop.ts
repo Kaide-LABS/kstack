@@ -482,7 +482,7 @@ interface BuildPromptInput {
   /** How the phase was assigned, for the reviewer; unused for an executor slot. */
   readonly assignment: ReviewedAssignment;
   /** The next phase's shape, for the reviewer's next-spec instructions; unused for an executor slot. */
-  readonly nextPhaseShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">;
+  readonly nextPhaseShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut">;
   /** `agents.reviewer.style` of the phase; unused for an executor slot. */
   readonly reviewerStyle: ReviewerStyle;
 }
@@ -792,6 +792,17 @@ async function rejectedSessionMadeNoWork(repoDir: string, headBefore: string, fi
 /** What the ledger-side request of a turn Harnessify does itself carries as its prompt: nothing is sent anywhere. */
 const HANDOVER_CODE_TURN_PROMPT = "No provider is called for this turn: Harnessify writes BUILD_COMPLETE.md and the hand-over record itself, from the git history and the parts' own records (build.parallel.handover).";
 
+/** The next phase's shape, for the reviewer's next-spec instructions, from the fields the run config carries. Pure. */
+export function nextPhaseShapeOf(config: RunConfig): Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut"> {
+  return {
+    parts: config.next_phase_single_part === true ? 1 : 2,
+    requireFiles: config.next_phase_files_required === true,
+    ...(config.next_phase_max_parts !== undefined && config.next_phase_single_part !== true ? { maxParts: config.next_phase_max_parts } : {}),
+    ...(config.next_phase_balanced === true && config.next_phase_files_required === true && config.next_phase_single_part !== true ? { balanced: true } : {}),
+    ...(config.next_phase_second_cut === true && config.next_phase_files_required === true && config.next_phase_single_part !== true ? { secondCut: true } : {}),
+  };
+}
+
 async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
   const { config, slot, turnIndex } = input;
   const resolved = resolveTurnLimits({ timeoutMs: config.turn_timeout_ms, stallMs: config.turn_stall_ms });
@@ -809,12 +820,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
   // A light phase has one builder turn (a part's worktree is never light), so that turn is assigned the whole phase, on retries and fixes too.
   const sole = config.process_level === "light" && input.part === undefined;
   const handoverCode = input.handover?.mode === "code";
-  const nextPhaseShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced"> = {
-    parts: config.next_phase_single_part === true ? 1 : 2,
-    requireFiles: config.next_phase_files_required === true,
-    ...(config.next_phase_max_parts !== undefined && config.next_phase_single_part !== true ? { maxParts: config.next_phase_max_parts } : {}),
-    ...(config.next_phase_balanced === true && config.next_phase_files_required === true && config.next_phase_single_part !== true ? { balanced: true } : {}),
-  };
+  const nextPhaseShape = nextPhaseShapeOf(config);
   const handoverPrompt: string | null =
     input.handover?.mode === "code"
       ? HANDOVER_CODE_TURN_PROMPT

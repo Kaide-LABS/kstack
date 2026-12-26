@@ -123,13 +123,15 @@ for (const [label, prd, light] of [["a two-phase full run", samplePrd({ risky: f
     assert.equal(on.report.ok, true, JSON.stringify(on.report.problems));
     assert.equal(off.report.ok, true, JSON.stringify(off.report.problems));
     assert.ok(on.configs.length >= 1, "phases were dispatched");
-    // The intended differences: with parallel parts enabled, a full build asks the next phase spec to declare each part's files, and (build.parallel.similarSizedParts, on by default) to make the parts of similar size.
+    // The intended differences: with parallel parts enabled, a full build asks the next phase spec to declare each part's files, and (build.parallel.similarSizedParts, on by default) to make the parts of similar size, and to look for a second cut before giving up.
     const onConfigs = normalise(on.configs, on.repoDir) as Record<string, unknown>[];
     assert.ok(onConfigs.every((c) => c["next_phase_files_required"] === (light ? undefined : true)), JSON.stringify(onConfigs));
     assert.ok(onConfigs.every((c) => c["next_phase_balanced"] === (light ? undefined : true)), JSON.stringify(onConfigs));
+    assert.ok(onConfigs.every((c) => c["next_phase_second_cut"] === (light ? undefined : true)), JSON.stringify(onConfigs));
     for (const c of onConfigs) {
       delete c["next_phase_files_required"];
       delete c["next_phase_balanced"];
+      delete c["next_phase_second_cut"];
     }
     assert.deepEqual(onConfigs, normalise(off.configs, off.repoDir));
     assert.equal(on.report.warnings.filter((w) => w === SEQUENTIAL_BUILD_WARNING).length, 1);
