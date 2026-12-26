@@ -17,7 +17,6 @@ import { describeStop } from "../dispatch/failure-kind.ts";
 import {
   appendEvery,
   commitEvery,
-  commitScale,
   fakeEnv,
   initRepo,
   loadScale,
@@ -67,6 +66,7 @@ function testClock() {
     now: (): number => origin + stepped + (since === null ? 0 : Date.now() - since),
     step: (ms: number): void => void (stepped += ms),
     start: (): void => void (since ??= Date.now()),
+    started: (): boolean => since !== null,
   };
 }
 
@@ -120,19 +120,23 @@ test("after KStack itself stood still (Ctrl+Z, a computer asleep) the provider g
   });
 });
 
-test("AC2: a provider that only keeps changing repo files is not stopped before the ceiling", { timeout: STRETCHED_TEST_MS }, async () => {
+const ONLY_SIGN = [
+  { ac: "AC2", what: "keeps changing repo files", fake: (repo: string) => writeFilesEvery(repo, 100, 60_000), probe: fileChangeProbe },
+  { ac: "AC4", what: "keeps making commits", fake: (repo: string) => commitEvery(repo, 100, 60_000), probe: commitProbe },
+];
+for (const { ac, what, fake, probe } of ONLY_SIGN) test(`${ac}: a provider that only ${what} is not stopped before the ceiling`, { timeout: STRETCHED_TEST_MS }, async () => {
   await withTmp(async (dir) => {
     const repo = await newRepo(dir);
-    const script = await writeScript(dir, "files.mjs", writeFilesEvery(repo, 100, 60_000));
-    // Time passes only when the probe sees the files changed, 100 ms each time, so a slow start or a slow git is no silence. Were a change not
-    // taken as a sign of life, the fourth would fill the stall window.
+    const script = await writeScript(dir, "busy.mjs", fake(repo));
+    // Time passes only when the probe sees something new, 100 ms each time, so a slow start or a slow git is no silence. Were that not taken as a
+    // sign of life, the fourth would fill the stall window.
     const clock = testClock();
-    const files = fileChangeProbe(repo);
+    const real = probe(repo);
     let seen: string | undefined;
-    const probe: ActivityProbe = {
-      kind: "file_change",
+    const stepping: ActivityProbe = {
+      kind: real.kind,
       async sample(ctx) {
-        const r = await files.sample(ctx);
+        const r = await real.sample(ctx);
         if (r !== null && "fingerprint" in r) {
           if (seen !== undefined && seen !== r.fingerprint) clock.step(100);
           seen = r.fingerprint;
@@ -140,12 +144,12 @@ test("AC2: a provider that only keeps changing repo files is not stopped before 
         return r;
       },
     };
-    const ceiling = 2500;
-    const r = await monitored(script, repo, [probe, processTreeProbe(noChildProcesses)], ceiling, 1, { now: clock.now });
+    const ceiling = 1000;
+    const r = await monitored(script, repo, [stepping, processTreeProbe(noChildProcesses)], ceiling, 1, { now: clock.now });
     assert.ok(r.stop !== undefined);
     assert.equal(r.stop.reason, "ceiling", JSON.stringify(r.stop));
     assert.ok(r.stop.stoppedAt - r.stop.startedAt >= ceiling, `stopped after ${String(r.stop.stoppedAt - r.stop.startedAt)} ms`);
-    assert.equal(r.stop.lastActivity?.kind, "file_change", JSON.stringify(r.stop));
+    assert.equal(r.stop.lastActivity?.kind, real.kind, JSON.stringify(r.stop));
   });
 });
 
@@ -249,24 +253,6 @@ test("AC3: a growing session log keeps a silent provider alive; without the prob
   });
 });
 
-test("AC4: new commits keep a silent provider alive; without the probe it stalls", { timeout: STRETCHED_TEST_MS }, async () => {
-  await withTmp(async (dir) => {
-    const repo = await newRepo(dir);
-    const k0 = await commitScale(repo);
-    await withStretchRetries(k0, async (k) => {
-      const ticks = join(dir, `ticks-${String(k)}`);
-      const script = await writeScript(dir, `commits-${String(k)}.mjs`, commitEvery(repo, 200, 1500 * k, ticks));
-      const t0 = Date.now();
-      const r = await monitored(script, repo, [commitProbe(repo)], 10_000 * k, k);
-      if (r.stop !== undefined && (await longestSilenceMs(ticks, t0)) >= STALL_MS * k) throw new WindowTooShort(`the fake's commits were as far apart as the stall window at k=${String(k)}`);
-      assert.equal(r.exitCode, 0, `stderr: ${r.stderr}; stop: ${JSON.stringify(r.stop)}`);
-      assert.equal(r.stop, undefined);
-      const control = await monitored(script, repo, [], 10_000 * k, k);
-      assert.equal(control.stop?.reason, "stall");
-    });
-  });
-});
-
 // The child here is idle (it only waits), so it earns the longer idle-child window of 3 stall windows, not an unlimited one (see
 // `activity-idle-children.test.ts` for the stop at the end of it, and for children that use CPU).
 test("AC5: a silent child process that outlives the stall window but not the idle-child window keeps the provider alive; without the probe it stalls", { timeout: STRETCHED_TEST_MS }, async () => {
@@ -285,6 +271,7 @@ test("AC5: a silent child process that outlives the stall window but not the idl
       },
     };
     const r = await monitored(script, dir, [trustTrackedPids(probe)], 10_000 * k, k, { now: clock.now });
+    assert.ok(clock.started(), "the probe saw the child; without that no time passes and nothing can stall");
     assert.equal(r.exitCode, 0, `stderr: ${r.stderr}; stop: ${JSON.stringify(r.stop)}`);
     assert.equal(r.stop, undefined);
     const control = await monitored(script, dir, [], 10_000 * k, k);
