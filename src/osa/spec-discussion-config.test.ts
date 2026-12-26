@@ -15,7 +15,7 @@ test("the default config has no spec key at all, so it is exactly what it was be
 
 test("a spec key with nothing set gives the discussion OFF with its defaults: 2 debaters, the stated budgets", () => {
   const d = OsaConfig.parse({ spec: {} }).spec?.discussion;
-  assert.deepEqual(d, { enabled: false, debaters: 2, allowSingleProvider: false, maxTokens: 300_000, maxStageMs: 1_200_000, callTimeoutMs: 300_000 });
+  assert.deepEqual(d, { enabled: false, debaters: 2, allowSingleProvider: false, maxTokens: 300_000, maxStageMs: 1_800_000, callTimeoutMs: 300_000 });
   assert.equal(OsaConfig.parse({ spec: { discussion: {} } }).spec?.discussion.enabled, false);
   assert.equal(OsaConfig.parse({ spec: { discussion: { enabled: true } } }).spec?.discussion.debaters, 2);
 });

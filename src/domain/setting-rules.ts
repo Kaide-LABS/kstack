@@ -153,7 +153,7 @@ export const SETTING_RULES: Readonly<Record<string, SettingRule>> = {
   "spec.discussion.debaters": lower,
   "spec.discussion.seats": ai,
   "spec.discussion.writer": ai,
-  "spec.discussion.allowSingleProvider": off("a spec discussion on one provider"),
+  "spec.discussion.allowSingleProvider": off("a spec discussion between debaters of the same model"),
   "spec.discussion.maxTokens": lower,
   "spec.discussion.maxStageMs": lower,
   "spec.discussion.callTimeoutMs": lower,

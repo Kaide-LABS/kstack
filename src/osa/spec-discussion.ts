@@ -51,6 +51,7 @@ import {
   capDiscussionAssumptions,
   checkWrittenSpec,
   chooseDebaterSeats,
+  countDifferentModels,
   debaterLabel,
   describeChecks,
   discussionCriteria,
@@ -61,6 +62,7 @@ import {
   settledForChecks,
   type AttackRecord,
   type DebaterBoard,
+  type DebaterSeats,
   type PointSettlement,
 } from "./spec-discussion-rules.ts";
 import { buildAttackPrompt, buildBrainstormPrompt, buildDebatePrefix, buildDefendPrompt, buildWriterSections, retryNote, type DebateContext } from "./spec-discussion-prompts.ts";
@@ -215,12 +217,18 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   };
   const stepLog: { step: string; calls: number; replayed: number; tokens: number; ms: number }[] = [];
   let stoppedEarly: string | null = null;
+  // Which models debated, for the ledger: set once the seats are chosen.
+  let chosen: DebaterSeats = { seats: [], providers: 0, models: 0, picked: null, refusal: null, warnings: [] };
+  let pickedKey: string | null = null;
+  let active: number[] = [];
+  /** Each debater with the model it was asked for; null = the provider's own default, which nobody named. */
+  const debaterRecord = (): Record<string, unknown>[] => chosen.seats.map((s, n) => ({ debater: debaterLabel(n), seat: seatKey(s), model: s.model, active: active.includes(n) }));
 
   const fallbackWith = async (reason: string, ledger: Record<string, unknown> = {}): Promise<DiscussionFallback> => {
     const wasted = Math.max(0, i.usageTotal() - startTokens);
     await i.events.emit("spec_discussion_fallback", { reason, wastedTokens: wasted, calls: stats.calls, replayed: stats.replayed });
     warnings.push(`The spec discussion could not give a spec (${reason}), so the one-agent spec was written instead. The discussion spent about ${String(wasted)} tokens.`);
-    if (store.started || stats.calls > 0) await store.writeJson("ledger.json", { outcome: "fallback", reason, wastedTokens: wasted, dropped, refusals: refusalLog, ignoredFields: ignoredLog, steps: stepLog, calls: stats.calls, ...ledger });
+    if (store.started || stats.calls > 0) await store.writeJson("ledger.json", { outcome: "fallback", reason, debaters: debaterRecord(), models: chosen.models, chosenByKStack: pickedKey, wastedTokens: wasted, dropped, refusals: refusalLog, ignoredFields: ignoredLog, steps: stepLog, calls: stats.calls, ...ledger });
     return { kind: "fallback", reason, notesDir: store.started ? store.dirRel : null, warnings, wastedTokens: wasted };
   };
 
@@ -228,12 +236,29 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
 
   // ---- seats and the start-up check ----
   const pool = resolvePool(i.config, { pair: i.config.providers.pair, seatModels: i.config.providers.seatModels });
-  const explicit: Seat[] | undefined = cfg.seats?.map((s) => ({ provider: s.provider, model: s.model ?? null }));
-  const chosen = chooseDebaterSeats({ count: cfg.debaters, explicit, pool, allowSingleProvider: cfg.allowSingleProvider });
-  if (chosen.refusal !== null) return fallbackWith(chosen.refusal);
-  warnings.push(...chosen.warnings);
   const modelFor = (s: Seat): string | null => s.model ?? i.config.providers.modelOverrides?.[s.provider] ?? null;
-  const seats = chosen.seats;
+  const withModel = (s: Seat): Seat => ({ provider: s.provider, model: modelFor(s) });
+  const { pair, seatModels, builderModel, reviewerModel } = i.config.providers;
+  const inUse: Seat[] = [
+    { provider: pair[0], model: reviewerModel ?? seatModels[0] },
+    { provider: pair[1], model: builderModel ?? seatModels[1] },
+    { provider: pair[0], model: seatModels[0] },
+    { provider: pair[1], model: seatModels[1] },
+    plannerSeatOf(i.config),
+  ];
+  chosen = chooseDebaterSeats({
+    count: cfg.debaters,
+    explicit: cfg.seats?.map((s) => withModel({ provider: s.provider, model: s.model ?? null })),
+    pool: pool.map(withModel),
+    allowSingleProvider: cfg.allowSingleProvider,
+    inUse: inUse.map(withModel),
+    listed: i.config.providers.models,
+  });
+  if (chosen.refusal !== null) return fallbackWith(chosen.refusal);
+  const { seats, picked } = chosen;
+  pickedKey = picked === null ? null : seatKey(picked);
+  // Kept back when KStack chose a model: if the provider refuses that model there was no discussion, and the fallback's one line says all of it.
+  if (picked === null) warnings.push(...chosen.warnings);
   const ctx: DebateContext = {
     runId: i.runId,
     prdMarkdown: i.prdMarkdown,
@@ -260,6 +285,8 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     debaters: seats.length,
     seats: seats.map(seatKey),
     providers: chosen.providers,
+    models: chosen.models,
+    ...(pickedKey !== null ? { chosen_by_kstack: pickedKey } : {}),
     concurrency,
     estimate_tokens: estimate.total,
     estimate_per_extra_debater: estimate.perExtraDebater,
@@ -381,7 +408,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   };
 
   const boards = new Map<number, DebaterBoard>();
-  let active = seats.map((_, n) => n);
+  active = seats.map((_, n) => n);
   const drop = async (step: StepName, debater: number, reason: string): Promise<void> => {
     active = active.filter((d) => d !== debater);
     boards.delete(debater);
@@ -445,8 +472,18 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     });
     await i.events.emit("spec_discussion_moves", { debaters: kept.map((k) => k.debater), points: compare });
   }
-  const noPair1 = needTwo();
-  if (noPair1 !== null) return fallbackWith(noPair1);
+  // On one provider a model that cannot be had leaves the other one talking to itself: no debate. With two providers the discussion goes on, as it always did.
+  const oneModelLeft = (): string | null => {
+    const left = active.map((d) => seats[d] as Seat);
+    if (chosen.providers > 1 || cfg.allowSingleProvider || countDifferentModels(left) > 1) return null;
+    return `the debaters that are left are all the same model, ${seatKey(left[0] as Seat)} (${dropped.map((d) => `${d.debater} dropped at ${d.step}: ${d.reason}`).join("; ")})`;
+  };
+  const noPair1 = needTwo() ?? oneModelLeft();
+  if (noPair1 !== null) {
+    const pickedLost = picked !== null && !active.some((d) => seats[d] === picked);
+    return fallbackWith(pickedLost ? `KStack chose ${seatKey(picked)} as the second model by itself, and it gave no usable plan; ${noPair1}`.replace(/\s+/g, " ") : noPair1);
+  }
+  if (picked !== null) warnings.push(...chosen.warnings);
 
   const attacks: AttackRecord[] = [];
 
@@ -607,7 +644,9 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   const tokensTotal = Math.max(0, i.usageTotal() - startTokens);
   await store.writeJson("ledger.json", {
     outcome: "written",
-    debaters: seats.map((s, n) => ({ debater: debaterLabel(n), seat: seatKey(s), active: active.includes(n) })),
+    debaters: debaterRecord(),
+    models: chosen.models,
+    chosenByKStack: pickedKey,
     writer: seatKey(writerSeatFull),
     dropped,
     refusals: refusalLog,
@@ -622,7 +661,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     calls: stats.calls,
     replayedCalls: stats.replayed,
   });
-  await i.events.emit("spec_discussion_done", { debaters: active.length, calls: stats.calls, replayed_calls: stats.replayed, tokens: tokensTotal, elapsed_ms: now() - startedAt, criteria: criteria.lines.length, stopped_early: stoppedEarly });
+  await i.events.emit("spec_discussion_done", { debaters: active.length, seats: active.map((d) => seatKey(seats[d] as Seat)), calls: stats.calls, replayed_calls: stats.replayed, tokens: tokensTotal, elapsed_ms: now() - startedAt, criteria: criteria.lines.length, stopped_early: stoppedEarly });
   return { kind: "written", spec: final, notesDir: specDiscussionDirRel(i.runId), warnings, criteriaLines: criteria.lines };
 }
 
