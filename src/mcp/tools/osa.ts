@@ -1548,6 +1548,8 @@ const STAGE_OF: Readonly<Record<string, string>> = {
   spec_discussion_budget_stop: "spec",
   spec_discussion_fallback: "spec",
   spec_discussion_done: "spec",
+  spec_discussion_moves: "spec",
+  spec_discussion_push_dropped: "spec",
   lateral_arch_done: "agents",
   implication_done: "agents",
   step14_done: "build",

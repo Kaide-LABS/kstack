@@ -20,3 +20,7 @@ commits: 8ec36b8, 0014d3a, a0dd41f, 564082c (feat/premortem), 315eb70, f72dada, 
 5332870 (fix/premortem-safety, merge 61ce140) and 887b433 (documentation). The ported
 files carry a header comment naming the source and are changed for Harnessify.
 
+
+The ambition push of the spec discussion (src/osa/spec-discussion-push-text.ts, off by default) takes ideas, not wording, from antialgorithm,
+https://github.com/mankidev/antialgorithm (MIT, Copyright (c) 2026 mankidev), and from move-37, be-delusional and be-ambitious in
+DannyMac180/skills, https://github.com/DannyMac180/skills (MIT, Copyright (c) 2026 Dan McAteer). See docs/osa/ATTRIBUTION.md.

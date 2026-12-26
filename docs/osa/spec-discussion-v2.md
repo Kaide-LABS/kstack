@@ -1,7 +1,7 @@
 # Spec discussion layer: design, version 2
 
-Status: **slices B and C are built** (settings, schemas, pure rules, and the orchestrator without questions; section 12 to 14 say how, and where the code differs
-from the text above). Slices A, D, E, F and G are not built. Everything is behind `spec.discussion.enabled`, off by default. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
+Status: **slices B, C and E are built** (settings, schemas, pure rules, the orchestrator without questions, and the ambition push; section 12 to 14 say how, and where the code differs
+from the text above). Slices A, D, F and G are not built. Everything is behind `spec.discussion.enabled`, off by default. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
 `spec-discussion-redteam.md` (findings F-01 to F-24, verdicts D1 to D12). Every code claim below was re-read in this checkout (the integration
 branch plus the two docs); line numbers are for it. The contract branch (`origin/feat/swarm-part-reviewers`, head `f8f2e3d`) is not in this
 checkout; I read it with `git show` where I cite it.
@@ -619,7 +619,12 @@ Differences from the text above, each on purpose:
 | 4.5 | one zod format | One. An `accept` needs a revised proposal, given once per point (several attacks on one point share it). A rebuttal without evidence is valid JSON and counts as no answer, as written in 3.2. | |
 | 4.6 fifth section | no fifth section | The writer is not asked for one, and a section with any other marker is cut from its reply before the spec stage reads it (`cutUnknownSections`), because the spec stage would otherwise write its text into the last section. | the acceptance check in section 9 |
 | 7 | cap of 5 risky | Debaters' risky items are capped so that at most 5 stay risky counting the writer's own; the writer's own items (class unknown) are never downgraded; data loss, security and money never are. | |
-| 5, 6 | push arm; questions | Not built (slices E and D). The brainstorm schema has no `questions` field; slice D adds one. | scope of the job |
+| 6 | questions | Not built (slice D). The brainstorm schema has no `questions` field; slice D adds one. | scope of the job |
+| 5.2 | free-text `DEFAULT:`, `BANNED:`, `MOVE:` lines and the other names in capitals | Fields of the JSON proposal: `default`, `banned`, `axis`, `move`, `floor`, `firstCheck` (with `invariant`, `proof`, `risk` as before). The text is `spec-discussion-push-text.ts`, appended after the usual brainstorm prompt. | a reply is one JSON object and nothing else |
+| 5.2 | "If it could fit any project, rewrite it" and the WHY rule | Not repeated in the push. | the shared prefix already says it |
+| 3.1, 5 | a missing push field is a format fault | Asked for once more; then only the push fields are dropped. A missing `proof` or `invariant`, which drops an unpushed debater, then reads `(none given)` for a pushed one. | the push may not cost a debater |
+| 5.1 | the move log compares the debaters' main moves | `moves.json`, from step 1 only: per point, the axis each debater took, the axes more than one took, and who said the plain design wins. A plan revised in a defence is not logged again. | the comparison is by axis, so code can make it |
+| 5 | push text never given to other steps | Also: the push fields of a reply go into no later prompt and not into the spec or its criteria. | a `floor` or a discarded idea must not become a requirement |
 | 4.4 ledger in the run report | "rendered into the run report" | Written to `runs/<id>/spec-discussion/ledger.json`, summarised in events and warnings. Not in the run report. | |
 
 What the code does in the cases the tests cover: a debater whose call fails or whose reply is refused twice is dropped; fewer than two live debaters means the one-agent spec,

@@ -64,6 +64,10 @@ import {
 } from "./spec-discussion-rules.ts";
 import { buildAttackPrompt, buildBrainstormPrompt, buildDebatePrefix, buildDefendPrompt, buildWriterSections, retryNote, type DebateContext } from "./spec-discussion-prompts.ts";
 import { DiscussionStore, promptHash, specDiscussionDirRel } from "./spec-discussion-store.ts";
+import { compareMoves, parsePushedBrainstorm, storedPushedBrainstorm, type PushedBrainstorm } from "./spec-discussion-push-reply.ts";
+
+/** Paper figure for what the ambition push's fields add to one brainstorm reply, in tokens. Not measured. */
+const PUSH_REPLY_TOKENS = 800;
 
 /** The purposes the debater calls carry in `text_call` events and the token accounting (one per step, so a stage's cost can be summed by purpose). */
 export const DEBATE_PURPOSES = { brainstorm: "spec-debate:brainstorm", attack: "spec-debate:attack", defend: "spec-debate:defend" } as const;
@@ -240,7 +244,10 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     shape: i.shape ?? { builderTurns: 2, parts: 2, requireFiles: false },
   };
   const prefix = buildDebatePrefix(ctx);
-  const estimate = estimateDiscussionTokens(Math.ceil(prefix.length / 4), seats.length);
+  const push = cfg.push === true;
+  // The paper estimate counts the longer text: the push's words in every brainstorm prompt, and about 800 tokens of fields in every reply.
+  const pushExtra = push ? Math.ceil((buildBrainstormPrompt(prefix, 0, true).length - buildBrainstormPrompt(prefix, 0).length) / 4) + PUSH_REPLY_TOKENS : 0;
+  const estimate = estimateDiscussionTokens(Math.ceil(prefix.length / 4), seats.length, pushExtra);
   const cap = i.config.providers.maxRunTokens;
   if (cap !== undefined && cap - i.usageTotal() < estimate.total) {
     return fallbackWith(`the run's token cap (providers.maxRunTokens ${String(cap)}) leaves less than the discussion's paper estimate of about ${String(estimate.total)} tokens`);
@@ -258,6 +265,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     max_tokens: cfg.maxTokens,
     max_stage_ms: cfg.maxStageMs,
     call_timeout_ms: cfg.callTimeoutMs,
+    ...(push ? { push: true } : {}),
   });
 
   // ---- one model call, with a lease, a cancel check and a hard time limit ----
@@ -289,7 +297,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   };
 
   /** One debater's call for one step: replay it if its file is there, else ask (one retry on a refused reply), redact, and write the file. */
-  const debaterCall = async <T>(job: { readonly step: StepName; readonly debater: number; readonly prompt: string; readonly parse: (text: string) => ParsedReply<T>; readonly validate: (value: unknown) => T | null; readonly check?: (value: T) => string | null }): Promise<Called<T>> => {
+  const debaterCall = async <T>(job: { readonly step: StepName; readonly debater: number; readonly prompt: string; readonly parse: (text: string) => ParsedReply<T> & { readonly fallback?: { readonly value: T; readonly ignored: readonly IgnoredField[] } }; readonly validate: (value: unknown) => T | null; readonly check?: (value: T) => string | null }): Promise<Called<T>> => {
     const file = `step-${String(STEP_NUMBER[job.step])}-${job.step}.d${String(job.debater)}.json`;
     const hash = promptHash(job.prompt);
     const stored = await store.read(file, hash);
@@ -305,15 +313,25 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     const seat = seats[job.debater] as Seat;
     let note: string | null = null;
     let last = "no attempt was made";
+    const keep = async (value: T, ignored: readonly IgnoredField[], sent: string, got: string, durationMs: number): Promise<Called<T>> => {
+      const clean = redactJson(value);
+      await store.write(file, { inputHash: hash, reply: clean, tokens: Math.ceil(sent.length / 4) + Math.ceil(got.length / 4), durationMs, ...(ignored.length > 0 ? { ignored } : {}) });
+      noteIgnored(job, ignored);
+      return { ok: true, value: clean, replayed: false, ignored };
+    };
+    // A refused reply that is still usable without what it got wrong (the ambition push only), kept in case the retry brings nothing better.
+    let salvage: (() => Promise<Called<T>>) | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = note === null ? job.prompt : `${job.prompt}\n\n${retryNote(note)}`;
       const r = await modelCall(seat, prompt, DEBATE_PURPOSES[job.step]);
-      if (!r.ok) return { ok: false, reason: r.reason };
+      if (!r.ok) return salvage !== null ? salvage() : { ok: false, reason: r.reason };
       const parsed = job.parse(r.text);
       if (!parsed.ok) {
         note = parsed.error;
         last = parsed.error;
         refusalLog.push({ debater: debaterLabel(job.debater), step: job.step, attempt, reasons: refusalReasons(parsed.error) });
+        const usable = parsed.fallback;
+        if (usable !== undefined) salvage = () => keep(usable.value, usable.ignored, prompt, r.text, r.durationMs);
         continue;
       }
       const problem = job.check?.(parsed.value) ?? null;
@@ -323,12 +341,9 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
         refusalLog.push({ debater: debaterLabel(job.debater), step: job.step, attempt, reasons: refusalReasons(problem) });
         continue;
       }
-      const clean = redactJson(parsed.value);
-      const ignored = parsed.ignored;
-      await store.write(file, { inputHash: hash, reply: clean, tokens: Math.ceil(prompt.length / 4) + Math.ceil(r.text.length / 4), durationMs: r.durationMs, ...(ignored.length > 0 ? { ignored } : {}) });
-      noteIgnored(job, ignored);
-      return { ok: true, value: clean, replayed: false, ignored };
+      return keep(parsed.value, parsed.ignored, prompt, r.text, r.durationMs);
     }
+    if (salvage !== null) return salvage();
     return { ok: false, reason: `the reply was refused twice: ${refusalSummary(last)}` };
   };
 
@@ -394,9 +409,10 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
         debaterCall<Brainstorm>({
           step: "brainstorm",
           debater: d,
-          prompt: buildBrainstormPrompt(prefix, d),
-          parse: (text) => parseReply(text, BrainstormSchema, { trustedText: i.prdMarkdown }),
+          prompt: buildBrainstormPrompt(prefix, d, push),
+          parse: (text) => (push ? parsePushedBrainstorm(text, { trustedText: i.prdMarkdown }) : parseReply(text, BrainstormSchema, { trustedText: i.prdMarkdown })),
           validate: (v) => {
+            if (push) return storedPushedBrainstorm(v);
             const r = BrainstormSchema.safeParse(v);
             return r.success ? r.data : null;
           },
@@ -408,6 +424,23 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     const why = whyNot(r);
     if (why !== null || r === undefined || !r.ok) await drop("brainstorm", d, why ?? "no result");
     else boards.set(d, boardOf(d, r.value));
+  }
+  // The push arm: what each debater's main move was, and where they landed on the same one. Written before anything can end the discussion.
+  if (push && boards.size > 0) {
+    const pushed = [...boards.keys()].map((d) => ({ d, reply: (first.get(d) as Extract<Called<Brainstorm>, { ok: true }>).value as PushedBrainstorm }));
+    for (const { d, reply } of pushed) {
+      if (reply.push !== null) continue;
+      const reason = refusalSummary(reply.pushDropped ?? "");
+      await i.events.emit("spec_discussion_push_dropped", { debater: debaterLabel(d), reason });
+      warnings.push(`The ambition push's fields of ${debaterLabel(d)} were dropped after one retry (${reason}); its plan is used without them.`);
+    }
+    const kept = pushed.flatMap(({ d, reply }) => (reply.push === null ? [] : [{ debater: debaterLabel(d), push: reply.push }]));
+    const compare = compareMoves(kept);
+    await store.writeJson("moves.json", {
+      debaters: pushed.map(({ d, reply }) => ({ debater: debaterLabel(d), seat: seatKey(seats[d] as Seat), ...(reply.push === null ? { dropped: refusalSummary(reply.pushDropped ?? "") } : { moves: reply.push }) })),
+      compare,
+    });
+    await i.events.emit("spec_discussion_moves", { debaters: kept.map((k) => k.debater), points: compare });
   }
   const noPair1 = needTwo();
   if (noPair1 !== null) return fallbackWith(noPair1);
