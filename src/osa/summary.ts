@@ -51,7 +51,7 @@ export interface RunSummaryInput {
   readonly testsLegacy?: boolean;
   /** Raw technical problems (paths, error text). Rendered ONLY in a clearly labelled section at the very end. */
   readonly technicalDetail?: readonly string[];
-  /** How the person can try the project (how-to-try.ts); null or absent when it has no README. */
+  /** How the person can try the project (how-to-try.ts). Said only when a command is sure; the last message points at the README otherwise. */
   readonly howToTry?: HowToTry | null;
 }
 
@@ -69,7 +69,7 @@ export function renderRunSummary(i: RunSummaryInput): string {
     ...i.prd.tldr.map((l) => `- ${l}`),
     "",
     `${i.outcome === "finished" ? "It is in the project folder." : "What was built so far is in the project folder."}${
-      i.howToTry == null ? "" : i.howToTry.command === null ? " For how to try it, see its `README.md`." : ` To try it, run \`${i.howToTry.command}\` there${i.howToTry.yourFile === null ? "" : `, with a file of your own in place of \`${i.howToTry.yourFile}\``}.`
+      i.howToTry == null || i.howToTry.command === null ? "" : ` To try it, run \`${i.howToTry.command}\` there${i.howToTry.yourFile === null ? "" : `, with a file of your own in place of \`${i.howToTry.yourFile}\``}.`
     }${i.tests === undefined ? "" : ` ${testsSentence(i.tests)}`}`,
   ];
   if (i.outcome === "stopped") {
