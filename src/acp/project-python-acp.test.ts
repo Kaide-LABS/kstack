@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +25,8 @@ export function venvWithLibrary(dir: string): void {
   execFileSync(PYTHON, ["-m", "venv", "--without-pip", "--system-site-packages", join(dir, ".venv")]);
   const python = join(dir, ".venv", ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
   execFileSync(python, ["-c", "import pathlib, sysconfig; pathlib.Path(sysconfig.get_paths()['purelib'], 'kstack_fixture_lib.py').write_text('')"]);
+  // Python before 3.13 does not hide the .venv from git by itself; every run here is like that.
+  rmSync(join(dir, ".venv", ".gitignore"), { force: true });
 }
 
 async function project(existing: boolean, runner: "unittest" | "pytest"): Promise<string> {
@@ -75,6 +78,10 @@ for (const runner of ["unittest", "pytest"] as const) {
 
 test("a build in two parts: each builder is told where the project's Python is, because its copy has none", { timeout: TEST_MS }, async () => {
   const dir = await repo();
+  // As a real project does: without it git sees the .venv of an older Python, and KStack does not join parts over changes that are not committed.
+  await writeFile(join(dir, ".gitignore"), ".venv\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "ignore .venv");
   venvWithLibrary(dir);
   const { end, prompts } = await build({ parts: true }, dir);
   assert.match(end, /## Finished/);
