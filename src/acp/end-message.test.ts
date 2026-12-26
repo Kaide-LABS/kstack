@@ -1,0 +1,49 @@
+// The chat's last message (end-message.ts), from a report as a run leaves it.
+
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { OsaRunReport } from "../osa/pipeline.ts";
+import { renderRunSummary } from "../osa/summary.ts";
+import { samplePrd } from "../osa/fixtures.test.ts";
+import { finishedMessage, stoppedMessage } from "./end-message.ts";
+
+const RUN = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const report = (over: Partial<OsaRunReport>): OsaRunReport =>
+  ({ ok: true, exit_code: 0, run_id: RUN, stage: "done", prd_path: null, assumptions: { risky: [], safe: [] }, research: null, spec: null, build: null, application: null, summary_path: null, warnings: [], problems: [], tests: { state: "passed", reason: null }, ...over }) as unknown as OsaRunReport;
+
+async function project(readme?: string): Promise<{ dir: string; finished: (over?: Partial<OsaRunReport>) => Promise<string>; stopped: (over: Partial<OsaRunReport>) => Promise<string> }> {
+  const dir = await mkdtemp(join(tmpdir(), "kstack-end-"));
+  if (readme !== undefined) await writeFile(join(dir, "README.md"), readme);
+  return { dir, finished: (over = {}) => finishedMessage(dir, join(dir, ".osa"), RUN, report(over)), stopped: (over) => stoppedMessage(dir, join(dir, ".osa"), RUN, report({ ok: false, exit_code: 11, ...over })) };
+}
+
+const BACK = 'git -C "/tmp/a b" cherry-pick --no-commit -m 1 refs/kstack/kept/20261226-120613-7f1d30a080';
+const NOTES = {
+  kept: `phase 1: A turn was done again, so KStack put the project back to how it was before that turn. Nothing it took away is lost. Files: *notes*.txt. Commits taken off: 667ed6d write b. To bring it all back: \`${BACK}\`. Look before you commit.`,
+  outside: "phase 1: While codex-cli worked on turn 1, files outside the project's folder changed: ../other/x.txt. KStack did not commit or undo them. If you did not change them yourself, look at them.",
+  committed: "phase 2: Commits made while claude-code worked on turn 2 hold files outside the project's folder: ../other/y.txt. KStack did not take them out. Look at them before you push.",
+  install: "The install command in the config is not the one that was shown for approval, so it does not run; the one that was shown does. To use the new one, start a new run.",
+};
+
+test("what happened to the person's own work is in the last message, whole, whether the run finished or stopped, and in the summary", async () => {
+  const p = await project();
+  for (const text of [await p.finished({ warnings: Object.values(NOTES) }), await p.stopped({ warnings: Object.values(NOTES), problems: ["The build ran into something else."] })]) {
+    assert.ok(text.includes(`\`${BACK}\``), text);
+    assert.match(text, /\\\*notes\\\*\.txt/, "a file name is not Markdown");
+    assert.match(text, /^- While codex-cli worked/m);
+    assert.match(text, /\.\.\/other\/y\.txt[^\n]*before you push/);
+    assert.match(text, /install command in the config is not the one that was shown/);
+  }
+  const summary = renderRunSummary({ prd: samplePrd(), outcome: "finished", stoppedBecause: null, stages: [], lockedRiskyAssumptions: [], specDecisions: [], research: null, warnings: Object.values(NOTES) });
+  assert.ok((summary.split("## For engineers")[0] as string).includes(`\`${BACK}\``), summary);
+});
+
+test("a stop that protects the person's commits names them and says what to do, although an id stands in it", async () => {
+  const why = "The last AI tool's work has to be done again, but meanwhile commits that KStack did not make came onto the branch: 6524085 my commit. KStack takes no such commit off the branch, so it stopped, and nothing was changed.";
+  const text = await (await project()).stopped({ problems: [`Phase 1's own runDispatch() call did not complete successfully: ${why}.`] });
+  assert.ok(text.includes(why), text);
+  assert.doesNotMatch(text, /runDispatch|on purpose/);
+});

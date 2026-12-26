@@ -10,13 +10,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { InternalError } from "../domain/errors.ts";
+import { ForeignCommitsError, InternalError } from "../domain/errors.ts";
 import { afterApproval, runProcess } from "../util/exec.ts";
 import { sha256File, sha256String } from "../util/hash.ts";
 import { discardResumeSnapshot, restoreResumeSnapshot, takeResumeSnapshot } from "../dispatch/resume-snapshot.ts";
-import { blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitPaths, commitSummaries, resetHard, revParse, stageAllAndCommit, uncommittedPaths } from "./git.ts";
+import { blobContentAt, blobOidAt, changedPaths, changedPathsNoRenames, commitPaths, commitSummaries, resetHard, resetSoft, revParse, stageAllAndCommit, uncommittedPaths } from "./git.ts";
 
 const GIT_TIMEOUT_MS = 120_000;
 
@@ -158,6 +159,45 @@ test("resetHard rewinds the branch ref, the index and the working tree, discardi
     // what keeps a run's `.osa/` bookkeeping (deliberately never committed) intact across a
     // retry rewind.
     assert.equal(await readFile(`${dir}/untracked.txt`, "utf8"), "untracked\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("no reset takes a commit off the branch that KStack did not make, also when its own lie above and below", async () => {
+  const dir = await freshRepo();
+  try {
+    const good = await commitFile(dir, "kept.txt", "good\n", "good");
+    await commitFile(dir, "kept.txt", "a tool's\n", "a tool");
+    await writeFile(`${dir}/mine.txt`, "mine\n", "utf8");
+    // By hand: neither KStack nor a tool it started calls git here.
+    for (const args of [["add", "mine.txt"], ["commit", "-q", "-m", "the person's commit"]]) execFileSync("git", args, { cwd: dir });
+    const head = await commitFile(dir, "kept.txt", "a tool's again\n", "a tool again");
+    await writeFile(`${dir}/kept.txt`, "not committed\n", "utf8");
+    for (const reset of [resetHard, resetSoft]) await assert.rejects(reset(dir, good), (e: unknown) => e instanceof ForeignCommitsError && /KStack did not make came onto the branch: [0-9a-f]+ the person's commit\. /.test(e.message));
+    assert.equal(await revParse(dir, "HEAD"), head);
+    assert.equal(await readFile(`${dir}/kept.txt`, "utf8"), "not committed\n", "nothing was changed");
+    const own = await commitPaths(dir, "a note from before the approval", [await writeFile(`${dir}/note.md`, "note\n").then(() => "note.md")]);
+    assert.equal(await revParse(dir, "HEAD"), own);
+    await resetHard(dir, `${head}~1`);
+    assert.equal(await readFile(`${dir}/mine.txt`, "utf8"), "mine\n", "a tool's commit on top of it can still be taken back");
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("a person's commit does not become KStack's because KStack, or a tool it started, moves to it", async () => {
+  const dir = await freshRepo();
+  try {
+    const good = await commitFile(dir, "kept.txt", "good\n", "good");
+    await writeFile(`${dir}/mine.txt`, "mine\n", "utf8");
+    for (const args of [["add", "mine.txt"], ["commit", "-q", "-m", "the person's commit"]]) execFileSync("git", args, { cwd: dir });
+    // Each of these writes the commit into git's log, under the mark, and none of them made it.
+    await git(dir, ["checkout", "--quiet", "-b", "other"]);
+    await git(dir, ["reset", "--quiet", "--soft", "HEAD"]);
+    await afterApproval(() => resetSoft(dir, "HEAD"));
+    await commitFile(dir, "kept.txt", "a tool's\n", "a tool");
+    await assert.rejects(resetHard(dir, good), (e: unknown) => e instanceof ForeignCommitsError && /did not make came onto the branch: [0-9a-f]+ the person's commit\. /.test(e.message));
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

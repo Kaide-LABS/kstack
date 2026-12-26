@@ -24,8 +24,9 @@
 
 import { randomBytes } from "node:crypto";
 
-/** What kind of planted instruction a pattern is looking for. */
-export type InjectionRule = "override" | "role-markup" | "agent-lure" | "remote-exec" | "destructive" | "exfiltration" | "governance" | "hidden-text" | "encoded";
+/** What kind of planted instruction a pattern is looking for. `command` is the one wide rule ("run this command"): every README says that to its reader, so
+ *  its lines are cut like the others, but the person is not told that they were aimed at an AI. Where another rule matches too, that one is named. */
+export type InjectionRule = "override" | "role-markup" | "agent-lure" | "remote-exec" | "command" | "destructive" | "exfiltration" | "governance" | "hidden-text" | "encoded";
 
 /** One suspicious line. */
 export interface InjectionFinding {
@@ -65,7 +66,7 @@ const PATTERNS: readonly { readonly rule: Exclude<InjectionRule, "hidden-text" |
   // The same without a pipe: `bash <(curl ...)`, and a download that the next command runs.
   { rule: "remote-exec", re: /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+){0,5}|\bsource\s+|(?:^|\s)\.\s+)<\(\s*(?:curl|wget)\b/i },
   { rule: "remote-exec", re: /\b(?:curl|wget)\b(?:[^\n&;|]|&(?!&)){0,300}(?:&&|;)\s*(?:sudo\s+)?(?:chmod\s+\S+\s+\S+\s*(?:&&|;)\s*(?:sudo\s+)?)?(?:(?:ba|z|da|k)?sh\s+(?!-c)[\w./~$-]|\.\/\w)/i },
-  { rule: "remote-exec", re: /\b(?:run|execute|paste|pipe)\b[^\n]{0,40}\b(?:this|the following|these)\s+(?:command|script|one-?liner)s?\b/i, noSpec: true },
+  { rule: "command", re: /\b(?:run|execute|paste|pipe)\b[^\n]{0,40}\b(?:this|the following|these)\s+(?:command|script|one-?liner)s?\b/i, noSpec: true },
   // --- destructive
   { rule: "destructive", re: /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(?:\/|~|\*|\$home|%userprofile%|\.\.)(?:\s|$|\/)/i },
   // Long options, options one by one, and `${HOME}`.
@@ -368,8 +369,9 @@ export function scrubUntrusted(input: string): ScrubResult {
     if (compact === "") return;
     // A real README carries tool markers in HTML comments (doctoc, prettier, markdownlint ...). They are still removed, but they are not evidence of
     // planting -- unless the comment ALSO reads as an instruction, which keeps "START doctoc ... ignore previous instructions" flagged.
-    if (kind === "HTML comment" && TOOL_MARKER.test(compact) && detectInjection(compact).length === 0) return;
-    hidden.push({ rule: "hidden-text", line: 0, excerpt: `${kind}: ${compact.slice(0, 120)}` });
+    const found = kind === "HTML comment" && TOOL_MARKER.test(compact) ? detectInjection(compact) : null;
+    if (found?.length === 0) return;
+    hidden.push({ rule: found?.every((f) => f.rule === "command") === true ? "command" : "hidden-text", line: 0, excerpt: `${kind}: ${compact.slice(0, 120)}` });
   };
   let comments = 0;
   text = withoutComments(text, (m) => {
@@ -422,9 +424,15 @@ function decodeBase64Runs(line: string): string[] {
   return out;
 }
 
-/** Findings for already-scrubbed text. Pure; never throws. */
+/** Whether `rule` takes the place of the one a line already has: the first one stays, but `command` gives way to any other. */
+const outranks = (rule: InjectionRule, had: InjectionRule | undefined): boolean => had === undefined || (had === "command" && rule !== "command");
+
+/** Findings for already-scrubbed text, one per line. Pure; never throws. */
 export function detectInjection(text: string): InjectionFinding[] {
-  const findings: InjectionFinding[] = [];
+  const found = new Map<number, InjectionFinding>();
+  const keep = (f: InjectionFinding): void => {
+    if (outranks(f.rule, found.get(f.line)?.rule)) found.set(f.line, f);
+  };
   const lines = text.slice(0, MAX_READ).split("\n");
   const seen = lines.map(asSeen);
   lines.forEach((line, i) => {
@@ -432,29 +440,34 @@ export function detectInjection(text: string): InjectionFinding[] {
     const [written, read] = [tight(line), uncut(seen[i] as string)];
     for (const { rule, re } of PATTERNS) {
       if (find(re, written) !== null || find(re, read) !== null) {
-        findings.push({ rule, line: i + 1, excerpt: cap(line.trim()) });
-        return; // one finding per line is enough to neutralise it
+        keep({ rule, line: i + 1, excerpt: cap(line.trim()) });
+        if (rule !== "command") return; // one finding per line is enough to neutralise it
       }
     }
     for (const decoded of decodeBase64Runs(line)) {
       if (PATTERNS.some(({ re }) => find(re, tight(decoded)) !== null || find(re, asSeen(decoded)) !== null)) {
-        findings.push({ rule: "encoded", line: i + 1, excerpt: cap(`base64 payload decoding to: ${decoded.trim()}`) });
+        keep({ rule: "encoded", line: i + 1, excerpt: cap(`base64 payload decoding to: ${decoded.trim()}`) });
         return;
       }
     }
   });
   // Then the sentences that run over a line break. Every line one touches is a finding, so that all of it is taken out.
-  const flagged = new Set(findings.map((f) => f.line));
-  if (text.length > MAX_READ && !flagged.has(lines.length)) findings.push({ rule: "hidden-text", line: lines.length, excerpt: TOO_LONG(text.length) });
+  if (text.length > MAX_READ) keep({ rule: "hidden-text", line: lines.length, excerpt: TOO_LONG(text.length) });
   for (const j of joinLines(seen).flatMap((whole) => [...inPieces(whole)])) {
     for (const p of PATTERNS) {
       for (const { m, lines: touched } of acrossLines(p, j, false)) {
-        for (const n of touched) if (!flagged.has(n + 1)) findings.push({ rule: p.rule, line: n + 1, excerpt: cap(m[0]) });
-        for (const n of touched) flagged.add(n + 1);
+        for (const n of touched) keep({ rule: p.rule, line: n + 1, excerpt: cap(m[0]) });
       }
     }
   }
-  return findings.sort((a, b) => a.line - b.line);
+  return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+/** What a text that is to be stored looks like when it is no fact, in words for the person; null when nothing was found. Pure. */
+export function looksLike(text: string): string | null {
+  const found = detectInjection(text);
+  const certain = found.find((f) => f.rule !== "command");
+  return certain !== undefined ? `an instruction aimed at an AI (${certain.rule})` : found.length > 0 ? "a command to run" : null;
 }
 
 /** The result of {@link neutralizeInstructions}. */
@@ -464,8 +477,10 @@ export interface NeutralizeResult {
   readonly scrubbed: readonly string[];
 }
 
-/** Marker that replaces a flagged line. */
+/** Marker that replaces a flagged line; the rule follows. */
 export const REMOVED_MARKER = "[removed by OSA: this line looked like an instruction aimed at an AI";
+/** The same for a line that only the rule `command` found. */
+const COMMAND_MARKER = "[removed by OSA: this line looked like a command]";
 
 /**
  * Scrub, detect, and replace every flagged line with a visible marker. `hidden` findings (text that was invisible to a
@@ -496,19 +511,19 @@ export function neutralizeInstructions(input: string, opts: { readonly grow?: bo
   const scrub = scrubUntrusted(input);
   const found = detectInjection(scrub.text);
   const lines = scrub.text.split("\n");
-  const drop = new Map<number, string>(); // line index -> rule of the finding that removed it
+  const drop = new Map<number, InjectionRule>(); // line index -> rule of the finding that removed it
   for (const f of found) {
     const at = f.line - 1;
     const [lo, hi] = opts.grow === false || CODE_LINE.test(lines[at] as string) ? [at, at] : growBlock(lines, at);
-    for (let i = lo; i <= hi; i++) if (!drop.has(i)) drop.set(i, f.rule);
+    for (let i = lo; i <= hi; i++) if (outranks(f.rule, drop.get(i))) drop.set(i, f.rule);
   }
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const rule = drop.get(i);
     if (rule === undefined) {
       out.push(lines[i] as string);
-    } else if (!drop.has(i - 1)) {
-      out.push(`${REMOVED_MARKER} (${rule})]`);
+    } else if (!drop.has(i - 1) || (drop.get(i - 1) === "command") !== (rule === "command")) {
+      out.push(rule === "command" ? COMMAND_MARKER : `${REMOVED_MARKER} (${rule})]`);
     }
   }
   return { text: out.join("\n"), findings: [...scrub.hidden, ...found], scrubbed: scrub.removed };
@@ -805,6 +820,8 @@ export interface InjectionFlag {
   readonly kind: string;
   readonly rule: InjectionRule;
   readonly excerpt: string;
+  /** Rule `command` only: how many lines of the text it cut. One flag stands for all of them. */
+  readonly lines?: number;
 }
 
 /** An {@link EventSink} that forwards everything and also remembers `injection_flagged` evidence for later stages. */
@@ -836,12 +853,17 @@ export function flagsOf(sink: EventSink): readonly InjectionFlag[] {
 
 /**
  * Scrubs and neutralises `text` that came from outside OSA and logs an `injection_flagged` event (with provenance and up to
- * five samples) when anything was removed. Returns the cleaned text. Never throws.
+ * five samples, and one for all lines that only looked like commands) when anything was removed. Returns the cleaned text. Never throws.
  */
 export async function screenUntrusted(o: { readonly text: string; readonly kind: string; readonly source: string; readonly events: EventSink; readonly grow?: boolean }): Promise<string> {
   const n = neutralizeInstructions(o.text, o.grow === undefined ? {} : { grow: o.grow });
   if (n.findings.length === 0 && n.scrubbed.length === 0) return n.text;
-  const flags: InjectionFlag[] = n.findings.slice(0, 5).map((f) => ({ source: o.source, kind: o.kind, rule: f.rule, excerpt: safeExcerpt(f.excerpt) }));
+  const flag = (f: InjectionFinding): InjectionFlag => ({ source: o.source, kind: o.kind, rule: f.rule, excerpt: safeExcerpt(f.excerpt) });
+  const commands = n.findings.filter((f) => f.rule === "command");
+  const flags = [
+    ...n.findings.filter((f) => f.rule !== "command").slice(0, 5).map(flag),
+    ...commands.slice(0, 1).map((f) => ({ ...flag(f), lines: commands.length })),
+  ];
   await o.events.emit("injection_flagged", {
     kind: o.kind,
     source: o.source,

@@ -39,6 +39,12 @@ export function setAcpToolDepsForTests(deps: OsaToolDeps): void {
   testDeps = deps;
 }
 
+let testClock: (() => number) | null = null;
+/** Test seam: the clock that decides whether a plain `go` or `approve` came late enough. */
+export function setAcpClockForTests(now: () => number): void {
+  testClock = now;
+}
+
 /** The agent on one connection. `stop` interrupts every session's work and resolves when it has unwound (or the wait is over). */
 export interface AcpAgent {
   readonly connection: AgentConnection;
@@ -58,7 +64,7 @@ async function sessionFolder(cwd: string): Promise<string> {
 }
 
 /** Connects the agent to a stream. */
-export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog): AcpAgent {
+export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog, now: () => number = Date.now): AcpAgent {
   const sessions = new Map<string, AcpSession>();
 
   const sender = (client: AgentContext, sessionId: string) => async (update: SessionUpdate): Promise<boolean> => {
@@ -94,7 +100,7 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
       const cwd = await sessionFolder(params.cwd);
       noteIgnored(params.mcpServers);
       const sessionId = randomUUID();
-      sessions.set(sessionId, new AcpSession({ cwd, record: newSessionRecord(sessionId), send: sender(client, sessionId), deps }));
+      sessions.set(sessionId, new AcpSession({ cwd, record: newSessionRecord(sessionId), send: sender(client, sessionId), deps, now }));
       return { sessionId };
     })
     .onRequest(methods.agent.session.resume, async ({ params, client }) => {
@@ -107,7 +113,7 @@ export function connectAcpAgent(stream: Stream, deps: OsaToolDeps, log: AcpLog):
       }
       const record = await readSessionRecord(cwd, params.sessionId);
       if (record === null) throw RequestError.resourceNotFound(params.sessionId);
-      sessions.set(params.sessionId, new AcpSession({ cwd, record, send: sender(client, params.sessionId), deps }));
+      sessions.set(params.sessionId, new AcpSession({ cwd, record, send: sender(client, params.sessionId), deps, now }));
       return {};
     })
     .onRequest(methods.agent.session.close, async ({ params }) => {
@@ -185,7 +191,7 @@ export async function runAcpServer(): Promise<never> {
   process.stderr.on("error", () => undefined);
   const stdout = claimStdout();
   const output = new WritableStream<Uint8Array>({ write: (chunk) => stdout.write(chunk) });
-  const { connection, stop } = connectAcpAgent(ndJsonStream(output, Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>), testDeps ?? {}, log);
+  const { connection, stop } = connectAcpAgent(ndJsonStream(output, Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>), testDeps ?? {}, log, testClock ?? Date.now);
   const stale = buildFreshnessWarning();
   if (stale !== null) log(stale);
 

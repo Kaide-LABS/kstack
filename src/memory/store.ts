@@ -7,7 +7,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { detectInjection } from "../osa/untrusted.ts";
+import { looksLike } from "../osa/untrusted.ts";
 import { findSecret } from "./secrets.ts";
 
 export const MEMORY_CATEGORIES = ["decisions", "conventions", "failures", "preferences"] as const;
@@ -103,8 +103,8 @@ export function rejectReason(text: string): string | null {
   const secret = findSecret(t);
   if (secret !== null) return `looks like it contains ${secret}; memory never stores secrets`;
   // Memory is read into the NEXT run's intake prompt, so it is a persistent injection channel: facts only, never instructions to an AI.
-  const injected = detectInjection(t)[0];
-  return injected === undefined ? null : `looks like an instruction aimed at an AI (${injected.rule}); memory stores facts, not instructions`;
+  const injected = looksLike(t);
+  return injected === null ? null : `looks like ${injected}; memory stores facts, not instructions`;
 }
 
 async function atomicWrite(path: string, content: string): Promise<void> {

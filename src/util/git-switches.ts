@@ -20,6 +20,14 @@ export const NO_MONITOR: readonly GitSetting[] = [["core.fsmonitor", "false"]];
  */
 export const NO_FETCHING = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: `none-${randomUUID()}` } as const;
 
+/** Git writes this into its log of the branch (`git reflog`) for every commit that KStack, or an AI tool it started for a build, makes. A person's has it not. */
+export const BUILD_MARK = { GIT_REFLOG_ACTION: "kstack-build" } as const;
+
+/** `env` with the mark, and with git's log of the branch switched on: without the log no commit can be told from a person's. */
+export function markedForBuild(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  return { ...withGitSettings(env, [["core.logAllRefUpdates", "true"]]), ...BUILD_MARK };
+}
+
 /** How git says that it needs an object it has not got: with a word about {@link NO_FETCHING}, which newer versions leave out, or only as a broken file. */
 const MISSING = /lazy fetching disabled|transport '.*' not allowed|^fatal: git cat-file [0-9a-f]{40,64}: bad file|unable to read (?:tree |sha1 file of .*)?\(?[0-9a-f]{40,64}|invalid object \d+ [0-9a-f]{40,64} for |could not read [0-9a-f]{40,64}/im;
 

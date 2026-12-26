@@ -16,6 +16,7 @@ import { NoopTrimmer } from "../../trim/trimmer.ts";
 import { sha256File, sha256String } from "../../util/hash.ts";
 import { buildMcpServer } from "../server.ts";
 import { runProcess } from "../../util/exec.ts";
+import { BUILD_MARK } from "../../util/git-switches.ts";
 import { BUILD_TOOL_DESCRIPTION, BuildInput, cancelOsaRun, forgetJobsAsIfRestarted, osaRunStatus, planOsaRun, runningJobs, startOsaBuild, startOsaSpec, waitForJobs } from "./osa.ts";
 import type { OsaToolDeps } from "./osa.ts";
 
@@ -660,7 +661,8 @@ test("osa_cancel on a job stuck on something that is not a child process gives t
 
 test("a build interrupted inside phase 2 is carried on from phase 2: phase 1 is kept, the half-done phase 2 is folded back and redone, and the run finishes", async () => {
   const repoDir = await tempGitRepo();
-  const git = (...args: string[]): string => execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }).trim();
+  // The commits stand for those of a build, so they carry its mark.
+  const git = (...args: string[]): string => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...process.env, ...BUILD_MARK } }).trim();
   const base = realDeps(false);
   const three = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n3\n");
   assert.notEqual(three, FAKE_SPEC_REPLY, "the scripted spec now plans three phases");

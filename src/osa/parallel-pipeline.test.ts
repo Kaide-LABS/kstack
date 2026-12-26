@@ -544,7 +544,7 @@ test("a builder that changes a file beside a project in a subfolder: the file is
 
 test("a builder whose own commit takes in what the person has staged beside the project: the person is told which files", { timeout: E2E_TEST_MS }, async () => {
   const built = await buildWith(TWO_PARTS_ONE_PHASE, false, null, null, { subfolder: "app", setup: (world) => (world.commitsEverything = true) });
-  assert.ok(built.report.warnings.some((w) => /hold files outside the project's folder: \.\.\/other\/staged\./.test(w)), JSON.stringify(built.report.warnings));
+  assert.ok(built.report.warnings.some((w) => /Commits made while \S+ worked on turn \d+ hold files outside the project's folder: \.\.\/other\/staged\./.test(w)), JSON.stringify(built.report.warnings));
 });
 
 test(

@@ -88,7 +88,25 @@ anything; open such folders only from people you trust.
 programs before you approve anything. Look at them before you use one of these tools in a project that somebody else wrote.
 
 In a subfolder of a larger repository Harnessify commits and resets only that
-folder; if a builder changed files beside it, you are told which ones.
+folder; if a builder changed files beside it, you are told which ones. `.osa/` is never committed, in whatever folder it lies.
+
+If you commit while a build runs, Harnessify does not reset over your commit: if a turn then has to be done again, it stops and says so, and the build can
+be carried on. (An AI tool that rewrites history, with a rebase or a squash, makes your commit look like its own; see the next paragraph.) An install command
+that you were not shown at the approval does not run.
+
+**When a turn is done again**, Harnessify puts the project back to how it was before that turn. Changes of yours may have gone into that turn's commit, so
+what is taken away, files and commits, is first kept as one commit under `refs/kstack/kept/`, and the run's warnings show the line that brings it back
+(`git cherry-pick --no-commit`, which also brings back the AI tool's rejected work and refuses to write over a change that is not committed). It stops
+instead, and resets nothing, while a merge, rebase, cherry-pick or revert is unfinished, when you edited or deleted a file that git was told not to look
+at, when a git repository of your own stands where a file has to go, when you have switched to another branch since the build started, or when it cannot
+keep the files. The turn done again usually writes the same files, so the line often ends in conflicts; `git show <ref>:<file>` shows a kept file as it
+was. Where git would write a file with other line ends than it had, the warning says so and shows how to get the exact bytes. A file that git still does not know, or ignores, is left where it is, and is kept only if a file has to be written in its place. Inside a
+submodule nothing is changed. Not covered: a change made in the moment between keeping and putting back; and if you press Stop while the turn is being
+done again, the line may not be shown (`git for-each-ref refs/kstack/kept` lists what was kept). Harnessify never removes these refs
+(`git update-ref -d <name>` does), an ordinary `git push` does not send them, and they hold copies of your files.
+
+To tell its commits from yours, Harnessify switches git's log of the branch (reflog) on for its own and the AI tools' git calls, also if your settings
+switch it off.
 
 ## Use Harnessify from your AI tool (MCP)
 
@@ -114,7 +132,7 @@ The run lives inside the MCP server process, so keep the client open until it fi
 
 ## Use Harnessify inside an ACP app (T3 Code and others)
 
-`harnessify acp` runs Harnessify as an agent for apps that speak the [Agent Client Protocol](https://agentclientprotocol.com). In T3 Code, add it under **Settings → Providers → Add provider → Show more → Local ACP command** with the executable `harnessify` and the argument `acp` (on Windows: the path of `node.exe` as the executable, and the path of `dist\cli\main.js` and `acp` as two arguments). You type your request in the chat, reply `go` to the plan and `approve` to the spec, each with the code shown there, and watch the build there. Use only one of terminal, MCP or ACP in a folder at a time. Step-by-step setup, what works and how approval works: [docs/osa/ACP.md](docs/osa/ACP.md).
+`harnessify acp` runs Harnessify as an agent for apps that speak the [Agent Client Protocol](https://agentclientprotocol.com). In T3 Code, add it under **Settings → Providers → Add provider → Show more → Local ACP command** with the executable `harnessify` and the argument `acp` (on Windows: the path of `node.exe` as the executable, and the path of `dist\cli\main.js` and `acp` as two arguments). You type your request in the chat, reply `go` to the plan and `approve` to the spec (a few seconds after each appears), and watch the build there. You can say there which model does which job, such as `haiku builds, opus reviews`. Use only one of terminal, MCP or ACP in a folder at a time. Step-by-step setup, what works and how approval works: [docs/osa/ACP.md](docs/osa/ACP.md).
 
 ## What happens, in order
 
@@ -261,7 +279,7 @@ The table is the `SESSION_SUPPORT` constant in `src/adapters/session-support.ts`
 An interrupted or errored build is carried on with `osa_build` (same `run_id`, the `spec_sha256` from `osa_status`). A build that stopped part-way through a phase (a stall, the hard ceiling, a provider failure, a crash or a server restart; not a run stopped with `osa_cancel`, which stays final) restarts at the **turn that did not finish**:
 
 - The turns that finished are not run again: their reconciled hand-over records are reused. A turn counts as finished only when its record is completed, its commit is still on the branch and it passes the continuity checks against the turn before it.
-- Nothing is reset, cleaned or checked out. Every commit and every uncommitted file the cut-off turn left stays where it is, and the turn is told so. If a resumed turn then fails the continuity checks, the repository is rewound only to where the resume began, never past the cut-off turn's work.
+- Nothing is reset, cleaned or checked out. Every commit and every uncommitted file the cut-off turn left stays where it is, and the turn is told so. If a resumed turn then fails the continuity checks, the repository is rewound only to where the resume began, never past the cut-off turn's work, and what the rewind takes away is kept as described under "When a turn is done again".
 - **A cut-off turn that had already committed** is reconciled as one turn from where it first started (the previous turn's `head_after`, or the phase's first `head_before` for the first turn): its hand-over record, the continuity checks C1 to C5, the commit-neutrality check and the reviewer's diff all cover the commits it made before it was cut off, exactly as for a turn that was never interrupted. (Reconciling from the HEAD at the resume instead hashed the files the previous turn handed over after the cut-off turn had already changed them, and C5 failed on every attempt.) A retry after a continuity failure still rewinds only to where the resume began, so it keeps those commits, and its record is reconciled from where the turn first started as well.
 - **Harnessify only counts those commits when it can show they are the turn's own.** The ledger records where every attempt started and where it stopped (a stall, the ceiling or a failure). The commits are the turn's when the attempts chain from the turn's start to the HEAD that is there now. When Harnessify cannot show that (HEAD moved after the recorded stop, Harnessify or the server crashed so no stop was recorded, or the run was recorded before the ledger kept `head_after`), the resume is **refused before any provider is called and nothing is changed**. The refusal lists the commits (short id and subject), says why, and appears in `osa_status` (the build stays resumable). If you have reviewed them and they are that turn's work, call `osa_build` again with the same `run_id` and `spec_sha256` and **`accept_cut_off_head`** set to the full id of the current HEAD commit the refusal names. A stale or wrong id is refused the same way, so an acceptance only ever covers the state you reviewed. After that the resume works as above; the build's warnings and a `build_turn_commits_accepted` event record which commits were accepted and that a person accepted them, and the commits go through the same neutrality check as every other commit of the turn. A cut-off turn that made no commits needs none of this. `accept_cut_off_head` is ignored, and the warnings say so, when there is nothing to accept.
 - The unfinished turn **reopens its recorded conversation** (`--resume <id>` for `claude-code`, `--session <id>` for `opencode-cli`) with a short fixed note: it was cut off, why, that its work is still in the repository, and that it should carry on and write its hand-over record. When the conversation cannot be reopened (the provider is marked `none`, no id was recorded, a different provider now holds that seat, or the provider refuses the id) only that turn runs in a **new session** on the kept files, with a note saying so. An id counts as refused only when the provider clearly said it cannot find that conversation (and the attempt changed nothing); any other failure leaves the id to be reopened again. A refused id is not lost: it stays in `build-turns.json` (the refused attempt's entry, `failure_kind: session_rejected`), the resume note and the build's warnings name it, and you can give it again as `session_id` to try it once more. Later turns run normally. Harnessify records the resume as a `build_turn_resumed` event and says so in the build's warnings.

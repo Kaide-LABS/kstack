@@ -6,7 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
-import { INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
+import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
 import type { FinalTests } from "./tests-passed.ts";
 import { redactText } from "../util/redact.ts";
 
@@ -56,9 +56,10 @@ export interface RunSummaryInput {
 
 /** Renders the summary. Pure. */
 export function renderRunSummary(i: RunSummaryInput): string {
-  // A warning with an id, a hash or an internal mark in it is for an engineer; the person is told only that there is one.
-  const plain = i.warnings.filter((w) => !INTERNAL_MARK.test(w));
-  const internal = i.warnings.filter((w) => INTERNAL_MARK.test(w));
+  // A warning with an id, a hash or an internal mark in it is for an engineer; the person is told only that there is one. Not so what is about their own work.
+  const technicalOnly = (w: string): boolean => INTERNAL_MARK.test(w) && aboutOwnWork("note", w) === null;
+  const plain = i.warnings.filter((w) => !technicalOnly(w));
+  const internal = i.warnings.filter(technicalOnly);
   const technical = [...internal, ...(i.testLines ?? []).filter((t) => INTERNAL_MARK.test(t.line)).map((t) => `stage ${String(t.phase)}: ${t.line}`), ...(i.technicalDetail ?? [])];
   const L: string[] = [
     `# ${i.outcome === "finished" ? "What KStack built" : "What KStack got done before it stopped"}`,
