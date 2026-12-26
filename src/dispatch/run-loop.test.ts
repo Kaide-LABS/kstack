@@ -620,9 +620,11 @@ test("runDispatch (PHASE_10_SPEC.md §8.3 AC3) a rejected continuity attempt's o
       ],
     );
 
-    // `resetHard` genuinely discarded the rejected attempt's own commit from git history...
-    const log = await git(dir, ["log", "--oneline", "--all"]);
+    // `resetHard` took the rejected attempt's own commit off the branch, and it is kept under KStack's own ref...
+    const log = await git(dir, ["log", "--oneline", "--branches"]);
     assert.ok(!log.includes("turn1 (bad, reverts turn0)"));
+    assert.match(await git(dir, ["log", "--oneline", "--glob=refs/kstack/kept"]), /turn1 \(bad, reverts turn0\)/);
+    assert.ok(result.warnings.some((w) => w.includes("cherry-pick --no-commit")), result.warnings.join("\n"));
 
     // ...yet the chat log -- living in an untracked, gitignored directory `resetHard` never
     // touches -- is the only remaining record of that attempt's real exchange, and it survived.
