@@ -45,7 +45,7 @@ import type { Lease, ProviderHealth, Scheduler } from "./scheduler.ts";
 import { FALLBACK_KINDS } from "./scheduler.ts";
 import { buildTakeoverNote, takeoverFacts } from "./takeover-note.ts";
 import type { PartLabel } from "./takeover-note.ts";
-import { joinedRepairNote, repairedTests, repairedTestsNote, repairedTestsWarning } from "./repair-tests.ts";
+import { joinedRepairNote, missingTestsFixNote, repairedTests, repairedTestsNote, repairedTestsWarning } from "./repair-tests.ts";
 import { refusedByProvider } from "./failure-kind.ts";
 import type { PhaseSpecCheck } from "./spec-check-types.ts";
 import type { PhaseRiskCheck } from "./risk-check-types.ts";
@@ -186,7 +186,7 @@ function notPassedProblem(phase: number, verdict: Extract<SuiteVerdict, { kind: 
   const fresh = verdict.newFailures;
   const detail = fresh !== undefined && fresh !== null && fresh.length > 0 ? `; new failing test(s): ${fresh.slice(0, 5).join(", ")}${fresh.length > 5 ? ` and ${String(fresh.length - 5)} more` : ""}` : "";
   return (
-    `Phase ${String(phase)}: the test command did not pass at ${sha} (${verdict.result}, ${BASELINE_WORDS[verdict.baseline]}${detail}). ` +
+    (verdict.waitedMissing !== undefined ? `Phase ${String(phase)} is not passed at ${sha}. ` : `Phase ${String(phase)}: the test command did not pass at ${sha} (${verdict.result}, ${BASELINE_WORDS[verdict.baseline]}${detail}). `) +
     (verdict.note !== undefined && verdict.note !== null && verdict.note !== "" ? `${verdict.note} ` : "") +
     (reviewed === "parallel" ? "The reviewer reviewed the work while the tests ran; its verdict is recorded. " : reviewed ? "The reviewer still reviewed the work and was told the tests did not pass; its verdict is recorded. " : "") +
     "The run stopped as unverified; all work is kept and it can be carried on."
@@ -194,6 +194,7 @@ function notPassedProblem(phase: number, verdict: Extract<SuiteVerdict, { kind: 
 }
 
 export function buildFixNote(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>, testScope?: TestScope): string {
+  if (verdict.waitedMissing !== undefined) return missingTestsFixNote(verdict.waitedMissing, verdict.testedCommit);
   const sha = verdict.testedCommit ?? "(unknown commit)";
   const log = verdict.logPath ?? "(no output log was written)";
   return (

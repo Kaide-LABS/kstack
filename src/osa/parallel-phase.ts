@@ -45,6 +45,7 @@ import { readWorktreeRegistry, type WorktreeEntry } from "../dispatch/worktree-r
 import { currentRunCancelled, currentRunSignal, runProcess } from "../util/exec.ts";
 import { combinePath, combineReviewPath, partCopyDir, repoRelToAbs } from "../util/paths.ts";
 import { isAncestor, projectNames, revParse } from "../verify/git.ts";
+import { gateWithWaitedTests, switchedOffNote, waitedTests } from "../dispatch/repair-tests.ts";
 import { restartFromJoin, type RepairRestart } from "./repair-restart.ts";
 import { step14DirRel, type CombineBase } from "./step14.ts";
 
@@ -417,6 +418,11 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
   let earlierStop: string | null = null;
   const earlierTurns: TurnAttemptSummary[] = [];
   const earlierWarnings: string[] = [];
+  // A test that waits for the joining and that nobody wrote is no pass, whichever check asks.
+  const waiting = input.parts.flatMap((p) => p.afterJoining ?? []);
+  const reviewGate = gateWithWaitedTests(input.review.suiteGate, input.repoDir, waiting, (sentence) => earlierWarnings.push(sentence));
+  const offNote = switchedOffNote(await waitedTests(input.repoDir, record.repo.head_after, waiting).then((w) => w.switchedOff, () => []));
+  if (offNote !== null) earlierWarnings.push(`A builder wrote a test for the time after joining with a line that switches it off, so a green test run says nothing about it. The reviewer was told to look at it.`);
   for (let tries = 0; ; tries += 1) {
     const attempt = await startReviewAttempt(input, record);
     if ("refused" in attempt) {
@@ -424,18 +430,18 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
       return stop(why, haltCode(ExitCode.RUN_HALTED), [...partTurns, ...earlierTurns], [...partWarnings, ...earlierWarnings]);
     }
     if (attempt.restarted !== undefined) earlierWarnings.push(...attempt.restarted.told);
-    const earlyNote = combinedReviewNoteFor(built.earlyReviews ?? []);
+    const earlyNote = joinedNotes(combinedReviewNoteFor(built.earlyReviews ?? []), offNote);
     const perPart = built.partReviews !== undefined ? partReviewersReviewFor(built.partReviews, ids) : null;
     let seamCheck = perPart?.seamCheck;
     // `build.parallel.tailOverlap`: the suite is left for the narrowed turn's side, only when it would really run (an approved test command is pinned).
     // Tests that wait for the joining may well be red at first: then the suite runs first, so that the repair and the review of it stay in this run.
-    const afterJoining = input.parts.flatMap((p) => p.afterJoining ?? []);
+    const afterJoining = waiting;
     const overlapSuite = afterJoining.length === 0 && input.tailOverlap !== false && input.review.suiteGate.willRun?.() === true;
     let overlapped = false;
     const seamStartedAt = Date.now();
     let seamCheapMs: number | null = null;
     if (seamCheck !== undefined && input.seamCheck !== "model") {
-      const checked = await deterministicSeamChecks(input, built, baseSha, ids, record.repo.head_after, attempt.runId, overlapSuite);
+      const checked = await deterministicSeamChecks({ ...input, review: { ...input.review, suiteGate: reviewGate } }, built, baseSha, ids, record.repo.head_after, attempt.runId, overlapSuite);
       seamCheapMs = Date.now() - seamStartedAt;
       overlapped = checked.ok && overlapSuite;
       await input.events.emit("seam_check_deterministic", {
@@ -515,7 +521,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     const givenDeps = { ...input.review.dispatchDeps, ...(afterJoining.length > 0 ? { afterJoining } : {}) };
     const baseReviewDeps =
       perPart !== null
-        ? { ...givenDeps, combinedReviewNote: perPart.note, ...(seamCheck !== undefined ? { seamCheck } : {}), ...(overlapped ? { tailOverlap: true } : {}) }
+        ? { ...givenDeps, combinedReviewNote: joinedNotes(perPart.note, offNote) as string, ...(seamCheck !== undefined ? { seamCheck } : {}), ...(overlapped ? { tailOverlap: true } : {}) }
         : earlyNote === null
           ? givenDeps
           : { ...givenDeps, combinedReviewNote: earlyNote };
@@ -528,7 +534,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     try {
       review = await (deps.runCombinedReviewFn ?? runCombinedReview)(
         { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders, attemptRunIds: attempt.runIds },
-        { suiteGate: input.review.suiteGate, dispatchDeps: reviewDeps },
+        { suiteGate: reviewGate, dispatchDeps: reviewDeps },
       );
     } catch (error) {
       // A build outcome is a result, never a throw: the attempt is marked failed, the merge and every part are kept, and the build halts.
@@ -588,6 +594,11 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     if (review.ok && review.review !== null) return { ...review.review, turns, warnings };
     return stop(review.reason ?? "The combined review did not pass.", haltCode(review.review?.exitCode ?? ExitCode.RUN_HALTED), turns, warnings);
   }
+}
+
+/** Two paragraphs for the reviewer as one, or null when there is neither. Pure. */
+function joinedNotes(a: string | null, b: string | null): string | null {
+  return a === null ? b : b === null ? a : `${a}\n\n${b}`;
 }
 
 /** The deterministic seam checks of a phase whose every part had a completed reviewer (see `src/dispatch/seam-check.ts`). Runs no model. */

@@ -10,7 +10,7 @@ import { fixableDeclarationProblem, parseDeclaredFiles, planPartSplit } from "..
 import { declarationRules, FILES_DECLARATION_RULES, phaseShape } from "../dispatch/phase-shape.ts";
 import { refusedByProvider } from "../dispatch/failure-kind.ts";
 import { buildFixNote } from "../dispatch/run-loop.ts";
-import { joinedRepairNote, looksLikeTestFile, repairedTests, repairedTestsNote, repairedTestsWarning } from "../dispatch/repair-tests.ts";
+import { gateWithWaitedTests, joinedRepairNote, looksLikeTestFile, repairedTests, repairedTestsNote, repairedTestsWarning, waitedTests } from "../dispatch/repair-tests.ts";
 import { specFocusFor } from "../dispatch/spec-focus.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
@@ -172,4 +172,57 @@ test("the list of changed tests: unexpected and deleted first, a long difference
   assert.match(note, /- recorded\.json: changed, \+1 -1 \(EXPECTED/);
   assert.match(repairedTestsWarning(3, r) ?? "", /^Phase 3: .*test\/gone\.test\.ts: DELETED/);
   assert.doesNotMatch(repairedTestsWarning(3, r) ?? "", /recorded\.json/);
+});
+
+test("a waiting test that the repair deleted or emptied of its checks is not passed off as expected; one that only changed its data is", async (t) => {
+  const repo = await tempGitRepo();
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const git = (...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const files = ["both.test.ts", "gone.test.ts", "data.json"];
+  await writeFile(join(repo, "both.test.ts"), "test('x', () => {\n  assert.equal(f(1), 2);\n});\n");
+  await writeFile(join(repo, "gone.test.ts"), "x\n");
+  await writeFile(join(repo, "data.json"), "{}\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "join");
+  const from = git("rev-parse", "HEAD");
+  await writeFile(join(repo, "both.test.ts"), "test('x', () => {\n  f(1);\n});\n");
+  await rm(join(repo, "gone.test.ts"));
+  await writeFile(join(repo, "data.json"), "{\"a\":1}\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "repair");
+  const r = await repairedTests({ repoDir: repo, from, to: git("rev-parse", "HEAD"), expected: files });
+  assert.deepEqual(r.tests.map((x) => [x.path, x.removedChecks]), [["gone.test.ts", 0], ["both.test.ts", 1], ["data.json", 0]]);
+  const told = repairedTestsWarning(2, r) ?? "";
+  assert.match(told, /gone\.test\.ts: DELETED/);
+  assert.match(told, /both\.test\.ts: changed, \+1 -1, 1 line that checks something removed or replaced/);
+  assert.doesNotMatch(told, /data\.json/);
+  assert.equal(repairedTestsNote(r).match(/\(EXPECTED/g)?.length, 1);
+});
+
+test("a green test run counts only when every test that waited is there and not empty; other results, and a phase without such tests, are passed on as they are", async (t) => {
+  const repo = await tempGitRepo();
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const git = (...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  await mkdir(join(repo, "pkg", "test", "deep"), { recursive: true });
+  await writeFile(join(repo, "pkg", "test", "deep", "Here.test.ts"), "it.skip('x');\n");
+  await writeFile(join(repo, "pkg", "test", "empty.test.ts"), "");
+  git("add", "-A");
+  git("commit", "-q", "-m", "join");
+  const head = git("rev-parse", "HEAD");
+  // The project is a folder of a larger repository: paths are the project's.
+  const dir = join(repo, "pkg");
+  assert.deepEqual(await waitedTests(dir, head, ["test/deep/here.test.ts", "test/deep", "test/empty.test.ts", "test/none.test.ts"]), { missing: ["test/empty.test.ts", "test/none.test.ts"], switchedOff: ["test/deep/Here.test.ts", "test/deep/Here.test.ts"] });
+  const said: string[] = [];
+  const passed = { kind: "passed", testedCommit: head, reused: false, entryId: "e", durationMs: 1 } as const;
+  const inner = { verify: () => Promise.resolve(passed), willRun: () => true };
+  const input = { phase: 1, phaseRunId: "r", point: "before_review" } as const;
+  assert.equal(gateWithWaitedTests(inner, dir, [], () => undefined), inner);
+  assert.equal(await gateWithWaitedTests(inner, dir, ["test/deep"], (s) => said.push(s)).verify(input), passed);
+  assert.equal(said.length, 0);
+  const strict = gateWithWaitedTests(inner, dir, ["test/none.test.ts"], (s) => said.push(s));
+  assert.equal(strict.willRun?.(), true);
+  for (let i = 0; i < 2; i += 1) assert.equal((await strict.verify(input)).kind, "not_passed");
+  assert.equal(said.length, 1, "said once");
+  const unverified = { kind: "unverified", reason: "no_command" } as const;
+  assert.equal(await gateWithWaitedTests({ verify: () => Promise.resolve(unverified) }, dir, ["test/none.test.ts"], () => undefined).verify(input), unverified);
 });

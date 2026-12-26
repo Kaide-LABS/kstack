@@ -105,7 +105,7 @@ test("a fault between the halves, with each half's own tests green, reaches the 
   assert.deepEqual(outcome.repairedTests?.map((r) => [r.path, r.change, r.expected, r.skip_marks]), [["src/from-line.test.ts", "changed", false, 0]]);
   const review = prompt("review");
   assert.match(review, /The repair changed this test file\./);
-  assert.match(review, /- src\/from-line\.test\.ts: changed, \+\d+ -\d+\n/);
+  assert.match(review, /- src\/from-line\.test\.ts: changed, \+\d+ -\d+, \d+ lines? that checks? something removed or replaced\n/);
   assert.match(review, /-\s+assert\.deepEqual\(fromLine\("tea,3"\)/);
   assert.match(review, /Other files the repair changed: src\/from-line\.ts\./);
   assert.ok((outcome.warnings ?? []).some((w) => /the repair after the two builders' work was joined changed test files: src\/from-line\.test\.ts/.test(w)), JSON.stringify(outcome.warnings));
@@ -120,9 +120,45 @@ test("a repair that deletes an old test and switches the waiting one off is not 
   assert.deepEqual(outcome.repairedTests?.map((r) => [r.path, r.change, r.expected, r.skip_marks]), [["src/version.test.ts", "deleted", false, 0], ["src/round-trip.test.ts", "changed", true, 1]]);
   const review = prompt("review");
   assert.match(review, /- src\/version\.test\.ts: DELETED, \+0 -\d+\n/);
-  assert.match(review, /- src\/round-trip\.test\.ts: changed, \+1 -1, 1 added line that switches a test off \(EXPECTED: the plan names it in an 'After joining:' line\)/);
+  assert.match(review, /- src\/round-trip\.test\.ts: changed, \+1 -1, 1 added line that switches a test off \(the plan names it in an 'After joining:' line, but the plan does not ask for a test that checks less/);
   assert.match(review, /A test that was deleted, switched off or made weaker without the plan asking for it is a defect of the repair/);
-  assert.ok((outcome.warnings ?? []).some((w) => w.includes("src/version.test.ts: DELETED")));
+  assert.ok((outcome.warnings ?? []).some((w) => w.includes("src/version.test.ts: DELETED") && /src\/round-trip\.test\.ts: changed, \+1 -1, 1 added line that switches a test off/.test(w)), JSON.stringify(outcome.warnings));
+});
+
+const MISSING = /the plan names the test file src\/round-trip\.test\.ts for the time after joining, and nobody has written it, so nothing checked that the two halves fit/;
+const withoutWaiting = async (): Promise<TaskDef> => {
+  const task = await loadMeetingTask();
+  const { "src/round-trip.test.ts": _left, ...solution } = task.solution;
+  return { ...task, solution };
+};
+
+test("a waiting test that no builder wrote is no pass, though the other tests are green: the one repair writes it, and the person is told", LONG, async (t) => {
+  const task = await loadMeetingTask();
+  const written = { "src/index.ts": task.solution["src/index.ts"] as string, "src/round-trip.test.ts": task.solution["src/round-trip.test.ts"] as string };
+  const { outcome, session, prompt } = await build(t, { ...(await withoutWaiting()), repair: written });
+  allTrue(outcome);
+  assert.deepEqual(outcome.suiteResults, ["passed", "passed"]);
+  assert.deepEqual(order(session).slice(2), ["repair", "reviewer"]);
+  assert.match(prompt("repair"), /they are not there, or are empty: src\/round-trip\.test\.ts\. Write them now from the plan's own words/);
+  assert.deepEqual(await inspectMeeting(session.repo), []);
+  assert.ok((outcome.warnings ?? []).some((w) => MISSING.test(w)), JSON.stringify(outcome.warnings));
+});
+
+test("a waiting test that nobody writes, also not in the repair: the phase ends as not passed, the reviewer is told, and all work is kept", LONG, async (t) => {
+  const { outcome, session, prompt } = await build(t, { ...(await withoutWaiting()), repair: { "src/note.ts": "export const NOTE = 1;\n" } });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.repairTurns, 1);
+  assert.match(outcome.problems.join("\n"), /Phase 1 is not passed at [0-9a-f]{12}\. The other tests passed, but the plan names the test file/);
+  assert.match(prompt("review"), MISSING);
+  for (const file of ["src/to-line.ts", "src/from-line.ts", "src/note.ts"]) assert.ok(existsSync(join(session.repo, file)), file);
+});
+
+test("a waiting test that its builder wrote switched off: the reviewer and the person are told that green says nothing about it", LONG, async (t) => {
+  const task = await direct();
+  const off = (task.solution["src/round-trip.test.ts"] as string).replace('test("a line', 'test.skip("a line');
+  const { outcome, prompt } = await build(t, { ...task, solution: { ...task.solution, "src/round-trip.test.ts": off } });
+  assert.match(prompt("review"), /TESTS THAT WAITED, SWITCHED OFF[^\n]*src\/round-trip\.test\.ts/);
+  assert.ok((outcome.warnings ?? []).some((w) => /A builder wrote a test for the time after joining with a line that switches it off/.test(w)), JSON.stringify(outcome.warnings));
 });
 
 for (const words of ["Error: too many concurrent sessions for this account", "429 Too Many Requests"]) {

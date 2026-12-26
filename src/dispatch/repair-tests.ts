@@ -4,6 +4,7 @@
 
 import { runProcess } from "../util/exec.ts";
 import { projectNames } from "../verify/git.ts";
+import type { PhaseSuiteGate } from "./suite-gate-types.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 /** The most characters of one file's difference, and of all differences together, that the reviewer's prompt carries. */
@@ -20,6 +21,9 @@ const TEST_CLASS_NAME = /[a-z0-9](?:Tests?|Spec)\.[A-Za-z]+$/;
 const SKIP_MARK =
   /\b(?:it|test|describe|suite|context)\s*\.\s*(?:skip|todo|only|fixme|skipIf|failing)\b|\bx(?:it|describe|test|specify)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|["'`])|@(?:Ignore|Disabled)\b|@?pytest\.(?:mark\.)?(?:skip|skipif|xfail)\b|@unittest\.(?:skip|expectedFailure)|\b(?:t|b)\.Skip(?:f|Now)?\(|#\[ignore|\[(?:Ignore|Fact\(Skip)|\bself\.skipTest\(/;
 
+/** A line that checks something, in the test tools of common languages. */
+const CHECK_LINE = /\b(?:assert\w*|expect\w*|should\w*|verify\w*)\b|\brequire\.\w+\(|\b(?:t|b)\.(?:Error|Fatal|is|true|false|deepEqual|equal)\w*\(/i;
+
 /** True when a path looks like a test, a fixture or a recorded output, in any common language, by its name alone. Harnessify's own folders never do. Pure. */
 export function looksLikeTestFile(path: string): boolean {
   if (/^(?:runs|\.osa)\//.test(path)) return false;
@@ -35,7 +39,9 @@ export interface RepairedTestFile {
   readonly removed: number | null;
   /** Lines the repair added that switch a test off (`test.skip`, `@Disabled`, ...). */
   readonly skipMarks: number;
-  /** Named in an `After joining:` line of the plan: its change was to be expected. */
+  /** Lines the repair took away or replaced that check something (`assert`, `expect`, ...). */
+  readonly removedChecks: number;
+  /** Named in an `After joining:` line of the plan: a change was to be expected, but not one that makes the test check less (see {@link needsALook}). */
   readonly expected: boolean;
   readonly diff: string;
 }
@@ -86,13 +92,22 @@ export async function repairedTests(input: { readonly repoDir: string; readonly 
       added: lines(count?.[1]),
       removed: lines(count?.[2]),
       skipMarks: diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++") && SKIP_MARK.test(l)).length,
+      removedChecks: diff.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---") && CHECK_LINE.test(l)).length,
       expected,
       diff,
     });
   }
-  const rank = (t: RepairedTestFile): number => (t.expected ? 4 : 0) + (t.change === "deleted" ? 0 : t.skipMarks > 0 ? 1 : 2);
+  const rank = (t: RepairedTestFile): number => (needsALook(t) ? 0 : 4) + (t.change === "deleted" ? 0 : t.skipMarks > 0 ? 1 : 2);
   tests.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
   return { from, to, tests, others };
+}
+
+/**
+ * True for a changed test file that the plan's `After joining:` line does not explain: one it does not name, and one it names that was deleted, switched off or
+ * lost lines that check something. The waiting test is the only check that the halves fit, so naming it in the plan must not hide that it was made weaker. Pure.
+ */
+function needsALook(t: RepairedTestFile): boolean {
+  return !t.expected || t.change === "deleted" || t.skipMarks > 0 || t.removedChecks > 0;
 }
 
 function named(paths: readonly string[]): string {
@@ -103,7 +118,8 @@ function named(paths: readonly string[]): string {
 function headLine(t: RepairedTestFile): string {
   const size = t.added === null || t.removed === null ? "binary" : `+${String(t.added)} -${String(t.removed)}`;
   const skips = t.skipMarks === 0 ? "" : `, ${String(t.skipMarks)} added line${t.skipMarks === 1 ? "" : "s"} that switch${t.skipMarks === 1 ? "es" : ""} a test off`;
-  return `${t.path}: ${t.change === "deleted" ? "DELETED" : t.change}, ${size}${skips}`;
+  const checks = t.change === "deleted" || t.removedChecks === 0 ? "" : `, ${String(t.removedChecks)} line${t.removedChecks === 1 ? "" : "s"} that check${t.removedChecks === 1 ? "s" : ""} something removed or replaced`;
+  return `${t.path}: ${t.change === "deleted" ? "DELETED" : t.change}, ${size}${skips}${checks}`;
 }
 
 /** The reviewer's paragraph about the repair: every changed test file with its difference, the expected ones marked. Pure. */
@@ -119,7 +135,7 @@ export function repairedTestsNote(r: RepairedTests): string {
     );
     let left = ALL_DIFF_CHARS;
     for (const t of r.tests) {
-      lines.push(`- ${headLine(t)}${t.expected ? " (EXPECTED: the plan names it in an 'After joining:' line)" : ""}`);
+      lines.push(`- ${headLine(t)}${!t.expected ? "" : needsALook(t) ? " (the plan names it in an 'After joining:' line, but the plan does not ask for a test that checks less: judge it like one that is not expected)" : " (EXPECTED: the plan names it in an 'After joining:' line)"}`);
       const room = Math.max(0, Math.min(FILE_DIFF_CHARS, left));
       const shown = t.diff.slice(0, room).trimEnd();
       left -= shown.length;
@@ -131,9 +147,9 @@ export function repairedTestsNote(r: RepairedTests): string {
   return lines.join("\n");
 }
 
-/** One line for the person when the repair changed a test file the plan did not name, else null. Pure. */
+/** One line for the person when the repair changed a test file the plan did not name, or made one it names weaker; else null. Pure. */
 export function repairedTestsWarning(phase: number, r: RepairedTests): string | null {
-  const surprising = r.tests.filter((t) => !t.expected);
+  const surprising = r.tests.filter(needsALook);
   if (surprising.length === 0) return null;
   return `Phase ${String(phase)}: the repair after the two builders' work was joined changed test files: ${named(surprising.map(headLine))}. The reviewer was given each difference to check.`;
 }
@@ -148,6 +164,68 @@ export function joinedRepairNote(expected: readonly string[]): string {
     ...(expected.length > 0 ? [`The plan names these files for the time after joining, so changing them is expected where they record output or need both parts: ${named(expected)}. The rules above hold for them too.`] : []),
     "KStack lists every test file you change, with the difference, for the reviewer.",
   ].join(" ");
+}
+
+/** The tests that waited for the joining, as they are at a commit: those that nobody wrote (or that are empty), and those with a line that switches a test off. */
+export interface WaitedTests {
+  readonly missing: readonly string[];
+  readonly switchedOff: readonly string[];
+}
+
+/** Reads {@link WaitedTests} from git. A folder is there when it holds one file that is not empty. Letter case is ignored, as everywhere declarations are compared. */
+export async function waitedTests(repoDir: string, commit: string, waiting: readonly string[]): Promise<WaitedTests> {
+  if (waiting.length === 0) return { missing: [], switchedOff: [] };
+  // `<mode> blob <id> <size>\t<path>`, with paths from the project's folder.
+  const files = (await git(repoDir, ["ls-tree", "-r", "-l", "-z", commit])).split("\0").flatMap((line) => {
+    const m = /^\d+ blob [0-9a-f]+ +(\d+)\t([\s\S]+)$/.exec(line);
+    return m === null || m[1] === "0" ? [] : [m[2] as string];
+  });
+  const missing: string[] = [];
+  const switchedOff: string[] = [];
+  for (const path of waiting) {
+    const wanted = path.toLowerCase();
+    const found = files.filter((f) => f.toLowerCase() === wanted || f.toLowerCase().startsWith(`${wanted}/`));
+    if (found.length === 0) missing.push(path);
+    for (const file of found) if (looksLikeTestFile(file) && SKIP_MARK.test(await git(repoDir, ["cat-file", "blob", `${commit}:./${file}`]))) switchedOff.push(file);
+  }
+  return { missing, switchedOff };
+}
+
+/**
+ * The test-suite gate of joined work: a green test run counts as red while a test that waited for the joining is not there, because then the one check that the
+ * halves fit did not run. So the one repair turn has to write it, and work that still lacks it ends as not passed. `told` gets a sentence for the person, once.
+ */
+export function gateWithWaitedTests(gate: PhaseSuiteGate, repoDir: string, waiting: readonly string[], told: (sentence: string) => void): PhaseSuiteGate {
+  if (waiting.length === 0) return gate;
+  let said = "";
+  return {
+    ...(gate.sameCodeState !== undefined ? { sameCodeState: (a: string, b: string) => (gate.sameCodeState as NonNullable<PhaseSuiteGate["sameCodeState"]>)(a, b) } : {}),
+    ...(gate.willRun !== undefined ? { willRun: () => gate.willRun?.() === true } : {}),
+    verify: async (input) => {
+      const verdict = await gate.verify(input);
+      if (verdict.kind !== "passed" && verdict.kind !== "flaky") return verdict;
+      const { missing } = await waitedTests(repoDir, verdict.testedCommit, waiting);
+      if (missing.length === 0) return verdict;
+      const which = `${missing.length === 1 ? "the test file" : "the test files"} ${named(missing)}`;
+      const note = `The other tests passed, but the plan names ${which} for the time after joining, and nobody has written ${missing.length === 1 ? "it" : "them"}, so nothing checked that the two halves fit.`;
+      if (said !== note) told(`${note} KStack does not count that as passed.`);
+      said = note;
+      return { kind: "not_passed", testedCommit: verdict.testedCommit, result: "failed", entryId: verdict.entryId, logPath: null, baseline: "new", failedTests: missing, newFailures: missing, rerunNote: note, note, waitedMissing: missing };
+    },
+  };
+}
+
+/** The fix notice when only tests that waited for the joining are missing ({@link gateWithWaitedTests}). Pure. */
+export function missingTestsFixNote(missing: readonly string[], commit: string | null): string {
+  return (
+    `FIX NOTICE: KStack ran the project's test command at commit ${commit ?? "(unknown commit)"}. The tests that are there passed, but the plan names these test files for the time after joining and they are not there, or are empty: ${named(missing)}. ` +
+    "Write them now from the plan's own words and the contract between the parts, run them, fix the code where they show that the two halves do not fit, and commit. Do not change the test command or package.json scripts.test."
+  );
+}
+
+/** The reviewer's paragraph about waiting tests that the builder wrote switched off, or null. Pure. */
+export function switchedOffNote(files: readonly string[]): string | null {
+  return files.length === 0 ? null : `TESTS THAT WAITED, SWITCHED OFF: the plan has these test files run once the parts are joined, and KStack found lines in them that switch a test off: ${named(files)}. A green test run says nothing about such a test. Switch it on unless the plan's own words ask for it, run it, and report it.`;
 }
 
 /** For a reviewer who reads one part before the parts are joined. Pure. */
