@@ -1,6 +1,7 @@
 // What the first real build with KStack showed (docs/osa/FIRST_REAL_RUN.md): unittest was unknown, ordinary replies were reported as holding
 // passwords, and the summary spoke to a programmer.
 
+import { saidOnce } from "./plain-warnings.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -75,4 +76,14 @@ test("the summary is called KStack's, and what a person reads first holds no ids
   const plain = text.split("## For engineers")[0] as string;
   assert.ok(!plain.includes("D3_BUILD") && !plain.includes(ID) && !plain.includes(HEX40.slice(0, 12)), plain);
   assert.match(text, /## For engineers[\s\S]*D3_BUILD_COMPLETE_PRESENT/);
+});
+
+test("a warning that repeats is said once, with the count, in words for a person", () => {
+  const credential = (turn: number): string =>
+    `chat log: credential-shaped content detected in phase 1 turn ${String(turn)} (builder/claude, response entry). The matching text was replaced with a [redacted:...] marker in the log file.`;
+  const said = saidOnce([credential(1), "The check was switched off.", credential(2), credential(3), "The check was switched off."]);
+  assert.equal(said.length, 2);
+  assert.equal(said[0], "The check was switched off. (2 times)");
+  assert.match(said[1] ?? "", /password or key[^\n]*\(3 times\)[^\n]*nothing to do/);
+  assert.doesNotMatch(said.join(" "), /turn|entry|credential-shaped|technical/);
 });

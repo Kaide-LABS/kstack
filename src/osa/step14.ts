@@ -15,6 +15,7 @@
 //   (2) `phase-N-summary.md`  -- a plain-language note for the user: what was built, what was decided,
 //       what is uncertain. Written in layman terms, never trimmed engineering text.
 
+import { isCredentialWarning } from "./plain-warnings.ts";
 import { NO_QUESTIONS } from "./prompt-rules.ts";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
@@ -136,7 +137,7 @@ export async function gatherPhaseFacts(repoDir: string, runDispatchId: string, p
     changedFiles: changed,
     commitSubjects: subjects,
     problems: [...result.problems, ...extraProblems],
-    warnings: [...result.warnings],
+    warnings: result.warnings.filter((w) => !isCredentialWarning(w)), // said once for the whole run, see plain-warnings.ts
   };
 }
 
