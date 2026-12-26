@@ -25,11 +25,13 @@ import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
 import { UnclearedPartError } from "../osa/unstarted-parts.ts";
-import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { finishedMessage, stoppedMessage } from "./end-message.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
+import { setAsideWrittenSpec } from "../osa/spec-discussion-store.ts";
+import type { DiscussionChoice } from "../osa/process-level.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { runCancelScope, stopsInDoubt } from "../util/exec.ts";
@@ -51,7 +53,7 @@ import { forChat, wayOutOf } from "./chat-text.ts";
 import { claimFolder } from "./folder-claim.ts";
 import type { FolderClaim } from "./folder-claim.ts";
 import { CODE_LENGTH, EXAMPLE_CORRECTION, isRemark, isReplyWord, isRewrite, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem, speaksOfApproval } from "./prompt.ts";
-import type { ParsedPrompt } from "./prompt.ts";
+import type { ParsedPrompt, PlanReply } from "./prompt.ts";
 import { hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
 import { planUpdate, RunFollower, STAGE, textUpdate } from "./progress.ts";
 import type { AcpUsage, SendUpdate } from "./progress.ts";
@@ -133,8 +135,11 @@ function decides(text: string): boolean {
   const rest = readRoleWords(text).rest.trim();
   if (rest === "") return false;
   const gate = parseGateReply(rest).kind;
-  return gate === "approve" || gate === "example" || ["go", "too_early"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null;
+  return gate === "approve" || gate === "example" || ["go", "too_early", "debate"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null || readCarryOn(rest).kind === "debate";
 }
+
+/** A reply about a run that can be carried on before its spec is written: `continue without debate` is there what `go without debate` is at the plan. */
+const readCarryOn = (text: string): PlanReply => parsePlanReply(text.trim().replace(/^continue\b/i, "go"), []);
 
 /**
  * "**Who does what:** ...", from the roles the work will use (rolesAhead, or the plan's own). `specDone`: the plan, the research and the spec are written, so only
@@ -282,7 +287,10 @@ export class AcpSession {
       const problem = await this.modelProblem(turn, w);
       if (problem !== null) return this.note(problem);
       const specDone = status.spec_sha256 !== null;
-      const told = await this.choose(w.roles, specDone, false);
+      const debateBefore = specDone ? null : await this.debateLine(runId);
+      const rolesTold = await this.choose(w.roles, specDone, false);
+      const debateNow = specDone ? null : await this.debateLine(runId);
+      const told = [rolesTold, ...(debateNow !== null && debateNow !== debateBefore ? [debateNow] : [])].filter((t) => t !== "").join("\n\n");
       carryOn = parseContinue(w.rest);
       if (carryOn === null) return this.note(`${await this.whoNow(specDone)}${between(told)}Say \`continue\` to carry the run on.`);
       await this.say(`${await this.whoNow(specDone)}${between(told)}`.trim());
@@ -290,6 +298,11 @@ export class AcpSession {
     const hadBuild = built || this.record.approved_spec_sha256 !== null;
     const code = parseNewCode(p.text);
     if (code !== null) return this.newByCode(turn, code, p.files);
+    // Before the spec is written `continue` pays for the rest of the debate, so the debate can be switched here as it can at the plan.
+    const debatable = canCarryOn(status) && !built && status.spec_sha256 === null;
+    const word = debatable ? await this.debateReply(readCarryOn(p.text)) : null;
+    if (typeof word === "string") return this.note(`${word} Say \`continue\` to carry the run on.`);
+    if (word?.kind === "go" && carryOn === null && /debate/i.test(p.text)) carryOn = { acceptRisks: false };
     if (canCarryOn(status)) {
       if (carryOn !== null) {
         if (p.files.length > 0) return this.unusedFile(p.files, "`continue`");
@@ -301,7 +314,8 @@ export class AcpSession {
       // After a rejection the next message is a new request. After a stop it may be a remark typed while the run worked, so it starts nothing by itself.
       if (!NEW.test(p.text) && (!this.record.rejected || isReplyWord(p.text))) {
         const leave = hadBuild && !isReplyWord(p.text) ? `reply \`new ${this.offer(p)}\` to leave it and have a plan made from the message you just sent` : "start your message with `new:` to leave it and ask for something else";
-        return this.note(`This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
+        const debate = debatable ? await this.debateLine(runId) : null;
+        return this.note(`${debate === null ? "" : `${debate}\n\n`}This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
       }
     }
     return this.newRequest(turn, { ...p, text: p.text.replace(NEW, "") }, hadBuild);
@@ -422,8 +436,8 @@ export class AcpSession {
 
   // ---- stop 1: the plan ----
 
-  private async plan(turn: Turn, request: string, files: readonly string[], answers: Readonly<Record<string, string>>, chosen: ChosenRoles, words: RoleWords | null): Promise<Reply> {
-    const input = PlanInput.safeParse({ repo_dir: this.cwd, prompt: request, files, answers });
+  private async plan(turn: Turn, request: string, files: readonly string[], answers: Readonly<Record<string, string>>, chosen: ChosenRoles, words: RoleWords | null, discussion?: DiscussionChoice): Promise<Reply> {
+    const input = PlanInput.safeParse({ repo_dir: this.cwd, prompt: request, files, answers, ...(discussion !== undefined ? { discussion } : {}) });
     if (!input.success) throw new PromptProblem("That message is too long, or has too many files, for one request (40,000 characters and 20 files at most). Nothing was started.");
     await this.send(planUpdate(STAGE.plan));
     await this.say("Reading your request and writing a plan. This takes about a minute.");
@@ -447,10 +461,15 @@ export class AcpSession {
     const problem = await this.modelProblem(turn, { ...w, unknown: [...w.unknown, ...namesNotKnown(w.rest)] });
     if (problem !== null) return this.note(problem);
     const named = w.taken.length > 0;
-    const told = named ? await this.choose(w.roles, false, false) : "";
+    const debateBefore = named ? await this.debateLine(this.record.run_id as string) : null;
+    const rolesTold = named ? await this.choose(w.roles, false, false) : "";
+    // Other models can mean other debaters, or none: the line shown with the plan no longer holds then.
+    const debateNow = named ? await this.debateLine(this.record.run_id as string) : null;
+    const told = [rolesTold, ...(debateNow !== null && debateNow !== debateBefore ? [`${debateNow}`] : [])].filter((t) => t !== "").join("\n\n");
     const text = w.rest;
     if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${between(told)}Nothing was started yet. ${howPlan(startable)}`);
-    const reply = parsePlanReply(text, this.record.questions);
+    const reply = await this.debateReply(parsePlanReply(text, this.record.questions));
+    if (typeof reply === "string") return this.note(`${named ? `${await this.whoNow(false)}${between(told).trimEnd()}\n\n` : ""}${reply} ${howPlan(startable)}`);
     const files = [...new Set([...this.record.files, ...p.files])];
     const who = named ? `${await this.whoNow(false)}${between(told).trimEnd()}\n\n` : "";
     switch (reply.kind) {
@@ -481,11 +500,38 @@ export class AcpSession {
       // A go-ahead said with a change is not taken: the new plan is shown first, and ends with "say go".
       case "answers": {
         const answers = Object.fromEntries(Object.entries(reply.answers).map(([q, a]) => [q, a.replace(AND_GO, "")]));
-        return this.plan(turn, this.record.request, files, { ...this.record.answers, ...answers }, this.record.chosen_roles, w);
+        return this.plan(turn, this.record.request, files, { ...this.record.answers, ...answers }, this.record.chosen_roles, w, await this.saidOnDebate());
       }
       case "change":
-        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text.replace(AND_GO, "")}`, files, this.record.answers, this.record.chosen_roles, w);
+        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text.replace(AND_GO, "")}`, files, this.record.answers, this.record.chosen_roles, w, await this.saidOnDebate());
     }
+  }
+
+  /**
+   * Takes the person's word on the debate and keeps it with the run. `go without debate` goes on as a `go`; a word on the debate alone comes back as the text
+   * that answers it, and starts nothing.
+   */
+  private async debateReply(reply: PlanReply): Promise<Exclude<PlanReply, { kind: "debate" }> | string> {
+    if (reply.kind !== "debate") return reply;
+    const now = await chooseDiscussion(this.cwd, this.record.run_id as string, reply.choice, this.deps);
+    if (now === null) return "Nothing was started, and nothing was changed: KStack cannot read what it noted about the size of this task. Say what to change to have a new plan made.";
+    const line = now.line === null ? "" : `${now.line}\n\n`;
+    if (!reply.go) return `${line}Nothing was started yet.`;
+    if (line !== "") await this.say(line.trim());
+    return { kind: "go", code: null, bareYes: false };
+  }
+
+  /** What the person said about the debate for the plan that waits, so that a plan made again keeps it. */
+  private async saidOnDebate(): Promise<DiscussionChoice | undefined> {
+    const read = this.record.run_id === null ? null : await readProcessLevel(this.cwd, this.record.run_id);
+    return read?.kind === "ok" ? read.record.discussion_choice : undefined;
+  }
+
+  /** The line about the size of the task and the debate, with the words that change it, or null. */
+  private async debateLine(runId: string): Promise<string | null> {
+    const now = await discussionOfRun(this.cwd, runId, this.deps);
+    if (now === null || now.line === null) return null;
+    return `${now.line}${now.change === null ? "" : now.change === "off" ? " Say `no debate` to skip it." : " Say `debate` to have one."}`;
   }
 
   /** Whether the message being answered came late enough to be an answer to what was shown at `shown`. */
@@ -510,6 +556,8 @@ export class AcpSession {
     const safe = plan.safe_assumptions.filter((a) => !plan.research.includes(a));
     if (safe.length > 0) L.push(`**Other assumptions:**\n${quote(safe.map((a) => a.replace(/\s+/g, " ").trim()).join(" · "))}`);
     if (plan.warnings.length > 0) L.push(`**Warnings:**\n${quoteList(plan.warnings)}`);
+    const debate = await this.debateLine(plan.run_id);
+    if (debate !== null) L.push(debate);
     L.push(await this.costNotes(whoLine(plan.seats?.roles ?? null, this.record.chosen_roles, false, await this.lightRun()), "Research and the spec usually take 15 to 20 minutes."));
     if (words !== null && words.taken.length > 0) L.push(`Read as who does what, so not part of what is built: ${words.taken.map((t) => `\`${inline(t)}\``).join(", ")}. If it belongs to what you want built, put it in quotes.`);
     const doubted = words === null ? [] : [...words.unclear, ...words.kept];
@@ -570,12 +618,14 @@ export class AcpSession {
 
   /**
    * Has a spec that cannot be approved, because of what was taken out of it, written again. The research is kept. Without the saved state the pipeline does not
-   * use the old spec again; the file is only moved aside.
+   * use the old spec again; the file is only moved aside, and so is what a debate's writer wrote, which would be used again as well.
    */
   private async rewriteSpec(turn: Turn, status: StatusOutput): Promise<Reply> {
     await this.reject(status.run_id, status);
     const saved = `${osaDir(this.cwd)}/runs/${status.run_id}/resume-state.json`;
-    await rename(saved, `${saved}.refused-${randomUUID().slice(0, 8)}`);
+    const refused = `${saved}.refused-${randomUUID().slice(0, 8)}`;
+    await rename(saved, refused);
+    await setAsideWrittenSpec(this.cwd, status.run_id, `${refused}-spec`);
     return this.startSpec(turn);
   }
 
@@ -592,6 +642,9 @@ export class AcpSession {
     const review = ahead?.review ?? null;
     // The summary's line about the review was written with the spec. After roles were named since, it says what the build will do now.
     const current = review === null || !hasChoice(this.record.chosen_roles) ? summary : summary.map((l) => (l.startsWith("**Review:** ") ? `**Review:** ${describeIndependence(independenceOf(review.author, review.reviewer, classifyModel), review.author, review.reviewer)}` : l));
+    // Stopping at the approval adds to the project's memory, which the debaters read, so a spec written again after that comes with a new debate.
+    const debate = startable ? null : await discussionOfRun(this.cwd, status.run_id, this.deps);
+    const rewriteCalls = debate?.answer === "held" ? `${String(6 + debate.calls)} calls: the debate again, the spec` : "six calls: the spec";
     const L = [title, "This is the whole summary of the spec. What is in a quote bar comes from the plan and the spec, which AI tools wrote; KStack itself speaks only outside of it.", quoteSummary(current[0] === title ? current.slice(current[1] === "" ? 2 : 1) : current)];
     if (notes.length > 0) L.push(`**Notes:**\n${quote(notes.join("\n\n"))}`);
     if (risky) {
@@ -600,7 +653,7 @@ export class AcpSession {
     }
     if (startable && MARK.test(L.join())) L.push(HARMLESS_TEXT);
     L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes."));
-    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about six calls: the spec and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
+    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about ${rewriteCalls} and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
 
@@ -843,7 +896,8 @@ export class AcpSession {
     }
     const canContinue = !("refusal" in status) && canCarryOn(status);
     const how = !stopped ? "The run had already ended." : `Cancelled. ${stopsInDoubt() > turn.doubt ? NOT_SURE : "The AI tools were stopped."} Work already committed stays in the folder.`;
-    const told = await this.say(`${how} ${canContinue ? NEXT_AFTER_STOP : "This run cannot be carried on; send a new request to start again."}`);
+    const debate = canContinue && !turn.run?.building && status.spec_sha256 === null && (await discussionOfRun(this.cwd, f.runId, this.deps))?.answer === "held";
+    const told = await this.say(`${how} ${canContinue ? `${NEXT_AFTER_STOP}${debate ? " To carry it on without the debate of the AIs, reply `continue without debate`." : ""}` : "This run cannot be carried on; send a new request to start again."}`);
     if (told) await this.save({ end_told: true });
     return cancelled;
   }

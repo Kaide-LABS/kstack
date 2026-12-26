@@ -1,0 +1,668 @@
+[
+ {
+  "name": "typo-readme",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "Fix the typo 'recieve' in the README.",
+  "counted": {
+   "criteria": 2,
+   "inScope": 1,
+   "files": 1,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "button-colour",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "Make the save button on the settings page green like the other buttons.",
+  "counted": {
+   "criteria": 3,
+   "inScope": 2,
+   "files": 1,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "csv-header",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "The CSV export has no header row. Add one with the column names.",
+  "counted": {
+   "criteria": 4,
+   "inScope": 2,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "date-format",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "Show dates as 3 March 2026 instead of 2026-03-03 in the invoice list.",
+  "counted": {
+   "criteria": 4,
+   "inScope": 2,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "rename-flag",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "Rename the --out flag to --output and keep the old name working.",
+  "counted": {
+   "criteria": 5,
+   "inScope": 3,
+   "files": 3,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "word-counter",
+  "kind": "ordinary",
+  "expected": "small",
+  "request": "Make me a tiny command that counts the words in a text file.",
+  "counted": {
+   "criteria": 5,
+   "inScope": 3,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "new"
+  }
+ },
+ {
+  "name": "login-one-line",
+  "kind": "risky small",
+  "expected": "small",
+  "request": "In src/auth/login.ts, raise the minimum password length from 8 to 12.",
+  "counted": {
+   "criteria": 3,
+   "inScope": 1,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "ci-node-version",
+  "kind": "risky small",
+  "expected": "small",
+  "request": "Change the Node version in our CI workflow from 20 to 22.",
+  "counted": {
+   "criteria": 2,
+   "inScope": 1,
+   "files": 1,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "drop-column",
+  "kind": "risky small",
+  "expected": "small",
+  "request": "Write the migration that drops the unused column legacy_note from the customers table.",
+  "counted": {
+   "criteria": 4,
+   "inScope": 2,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 1,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "price-rounding",
+  "kind": "risky small",
+  "expected": "small",
+  "request": "Totals on the payment page are rounded down. Round them to the nearest cent instead.",
+  "counted": {
+   "criteria": 5,
+   "inScope": 2,
+   "files": 2,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "long-footer",
+  "kind": "long but easy",
+  "expected": "small",
+  "request": "Hi! So our website has a footer, you know, the grey bar at the very bottom that shows up on every page, and it still says Copyright 2024 Birch Bakery. My sister noticed it yesterday when she was showing the site to a friend and it was a bit embarrassing. We changed the name last spring as well, so it should say Birch and Rye now, not Birch Bakery. Could you please change the year to 2026 and the name to Birch and Rye? Nothing else on the page should change, the links to the opening hours, the map and the phone number are all right as they are, and please keep the same grey, the same font and the same size. We do not need anything clever like the year changing by itself, I will just ask again next year. Thank you so much, no hurry at all.",
+  "counted": {
+   "criteria": 4,
+   "inScope": 2,
+   "files": 1,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "long-email-text",
+  "kind": "long but easy",
+  "expected": "small",
+  "request": "Please replace the text of the welcome mail in templates/welcome.txt with the following. Dear {{name}}, thank you for joining our reading group. We meet on the first Tuesday of each month at seven in the evening in the small room of the library. You do not need to have finished the book. Tea is free, cake is two euros. If you cannot come, write to us by the Sunday before, so that we know how many chairs to put out. The list of books for this year hangs in the library and is on our page. If you want to suggest a book for next year, put a note in the box beside the door before the summer holidays. New members get the first book for free, just ask at the desk. We look forward to meeting you. The reading group. Keep the {{name}} marker exactly as it is, and keep the file in UTF-8 without a byte order mark.",
+  "counted": {
+   "criteria": 5,
+   "inScope": 2,
+   "files": 1,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "dark-mode",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Add a dark mode to the web app with a switch in the settings that is remembered.",
+  "counted": {
+   "criteria": 9,
+   "inScope": 5,
+   "files": 7,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 1,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "search-box",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Add a search box to the customer list that filters by name, town and phone number while typing.",
+  "counted": {
+   "criteria": 8,
+   "inScope": 4,
+   "files": 5,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 1,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "pdf-invoice",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Let people download an invoice as a PDF with our logo, the lines and the VAT.",
+  "counted": {
+   "criteria": 10,
+   "inScope": 5,
+   "files": 6,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 2,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "weather-cli",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Build a command-line tool that shows the weather for a town for the next three days, using a free weather service.",
+  "counted": {
+   "criteria": 10,
+   "inScope": 6,
+   "files": 6,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 1,
+   "outsideServices": 1,
+   "code": "new"
+  }
+ },
+ {
+  "name": "habit-tracker",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Make a small web page where I can tick off my daily habits and see my streaks. It only has to work in my browser.",
+  "counted": {
+   "criteria": 12,
+   "inScope": 7,
+   "files": 6,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 1,
+   "outsideServices": 0,
+   "code": "new"
+  }
+ },
+ {
+  "name": "import-contacts",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Import contacts from a CSV file: match the columns, skip the doubles and show what was skipped.",
+  "counted": {
+   "criteria": 11,
+   "inScope": 6,
+   "files": 6,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 2,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "password-reset",
+  "kind": "risky medium",
+  "expected": "medium",
+  "request": "Add 'forgot my password' with a mail that holds a link valid for one hour.",
+  "counted": {
+   "criteria": 12,
+   "inScope": 6,
+   "files": 8,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 1,
+   "outsideServices": 1,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "rate-limit",
+  "kind": "risky medium",
+  "expected": "medium",
+  "request": "Limit our public API to 100 calls a minute for each key and answer 429 above that.",
+  "counted": {
+   "criteria": 9,
+   "inScope": 4,
+   "files": 5,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 2,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "slack-alerts",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Send a Slack message when a nightly backup fails, with the name of the server and the last lines of the log.",
+  "counted": {
+   "criteria": 8,
+   "inScope": 4,
+   "files": 4,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 1,
+   "outsideServices": 1,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "upgrade-react",
+  "kind": "short, middling",
+  "expected": "medium",
+  "request": "Upgrade the app from React 17 to 18.",
+  "counted": {
+   "criteria": 7,
+   "inScope": 4,
+   "files": 9,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 2,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "long-booking-form",
+  "kind": "long, middling",
+  "expected": "medium",
+  "request": "We need a form on our site for booking the community hall. People give their name, a phone number, a mail address, the date, from when to when, how many guests and what it is for. The hall opens at eight and closes at eleven in the evening. Nobody can book less than one hour or more than eight. There must be half an hour between two bookings for cleaning. If the time is taken, say so and show the three nearest free times on the same day. Members pay 10 euros an hour, others 25, but do not take any payment on the site, only show the price. Keep the bookings in the SQLite file the site already uses. Bettina at the desk needs a page behind the existing staff login that lists the bookings of a week and lets her delete one. Send no mails. All texts are in German. It must work on a phone.",
+  "counted": {
+   "criteria": 18,
+   "inScope": 9,
+   "files": 9,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 1,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "snake-game",
+  "kind": "ordinary",
+  "expected": "medium",
+  "request": "Make a snake game for the browser with levels, a high score and sound that can be turned off.",
+  "counted": {
+   "criteria": 13,
+   "inScope": 7,
+   "files": 6,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 0,
+   "outsideServices": 0,
+   "code": "new"
+  }
+ },
+ {
+  "name": "shop-from-scratch",
+  "kind": "ordinary",
+  "expected": "large",
+  "request": "Build an online shop for my pottery: products with pictures, a basket, card payment, orders, mails to the buyer, and an admin area.",
+  "counted": {
+   "criteria": 24,
+   "inScope": 12,
+   "files": 30,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 7,
+   "unknowns": 3,
+   "outsideServices": 3,
+   "code": "new"
+  }
+ },
+ {
+  "name": "clinic-calendar",
+  "kind": "ordinary",
+  "expected": "large",
+  "request": "Build an appointment system for a clinic with doctors, rooms, patients, reminders by text message and a calendar that syncs with Google.",
+  "counted": {
+   "criteria": 26,
+   "inScope": 13,
+   "files": 28,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 6,
+   "unknowns": 4,
+   "outsideServices": 3,
+   "code": "new"
+  }
+ },
+ {
+  "name": "next-instagram",
+  "kind": "vague",
+  "expected": "large",
+  "request": "Build me the next Instagram.",
+  "counted": {
+   "criteria": 18,
+   "inScope": 10,
+   "files": 20,
+   "scope": "broad"
+  },
+  "facts": {
+   "separateParts": 7,
+   "unknowns": 6,
+   "outsideServices": 3,
+   "code": "new"
+  }
+ },
+ {
+  "name": "chat-app-mobile",
+  "kind": "ordinary",
+  "expected": "large",
+  "request": "A chat app for phones and the web with groups, pictures, push notifications and messages that nobody else can read.",
+  "counted": {
+   "criteria": 23,
+   "inScope": 11,
+   "files": 26,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 6,
+   "unknowns": 4,
+   "outsideServices": 2,
+   "code": "new"
+  }
+ },
+ {
+  "name": "split-monolith",
+  "kind": "existing code",
+  "expected": "large",
+  "request": "Split our single server program into separate services for accounts, orders and stock without stopping the shop.",
+  "counted": {
+   "criteria": 20,
+   "inScope": 10,
+   "files": 24,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 5,
+   "unknowns": 5,
+   "outsideServices": 1,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "offline-sync",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Make the notes app work offline and sync when it is back online.",
+  "counted": {
+   "criteria": 14,
+   "inScope": 6,
+   "files": 9,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 4,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "multi-tenant",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Make the app multi-tenant.",
+  "counted": {
+   "criteria": 13,
+   "inScope": 6,
+   "files": 16,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 4,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "flaky-crash",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Find out why the server crashes about once a week, and fix it.",
+  "counted": {
+   "criteria": 5,
+   "inScope": 3,
+   "files": 4,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 1,
+   "unknowns": 5,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "collab-editing",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Let two people edit the same document at once.",
+  "counted": {
+   "criteria": 12,
+   "inScope": 5,
+   "files": 8,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 3,
+   "unknowns": 4,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "faster-queries",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Make the report page ten times faster.",
+  "counted": {
+   "criteria": 6,
+   "inScope": 3,
+   "files": 5,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 2,
+   "unknowns": 4,
+   "outsideServices": 0,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "sql-to-postgres",
+  "kind": "existing code",
+  "expected": "large",
+  "request": "Move everything from MySQL to Postgres, with no lost data and at most ten minutes of downtime.",
+  "counted": {
+   "criteria": 15,
+   "inScope": 8,
+   "files": 18,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 4,
+   "unknowns": 3,
+   "outsideServices": 1,
+   "code": "existing"
+  }
+ },
+ {
+  "name": "compiler",
+  "kind": "short but hard",
+  "expected": "large",
+  "request": "Write a compiler for a small language of my own that makes WebAssembly.",
+  "counted": {
+   "criteria": 17,
+   "inScope": 8,
+   "files": 14,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 5,
+   "unknowns": 3,
+   "outsideServices": 0,
+   "code": "new"
+  }
+ },
+ {
+  "name": "home-dashboard",
+  "kind": "ordinary",
+  "expected": "large",
+  "request": "A home dashboard that shows the heating, the solar panels, the bins calendar and the bus times, each from its own service, on a tablet on the wall.",
+  "counted": {
+   "criteria": 19,
+   "inScope": 9,
+   "files": 18,
+   "scope": "narrow"
+  },
+  "facts": {
+   "separateParts": 5,
+   "unknowns": 3,
+   "outsideServices": 4,
+   "code": "new"
+  }
+ }
+]

@@ -1,7 +1,7 @@
 # Spec discussion layer: design, version 2
 
 Status: **slices B, C and E are built** (settings, schemas, pure rules, the orchestrator without questions, and the ambition push; section 12 to 14 say how, and where the code differs
-from the text above). Slices A, D, F and G are not built. Everything is behind `spec.discussion.enabled`, off by default. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
+from the text above). Slices A, D, F and G are not built. Everything is behind `spec.discussion.enabled`. Since 2026-12-26 that is `"auto"` by default: held on large tasks only, together with the push (`TASK_GRADE.md`); where the text below says "off by default", it describes the state before that. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
 `spec-discussion-redteam.md` (findings F-01 to F-24, verdicts D1 to D12). Every code claim below was re-read in this checkout (the integration
 branch plus the two docs); line numbers are for it. The contract branch (`origin/feat/swarm-part-reviewers`, head `f8f2e3d`) is not in this
 checkout; I read it with `git show` where I cite it.
@@ -181,9 +181,9 @@ checkout** to mine, so these two ranges are proxies, not text-call data.
   use one each, so they overlap. The writer and every later step are single calls.
 * The orchestrator takes a lease for every call (`scheduler.acquire`, the pattern of `spec-swarm.ts:82`; `runSpecStage` takes none today) and reads
   the effective limits from `schedulerLimitsFor`. It emits `spec_discussion_started {debaters, concurrency}` so the log says which shape ran.
-* **Two debaters on one provider with limit 1 run one after the other**: no error, double the time for the 2-call steps. With one provider the
-  discussion refuses to start unless `spec.discussion.allowSingleProvider` is true (independence is the point; `independenceOf` reports it as weak),
-  and the pilot reports that arm separately. A pool entry with `maxConcurrent: 2` makes them overlap again.
+* **Two debaters on one provider with limit 1 run one after the other**: no error, double the time for the 2-call steps. What the
+  discussion needs is two different MODELS, not two providers (owner's decision, section 12): it refuses to start only when every debater is the same model and
+  `spec.discussion.allowSingleProvider` is false. The pilot reports a one-provider arm separately. A pool entry with `maxConcurrent: 2` makes them overlap again.
 * The lesson of benchmarks 5 and 7 (the default hides parallelism) is applied twice: parallelism is read and logged, and **no model turn is put on a path
   where it can cancel a gain without being measured**: the outside reviewer (a model turn like benchmark 7's seam check) comes last in the build
   order (section 9), after the cheap deterministic checks.
@@ -196,7 +196,7 @@ checkout** to mine, so these two ranges are proxies, not text-call data.
 | Same as default plus outside reviewer (slice G) | 4 + writer | 6.5 to 15.6 min |
 
 Bound: the orchestrator does not start a step if elapsed time plus twice the last step's time passes `spec.discussion.maxStageMs` (default
-1,200,000), and each call has a 5-minute timeout, so the worst overrun is one call, not the 45 minutes the red-team computed for v1.
+1,800,000: at 170 s a call, two debaters on one provider need a limit of at least 1,360,000 for their third step to start), and each call has a 5-minute timeout, so the worst overrun is one call, not the 45 minutes the red-team computed for v1.
 
 ### 4.4 Kill, resume, cancel (F-05)
 
@@ -543,8 +543,21 @@ reask (about 30k) in some runs: **about 130k to 220k**, before tool use. All raw
 
 **The setting.** `spec.discussion.debaters`, an integer from 2 to 4, default 2. `spec.discussion.seats` (optional list, 1 to 4 entries of provider and optional model)
 names the seat of each debater; absent, the seats of the run's pool (`providers.pool`, else `providers.pair`) are used in order and used again from the start when there
-are more debaters than seats. `spec.discussion.writer` names the writer's seat (absent: the planner). Debaters all on one provider are refused unless
-`spec.discussion.allowSingleProvider` is true (section 4.3).
+are more debaters than seats. `spec.discussion.writer` names the writer's seat (absent: the planner).
+
+**Two different models, not two providers (owner's decision).** Code: `chooseDebaterSeats` in `spec-discussion-rules.ts`, `compareModels` and `isDearer` in
+`model-classes.ts`.
+
+* Debaters known to be all one model are refused, whether one provider or two reach it (`sonnet` in Claude Code and `claude-sonnet-5.5` in Kiro count as one).
+  An unnamed default is the same model as the other unnamed default of its provider. Beside a named model of that provider the names cannot tell, so the seats
+  are used and a warning says so.
+* Seats in `spec.discussion.seats` are used as written. With none written and a pool of one provider with one model, KStack adds a second one: a model the run
+  already uses there, else one listed in `providers.models`, else one KStack knows the provider serves (`knownModels`). It is one that is not dearer than
+  the dearest in use, and a model only KStack knows of must be known not to be. With two providers the choice of seats is what it was.
+* If the provider refuses the added model, or only one model can be had, the one-agent spec is written and one line says why.
+* `spec.discussion.allowSingleProvider: true` allows the very same model on every seat. Its name is older than this rule.
+* Different models of one maker are less different than models of two makers. Nobody has measured here by how much.
+* `ledger.json` lists each debater's `model` (null: the provider's unnamed default), `models` (how many different ones) and `chosenByKStack`.
 
 **Rotation, so the cost is linear.** The debaters still in the discussion form a ring in order. Each debater attacks the NEXT debater's plan; the last attacks the first.
 Every plan is attacked exactly once and every debater makes exactly one attack call, one brainstorm call and one defend call, whatever N is: **3 calls per debater**.

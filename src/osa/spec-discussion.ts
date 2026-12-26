@@ -14,13 +14,13 @@
 
 import { RunCancelledError, StageError } from "../domain/errors.ts";
 import type { Seat } from "../domain/independence.ts";
-import { resolvePool } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { currentRunCancelled } from "../util/exec.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson, redactText } from "../util/redact.ts";
 import { readFile, writeFile } from "node:fs/promises";
+import { debaterSeatsFor, seatWithModel } from "./debater-seats.ts";
 import { plannerSeatOf, seatKey } from "./seats.ts";
 import { findSpecDirectives } from "./untrusted.ts";
 import type { SurplusBrace } from "./surplus-brace.ts";
@@ -50,7 +50,7 @@ import {
   attackTarget,
   capDiscussionAssumptions,
   checkWrittenSpec,
-  chooseDebaterSeats,
+  countDifferentModels,
   debaterLabel,
   describeChecks,
   discussionCriteria,
@@ -61,10 +61,12 @@ import {
   settledForChecks,
   type AttackRecord,
   type DebaterBoard,
+  type DebaterSeats,
   type PointSettlement,
 } from "./spec-discussion-rules.ts";
 import { buildAttackPrompt, buildBrainstormPrompt, buildDebatePrefix, buildDefendPrompt, buildWriterSections, retryNote, type DebateContext } from "./spec-discussion-prompts.ts";
-import { DiscussionStore, promptHash, specDiscussionDirRel } from "./spec-discussion-store.ts";
+import { DiscussionStore, promptHash, specDiscussionDirRel, researchOfDebate } from "./spec-discussion-store.ts";
+import type { DebateResearch } from "./spec-discussion-store.ts";
 import { compareMoves, parsePushedBrainstorm, storedPushedBrainstorm, type PushedBrainstorm } from "./spec-discussion-push-reply.ts";
 
 /** Paper figure for what the ambition push's fields add to one brainstorm reply, in tokens. Not measured. */
@@ -81,6 +83,8 @@ export interface SpecDiscussionInput extends SpecStageInput {
   readonly usageTotal: () => number;
   /** The slot limit of each provider, as the scheduler was built with it (`schedulerLimitsFor`). Only used to report how many calls can overlap. Absent = one per provider. */
   readonly limits?: Partial<Record<ProviderId, number>>;
+  /** Stands for the research findings (see researchOfDebate): a debate that is carried on keeps the research it began with while this is the same. Absent = always the research given here. */
+  readonly researchKey?: string;
   /** Test seam: the clock. Default `Date.now`. */
   readonly now?: () => number;
   /** Test seam: how long after a call's own timeout the discussion stops waiting for it. Default 5000 ms. */
@@ -215,32 +219,38 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   };
   const stepLog: { step: string; calls: number; replayed: number; tokens: number; ms: number }[] = [];
   let stoppedEarly: string | null = null;
+  // Which models debated, for the ledger: set once the seats are chosen.
+  let chosen: DebaterSeats = { seats: [], providers: 0, models: 0, picked: null, pickedDearer: null, refusal: null, warnings: [] };
+  let pickedKey: string | null = null;
+  let active: number[] = [];
+  /** Each debater with the model it was asked for; null = the provider's own default, which nobody named. */
+  const debaterRecord = (): Record<string, unknown>[] => chosen.seats.map((s, n) => ({ debater: debaterLabel(n), seat: seatKey(s), model: s.model, active: active.includes(n) }));
 
   const fallbackWith = async (reason: string, ledger: Record<string, unknown> = {}): Promise<DiscussionFallback> => {
     const wasted = Math.max(0, i.usageTotal() - startTokens);
     await i.events.emit("spec_discussion_fallback", { reason, wastedTokens: wasted, calls: stats.calls, replayed: stats.replayed });
     warnings.push(`The spec discussion could not give a spec (${reason}), so the one-agent spec was written instead. The discussion spent about ${String(wasted)} tokens.`);
-    if (store.started || stats.calls > 0) await store.writeJson("ledger.json", { outcome: "fallback", reason, wastedTokens: wasted, dropped, refusals: refusalLog, ignoredFields: ignoredLog, steps: stepLog, calls: stats.calls, ...ledger });
+    if (store.started || stats.calls > 0) await store.writeJson("ledger.json", { outcome: "fallback", reason, debaters: debaterRecord(), models: chosen.models, chosenByKStack: pickedKey, wastedTokens: wasted, dropped, refusals: refusalLog, ignoredFields: ignoredLog, steps: stepLog, calls: stats.calls, ...ledger });
     return { kind: "fallback", reason, notesDir: store.started ? store.dirRel : null, warnings, wastedTokens: wasted };
   };
 
   if (cfg === undefined || !cfg.enabled) return fallbackWith("the spec discussion is not enabled");
 
   // ---- seats and the start-up check ----
-  const pool = resolvePool(i.config, { pair: i.config.providers.pair, seatModels: i.config.providers.seatModels });
-  const explicit: Seat[] | undefined = cfg.seats?.map((s) => ({ provider: s.provider, model: s.model ?? null }));
-  const chosen = chooseDebaterSeats({ count: cfg.debaters, explicit, pool, allowSingleProvider: cfg.allowSingleProvider });
+  chosen = debaterSeatsFor(i.config, cfg);
   if (chosen.refusal !== null) return fallbackWith(chosen.refusal);
-  warnings.push(...chosen.warnings);
-  const modelFor = (s: Seat): string | null => s.model ?? i.config.providers.modelOverrides?.[s.provider] ?? null;
-  const seats = chosen.seats;
+  const modelFor = (s: Seat): string | null => seatWithModel(i.config, s).model;
+  const { seats, picked } = chosen;
+  pickedKey = picked === null ? null : seatKey(picked);
+  // Kept back when KStack chose a model: if the provider refuses that model there was no discussion, and the fallback's one line says all of it.
+  if (picked === null) warnings.push(...chosen.warnings);
+  const given: DebateResearch = { reportMarkdown: i.reportMarkdown, flaggedClaims: i.flaggedClaims, docs: i.docs };
+  const researched = i.researchKey === undefined ? given : await researchOfDebate(i.repoDir, i.runId, i.researchKey, given);
   const ctx: DebateContext = {
     runId: i.runId,
     prdMarkdown: i.prdMarkdown,
     acceptanceCriteria: i.acceptanceCriteria,
-    reportMarkdown: i.reportMarkdown,
-    docs: i.docs,
-    flaggedClaims: i.flaggedClaims,
+    ...researched,
     extraSections: i.extraSections ?? [],
     shape: i.shape ?? { builderTurns: 2, parts: 2, requireFiles: false },
   };
@@ -260,6 +270,8 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     debaters: seats.length,
     seats: seats.map(seatKey),
     providers: chosen.providers,
+    models: chosen.models,
+    ...(pickedKey !== null ? { chosen_by_kstack: pickedKey } : {}),
     concurrency,
     estimate_tokens: estimate.total,
     estimate_per_extra_debater: estimate.perExtraDebater,
@@ -381,7 +393,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   };
 
   const boards = new Map<number, DebaterBoard>();
-  let active = seats.map((_, n) => n);
+  active = seats.map((_, n) => n);
   const drop = async (step: StepName, debater: number, reason: string): Promise<void> => {
     active = active.filter((d) => d !== debater);
     boards.delete(debater);
@@ -445,8 +457,18 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     });
     await i.events.emit("spec_discussion_moves", { debaters: kept.map((k) => k.debater), points: compare });
   }
-  const noPair1 = needTwo();
-  if (noPair1 !== null) return fallbackWith(noPair1);
+  // On one provider a model that cannot be had leaves the other one talking to itself: no debate. With two providers the discussion goes on, as it always did.
+  const oneModelLeft = (): string | null => {
+    const left = active.map((d) => seats[d] as Seat);
+    if (chosen.providers > 1 || cfg.allowSingleProvider || countDifferentModels(left) > 1) return null;
+    return `the debaters that are left are all the same model, ${seatKey(left[0] as Seat)} (${dropped.map((d) => `${d.debater} dropped at ${d.step}: ${d.reason}`).join("; ")})`;
+  };
+  const noPair1 = needTwo() ?? oneModelLeft();
+  if (noPair1 !== null) {
+    const pickedLost = picked !== null && !active.some((d) => seats[d] === picked);
+    return fallbackWith(pickedLost ? `KStack chose ${seatKey(picked)} as the second model by itself, and it gave no usable plan; ${noPair1}`.replace(/\s+/g, " ") : noPair1);
+  }
+  if (picked !== null) warnings.push(...chosen.warnings);
 
   const attacks: AttackRecord[] = [];
 
@@ -574,7 +596,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   const tokensBeforeWriter = i.usageTotal();
   let spec: SpecStageResult;
   try {
-    spec = await runSpecStage({ ...i, seat: writerSeatFull, extraSections: [...(i.extraSections ?? []), ...sections], textCall: writerCall });
+    spec = await runSpecStage({ ...i, ...researched, seat: writerSeatFull, extraSections: [...(i.extraSections ?? []), ...sections], textCall: writerCall });
   } catch (err) {
     if (err instanceof RunCancelledError) throw err;
     if (!(err instanceof StageError)) throw err;
@@ -607,7 +629,9 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   const tokensTotal = Math.max(0, i.usageTotal() - startTokens);
   await store.writeJson("ledger.json", {
     outcome: "written",
-    debaters: seats.map((s, n) => ({ debater: debaterLabel(n), seat: seatKey(s), active: active.includes(n) })),
+    debaters: debaterRecord(),
+    models: chosen.models,
+    chosenByKStack: pickedKey,
     writer: seatKey(writerSeatFull),
     dropped,
     refusals: refusalLog,
@@ -622,7 +646,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     calls: stats.calls,
     replayedCalls: stats.replayed,
   });
-  await i.events.emit("spec_discussion_done", { debaters: active.length, calls: stats.calls, replayed_calls: stats.replayed, tokens: tokensTotal, elapsed_ms: now() - startedAt, criteria: criteria.lines.length, stopped_early: stoppedEarly });
+  await i.events.emit("spec_discussion_done", { debaters: active.length, seats: active.map((d) => seatKey(seats[d] as Seat)), calls: stats.calls, replayed_calls: stats.replayed, tokens: tokensTotal, elapsed_ms: now() - startedAt, criteria: criteria.lines.length, stopped_early: stoppedEarly });
   return { kind: "written", spec: final, notesDir: specDiscussionDirRel(i.runId), warnings, criteriaLines: criteria.lines };
 }
 
