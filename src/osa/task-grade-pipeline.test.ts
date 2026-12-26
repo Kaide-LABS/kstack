@@ -107,7 +107,10 @@ test("off: no grade is asked for, kept or shown, whatever the model answers; the
     assert.doesNotMatch(r.recordText, /task_grade|discussion_choice/);
     assert.doesNotMatch(r.tldr, /Task size|debate/);
   }
-  assert.deepEqual(volunteered.purposes, off.purposes);
+  // The research calls run side by side, so only their set is fixed; the others come in a fixed order.
+  const inOrder = (p: readonly string[]): string[] => p.filter((x) => !x.startsWith("research:"));
+  assert.deepEqual(inOrder(volunteered.purposes), inOrder(off.purposes));
+  assert.deepEqual([...volunteered.purposes].sort(), [...off.purposes].sort());
   assert.equal(volunteered.report.spec_gate?.spec_gate_sha256, off.report.spec_gate?.spec_gate_sha256);
 });
 
