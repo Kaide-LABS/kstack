@@ -10,7 +10,7 @@ Answers `BETTER_CUT_REVIEW.md` (branch `review/better-cut`). `main` at `ebdd51a`
 5. **The red Windows test.** The log shows that `continue` went on although a part set up before the kill had not been cleared away; the clearing swallowed every error. Runs 51794822816 and 51800490777 show the same, for one part or both. Now a failed step is tried again (6 tries, about 6 s; a try over 10 s is not repeated). If it still fails, KStack says which part and why, and builds nothing, so no builder is paid for. The test itself is unchanged.
 6. The paid trial in `BETTER_CUT.md` is marked as dropped by the owner.
 
-**How it was shown.** Nine tests fail with the old code and pass now (paths, names, wording, `osa_build`, a part branch that git will not delete, in the real ACP app too). Two more, for a folder or lock held for a moment, were added with the repair. Eleven hostile reasons of 400,000 characters: under 0.1 s each. Types pass. Full suite in two halves side by side: 4297 tests, 0 failed, 46 skipped.
+**How it was shown.** Nine tests fail with the old code and pass now (paths, names, wording, `osa_build`, a part branch that git will not delete, in the real ACP app too). Two more cover a folder or a lock held for a moment (not shown to fail on the old code). Twelve hostile reasons of 400,000 characters: under 0.1 s each. Types pass. Full suite in two halves side by side: 4297 tests, 0 failed, 46 skipped.
 
 **Online:** run 51960037398 on `dd3b887` is **green**: Ubuntu, all three Windows groups and the test manifest. The kill test with several builders passed.
 
