@@ -28,7 +28,7 @@ async function project(t: { after: (fn: () => Promise<void>) => void }, testFile
 }
 
 test("Windows: the runner passes a project whose pinned command is npm test", { timeout: 90_000, skip: SKIP }, async (t) => {
-  const dir = await project(t, 'console.log("OSA-NPM-PASS-MARKER");\n');
+  const dir = await project(t, 'console.log("OSA-NPM-PASS-MARKER\\n# pass 1");\n');
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: npmPin(), kind: "baseline", phase: 0, phaseRunId: null });
   const log = await readFile(join(dir, outcome.entry.output_log ?? "missing.log"), "utf8");
   assert.equal(outcome.entry.result, "passed", log);

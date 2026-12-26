@@ -290,18 +290,19 @@ test("npm: Windows runs npm-cli through node with the pinned arguments; elsewher
   }
 });
 
-test("Windows: a real npm test whose script is node --version passes", { timeout: 90_000, skip: process.platform !== "win32" }, async (t) => {
+test("Windows: a real npm test whose script is node --version runs, and is not a pass because it runs no test", { timeout: 90_000, skip: process.platform !== "win32" }, async (t) => {
   const dir = await repo(t);
   await npmProject(dir, "node --version");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor(["npm", "test"], 80_000), kind: "baseline", phase: 0, phaseRunId: null });
   const log = await readFile(join(dir, outcome.entry.output_log ?? "missing.log"), "utf8");
-  assert.equal(outcome.entry.result, "passed", log);
+  assert.equal(outcome.entry.exit_code, 0, log);
+  assert.equal(outcome.entry.result, "no_tests", log);
 });
 
 test("Windows: a bare program name that resolves to a .cmd shim runs the shim, which finds its sibling script through %~dp0", { timeout: 60_000, skip: process.platform !== "win32" }, async (t) => {
   const dir = await repo(t);
   const bin = await scratch(t);
-  await writeFile(join(bin, "tool-script.js"), 'console.log("OSA-SHIM-MARKER-OK");\n', "utf8");
+  await writeFile(join(bin, "tool-script.js"), 'console.log("OSA-SHIM-MARKER-OK\\n# pass 1");\n', "utf8");
   await writeFile(join(bin, "tool.cmd"), '@echo off\r\nnode "%~dp0tool-script.js"\r\n', "utf8");
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
   const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
