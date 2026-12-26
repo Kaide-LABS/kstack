@@ -28,6 +28,16 @@ async function git(repoDir: string, args: readonly string[], extra: { readonly e
   return runProcess({ command: "git", args, cwd: repoDir, timeoutMs: GIT_TIMEOUT_MS, ...extra });
 }
 
+/**
+ * A copy of git's index to work in. git takes a file for unchanged when size and times are as the index notes them, unless the file is not older than the
+ * index itself; a copy is newer than the original, so an edit of the same size saved in the second in which git wrote the index would pass as unchanged.
+ * The copy is therefore dated to the first second of 1970: git then compares the content of every file.
+ */
+export async function copyIndex(repoDir: string, to: string): Promise<void> {
+  await copyFile(await gitPathOf(repoDir, "index"), to);
+  await utimes(to, 1, 1);
+}
+
 /** The folder of the repository's main checkout, from any of its worktrees. */
 export async function mainFolder(repoDir: string): Promise<string> {
   const r = await git(repoDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -686,7 +696,7 @@ export async function uncommittedPaths(repoDir: string, excludeDirs: readonly st
     };
     // A copy of the real index keeps git's stat cache, so unchanged files are not re-hashed; without one, start from HEAD.
     try {
-      await copyFile(await gitPathOf(repoDir, "index"), indexFile);
+      await copyIndex(repoDir, indexFile);
     } catch {
       await step(["read-tree", base]);
     }
@@ -934,7 +944,7 @@ export async function projectIndex(repoDir: string): Promise<ProjectIndex | null
   };
   const remove = (): Promise<void> => rm(scratch, { recursive: true, force: true });
   try {
-    await copyFile(await gitPathOf(repoDir, "index"), env.GIT_INDEX_FILE);
+    await copyIndex(repoDir, env.GIT_INDEX_FILE);
     await step(["reset", "--quiet", "--", ...OUTSIDE_PROJECT], { env });
   } catch (err) {
     await remove();

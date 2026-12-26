@@ -93,8 +93,10 @@ that you were not shown at the approval does not run.
 **When a turn is done again**, Harnessify puts the project back to how it was before that turn. Changes of yours may have gone into that turn's commit, so
 what is taken away, files and commits, is first kept as one commit under `refs/kstack/kept/`, and the run's warnings show the line that brings it back
 (`git cherry-pick --no-commit`, which also brings back the AI tool's rejected work and refuses to write over a change that is not committed). It stops
-instead, and changes nothing, while a merge, rebase, cherry-pick or revert is unfinished, when you edited a file that git was told not to look at, or when
-it cannot keep the files. A file that git still does not know, or ignores, is left where it is, and is kept only if a file has to be written in its place. Inside a
+instead, and resets nothing, while a merge, rebase, cherry-pick or revert is unfinished, when you edited or deleted a file that git was told not to look
+at, when a git repository of your own stands where a file has to go, when you have switched to another branch since the build started, or when it cannot
+keep the files. The turn done again usually writes the same files, so the line often ends in conflicts; `git show <ref>:<file>` shows a kept file as it
+was. Where git would write a file with other line ends than it had, the warning says so and shows how to get the exact bytes. A file that git still does not know, or ignores, is left where it is, and is kept only if a file has to be written in its place. Inside a
 submodule nothing is changed. Not covered: a change made in the moment between keeping and putting back; and if you press Stop while the turn is being
 done again, the line may not be shown (`git for-each-ref refs/kstack/kept` lists what was kept). Harnessify never removes these refs
 (`git update-ref -d <name>` does), an ordinary `git push` does not send them, and they hold copies of your files.
