@@ -1958,6 +1958,11 @@
       "seconds": 0.53,
       "reason": "measured"
     },
+    "src/util/secret-shapes.test.ts": {
+      "tier": "fast",
+      "seconds": 0.6,
+      "reason": "measured"
+    },
     "src/util/repo-template.test.ts": {
       "tier": "fast",
       "seconds": 0.12,

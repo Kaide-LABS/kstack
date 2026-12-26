@@ -67,6 +67,18 @@ export function isTokenTalk(name: string, before: string, value: string, after: 
   return counts && (COUNTED_ALONE.test(value) || beginsSentence(value, after));
 }
 
+/** `design tokens: colors, spacing`: the named values of a design (colours, sizes). Only words, or a colour (`#ff8800`): anything with another digit in it stays hidden. */
+export function isDesignTalk(before: string, name: string, value: string): boolean {
+  return /^tokens?$/i.test(name) && /(?<![A-Za-z])(?:design|theme|css|style|colou?r|spacing|typography)[ -]$/i.test(before) && /^(?:[a-z]+(?:[-/,][a-z]+)*|#[0-9a-f]{3,8})[,;.]?$/i.test(value);
+}
+
+/** `tokens[i]`, `args[0]`, `config["`: an item of a list or a map with a name of its own. `after`: the text behind it, for `tokens[i + 1]` and `config["password"]`. */
+export function isListItem(value: string, after: string): boolean {
+  const m = /^(?:this\.)?[A-Za-z_$]*(?:s|v|list|map|config|options|store|data)\[([A-Za-z_$.]{0,40}|\d{1,4})(\][!;,)]*)?$/i.exec(value);
+  if (m === null) return false;
+  return m[2] !== undefined ? m[1] !== "" : m[1] === "" ? /^["'][^"'\n]{1,60}["']\]/.test(after) : /^[ \t]*[-+*%][ \t]*[A-Za-z0-9_$.]{1,40}\]/.test(after);
+}
+
 /** `password: required`: what is said about a password, not one. */
 export function isStatusWord(value: string): boolean {
   return STATUS_WORD.test(value);

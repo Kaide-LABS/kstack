@@ -9,7 +9,8 @@
 // span coverage. `findSecret`'s own behaviour is not changed.
 
 import { AUTH_HEADER_SOURCE, CLOUD_KEY_SOURCE, CREDENTIAL_NAME_SOURCE, VENDOR_TOKEN_SOURCE, WEBHOOK_URL_SOURCE, entropy, findSecret } from "../memory/secrets.ts";
-import { isEncodingWord, isLongFieldName, isStatusWord, isTokenTalk } from "./token-counts.ts";
+import { shapeSpans } from "./secret-shapes.ts";
+import { isDesignTalk, isEncodingWord, isListItem, isLongFieldName, isStatusWord, isTokenTalk } from "./token-counts.ts";
 
 /** A span `[start, end)` of `text` that was redacted, and why. */
 interface Span {
@@ -143,6 +144,7 @@ function plausibleSecretValue(match: string, before = "", after = ""): boolean {
     if (!SECRET_NAME.test(fullName.replace(/[_.-]/g, ""))) {
       if (COUNT_VALUE.test(v) || BARE_NUMBER.test(v)) return false; // a token count
       if (TOKEN_LABEL_NAME.test(name) && /^[a-z][a-z_-]{0,19}$/.test(v)) return false; // `token_source: estimated`
+      if (!quoted && isDesignTalk(before.slice(0, before.length - prefix.length), prefix + name, v)) return false; // `design tokens: colors, spacing`
       if (isTokenTalk(prefix + (m[1] ?? ""), before.slice(0, before.length - prefix.length), v, after, quoted)) return false; // `total_input_tokens = cache_read_input_tokens`
     }
   }
@@ -151,6 +153,7 @@ function plausibleSecretValue(match: string, before = "", after = ""): boolean {
   if (/^[<$*{%[`]/.test(v)) return false; // a placeholder, a template, an array or object literal
   if (!quoted) {
     if (/[(<]/.test(v)) return false; // a call or a generic type
+    if (isListItem(v, after)) return false; // `token = tokens[i]`
     if (/^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+(?:\[|[;,)\]}]*)$/.test(v)) return false; // a property chain: process.env.PASSWORD, config.apiKey, this.token
     if (sep === ":" && TYPE_WORD.test(v)) return false;
   }
@@ -268,6 +271,7 @@ function secretSpans(text: string, options: RedactOptions): Span[] {
     }
   }
   spans.push(...entropySpans(text, keep));
+  if (keep) spans.push(...shapeSpans(text));
   return merge(spans);
 }
 
