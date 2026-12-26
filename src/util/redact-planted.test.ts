@@ -29,6 +29,7 @@ export const PLANTED_SECRETS: readonly (readonly [string, string])[] = [
   [`api_tokens = ${"butter" + "cups"} for the test server`, "butter" + "cups"],
   [`tokens: ${"butter" + "cups"}`, "butter" + "cups"],
   [`tokens: ${"butter" + "cups"} for the test server`, "butter" + "cups"],
+  [`tokens: ${"butter" + "cups"} lines of text`, "butter" + "cups"],
   [`auth_token = ${NUMBERS}`, NUMBERS],
   // passwords
   ...["password: ", "password = ", "PASSWORD=", "db_password: ", "passwd: ", "pwd=", "the password is "].map((p): readonly [string, string] => [p + HUNTER, HUNTER]),
@@ -105,6 +106,7 @@ export const PLANTED_HARMLESS: readonly string[] = [
   "password: hashed, never kept as it is",
   "one token is about 4 characters",
   "function shouldCountEachTokenOnlyOnce2Times() {}",
+  '{"thinkingTokens":1234,"cacheCreationInputTokensPerRequest2":45678}',
   "It counts input_tokens, output_tokens and cache_read_input_tokens.",
 ];
 

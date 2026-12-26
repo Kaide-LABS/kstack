@@ -14,8 +14,9 @@ const FIELD_WORDS = new Set(
 const COUNT_WORDS = new Set("input output cache cached caching creation read write written total max maximum min minimum num prompt completion thinking reasoning used usage remaining budget context ephemeral estimated sum fresh new message messages".split(" "));
 const KEY_KIND_BEFORE = /\b(?:api|access|refresh|session|auth|oauth|bearer|secret|security|personal|deploy|bot|csrf|xsrf|login|user|admin|service|github|gitlab|slack|npm|jwt|id|private|signing|device|push|reset|invite|root|master)[ _-]+$/i;
 const COUNTED_ALONE = /^(?:estimated|measured|counted|reported|unknown|unlimited|unmeasured|none)[.,;)]*$/i;
-/** A sentence after `tokens:` is let through only when the words around it are about counting. */
-const ABOUT_COUNTING = /\b(?:mis)?count|summed|\bsum\b|usage|cached?\b|input|output|\bnumber\b|total|\blines?\b|\bwords?\b|transcript|prompt|estimate|measure/i;
+/** The words a sentence about counting begins with. Any other word after `tokens:` could be a secret made of letters. */
+const COUNTING_WORD =
+  /^(?:counts|counted|counting|summed|cached|estimated|measured|reported|transcripts?|numbers?|prompts?|outputs?|inputs|characters|messages|requests|averages?|totals?|billed|charged|limited|unlimited|maximum|minimum|roughly|approximately)[,;.]?$/i;
 const STATUS_WORD = /^(?:required|hashed|encrypted|redacted)[.,;)]*$/i;
 
 /** The words of a name (`cacheRead_input1h` is cache, read, input, 1, h), lower case; null for what is not a name. */
@@ -48,28 +49,13 @@ function onlyFieldsAndNumbers(value: string): boolean {
   return pieces.some((p) => isFieldName(p)) && pieces.every((p) => NUMBER.test(p) || isFieldName(p));
 }
 
-/** Which letters follow which in ordinary English words. Seven or more random letters hold a pair that is not here. */
-const FOLLOWS: Readonly<Record<string, string>> = {
-  a: "bcdfgiklmnprstuvwy", b: "aeilorsuy", c: "acehiklorstuy", d: "adeginorsuvy", e: "acdefgilmnpqrstvwxy", f: "aefilortuy", g: "aeghilnorsuy", h: "aeiortuy", i: "abcdefglmnoprstvz",
-  j: "aeou", k: "eilnsy", l: "adefiklmopstuvy", m: "abeimnopsuy", n: "acdefgiklnostuvy", o: "abcdefgiklmnoprstuvwy", p: "aehiloprstuy", q: "u", r: "acdegiklmnoprstuvy", s: "aceehiklmnopstuwy",
-  t: "aehilorstuwy", u: "abcdegilmnprst", v: "aeioy", w: "aehinorsl", x: "aceipt", y: "eilmopst", z: "aeiz",
-};
-/** A word people write: lower case letters (one capital first), with a vowel, whose neighbours are found in English. */
-function isPlainWord(w: string): boolean {
-  const low = w.toLowerCase();
-  return /^[A-Za-z]?[a-z]{1,13}$/.test(w) && /[aeiouy]/.test(low) && !/[^aeiouy]{5}|[aeiou]{4}/.test(low) && [...low].every((c, i) => i === 0 || (FOLLOWS[low[i - 1] as string] ?? "").includes(c));
-}
-
-/** `transcript lines summed`: the value begins a sentence of plain words. `after`: the text behind it. */
-function beginsSentence(value: string, after: string): boolean {
-  const next = /^[ \t]+([a-z]+)[ \t]+([a-z]+)(?![\w])/.exec(after);
-  return next !== null && isPlainWord(value.replace(/[,;.]$/, "")) && isPlainWord(next[1] as string) && isPlainWord(next[2] as string);
-}
+/** `transcript lines summed`: the value begins a sentence about counting. `after`: the text behind it. */
+const beginsSentence = (value: string, after: string): boolean => COUNTING_WORD.test(value) && /^[ \t]+[a-z]+[ \t]+[a-z]+(?!\w)/.test(after);
 
 /** Whether `value`, given to the token name `name`, is a field, a sum of fields or a sentence, and so no key. */
 export function isTokenTalk(name: string, before: string, value: string, after: string): boolean {
   if (onlyFieldsAndNumbers(value)) return true;
-  return countsTokens(name, before) && (COUNTED_ALONE.test(value) || (beginsSentence(value, after) && ABOUT_COUNTING.test(`${before.slice(-40)}${name} ${value}${after}`)));
+  return countsTokens(name, before) && (COUNTED_ALONE.test(value) || beginsSentence(value, after));
 }
 
 /** `password: required`: what is said about a password, not one. */
@@ -85,7 +71,7 @@ export function isEncodingWord(value: string): boolean {
 /** A camelCase name of 32 to 39 characters with at most one number in it. Random letters of that length have more numbers, more capitals or shorter runs. */
 export function isLongFieldName(tok: string): boolean {
   if (isFieldName(tok)) return true;
-  if (!/^[a-zA-Z]+(?:\d{1,2}[a-zA-Z]+)?$/.test(tok)) return false;
+  if (!/^[a-zA-Z]+(?:\d{1,2}[a-zA-Z]*)?$/.test(tok)) return false;
   const words = tok.match(/[A-Z]?[a-z]+|\d+/g) ?? [];
   const letters = words.filter((w) => !/\d/.test(w));
   return words.join("").length === tok.length && letters.length >= 4 && letters.length <= tok.length / 4 && letters.every((w) => w.length <= 14 && /[aeiouy]/i.test(w) && !/[^aeiouy]{5}/i.test(w));
