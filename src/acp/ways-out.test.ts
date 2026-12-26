@@ -103,7 +103,7 @@ test("several builders, killed just after one saved its work: `continue` goes on
     h = await killAndReopen(h, id, dir, { parts: true }, pids);
     const saved = cutOff(h.dir).map((p) => git(p, "rev-parse", "HEAD").trim());
     assert.ok(saved.length > 0);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
     assert.ok(built(dir));
     for (const oid of saved) assert.equal(git(dir, "merge-base", oid, "HEAD").trim(), oid, "what was saved before the kill is in the project");
   } finally {
