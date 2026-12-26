@@ -109,7 +109,7 @@ export interface DriveDispatchDeps {
   readonly reviewDuringSuiteFor?: (phase: number) => Promise<boolean>;
   /** Told when a phase's review and suite run together, and when a stale suite result is run again. Forwarded to `runDispatch`. */
   readonly onReviewDuringSuite?: (
-    event: "review_during_suite_started" | "review_during_suite_rerun" | "combined_review_suite_rerun" | "tail_overlap_started" | "tail_overlap_done",
+    event: "review_during_suite_started" | "review_during_suite_rerun" | "combined_review_suite_rerun" | "tail_overlap_started" | "tail_overlap_done" | "repair_changed_tests",
     data: Readonly<Record<string, unknown>>,
   ) => Promise<void>;
   readonly adapters?: Readonly<Partial<AdapterRegistry>>;

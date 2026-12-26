@@ -53,6 +53,8 @@ export interface PartRunInput {
    * only and may change only these files (`partLabel.letter` / `partLabel.files`, read by the run loop). Absent = the turns are not told, as before.
    */
   readonly files?: readonly string[];
+  /** The part's `After joining:` test files: its builder writes them and is told not to run them. Absent = none. */
+  readonly afterJoining?: readonly string[];
   /** `build.parallel.secondPass` for a part not yet recorded; a recorded part keeps its own. Absent = "when-blocked". */
   readonly secondPass?: SecondPass;
   /**
@@ -356,7 +358,7 @@ async function runPartLocked(input: PartRunInput, deps: PartRunDeps, earlier: Pa
       skipped_ranges: focus.skipped.length,
     });
   }
-  const partLabel = input.files !== undefined ? { name, worktree: worktree.path, letter: input.letter, files: input.files, ...(focus !== null ? { specFocus: focus } : {}) } : undefined;
+  const partLabel = input.files !== undefined ? { name, worktree: worktree.path, letter: input.letter, files: input.files, ...(input.afterJoining !== undefined ? { afterJoining: input.afterJoining } : {}), ...(focus !== null ? { specFocus: focus } : {}) } : undefined;
   const withLabel = partLabel === undefined ? deps.dispatchDeps : { ...(deps.dispatchDeps ?? {}), partLabel };
   const dispatchDeps = turnResume === undefined ? withLabel : { ...(withLabel ?? {}), turnResume };
   let runResult: RunResult;

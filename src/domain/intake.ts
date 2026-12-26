@@ -107,6 +107,25 @@ export const ProcessAssessmentSchema = z.strictObject({
 });
 export type ProcessAssessment = z.infer<typeof ProcessAssessmentSchema>;
 
+/** The grades of a task: how difficult and how big it is. Not its risk: a one-line change to a login file is small. */
+export const TASK_GRADES = ["small", "medium", "large"] as const;
+export type TaskGrade = (typeof TASK_GRADES)[number];
+
+const FactCount = z.number().int().min(0).max(1000).nullable().catch(null);
+/**
+ * Intake's own grade of the task, from the same reply as the plan. Separate from {@link ProcessAssessmentSchema} so that a bad grade can never change the
+ * light/full decision. Only the grade word is needed: a fact that is missing or malformed reads null. The model's `reason` is dropped here, because no
+ * text of the model is kept with the grade.
+ */
+export const TaskGradeReplySchema = z.object({
+  grade: z.enum(TASK_GRADES),
+  separateParts: FactCount,
+  unknowns: FactCount,
+  outsideServices: FactCount,
+  code: z.enum(["new", "existing"]).nullable().catch(null),
+});
+export type TaskGradeReply = z.infer<typeof TaskGradeReplySchema>;
+
 /** True iff the PRD carries at least one `risky` assumption. */
 export function hasRiskyAssumption(prd: Pick<BabyPrd, "assumptions">): boolean {
   return prd.assumptions.some((a) => a.risk === "risky");

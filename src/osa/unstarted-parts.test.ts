@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -166,6 +166,35 @@ test("a part branch that git will not delete stops the clearing with a reason, a
   git(r.repoDir, "worktree", "remove", other);
   assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), ["p1-a"]);
   assert.equal(branches(r.repoDir), "");
+});
+
+test("a part that never reached the parts index, whose folder went and whose branch git would not delete, is cleared by the next try, not skipped for good", async () => {
+  const r = await setUp("none");
+  // Git refuses to delete a branch while another process holds the lock file of its ref.
+  const lock = join(r.repoDir, ".git", "refs", "heads", `${r.branch}.lock`);
+  await writeFile(lock, "");
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), /git would not delete its branch/);
+  assert.ok(!existsSync(r.path), "the folder is gone, the branch is not");
+  assert.equal((await readWorktreeRegistry(r.repoDir, r.runId))?.entries[0]?.state, "removed");
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), /git would not delete its branch/, "said again, and nothing is built, while the branch is held");
+  await rm(lock);
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [1] }), ["p1-a"]);
+  assert.equal(branches(r.repoDir), "");
+  assert.equal((await createPartWorktree({ repoDir: r.repoDir, root: r.root, runId: r.runId, part: "p1-a", baseSha: git(r.repoDir, "rev-parse", "HEAD") })).created, true);
+});
+
+test("a branch of a removed part that somebody has committed on stays as it is", async () => {
+  const r = await setUp("none");
+  const lock = join(r.repoDir, ".git", "refs", "heads", `${r.branch}.lock`);
+  await writeFile(lock, "");
+  await assert.rejects(clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [] }), /git would not delete its branch/);
+  await rm(lock);
+  git(r.repoDir, "switch", "-q", r.branch);
+  git(r.repoDir, "commit", "-q", "--allow-empty", "-m", "mine");
+  const mine = git(r.repoDir, "rev-parse", "HEAD");
+  git(r.repoDir, "switch", "-q", "-");
+  assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [] }), []);
+  assert.equal(git(r.repoDir, "rev-parse", r.branch), mine);
 });
 
 test("a part that is not in the parts index and cannot be checked stops the build with the reason; a lock let go in time does not", async () => {

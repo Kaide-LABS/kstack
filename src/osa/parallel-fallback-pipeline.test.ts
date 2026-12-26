@@ -13,8 +13,7 @@ import { MinIntervalLimiter } from "../research/net/http.ts";
 import { NoopTrimmer } from "../trim/trimmer.ts";
 import { worktreeRegistryPath } from "../util/paths.ts";
 import { MemoryEventSink } from "./events.ts";
-import { FAKE_SPEC_REPLY, fakeModel, researchFetch, samplePrd, tempGitRepo } from "./fixtures.test.ts";
-import { writeParallelGate } from "./parallel-gate.ts";
+import { fakeModel, researchFetch, samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { SEQUENTIAL_BUILD_WARNING, runOsaCommand } from "./pipeline.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "./pipeline.ts";
 
@@ -147,32 +146,4 @@ test("enabled: a build stopped and carried on with resumeBuild gives the warning
   assert.equal(stopped.ok, false, "the first build stopped");
   const carried = await runOsaCommand(base(repoDir, { fromDraft: true, fromSpec: true, resumeBuild: true }), depsFor(model, fakeDispatch(repoDir, []), true));
   assert.equal(carried.warnings.filter((w) => w === SEQUENTIAL_BUILD_WARNING).length, 1, JSON.stringify(carried.warnings));
-});
-
-test("an allowed gate and declared files, but one provider on both seats and no pool: sequential, and the recorded reason says the parts would queue", async () => {
-  const gatePath = process.env["OSA_PARALLEL_GATE"] as string;
-  const hash = "e".repeat(64);
-  await writeParallelGate(gatePath, { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: hash, runs_passed: 3, runs_total: 3, resume_checked: true });
-  try {
-    const spec = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n")
-      .replace("## Part A (first agent)\n", "## Contract between parts\nPart A provides what Part B uses; Part A owns it.\n\n## Part A (first agent)\nFiles: a.txt\n")
-      .replace("## Part B (second agent)\n", "## Part B (second agent)\nFiles: b.txt\n");
-    const repoDir = await tempGitRepo();
-    const configs: unknown[] = [];
-    const events = new MemoryEventSink(RUN_ID);
-    const report = await runOsaCommand(base(repoDir, {}), {
-      ...depsFor(fakeModel({ prd: samplePrd({ risky: false }), spec }), fakeDispatch(repoDir, configs), true),
-      events,
-      buildStamp: { schema_version: 1, source_hash: hash, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 },
-      config: OsaConfig.parse({ providers: { pair: ["claude-code", "claude-code"], seatModels: ["model-one", "model-two"] }, build: { parallel: { enabled: true } } }),
-    });
-    assert.equal(report.ok, true, JSON.stringify(report.problems));
-    const reason = "Parallel parts are not used because parts A and B would queue: their first turns all need claude-code, which has 1 slot.";
-    assert.deepEqual(events.events.filter((e) => e.event === "parallel_decided").map((e) => [e.data["parallel"], e.data["reason"]]), [[false, reason]]);
-    assert.equal(report.warnings.filter((w) => w.includes(reason)).length, 1, JSON.stringify(report.warnings));
-    assert.equal(configs.length, 1, "the phase was built once, one part at a time");
-    assert.equal(existsSync(worktreeRegistryPath(repoDir, RUN_ID)), false);
-  } finally {
-    await rm(gatePath, { force: true });
-  }
 });

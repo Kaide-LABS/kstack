@@ -83,11 +83,15 @@ function withFix(planned: TurnCount, runs: number): TurnEstimate {
   return { runs, low: planned, expected: planned, high: plus(planned, { builder: runs, review: 0 }) };
 }
 
-/** The gate: `runs` parallel runs of the 2-part fixture, then one kill/resume run, which runs the killed turn again (one more builder turn). */
+/**
+ * The gate: `runs` parallel runs of the 2-part fixture, then the meeting run, whose repair turn is one more builder turn, then one kill/resume run, which runs
+ * the killed turn again (one more builder turn).
+ */
 export function gateTurns(runs = 3): TurnEstimate {
   const main = times(runTurns(true, 2), runs);
   const kill = plus(runTurns(true, 2), { builder: 1, review: 0 });
-  return withFix(plus(main, kill), runs + 1);
+  const meeting = plus(runTurns(true, 2), { builder: 1, review: 0 });
+  return withFix(plus(plus(main, meeting), kill), runs + 2);
 }
 
 /** The comparison: every task `reps` times sequential and `reps` times parallel, at `parts` parts. */

@@ -35,6 +35,8 @@ export type SuiteVerdict =
       readonly flakyTests?: readonly string[];
       /** A plain-language note about the run (for a GitHub Actions run: the failed jobs, or why the tests are unverified); null for a local run. */
       readonly note?: string | null;
+      /** Joined work of parts: the test command passed, but these tests that waited for the joining were never written (`gateWithWaitedTests`). Absent otherwise. */
+      readonly waitedMissing?: readonly string[];
     }
   | {
       /** Nobody can say whether the tests pass. Never a failure, and never a reason to stop a build. `note`: what exactly stood in the way, for `could_not_start`. */

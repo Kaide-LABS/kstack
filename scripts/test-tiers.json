@@ -38,6 +38,16 @@
       "seconds": 5.6,
       "reason": "measured"
     },
+    "bench/lib/two-builders-kill.test.ts": {
+      "tier": "slow",
+      "seconds": 53.53,
+      "reason": "measured"
+    },
+    "bench/lib/two-builders-step1.test.ts": {
+      "tier": "slow",
+      "seconds": 34.55,
+      "reason": "measured"
+    },
     "src/acp/approval.test.ts": {
       "tier": "slow",
       "seconds": 20.01,
@@ -76,6 +86,11 @@
     "src/acp/costly-surprises.test.ts": {
       "tier": "slow",
       "seconds": 23.46,
+      "reason": "measured"
+    },
+    "src/acp/debate-words.test.ts": {
+      "tier": "slow",
+      "seconds": 13.73,
       "reason": "measured"
     },
     "src/acp/fakes.test.ts": {
@@ -141,6 +156,11 @@
     "src/acp/server.test.ts": {
       "tier": "slow",
       "seconds": 21.1,
+      "reason": "measured"
+    },
+    "src/acp/two-builders-note.test.ts": {
+      "tier": "fast",
+      "seconds": 2.28,
       "reason": "measured"
     },
     "src/acp/ways-out.test.ts": {
@@ -923,6 +943,11 @@
       "seconds": 12.51,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-discussion.test.ts": {
+      "tier": "slow",
+      "seconds": 19.15,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa-elsewhere.test.ts": {
       "tier": "slow",
       "seconds": 24.02,
@@ -1056,6 +1081,11 @@
     "src/osa/criteria-map.test.ts": {
       "tier": "fast",
       "seconds": 0.17,
+      "reason": "measured"
+    },
+    "src/osa/debate-research.test.ts": {
+      "tier": "fast",
+      "seconds": 0.19,
       "reason": "measured"
     },
     "src/osa/errored-build.test.ts": {
@@ -1528,6 +1558,21 @@
       "seconds": 38.3,
       "reason": "measured"
     },
+    "src/osa/task-grade-examples.test.ts": {
+      "tier": "fast",
+      "seconds": 0.58,
+      "reason": "measured"
+    },
+    "src/osa/task-grade-pipeline.test.ts": {
+      "tier": "slow",
+      "seconds": 7.62,
+      "reason": "measured"
+    },
+    "src/osa/task-grade.test.ts": {
+      "tier": "fast",
+      "seconds": 0.74,
+      "reason": "measured"
+    },
     "src/osa/test-command-e2e.test.ts": {
       "tier": "slow",
       "seconds": 18.52,
@@ -1586,6 +1631,11 @@
     "src/osa/turn-resume-e2e.test.ts": {
       "tier": "slow",
       "seconds": 10.02,
+      "reason": "measured"
+    },
+    "src/osa/two-builders-step1.test.ts": {
+      "tier": "fast",
+      "seconds": 1.41,
       "reason": "measured"
     },
     "src/osa/unstarted-parts.test.ts": {

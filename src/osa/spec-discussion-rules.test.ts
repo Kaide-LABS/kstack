@@ -2,6 +2,8 @@
 // the cap on risky assumptions, the paper estimate and the seats.
 
 import { test } from "node:test";
+import { knownModels } from "../adapters/model-classes.ts";
+import type { Seat } from "../domain/independence.ts";
 import assert from "node:assert/strict";
 import {
   DISCUSSION_CRITERION_BASE,
@@ -322,7 +324,7 @@ test("paper estimate: the cost grows by a fixed amount per extra debater (linear
   assert.ok(estimateDiscussionTokens(14_000, 3).total < 300_000);
 });
 
-test("seats: the pool in order, used again from the start when there are more debaters; one provider is refused unless allowed", () => {
+test("seats: the pool in order, used again from the start when there are more debaters; one model is refused unless allowed", () => {
   const pool = [{ provider: "claude-code" as const, model: "opus" }, { provider: "codex-cli" as const, model: null }];
   const two = chooseDebaterSeats({ count: 2, pool, allowSingleProvider: false });
   assert.deepEqual(two.seats.map((s) => s.provider), ["claude-code", "codex-cli"]);
@@ -333,12 +335,12 @@ test("seats: the pool in order, used again from the start when there are more de
   assert.match(four.warnings[0] ?? "", /4 debaters on 2 providers/);
   const three = chooseDebaterSeats({ count: 3, pool: [...pool, { provider: "kiro-cli" as const, model: null }], allowSingleProvider: false });
   assert.deepEqual(three.warnings, [], "three providers, three debaters: no waiting");
-  const same = chooseDebaterSeats({ count: 2, pool: [{ provider: "claude-code" as const, model: null }], allowSingleProvider: false });
-  assert.match(same.refusal ?? "", /one provider/);
-  assert.equal(chooseDebaterSeats({ count: 2, pool: [{ provider: "claude-code" as const, model: null }], allowSingleProvider: true }).refusal, null);
+  const same = chooseDebaterSeats({ count: 2, pool: [{ provider: "codex-cli" as const, model: null }], allowSingleProvider: false });
+  assert.match(same.refusal ?? "", /KStack knows only one here/);
+  assert.equal(chooseDebaterSeats({ count: 2, pool: [{ provider: "codex-cli" as const, model: null }], allowSingleProvider: true }).refusal, null);
   const explicit = chooseDebaterSeats({ count: 2, explicit: [{ provider: "codex-cli", model: "m" }, { provider: "kiro-cli", model: null }], pool, allowSingleProvider: false });
   assert.deepEqual(explicit.seats.map((s) => s.provider), ["codex-cli", "kiro-cli"]);
-  assert.match(chooseDebaterSeats({ count: 2, pool: [], allowSingleProvider: true }).refusal ?? "", /no seat/);
+  assert.match(chooseDebaterSeats({ count: 2, pool: [], allowSingleProvider: true }).refusal ?? "", /there is no AI to debate/);
 });
 
 test("a file entry with a line break, comma or semicolon is not one path: the schema refuses it and a split built from it is never accepted, so it cannot hide an overlap and beat a not-independent claim", () => {
@@ -354,4 +356,76 @@ test("a file entry with a line break, comma or semicolon is not one path: the sc
   assert.equal(splitIsAccepted(board(1).proposals.P1), true, "an honest split is accepted");
   const settled = settlePoint("P1", [board(0, { notIndependent: true }), { ...board(1), proposals: { ...board(1).proposals, P1: forged } }], []);
   assert.equal(settled.notIndependent?.by, 0, "not independent stands");
+});
+
+const [TOP, MID, LOW] = knownModels("claude-code") as [string, string, string];
+const claude = (model: string | null): Seat => ({ provider: "claude-code", model });
+const kiro = (model: string | null): Seat => ({ provider: "kiro-cli", model });
+const codex = (model: string | null): Seat => ({ provider: "codex-cli", model });
+
+test("seats: two different models of one provider debate, written or from the pool, with no permission; the words claim no more than is true", () => {
+  for (const from of [{ explicit: [claude(TOP), claude(MID)], pool: [] }, { pool: [claude(TOP), claude(MID)] }]) {
+    const c = chooseDebaterSeats({ count: 2, ...from, allowSingleProvider: false });
+    assert.equal(c.refusal, null);
+    assert.deepEqual([c.providers, c.models, c.picked], [1, 2, null]);
+    assert.deepEqual(c.seats, [claude(TOP), claude(MID)], "used as written");
+    assert.equal(c.warnings.length, 1);
+    assert.match(c.warnings[0] ?? "", /different models of one provider.*less different than models of two makers; nobody has measured here by how much.*one after the other/);
+    assert.doesNotMatch(c.warnings[0] ?? "", /independent|cannot tell/);
+  }
+  const makers = chooseDebaterSeats({ count: 2, explicit: knownModels("kiro-cli").map(kiro), pool: [], allowSingleProvider: false });
+  assert.equal(makers.refusal, null);
+  assert.doesNotMatch(makers.warnings.join(" "), /one maker/, "one provider can serve the models of two makers");
+});
+
+test("seats: the very same model twice is refused, also when two providers reach it, and allowSingleProvider still allows it", () => {
+  const twice = { count: 2, explicit: [claude(MID), claude(MID)], pool: [claude(TOP), codex(null)] };
+  assert.match(chooseDebaterSeats({ ...twice, allowSingleProvider: false }).refusal ?? "", /spec\.discussion\.seats names only one, claude-code/);
+  const allowed = chooseDebaterSeats({ ...twice, allowSingleProvider: true });
+  assert.deepEqual([allowed.refusal, allowed.models, allowed.picked], [null, 1, null]);
+  assert.deepEqual(allowed.seats, [claude(MID), claude(MID)], "written seats are never replaced");
+  assert.match(allowed.warnings.join(" "), /all the same model/);
+  const across = { count: 2, pool: [claude(MID), kiro(`claude-${MID}-9.9`)] };
+  const refused = chooseDebaterSeats({ ...across, allowSingleProvider: false });
+  assert.match(refused.refusal ?? "", / and kiro-cli .* run the same one$/);
+  assert.equal(refused.picked, null, "with two providers KStack does not choose");
+  assert.equal(chooseDebaterSeats({ ...across, allowSingleProvider: true }).refusal, null);
+});
+
+test("seats: an unnamed default beside a named model is used as written, and the run says it cannot tell", () => {
+  const c = chooseDebaterSeats({ count: 2, explicit: [claude(null), claude(MID)], pool: [], allowSingleProvider: false });
+  assert.equal(c.refusal, null);
+  assert.match(c.warnings.join(" "), /cannot tell from these names/);
+  assert.match(chooseDebaterSeats({ count: 2, explicit: [claude(null), claude(null)], pool: [], allowSingleProvider: false }).refusal ?? "", /names only one/);
+  assert.equal(chooseDebaterSeats({ count: 2, pool: [claude(null), { provider: "opencode-cli", model: null }], allowSingleProvider: false }).refusal, null, "two providers whose models are not known: as before");
+});
+
+test("seats: with one provider and one model KStack chooses a second model, one that is not dearer where there is one", () => {
+  let dearer: boolean | null = null;
+  const pick = (pool: Seat, more: Partial<Parameters<typeof chooseDebaterSeats>[0]> = {}): string | null | undefined => {
+    const c = chooseDebaterSeats({ count: 2, pool: [pool], allowSingleProvider: false, ...more });
+    if (c.picked !== null) {
+      assert.deepEqual(c.seats, [pool, c.picked]);
+      assert.match(c.warnings[0] ?? "", /KStack chose .* as the second model/);
+    } else assert.match(c.refusal ?? "", /KStack knows only one here/);
+    dearer = c.pickedDearer;
+    return c.picked?.model;
+  };
+  assert.equal(pick(claude(TOP)), MID);
+  assert.equal(pick(claude(MID)), LOW, "the top model would cost more than the one in use");
+  assert.equal(dearer, false);
+  // The owner's decision: no debate only when there is no second model at all. It is the cheapest of the dearer ones, and the person is told.
+  assert.equal(pick(claude(LOW)), MID, "everything else costs more");
+  assert.equal(dearer, true);
+  assert.match(chooseDebaterSeats({ count: 2, pool: [claude(LOW)], allowSingleProvider: false }).warnings[0] ?? "", /It costs more per call than that one\./);
+  assert.equal(pick(codex("gpt-9"), { listed: { "codex-cli": ["gpt-9", "gpt-9-pro"] } }), "gpt-9-pro");
+  assert.equal(pick(claude(null)), LOW, "only the cheapest is sure not to cost more than an unnamed default");
+  assert.equal(pick(claude(MID), { inUse: [claude(TOP)] }), TOP, "a model the run already uses comes first");
+  assert.equal(pick(claude(MID), { inUse: [codex("gpt-x")] }), LOW, "another provider's seat is no measure");
+  assert.equal(pick(codex(null)), undefined, "no known model names: none is invented");
+  assert.equal(pick(codex("gpt-9"), { listed: { "codex-cli": ["gpt-9", "gpt-9-pro", "gpt-9-mini"] } }), "gpt-9-mini", "a listed model known to be dearer is passed over");
+  assert.equal(pick(kiro(knownModels("kiro-cli")[0] as string)), knownModels("kiro-cli")[1]);
+  assert.equal(dearer, null, "two makers' prices are not compared, so KStack says it cannot tell");
+  assert.equal(chooseDebaterSeats({ count: 2, pool: [claude(TOP)], allowSingleProvider: true }).picked?.model, MID, "the permission does not stop the better pair");
+  assert.deepEqual(chooseDebaterSeats({ count: 4, pool: [claude(TOP)], allowSingleProvider: false }).seats.map((s) => s.model), [TOP, MID, TOP, MID]);
 });

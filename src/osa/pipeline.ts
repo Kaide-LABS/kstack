@@ -14,15 +14,15 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { ExitCode, PrdLockViolationError, StageError, UsageError, RunHaltedError } from "../domain/errors.ts";
-import type { BabyPrd, ProcessAssessment } from "../domain/intake.ts";
+import type { BabyPrd, ProcessAssessment, TaskGrade, TaskGradeReply } from "../domain/intake.ts";
 import { OsaConfig, resolvePool } from "../domain/osa-config.ts";
 import type { SeatChoice } from "../domain/osa-config.ts";
 import { createScheduler } from "../dispatch/scheduler.ts";
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import { testEvidenceFor } from "./test-evidence.ts";
 import { RunTokenLedger, capRefusal, damagedTotalsMessage } from "./token-totals.ts";
-import { buildProcessLevelRecord, capLightResearch, classifyProcessLevel, decideProcessLevel, processLevelTldrLines, readProcessLevel, switchLevelAtGate, writeProcessLevel } from "./process-level.ts";
-import type { LevelRequest, LevelDecision, ProcessLevel, ProcessLevelRecord } from "./process-level.ts";
+import { buildProcessLevelRecord, capLightResearch, classifyProcessLevel, countTask, decideProcessLevel, keptDiscussionChoice, processLevelTldrLines, readProcessLevel, settleTaskGrade, switchLevelAtGate, writeDiscussionChoice, writeProcessLevel } from "./process-level.ts";
+import type { DiscussionChoice, LevelRequest, LevelDecision, ProcessLevel, ProcessLevelRecord } from "./process-level.ts";
 import { buildLightRiskCheck, guardedRiskCheck, recordedRiskStop } from "./light-risk-check.ts";
 import type { PhaseRiskCheck } from "../dispatch/risk-check-types.ts";
 import type { TextCall } from "../ports/text-provider.ts";
@@ -34,6 +34,7 @@ import { cpus } from "node:os";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { NO_EXPLICIT_KEYS, applyFeatureFlags, describeFeatures } from "../features/features.ts";
 import type { FeatureFlags } from "../features/features.ts";
+import { sha256String } from "../util/hash.ts";
 import { agentTestReportPath, combinePath, repoRelToAbs } from "../util/paths.ts";
 import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readRoleSettings, writeRoleSettings } from "./role-settings.ts";
@@ -84,7 +85,7 @@ import type { ResumeState } from "./resume-state.ts";
 import { buildApprovalTldr } from "./tldr.ts";
 import { writePlanRequest } from "./plan-request.ts";
 import { buildPhaseRunConfig, runDrive } from "../dispatch/driver-loop.ts";
-import type { TurnPlan } from "../dispatch/plan.ts";
+import type { TurnPlan, TurnPlanInput } from "../dispatch/plan.ts";
 import { planTurnSequence } from "../dispatch/plan.ts";
 import type { DriveDispatchDeps, DrivePhaseHooks, PhaseHookContext } from "../dispatch/driver-loop.ts";
 import { DriveConfig } from "../domain/driver.ts";
@@ -105,6 +106,7 @@ import { z } from "zod";
 import type { ResearchStageInput, ResearchStageResult } from "../research/stage.ts";
 import { runArchitectureDecision, runSpecStage, specDirRel } from "./spec.ts";
 import type { SpecStageInput } from "./spec.ts";
+import { discussionMode, discussionOutcomeLine, heldDiscussionConfig, planDiscussion } from "./discussion-choice.ts";
 import { appendDiscussionFindings, runSpecDiscussion } from "./spec-discussion.ts";
 import { runSpecSwarmStage } from "./spec-swarm-stage.ts";
 import { phaseShape } from "../dispatch/phase-shape.ts";
@@ -227,6 +229,8 @@ export interface OsaCommandOptions {
   readonly acceptLightRisk?: boolean;
   /** Who gave the acknowledgement, recorded with it. Defaults to the command line. */
   readonly acceptLightRiskBy?: "flag" | "mcp";
+  /** `--discussion auto|on|off` (MCP `discussion`): wins over `spec.discussion.enabled` for this run, and is kept with it. */
+  readonly discussion?: DiscussionChoice;
   /** The token cap configured when osa_build approved a run waiting at the gate (`cap: null` = none). Absent: the cap the session started with. */
   readonly gateTokenCap?: { readonly cap: number | null };
   /** A level chosen at the approval gate (MCP osa_build); applied once the gate approves, before the build reads the level. */
@@ -268,6 +272,8 @@ export interface OsaDeps {
   readonly interactive?: boolean;
   /** The terminal side of the intake nudge (tests supply a fake). Absent = the real terminal when OSA itself decides the run is interactive. */
   readonly nudgeIo?: NudgeIO;
+  /** Tells the person one line while the run works (the command line writes it to stderr). Absent = nothing is said. */
+  readonly say?: (line: string) => void;
   readonly runId?: string;
   /** Project memory block for intake (WS8). */
   readonly readMemory?: (repoDir: string) => Promise<string | null>;
@@ -354,6 +360,8 @@ export interface OsaRunReport {
   readonly light_risk?: { readonly refused: true; readonly hard: boolean; readonly message: string; readonly reasons: readonly string[] };
   /** Whether the tests passed on the finished files (see tests-passed.ts): the one answer every message reads. Absent until a build has ended. */
   readonly tests?: FinalTests;
+  /** Only on a run that stops at its plan: the task's grade, whether the spec discussion will be held, and the one line for the person. Absent when there is nothing to say. */
+  readonly task_size?: { readonly grade: TaskGrade | null; readonly discussion: boolean; readonly line: string; readonly change: "on" | "off" | null };
   /** Repo-relative path of the plain-language run summary, or `null`. */
   readonly summary_path: string | null;
   readonly warnings: readonly string[];
@@ -595,6 +603,39 @@ function backupModelsOf(config: OsaConfig, plan: SeatChoice): Partial<Record<Pro
   return Object.fromEntries(resolvePool(config, plan).flatMap((s) => (s.model === null ? [] : [[s.provider, s.model]])));
 }
 
+/**
+ * The slot limits of the turns that build a phase in parts. With `build.parallel.enabled` and no `providers.pool`, a provider that holds BOTH builder seats gets
+ * two places, so that one provider is enough for two builders at once; never more than two builders in all. A pool the person set counts as written. Only for
+ * the parts: the run's own scheduler keeps {@link schedulerLimitsFor}, and without a pool the research and spec swarms stay off.
+ */
+export function builderLimitsFor(config: OsaConfig, plan: SeatChoice): Partial<Record<ProviderId, number>> {
+  const limits = schedulerLimitsFor(config, plan);
+  if (!config.build.parallel.enabled || config.providers.pool !== undefined) return limits;
+  const [first, second] = [0, 1].map(
+    (letter_index) =>
+      planTurnSequence({
+        executor_providers: [plan.pair[0], plan.pair[1]],
+        reviewer_provider: null,
+        builder_only: true,
+        part_plan: { letter_index, second_pass: "never" },
+        ...(config.providers.rolePins !== undefined ? { role_pins: config.providers.rolePins } : {}),
+      } as TurnPlanInput)[0]?.provider,
+  );
+  return first !== undefined && first === second ? { ...limits, [first]: 2 } : limits;
+}
+
+/**
+ * Why no approved test command would run on the joined work of two builders, as the end of "... because"; null when one does. It must be known, approved, and
+ * not one that already failed to start in the test run before the build.
+ */
+export async function testsWouldNotRun(repoDir: string, runId: string, pin: TestCommandPin | null): Promise<string | null> {
+  if (pin === null || pin.argv === null) return "this project has no known test command";
+  if (!pin.approved) return "the project's test command was not approved";
+  const runs = (await readSuiteRuns(repoDir, runId).catch(() => null))?.runs ?? [];
+  const before = runs.filter((r) => r.kind === "baseline" && r.command_sha256 === pin.command_sha256).at(-1);
+  return before?.result === "could_not_start" ? "the project's test command could not be started before the build" : null;
+}
+
 /** The run id the combine record of a phase built in parts carries, or null when the phase has no combine record. */
 async function combineRunIdOf(repoDir: string, osaRunId: string, phase: number): Promise<string | null> {
   try {
@@ -787,6 +828,9 @@ async function settleProcessLevel(input: {
   readonly runId: string;
   readonly prd: BabyPrd;
   readonly assessment: ProcessAssessment | null;
+  /** The model's grade of the task; null when it gave none. Absent when none was asked for, and then none is kept. */
+  readonly taskGrade?: TaskGradeReply | null;
+  readonly discussionChoice?: DiscussionChoice;
   readonly config: OsaConfig;
   readonly events: EventSink;
   readonly decide: boolean;
@@ -820,6 +864,8 @@ async function settleProcessLevel(input: {
     declaredPaths,
     decidedAt: new Date().toISOString(),
     ...(refusal !== undefined ? { refusal } : {}),
+    ...(input.taskGrade !== undefined ? { taskGrade: settleTaskGrade(input.taskGrade, countTask(input.prd, input.assessment)) } : {}),
+    ...(input.discussionChoice !== undefined ? { discussionChoice: input.discussionChoice } : {}),
   });
   await writeProcessLevel(input.repoDir, record);
   await input.events.emit("process_level_decided", { level: record.level, classified: record.classified, source: record.source, signals: record.signals.map((s) => s.id) });
@@ -1204,6 +1250,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (usedProviders.includes("claude-code")) checkClaudeSettings(opts.repoDir);
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
+  const builderLimits = builderLimitsFor(config, seatPlan);
   let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
   // The cap is over the whole run: what the earlier sessions used, and this session's probes, are already spent.
   scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
@@ -1224,12 +1271,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const parallelStartup = parallelGate !== null && !parallelGate.allowed ? parallelGate.reason : null;
   if (parallelStartup !== null) warnings.push(sequentialBuildWarning(parallelStartup));
   // `build.parallel.partReviewers` needs a provider with room for a second turn beside a running builder, or a part's review is skipped.
-  const poolWarning = config.build.parallel.enabled ? partReviewersPoolWarning(config.build.parallel.partReviewers === true, limits) : null;
+  const poolWarning = config.build.parallel.enabled ? partReviewersPoolWarning(config.build.parallel.partReviewers === true, builderLimits) : null;
   if (poolWarning !== null) warnings.push(poolWarning);
-  const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, limits) : null;
+  const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, builderLimits) : null;
   if (partsPoolWarning !== null) warnings.push(partsPoolWarning);
   track.warnings = warnings;
-  if (config.spec?.discussion.push === true && !config.spec.discussion.enabled) warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
+  if (config.spec?.discussion.push === true && config.spec.discussion.enabled === false && (opts.discussion ?? (opts.fromDraft === true ? await keptDiscussionChoice(opts.repoDir, runId) : undefined) ?? "off") === "off") warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
   const interactive = deps.interactive ?? (process.stdin.isTTY && process.stdout.isTTY);
   const measurements = await openMeasurements(opts, runId, config, warnings, events, deps.measurements);
   track.measurements = measurements;
@@ -1311,6 +1358,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   void measurements.startStage("intake");
   let prd: BabyPrd;
   let assessment = null as ProcessAssessment | null;
+  // Asked for in the same intake call, and only when it can matter: with the discussion off the call is exactly what it was.
+  const askGrade = discussionMode(config, opts.discussion) !== "off";
+  let taskGrade = null as TaskGradeReply | null;
   // The request-cut notice, kept for the gate text: the person must see it before approving the build, not only in the final report.
   let cutNoticeForGate: string | null = null;
   if (opts.fromDraft === true) {
@@ -1319,10 +1369,11 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     let cutAnnounced = false;
     const intakeWith = async (answers: Readonly<Record<string, string>> | undefined): Promise<BabyPrd> => {
       const intake = await runIntake(
-        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, announceCut: !cutAnnounced, ...(deps.chosenRoles !== undefined ? { noModelTalk: true } : {}), ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
+        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, announceCut: !cutAnnounced, ...(askGrade ? { askGrade } : {}), ...(deps.chosenRoles !== undefined ? { noModelTalk: true } : {}), ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
         { textCall, provider: plannerSeatOf(config).provider, model: plannerSeatOf(config).model, cwd: opts.repoDir, timeoutMs: config.providers.textTimeoutMs, events },
       );
       assessment = intake.processAssessment;
+      taskGrade = intake.taskGrade;
       // The cut request reaches the person in the report's warnings (the CLI prints them, osa_plan tells the agent to show them), once even when intake runs twice.
       if (intake.requestCutNotice !== null && !cutAnnounced) {
         warnings.push(intake.requestCutNotice);
@@ -1356,11 +1407,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   }
   track.prdGenerated = prd;
   void measurements.endStage("intake", "ok");
+  const forGrade = { ...(askGrade ? { taskGrade } : {}), ...(opts.discussion !== undefined ? { discussionChoice: opts.discussion } : {}) };
   const settled = await settleProcessLevel({
     repoDir: opts.repoDir,
     runId,
     prd,
     assessment,
+    ...forGrade,
     config,
     events,
     decide: opts.fromDraft !== true,
@@ -1376,7 +1429,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       confirm.show(`${refusal.message}\n${refusal.riskNotes.map((n) => `  - ${n}`).join("\n")}`);
       const answer = (await confirm.ask("Continue as a light run and accept this risk? (y/N)", "n")).trim().toLowerCase();
       if (answer === "y" || answer === "yes") {
-        const accepted = await settleProcessLevel({ repoDir: opts.repoDir, runId, prd, assessment, config, events, decide: true, request: { flag: "light", config: config.process.level, acceptLightRisk: true, acknowledgedBy: "plan" } });
+        const accepted = await settleProcessLevel({ repoDir: opts.repoDir, runId, prd, assessment, ...forGrade, config, events, decide: true, request: { flag: "light", config: config.process.level, acceptLightRisk: true, acknowledgedBy: "plan" } });
         processRecord = accepted.record;
         refusal = undefined;
       }
@@ -1410,7 +1463,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   }
   let processLevel: ProcessLevel = processRecord?.level ?? "full";
   if (processRecord !== null) void measurements.setProcessLevel({ level: processRecord.level, classified: processRecord.classified, source: processRecord.source });
+  let discussionPlan = planDiscussion(config, processRecord);
   if (opts.stopAfterPlan === true) {
+    const { line, grade, answer, change } = discussionPlan;
     return {
       schema_version: 1,
       generated_at: new Date().toISOString(),
@@ -1430,10 +1485,31 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       agents: null,
       review: { author: seatKey(buildReview.author), reviewer: seatKey(buildReview.reviewer), level: buildReview.level, text: reviewText },
       ...(refusal !== undefined ? { light_risk: { refused: true as const, hard: refusal.hard, message: refusal.message, reasons: refusal.riskNotes } } : {}),
+      ...(line !== null ? { task_size: { grade, discussion: answer === "held", line, change } } : {}),
       summary_path: null,
       warnings: refusal !== undefined ? [...warnings, refusal.message] : warnings,
       problems: [],
     };
+  }
+
+  // A run from the terminal has no stop between its plan and the spec, so the line about the debate is said here. Only a debate that KStack itself chose is
+  // asked about: that is the one moment before it is paid for.
+  if (opts.fromDraft !== true && discussionPlan.line !== null) {
+    const terminal = opts.yes ? undefined : (deps.nudgeIo ?? (deps.interactive === undefined && deps.io === undefined && deps.gateIo === undefined && interactive ? makeTerminalNudgeIO() : undefined));
+    const record = processRecord;
+    const ask = terminal !== undefined && record !== null && discussionPlan.answer === "held" && discussionPlan.mode === "auto";
+    const hint = ask || discussionPlan.change === null ? "" : ` (--discussion ${discussionPlan.change} changes that for a run.)`;
+    (deps.say ?? ((text: string) => terminal?.show(text)))(`${discussionPlan.line}${hint}`);
+    if (ask) {
+      // Only a plain yes, or Enter, pays for it: "no thanks" must not, and neither must an answer that KStack does not understand.
+      const answer = (await terminal.ask("Hold this debate? (Y/n)", "y")).trim().toLowerCase().replace(/[.!]+$/, "");
+      if (!["", "y", "yes", "yes please", "yes, please", "ok", "okay", "sure", "on", "debate"].includes(answer)) {
+        processRecord = { ...record, discussion_choice: "off" };
+        await writeDiscussionChoice(opts.repoDir, runId, "off");
+        discussionPlan = planDiscussion(config, processRecord);
+        (deps.say ?? ((text: string) => terminal.show(text)))("The AIs will not debate the plan. One AI writes the spec.");
+      }
+    }
   }
 
   // ---- lock (now auto-lock before research, no prompt; risky gate moves to post-spec) ----
@@ -1596,13 +1672,14 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       textCall,
       events,
     };
-    // The spec discussion (spec.discussion.enabled, off by default; never on a light run): debaters settle how Phase 1 is built and one writer writes the spec
+    // The spec discussion (spec.discussion.enabled, by default on large tasks only; never on a light run): debaters settle how Phase 1 is built and one writer writes the spec
     // through the same spec stage. When it cannot give a spec, the one-agent spec is written below, exactly as with the setting off.
     const discussion =
-      config.spec?.discussion.enabled === true && processLevel !== "light"
-        ? await runSpecDiscussion({ ...specInput, scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
+      discussionPlan.answer === "held" || (discussionPlan.answer === "no_seats" && processRecord?.discussion_choice === undefined && config.spec?.discussion.enabled === true)
+        ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), researchKey: sha256String(JSON.stringify(research.outcomes.map((o) => [o.slug, o.result]))), scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
         : null;
-    if (discussion !== null) warnings.push(...discussion.warnings);
+    // With no second model nothing was tried, and the line about the task's size has said why: once is enough.
+    if (discussion !== null && discussionPlan.answer === "held") warnings.push(...discussion.warnings);
     const spec: SpecStageResult = discussion?.kind === "written" ? discussion.spec : await runSpecStage(specInput);
     let architecture: { chosen: string; why: string; provider: string } | null = null;
     let implications: { acceptanceAdded: number; outOfScopeAdded: number } | null = null;
@@ -1754,6 +1831,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     };
 
     // Build the deterministic approval TL;DR from existing artifacts.
+    const sizeLine = discussionOutcomeLine(discussionPlan, processRecord, discussion?.kind ?? null, discussion?.kind === "fallback" ? discussion.reason : "");
     const tldrResult = buildApprovalTldr({
       prd: outcome.prd,
       specAssumptions,
@@ -1763,8 +1841,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       researchSkipped: research.skipped,
       flaggedClaims: (research.crosscheck?.flagged ?? []).map((c) => c.claim),
       reviewText,
-      testCommandLines: [...(named.refused !== null && pin.argv === null ? [named.refused] : describeTestCommand(pin)), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config), ...describeSetByProject(loaded.setByProject, processRecord?.source === "config" ? [] : ["process.level"])],
-      processLevelLines: [...processLevelTldrLines(processRecord), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
+      testCommandLines: [...(named.refused !== null && pin.argv === null ? [named.refused] : describeTestCommand(pin)), ...(pin.argv !== null ? suiteLimitLines(await lastKnownSuiteMs(opts.repoDir, runId), pin) : []), ...(pin.argv !== null ? describeRemoteTests(config.tests) : []), ...describeInstallCommand(config), ...describeSetByProject(loaded.setByProject, [...(processRecord?.source === "config" ? [] : ["process.level"]), ...(processRecord?.discussion_choice !== undefined ? ["spec.discussion.enabled"] : [])])],
+      processLevelLines: [...processLevelTldrLines(processRecord), ...(sizeLine !== null ? [sizeLine] : []), ...(parallelStartup !== null ? [sequentialBuildWarning(parallelStartup)] : []), ...(poolWarning !== null ? [poolWarning] : [])],
     });
 
     if ("stop" in tldrResult) {
@@ -2541,11 +2619,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       light: processLevel === "light" || carriedFrom === "light",
       startedSequentially: inParts ? false : await phaseStartedSequentially(opts.repoDir, runId, phase, phaseDeps?.turnResume),
       partProviders: PART_LETTERS.map((letter) => partTurnPlan(runConfig, letter, config.build.parallel.secondPass)[0]?.provider as ProviderId),
-      limits,
+      limits: builderLimits,
       specMd: await readFile(repoRelToAbs(opts.repoDir, runConfig.spec_path), "utf8").catch(() => ""),
       submodules: await repositoryHasSubmodules(opts.repoDir).catch(() => true),
       worktreeRoot: root.ok ? { ok: true } : { ok: false, reason: root.reason },
       suiteGate: suiteGate !== null,
+      testsWouldNotRun: await testsWouldNotRun(opts.repoDir, runId, testPin),
       tokenCap: config.providers.maxRunTokens !== undefined,
     });
     await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason });
@@ -2579,7 +2658,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         runConfig,
         parts: decision.parts,
         worktreeRoot: recorded.root,
-        limits,
+        limits: builderLimits,
         fallback: config.providers.fallback,
         secondPass: config.build.parallel.secondPass,
         ...(config.build.parallel.overlapReview && !partReviewers ? { overlapReview: true } : {}),

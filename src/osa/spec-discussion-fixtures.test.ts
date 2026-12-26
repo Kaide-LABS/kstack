@@ -20,6 +20,22 @@ export const PARALLEL_SHAPE: PhaseShape = { builderTurns: 2, parts: 2, requireFi
 export const SEQUENTIAL_SHAPE: PhaseShape = { builderTurns: 2, parts: 2, requireFiles: false };
 export const DOCS: DocsReport = { sources: [{ title: "Node docs", url: "https://example.org/docs-node-js", itemSlug: "docs-node-js" }], covered: ["Node.js"], uncovered: [] };
 
+/** What a debater adds to each proposal when it is asked for a bolder design (the ambition push). */
+export const PUSH_FIELDS = {
+  default: "one module per part",
+  banned: "a shared types file; an event bus; a config object",
+  axis: "representation",
+  move: "one plain function, 1 shared name instead of 3",
+  floor: "1 shared name cannot go lower while there are two parts",
+  firstCheck: "count the names both parts mention",
+};
+/** A usual brainstorm reply, with the push's fields when the prompt asks for them, as a debater that follows its prompt gives. */
+function asAsked(reply: string, prompt: string): string {
+  if (!prompt.includes('"firstCheck"')) return reply;
+  const r = JSON.parse(reply) as { proposals: Record<string, unknown>[] };
+  return JSON.stringify({ ...r, proposals: r.proposals.map((p) => ({ ...p, ...PUSH_FIELDS })) });
+}
+
 export interface PlanOptions {
   /** Proof of every proposal. Default: a runnable command. */
   readonly proof?: string;
@@ -136,7 +152,7 @@ export function discussionModel(opts: ModelOptions = {}): { call: TextCall; log:
         return ok(opts.pad === undefined ? text : `${text}\n${" ".repeat(opts.pad)}`);
       };
       const d = debater ?? 0;
-      if (purpose === DEBATE_PURPOSES.brainstorm) return await pick(opts.brainstorm?.(d, bump(`b${String(d)}`)), brainstormJson(opts.plans?.[d]));
+      if (purpose === DEBATE_PURPOSES.brainstorm) return await pick(opts.brainstorm?.(d, bump(`b${String(d)}`)), asAsked(brainstormJson(opts.plans?.[d]), req.prompt));
       if (purpose === DEBATE_PURPOSES.attack) return await pick(opts.attack?.(d, bump(`a${String(d)}`)), attackJson());
       if (purpose === DEBATE_PURPOSES.defend) return await pick(opts.defend?.(d, req.prompt, bump(`d${String(d)}`)), acceptAll(req.prompt, opts.plans?.[d]));
       if (purpose === "spec") {

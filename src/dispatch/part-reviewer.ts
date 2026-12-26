@@ -21,6 +21,7 @@ import { runProcess } from "../util/exec.ts";
 import { changedPaths, isOsaPath, resetHard, revParse, workingTreeChanges } from "../verify/git.ts";
 import { earlyReviewerProvider, findingsOf } from "./part-early-review.ts";
 import { sealPartSeed } from "./part-seed.ts";
+import { waitingTestsReviewNote } from "./repair-tests.ts";
 import { normaliseDeclaredPath } from "./part-split.ts";
 import type { PartLetter } from "./parts-index.ts";
 import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
@@ -106,6 +107,8 @@ export interface PartReviewInput {
   readonly baseConfig: RunConfig;
   /** The files (or folders) the spec declares for the part: the only ones its reviewer may change. */
   readonly files: readonly string[];
+  /** The part's `After joining:` test files, which cannot pass before the parts are joined. Absent = none. */
+  readonly afterJoining?: readonly string[];
   /** The reviewer chosen by `choosePartReviewer`. */
   readonly reviewer: ProviderId;
 }
@@ -164,7 +167,7 @@ export async function runPartReviewer(input: PartReviewInput, deps: PartReviewDe
   };
   let result: RunResult;
   try {
-    result = await deps.dispatch(config, { partReview: { seed: sealed.record, base: input.baseSha, letter, files: input.files } });
+    result = await deps.dispatch(config, { partReview: { seed: sealed.record, base: input.baseSha, letter, files: input.files }, ...(input.afterJoining !== undefined ? { turnNote: waitingTestsReviewNote(input.afterJoining) } : {}) });
   } catch (err) {
     await undo().catch(() => undefined);
     return finish(false, `the review stopped with an error (${err instanceof Error ? err.message : String(err)})`, [], []);

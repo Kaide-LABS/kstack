@@ -7,6 +7,8 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { RunCancelledError, StageError } from "../domain/errors.ts";
 import { hasContractSection, planPartSplit } from "../dispatch/part-split.ts";
 import { currentRunSignal, runCancelScope } from "../util/exec.ts";
+import { knownModels } from "../adapters/model-classes.ts";
+import type { OsaConfig } from "../domain/osa-config.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { capGuardedTextCall } from "./text-cap.ts";
 import { appendDiscussionFindings, cutUnknownSections, runSpecDiscussion } from "./spec-discussion.ts";
@@ -92,22 +94,23 @@ test("debaters sit on the seats of the pool in order; a repeated seat is warned 
   assert.equal(writer?.req.modelOverride, "gpt-x");
 });
 
-test("with providers on one slot each, two debaters on two providers overlap; two debaters on one provider run one after the other (and are refused unless allowed)", async () => {
+test("with providers on one slot each, two debaters on two providers overlap; two debaters on one provider run one after the other (one model twice is refused unless allowed)", async () => {
   const two = await harness({ modelOptions: { delayMs: 15 } });
   await written(two);
   assert.equal(two.model.active.max, 2, "the two calls of a step ran at the same time");
 
-  const one = await harness({ config: discussionConfig({ seats: [{ provider: "claude-code" }, { provider: "claude-code", model: "other" }] }) });
+  const one = await harness({ config: discussionConfig({ seats: [{ provider: "claude-code", model: "other" }, { provider: "claude-code", model: "other" }] }) });
   const refused = await runSpecDiscussion(one.input);
   assert.equal(refused.kind, "fallback");
-  assert.match((refused as DiscussionFallback).reason, /one provider/);
+  assert.match((refused as DiscussionFallback).reason, /spec\.discussion\.seats names only one, claude-code \(other\)/);
+  assert.equal(refused.warnings.length, 1, "one plain line");
   assert.equal(one.model.log.length, 0, "no call was made");
 
-  const serial = await harness({ config: discussionConfig({ allowSingleProvider: true, seats: [{ provider: "claude-code" }, { provider: "claude-code", model: "other" }] }), modelOptions: { delayMs: 15 } });
+  const serial = await harness({ config: discussionConfig({ seats: [{ provider: "claude-code" }, { provider: "claude-code", model: "other" }] }), modelOptions: { delayMs: 15 } });
   const out = await written(serial);
   assert.equal(serial.model.active.max, 1, "one slot: one call at a time");
   assert.ok(out.warnings.some((w) => /one provider/.test(w)));
-  const withPool = await harness({ config: discussionConfig({ allowSingleProvider: true, seats: [{ provider: "claude-code" }, { provider: "claude-code", model: "other" }] }), modelOptions: { delayMs: 15 }, limits: { "claude-code": 2 } });
+  const withPool = await harness({ config: discussionConfig({ seats: [{ provider: "claude-code" }, { provider: "claude-code", model: "other" }] }), modelOptions: { delayMs: 15 }, limits: { "claude-code": 2 } });
   await written(withPool);
   assert.equal(withPool.model.active.max, 2, "a pool slot count of 2 lets them overlap again");
 });
@@ -448,4 +451,69 @@ test("a cancel that arrives while calls are running comes back from the provider
   await assert.rejects(runCancelScope(controller.signal, () => runSpecDiscussion({ ...h.input, textCall: killed })), (e: unknown) => e instanceof RunCancelledError);
   assert.ok(!h.events.names().includes("spec_discussion_debater_dropped"), "not a failed debater");
   assert.ok(!h.events.names().includes("spec_discussion_fallback"), "not a fallback");
+});
+
+/** One provider with one model on both seats, as a pool gives it; KStack must find the second model. */
+const [TOP, MID] = knownModels("claude-code") as [string, string];
+const oneModel = (discussion: Record<string, unknown> = {}, provider = "claude-code", model: string | null = TOP): OsaConfig =>
+  discussionConfig(discussion, { providers: { pair: [provider, provider], seatModels: [model, model] } });
+const readLedger = async (h: Awaited<ReturnType<typeof harness>>): Promise<Record<string, unknown>> => JSON.parse(await readFile(`${h.repoDir}/runs/${RUN_ID}/spec-discussion/ledger.json`, "utf8")) as Record<string, unknown>;
+
+test("one provider with one model: KStack chooses a second model, asks each debater's own model, and the record says which models debated", async () => {
+  const h = await harness({ config: oneModel() });
+  const out = await written(h);
+  const asked = h.model.log.filter((l) => l.purpose.startsWith("spec-debate:")).map((l) => [l.debater, l.provider, l.req.modelOverride].join(" "));
+  assert.deepEqual([...new Set(asked)].sort(), [`0 claude-code ${TOP}`, `1 claude-code ${MID}`]);
+  assert.ok(out.warnings.some((w) => /KStack chose/.test(w)));
+  const names = [`claude-code (${TOP})`, `claude-code (${MID})`];
+  const data = (event: string): Record<string, unknown> | undefined => h.events.events.find((e) => e.event === event)?.data as Record<string, unknown> | undefined;
+  assert.deepEqual(data("spec_discussion_started")?.["seats"], names);
+  assert.equal(data("spec_discussion_started")?.["models"], 2);
+  assert.equal(data("spec_discussion_started")?.["chosen_by_kstack"], names[1]);
+  assert.deepEqual(data("spec_discussion_done")?.["seats"], names);
+  const ledger = await readLedger(h);
+  assert.deepEqual((ledger["debaters"] as { model: string }[]).map((d) => d.model), [TOP, MID]);
+  assert.equal(ledger["models"], 2);
+  assert.equal(ledger["chosenByKStack"], names[1]);
+});
+
+test("a model named in providers.modelOverrides counts as the seat's model: the same one written and unwritten is one model", async () => {
+  const config = discussionConfig({ seats: [{ provider: "claude-code" }, { provider: "claude-code", model: MID }] }, { providers: { pair: ["claude-code", "claude-code"], modelOverrides: { "claude-code": MID } } });
+  const out = await runSpecDiscussion((await harness({ config })).input);
+  assert.equal(out.kind, "fallback");
+});
+
+test("the second model KStack chose is refused by the provider: the one-agent spec takes over with one plain line, also when two debaters of the other model are left", async () => {
+  for (const debaters of [2, 3]) {
+    const h = await harness({ config: oneModel({ debaters }), modelOptions: { brainstorm: (d) => (d === 1 ? new StageError("model not\navailable") : undefined) } });
+    const out = await runSpecDiscussion(h.input);
+    assert.equal(out.kind, "fallback");
+    assert.equal(out.warnings.length, 1, out.warnings.join(" | "));
+    assert.match(out.warnings[0] ?? "", /KStack chose claude-code .* as the second model by itself.*model not available.*one-agent spec was written instead/);
+    assert.equal(count(h.model.log, "spec-debate:attack"), 0);
+    assert.deepEqual(((await readLedger(h))["debaters"] as { active: boolean }[]).map((d) => d.active), debaters === 2 ? [true, false] : [true, false, true]);
+  }
+});
+
+test("KStack knows only one model: no call is made and one plain line says why; allowSingleProvider still lets it debate itself", async () => {
+  const h = await harness({ config: oneModel({}, "codex-cli", null) });
+  const out = await runSpecDiscussion(h.input);
+  assert.equal(out.kind, "fallback");
+  assert.equal(h.model.log.length, 0);
+  assert.equal(out.warnings.length, 1);
+  assert.match(out.warnings[0] ?? "", /KStack knows only one here, codex-cli \(its default model\)/);
+  await written(await harness({ config: oneModel({ allowSingleProvider: true }, "codex-cli", null) }));
+});
+
+test("two debaters one after the other at 170 seconds a call finish all three steps under the default time limit", async () => {
+  const timed = async (limit: Record<string, unknown>): Promise<Awaited<ReturnType<typeof harness>>> => {
+    let t = 0;
+    const h = await harness({ config: oneModel(limit), now: () => t, modelOptions: { before: () => { t += 170_000; } } });
+    await written(h);
+    return h;
+  };
+  const h = await timed({});
+  assert.equal(count(h.model.log, "spec-debate:defend"), 2);
+  assert.ok(!h.events.names().includes("spec_discussion_budget_stop"));
+  assert.equal(count((await timed({ maxStageMs: 1_200_000 })).model.log, "spec-debate:defend"), 0, "the earlier limit of 20 minutes cut the last step");
 });

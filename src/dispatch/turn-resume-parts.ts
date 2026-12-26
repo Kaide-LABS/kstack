@@ -10,6 +10,9 @@
 // resume-safety check passes there. When any part cannot be proven, the whole run is refused and nothing is changed, so no part is resumed on its
 // own. The main folder's ledger must hold none of the phase's turns. Nothing here runs a part; every read is read-only.
 //
+// A turn that was killed with the whole process left no word of where it stopped, so the ledger cannot vouch for what it had committed. In a part's worktree,
+// where only this build works, git's own log of the branch can: a commit made by KStack or by an AI tool it started carries its mark (`foreignCommits`).
+//
 // Refused rather than accepted: commits a person would have to accept by hand (a part has no acceptance yet), any ledger entry of this phase
 // that belongs to none of the parts given, and a part that parts.json says has started while its ledger is missing, unreadable or for another run.
 
@@ -17,7 +20,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import type { ProviderId } from "../domain/run.ts";
 import { checkResumeSafety } from "../osa/resume-safety.ts";
-import { commitsBetween, currentBranch, isAncestor, revParse } from "../verify/git.ts";
+import { commitsBetween, currentBranch, foreignCommits, isAncestor, revParse } from "../verify/git.ts";
 import type { PartsIndex } from "./parts-index.ts";
 import { MAX_PARTS, readPartsIndex } from "./parts-index.ts";
 import type { TurnPlan } from "./plan.ts";
@@ -251,6 +254,10 @@ async function planOnePart(input: {
   }
   const work = resume.cutOff;
   if (resume.unfinished !== null && work !== undefined && work.unproven.length > 0) {
+    const foreign = await foreignCommits(dir, base).catch(() => null);
+    if (foreign !== null && !work.unproven.some((c) => foreign.includes(c))) resume = { ...resume, cutOff: { ...work, unproven: [], why: null } };
+  }
+  if (resume.unfinished !== null && work !== undefined && (resume.cutOff?.unproven.length ?? 0) > 0) {
     return fail(
       `${String(work.unproven.length)} commit(s) on its branch since its unfinished turn started are not in the ledger, so they cannot be shown to be that turn's own work (${work.why ?? "unproven"}); the first of them is ${work.unproven[0] as string}`,
     );

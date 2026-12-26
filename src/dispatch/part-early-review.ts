@@ -20,6 +20,7 @@ import { changedPaths, isOsaPath, resetHard, revParse, workingTreeChanges } from
 import type { PartLetter } from "./parts-index.ts";
 import { sealPartSeed } from "./part-seed.ts";
 import { planTurnSequence, type TurnPlan } from "./plan.ts";
+import { waitingTestsReviewNote } from "./repair-tests.ts";
 import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
 
 const GIT_TIMEOUT_MS = 120_000;
@@ -100,6 +101,8 @@ export interface EarlyReviewInput {
   readonly baseConfig: RunConfig;
   /** Letters of the parts still building, for the event. */
   readonly otherParts: readonly string[];
+  /** The part's `After joining:` test files, which cannot pass before the parts are joined. Absent = none. */
+  readonly afterJoining?: readonly string[];
 }
 
 export interface EarlyReviewDeps {
@@ -162,7 +165,7 @@ export async function runEarlyReview(input: EarlyReviewInput, deps: EarlyReviewD
   };
   let result: RunResult;
   try {
-    result = await deps.dispatch(config, { partReview: { seed: sealed.record, base: input.baseSha, letter } });
+    result = await deps.dispatch(config, { partReview: { seed: sealed.record, base: input.baseSha, letter }, ...(input.afterJoining !== undefined ? { turnNote: waitingTestsReviewNote(input.afterJoining) } : {}) });
   } catch (err) {
     // The run may have left changes behind; the part is put back before anything else reads it.
     await undoReviewerChanges(worktreePath, sealed.tip).catch(() => undefined);

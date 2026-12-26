@@ -8,8 +8,8 @@ import { braceExtents, holdsAnswer, JsonScanner } from "./json-scan.ts";
 import { neutralizeInstructions, wrapUntrusted } from "./untrusted.ts";
 import { z } from "zod";
 import { IntakeError } from "../domain/errors.ts";
-import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, clampOversizePlanStrings, requestCutMarker } from "../domain/intake.ts";
-import type { BabyPrd, PlanClamp, ProcessAssessment } from "../domain/intake.ts";
+import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUEST_MAX_CHARS, RESEARCH_MODULES, TaskGradeReplySchema, clampOversizePlanStrings, requestCutMarker } from "../domain/intake.ts";
+import type { BabyPrd, PlanClamp, ProcessAssessment, TaskGradeReply } from "../domain/intake.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { limitNote, limitResearch } from "../research/limit.ts";
@@ -34,6 +34,8 @@ export interface IntakeInput {
   readonly maxItems: number;
   /** `intake.quoteStatedRules` (default false): ask for, verify and append the person's stated rules as acceptance criteria. */
   readonly quoteStatedRules?: boolean;
+  /** Ask, in the same call, for a grade of the task (`taskGrade`). Absent or false: the prompt is byte for byte what it was before the grade existed. */
+  readonly askGrade?: boolean;
   /** Answers to recommended questions, keyed by the question text. When present, appended as clarifications. */
   readonly answers?: Readonly<Record<string, string>>;
   /** False when this is a second intake over the same request (after the person answered the recommended questions): the `request_cut` event was already emitted by the first. Default true. */
@@ -64,12 +66,16 @@ export function extractLinks(text: string): string[] {
 const PROCESS_ASSESSMENT_LINE = `  "processAssessment": { "level": "light | full", "smallSize": true | false, "easyToReverse": true | false, "riskyAreas": ["string"], "declaredPaths": ["repo-relative glob of every file the work will touch"], "reason": "one short sentence" },
 `;
 
+const TASK_GRADE_LINE = `  "taskGrade": { "reason": "one short sentence", "separateParts": 0, "unknowns": 0, "outsideServices": 0, "code": "new | existing", "grade": "small | medium | large" },
+`;
+
 const STATED_REQUIREMENTS_LINE = `  "statedRequirements": ["a sentence or clause COPIED WORD FOR WORD from THE PERSON'S PROMPT that states a rule, format, number, name, option, edge case or error behaviour -- never a paraphrase; [] if the prompt states none"],
 `;
 
-/** The JSON shape shown to the model; the `statedRequirements` field only when `intake.quoteStatedRules` is on. */
-function schemaDescription(quoteStatedRules: boolean): string {
-  return SCHEMA_DESCRIPTION.replace(STATED_REQUIREMENTS_LINE, quoteStatedRules ? STATED_REQUIREMENTS_LINE : "");
+/** The JSON shape shown to the model; the `statedRequirements` field only when `intake.quoteStatedRules` is on, `taskGrade` only when a grade is asked for. */
+function schemaDescription(quoteStatedRules: boolean, askGrade: boolean): string {
+  const shape = SCHEMA_DESCRIPTION.replace(STATED_REQUIREMENTS_LINE, quoteStatedRules ? STATED_REQUIREMENTS_LINE : "");
+  return askGrade ? shape.replace(PROCESS_ASSESSMENT_LINE, `${PROCESS_ASSESSMENT_LINE}${TASK_GRADE_LINE}`) : shape;
 }
 
 const SCHEMA_DESCRIPTION = `{
@@ -128,11 +134,20 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     '- processAssessment: say "light" only when the work is clearly small (a few files), easy to reverse, and touches none of these risky areas:',
     "  process control, resume, data safety, git history, security or authentication, money, migrations, concurrency, verification itself, or anything",
     '  hard to undo. When unsure, say "full". List every file the work will touch in declaredPaths.',
+    ...(input.askGrade === true
+      ? [
+          "- taskGrade: how DIFFICULT and how big the work is. This is not risk: a one-line change to a login file is small. Judge the work, not the length of",
+          "  the request: a short request can be hard and a long one easy. separateParts = parts that could be built apart from one another; unknowns = things that",
+          "  must be found out or decided before the way to build it is clear; outsideServices = services outside this project that it must talk to.",
+          '  "small" = one clear change; "medium" = ordinary feature work with a known way to do it; "large" = many parts that must fit together, or no clear way yet.',
+          "  When you hesitate between two grades, give the lower one.",
+        ]
+      : []),
     "",
     ...limitsForPrompt(input.maxItems),
     "",
     "JSON shape:",
-    schemaDescription(input.quoteStatedRules === true),
+    schemaDescription(input.quoteStatedRules === true, input.askGrade === true),
     "",
     "=== THE PERSON'S PROMPT ===",
     input.prompt.trim(),
@@ -417,16 +432,16 @@ export function parseIntakeReply(text: string): BabyPrd {
  * over-long free-text plan fields clamped to their schema limit before parsing (so an over-long plan is truncated with a visible marker rather than
  * rejected; structural faults still hard-fail).
  */
-export function parseIntakeReplyFull(text: string): { readonly prd: BabyPrd; readonly quotes: readonly string[]; readonly clamps: readonly PlanClamp[]; readonly assessment: ProcessAssessment | null } {
+export function parseIntakeReplyFull(text: string): { readonly prd: BabyPrd; readonly quotes: readonly string[]; readonly clamps: readonly PlanClamp[]; readonly assessment: ProcessAssessment | null; readonly taskGrade: TaskGradeReply | null } {
   const json = extractJsonObject(text);
   const isObject = typeof json === "object" && json !== null && !Array.isArray(json);
-  const { statedRequirements, processAssessment, ...rest } = (isObject ? json : {}) as Record<string, unknown>;
+  const { statedRequirements, processAssessment, taskGrade, ...rest } = (isObject ? json : {}) as Record<string, unknown>;
   const { value: clamped, clamps } = clampOversizePlanStrings(isObject ? rest : json);
   const result = BabyPrdSchema.safeParse(clamped);
   if (!result.success) {
     throw new IntakeError(`The reply did not match the required shape:\n${z.prettifyError(result.error)}\n${explainFailedRules(result.error, clamped)}`);
   }
-  return { prd: result.data, quotes: Array.isArray(statedRequirements) ? statedRequirements.filter((q): q is string => typeof q === "string") : [], clamps, assessment: parseProcessAssessment(processAssessment) };
+  return { prd: result.data, quotes: Array.isArray(statedRequirements) ? statedRequirements.filter((q): q is string => typeof q === "string") : [], clamps, assessment: parseProcessAssessment(processAssessment), taskGrade: parseTaskGrade(taskGrade) };
 }
 
 /** The value at `path` inside `root`, or undefined. */
@@ -478,6 +493,12 @@ export function limitsForPrompt(maxItems: number): string[] {
 export function parseProcessAssessment(raw: unknown): ProcessAssessment | null {
   const parsed = ProcessAssessmentSchema.safeParse(raw);
   return parsed.success ? { ...parsed.data, reason: parsed.data.reason.slice(0, 300) } : null;
+}
+
+/** The model's grade of the task, or null when there is none or its grade word is not one of the three (never a failure of the reply). Pure. */
+export function parseTaskGrade(raw: unknown): TaskGradeReply | null {
+  const parsed = TaskGradeReplySchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 const squash = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -551,6 +572,8 @@ export interface IntakeResult {
   readonly prd: BabyPrd;
   /** Intake's process-size assessment, or null when the reply had none that parses. */
   readonly processAssessment: ProcessAssessment | null;
+  /** The model's own grade of the task, unchecked; null when it was not asked for, is missing or is malformed. */
+  readonly taskGrade: TaskGradeReply | null;
   /** Assumptions the model tagged `safe` that the deterministic backstop upgraded to `risky`. */
   readonly upgraded: readonly string[];
   /**
@@ -626,7 +649,7 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       continue;
     }
     try {
-      const { prd: parsed, quotes, clamps, assessment } = parseIntakeReplyFull(call.outcome.text);
+      const { prd: parsed, quotes, clamps, assessment, taskGrade } = parseIntakeReplyFull(call.outcome.text);
       if (clamps.length > 0) {
         await deps.events.emit("plan_truncated", { count: clamps.length, fields: clamps.map((c) => c.field), clamps });
       }
@@ -670,7 +693,7 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
         upgradedByBackstop: upgraded.length,
         provider: deps.provider,
       });
-      return { prd: withDefaulted, upgraded, processAssessment: assessment, requestCutNotice: cut > 0 ? requestCutNotice(cut) : null };
+      return { prd: withDefaulted, upgraded, processAssessment: assessment, taskGrade: input.askGrade === true ? taskGrade : null, requestCutNotice: cut > 0 ? requestCutNotice(cut) : null };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       retryNote = retryNoteFor(lastError, call.outcome.text);

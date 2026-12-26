@@ -817,11 +817,19 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 ### Several debaters can settle how Phase 1 is built before the spec is written (`spec.discussion.enabled`, off)
 
 - **Previous behaviour**: one agent (the planner) wrote the spec in one call.
-- **New behaviour**: with `spec.discussion.enabled: true` on a full (not light) run, 2 to 4 debaters (`spec.discussion.debaters`, default 2) each think about the plan alone, each attacks the next debater's plan in a fixed ring, each answers the attack on its own plan, and code settles what is left open (a standing blocker, "not independent", the most complete contract, more falsifiable proof; a tie goes to the writer). One writer then writes the spec through the same spec stage, and every later step (the spec swarm or the lateral, implication and red-team agents, the spec gate, the approval, the build) runs as before. Each debater makes 3 calls whatever the number, so the cost grows by a fixed amount per extra debater (paper estimate: about 46,000 to 70,000 tokens; nothing is measured). The debaters' assumptions are added to the spec's list (risky ones capped at 5 in all, except data loss, security and money). Code adds at most 5 acceptance criteria, `S101` upward, from blockers that were accepted. Notes are written to `runs/<id>/spec-discussion/` (one file per finished call, a ledger), redacted, and committed with the spec. A rerun with the same run id replays finished calls. If the discussion cannot give a spec (fewer than two usable debaters, one provider and no `allowSingleProvider`, a writer that fails twice, a run cap that leaves less than the estimate), the one-agent spec is written as before and the tokens spent are reported as a warning.
+- **New behaviour**: with `spec.discussion.enabled: true` on a full (not light) run, 2 to 4 debaters (`spec.discussion.debaters`, default 2) each think about the plan alone, each attacks the next debater's plan in a fixed ring, each answers the attack on its own plan, and code settles what is left open (a standing blocker, "not independent", the most complete contract, more falsifiable proof; a tie goes to the writer). One writer then writes the spec through the same spec stage, and every later step (the spec swarm or the lateral, implication and red-team agents, the spec gate, the approval, the build) runs as before. Each debater makes 3 calls whatever the number, so the cost grows by a fixed amount per extra debater (paper estimate: about 46,000 to 70,000 tokens; nothing is measured). The debaters' assumptions are added to the spec's list (risky ones capped at 5 in all, except data loss, security and money). Code adds at most 5 acceptance criteria, `S101` upward, from blockers that were accepted. Notes are written to `runs/<id>/spec-discussion/` (one file per finished call, a ledger), redacted, and committed with the spec. A rerun with the same run id replays finished calls. If the discussion cannot give a spec (fewer than two usable debaters, only one model and no `allowSingleProvider`, a writer that fails twice, a run cap that leaves less than the estimate), the one-agent spec is written as before and the tokens spent are reported as a warning.
 - **Justification**: obvious requirements the person never wrote down are missed by one agent; several agents sent in different directions are meant to surface them before building starts. Whether it does is not measured (`docs/osa/spec-discussion-v2.md` section 8, gate G0, has not been run).
-- **Cost and limits**: the debaters keep the read-only repository access of today's planner call, so tool use is not in the estimate. `spec.discussion.maxTokens` (300,000), `maxStageMs` (20 min) and `callTimeoutMs` (5 min) bound it; every debater call counts toward `providers.maxRunTokens` through the run's capped text call.
+- **Cost and limits**: the debaters keep the read-only repository access of today's planner call, so tool use is not in the estimate. `spec.discussion.maxTokens` (300,000), `maxStageMs` (30 min; 20 before the entry on two models below) and `callTimeoutMs` (5 min) bound it; every debater call counts toward `providers.maxRunTokens` through the run's capped text call.
 - **Opt-out**: leave the setting off (the default). With it off nothing changes: the default configuration has no `spec` key, no new event is logged, and the spec hash and the calls of a run are exactly what they were.
 - **New events** (only when enabled): `spec_discussion_started`, `_progress`, `_debater_dropped`, `_settled`, `_checks`, `_budget_stop`, `_fallback`, `_done`. They are shown as the `spec` stage by `osa_status`.
+
+### Two different models are enough for the spec discussion; two providers are not required (`spec.discussion.enabled`, off)
+
+- **Previous behaviour**: debaters that all sat on one provider were refused unless `spec.discussion.allowSingleProvider` was true, even on two different models. Two providers that reached the same model were accepted.
+- **New behaviour**: only debaters that are all the same model are refused, also when two providers reach it. Seats the person wrote are used as written. With none written and one provider with one model in the pool, KStack adds a second model of that provider and says so: one that is not dearer than the dearest in use where there is one, else the cheapest of the dearer ones, and then the line about the task says that it costs more. If the provider refuses it, or no second model can be had, the one-agent spec is written with one line that says why. `allowSingleProvider: true` still loads and still allows the very same model on every seat, but where a second model can be added it is added. The start event, the ledger and the end event say which models debated.
+- **Time limit**: the default of `spec.discussion.maxStageMs` is 1,800,000 (was 1,200,000). Two debaters on one provider run one after the other; at 170 s a call the old limit cut their last step.
+- **Justification**: the owner's decision. Different models of one maker are less different than models of two makers; nobody has measured here by how much.
+- **Opt-out**: set `spec.discussion.enabled` to false; nothing here runs then. To keep two providers, name them in `spec.discussion.seats`; to keep the old time limit, set `maxStageMs`.
 
 ### The spec discussion tells debaters the exact reply format, drops harmless extras instead of refusing the reply, and lists every refusal reason (`spec.discussion.enabled`, off)
 
@@ -832,7 +840,7 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
   - Every removed value is scanned first with the same planted-directive scan the spec gets. A hit refuses the whole reply (retry once, then the debater is dropped), the refusal text does not repeat the removed text, and nothing from a removed field reaches a later prompt, a step file, an event or the spec. What is kept goes through the unchanged strict checks.
   - The ledger has `refusals` (every refused attempt, with all its reasons and the place of each) and its `reason` lists every distinct reason of the last refused reply, not only the first line.
   - Length limits are raised to what the models write (`LIMITS` in `spec-discussion-schemas.ts`): `approach` 3000 (was 1200), `why` and `invariant` 400 (300), `proof` and `risk` 600 (300), each of `parts` 800 (600), each of `tests` 1500 (600), a contract `shape` 500 (200), an assumption's text 500 (300). The prompt prints the same numbers. A longer field is still refused, never cut. The attack and defend limits (`scenario` 500, `test` 300, `evidence` 400) are unchanged.
-- **Rules kept, because they protect something**: valid JSON; a file entry is one bare path (the spec's `Files:` line is split on commas and semicolons); P1 has `parts` and exactly one of `files` or `notIndependent`, P2 has `contract`, P3 has `tests` (the settling code reads these); `tag` is `risky`, `safe` or `defaulted`, a risky assumption names its `riskClass`, at most 3 risky per debater; attack and defence limits, one answer per attack id, an accepted attack carries no evidence, `revised` names the point of its attack, and every accepted or split point has one revised proposal; the planted-directive scans of replies, assumptions and attacks; one provider unless allowed; the token and time caps; the fall-back to the one-agent spec when fewer than two debaters are left.
+- **Rules kept, because they protect something**: valid JSON; a file entry is one bare path (the spec's `Files:` line is split on commas and semicolons); P1 has `parts` and exactly one of `files` or `notIndependent`, P2 has `contract`, P3 has `tests` (the settling code reads these); `tag` is `risky`, `safe` or `defaulted`, a risky assumption names its `riskClass`, at most 3 risky per debater; attack and defence limits, one answer per attack id, an accepted attack carries no evidence, `revised` names the point of its attack, and every accepted or split point has one revised proposal; the planted-directive scans of replies, assumptions and attacks; the same model on every seat only when allowed (see the entry on two models below); the token and time caps; the fall-back to the one-agent spec when fewer than two debaters are left.
 - **Rules relaxed, because they were only about form**: "P2 carries `contract` only" and "P3 carries `tests` only" (the foreign field is dropped); "unrecognized keys" (dropped); `null` for a left-out field (dropped); "owner and usedBy must differ" (the item is dropped: it is not shared, so the two builders need not agree on it; the part's own text still says what it does); the length limits above.
 - **Justification**: the check was refusing replies whose content was usable. Dropping the extras loses nothing the code reads, and the ledger says what was dropped. The earlier schema comment "no line is ever dropped on its own" still holds for every kept field.
 - **Opt-out**: leave `spec.discussion.enabled` off (the default); nothing here runs without it.
@@ -918,8 +926,24 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **New behaviour**: with `spec.discussion.enabled` and `spec.discussion.push` both true, every debater's brainstorm prompt, and no other prompt, ends with the ambition text: name the obvious design and rule out three obvious answers, aim about 10 times better on one counted thing the locked PRD already cares about, never add scope, try one candidate per axis, and "the plain design wins" is a good answer. Each proposal of the reply also carries `default`, `banned`, `axis`, `move`, `floor` and `firstCheck`. They go to `runs/<id>/spec-discussion/moves.json` with a comparison of the debaters' moves, and to no later prompt. A reply that lacks a push field, a proof or an invariant, or gets one wrong, is asked for once more; after that the push fields are dropped and the debater stays (a missing proof or invariant then reads `(none given)`). A planted directive in a push field refuses the whole reply, as in any thrown-away field. With `push` on and `enabled` off the run only warns that the push does nothing.
 - **Justification**: one agent, and several agents alike, tend to the first design. Whether the push makes a spec better is NOT shown (`docs/osa/spec-discussion-v2.md` section 8, the pilot, has not been run).
 - **Cost**: per debater, about 550 tokens more in the brainstorm prompt and, on paper, about 800 more in its reply; a retry for a missing field costs one more brainstorm call. The paper estimate and the token cap check count it. Tool use of a debater that looks harder is not counted and not measured.
-- **Opt-out**: leave `spec.discussion.push` unset (the default). With it off every prompt, event and file is as before. No command-line flag or tool input: the discussion has none either.
+- **Opt-out**: `spec.discussion.push: false` (unset, the push comes with every discussion since the entry on graded tasks below). With it off every prompt, event and file is as before. No command-line flag or tool input: the discussion has none either.
 - **New events** (only when on): `spec_discussion_moves`, `spec_discussion_push_dropped`; `spec_discussion_started` gets `push: true`. `osa_status` shows them as the `spec` stage.
+
+## Every task is graded, and large ones get the spec discussion
+
+### The spec discussion is held on large tasks by default (`spec.discussion.enabled`, now `"auto"`)
+
+- **Previous behaviour**: `false` by default. No task was graded; the discussion ran on every full run or on none.
+- **New behaviour**: `"auto"` by default. Intake's one model call also gives a grade (small, medium, large) with facts, and code settles it (`settleTaskGrade` in `src/osa/process-level.ts`; the rule is in `docs/osa/TASK_GRADE.md`). The discussion is held when the grade is large and the run is full, and the ambition push comes with it unless the config says `push: false`. A missing or malformed grade never holds one and never stops a run. The light/full decision does not read the grade. A config without a `spec` key, or with a `spec.discussion` that does not set `enabled`, is now on auto.
+- **Changed for `true`**: it still holds the discussion on every full run, and the push now comes along there too, unless `push: false` is written (before: only with `push: true`).
+- **Unchanged**: `false` gives the calls, prompts, events and spec hash of before, so no grade is asked for or shown.
+- **What the person sees**: one line with the grade, why, whether the AIs will debate, which AIs (provider and model), that it costs more and how many calls: in the terminal after the plan (which asks `Hold this debate? (Y/n)` when auto chose one), in `osa_plan` (`task_size`), in the chat's plan, and in the approval summary. New: `--discussion auto|on|off`, `discussion` on `osa_plan` and `osa_spec`, and `debate` / `no debate` in a chat.
+- **One provider**: two different models of it debate, chosen by themselves. Only when KStack knows a single model there does one AI write the spec, and that line says so; no warning and no error, also with an explicit `true` (which keeps its `spec_discussion_fallback` event).
+- **Carrying on**: the time a research report was put together, and its note on findings reused from memory, no longer count when a finished debate call is looked up, so a run that was stopped in the debate asks only what is missing.
+- **Record**: `task_grade` and `discussion_choice` in `.osa/runs/<id>/process-level.json`: ids, numbers and fixed reasons. Runs without them carry on as before.
+- **Justification**: a debate is meant for work where the way is not clear; small and ordinary tasks must not pay for it. How well a real model grades is NOT measured, and neither is a gain from the discussion.
+- **Cost**: about 200 tokens more in the intake prompt and 60 in its reply. On a large task, the discussion and its push (see their entries above).
+- **Opt-out**: `"spec": { "discussion": { "enabled": false } }`, or `--discussion off` for one run.
 
 ## A better cut into two (only with `build.parallel.enabled`, full runs)
 
@@ -930,4 +954,46 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Unchanged**: file ownership, the contract, joining, review, the gate, `maxParts`, and the rules for three or more parts. With parallel parts off, or on a light run, every prompt and spec is byte for byte as before.
 - **Justification**: `docs/osa/SWARM_GATE_REPAIR.md`; how real models react is not measured (`docs/osa/BETTER_CUT.md`).
 - **Cost**: about 320 tokens more per spec prompt, and at most one more spec call when the reason names nothing.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+## Two builders for real use, step 1 (only with `build.parallel.enabled`)
+
+With the setting off, every prompt, record and call is byte for byte as before (`src/osa/parallel-off-baseline.test.ts`). Plan and reasons: `docs/osa/TWO_BUILDERS_PLAN.md`; what was built and shown: `docs/osa/TWO_BUILDERS_STEP1.md`.
+
+### One provider is enough
+
+- **Previous behaviour**: with both builders on one provider and no `providers.pool`, the parts were built one after the other. A part whose provider limited requests was tried again at once, then recorded as failed, which cannot be carried on.
+- **New behaviour**: that provider gets two places for the builders of a phase. The run's other calls keep one place, no pool appears, and so the research and spec swarms stay off. A pool that is set counts as written. A provider that refuses a second session, or limits requests while two builders share it, gets one builder at a time from then on: the refused one waits, goes on in its own copy, and the person is told (`part_waits_for_provider`, a warning). Refused again, that part is recorded as stopped, so the build can be carried on.
+- **Justification**: most people have one AI tool, and for them the setting did nothing.
+- **Opt-out**: `providers.pool` with `maxConcurrent: 1`.
+
+### Tests that wait for the joining
+
+- **Previous behaviour**: a cut counted only when each half could run all its tests alone. A phase was also built in parts when no test command was known, and then nothing tested the joined work.
+- **New behaviour**: a part may have one line `After joining: <test files>`, each path also in its own `Files:` line. The planner is told the line and the rule that neither half loads what the other makes; the builder writes those tests and does not run them. Without a known and approved test command, or with one that could not be started in the test run before the build, a phase is built one part after the other, with the reason. With `partReviewers`, a phase that has waiting tests runs its suite before the turn that follows, not beside it (`tailOverlap`).
+- **Justification**: 15 of 17 real plans were not cut in two because of a few such tests (`docs/osa/TWO_BUILDERS_17.md`). Whether planners write the line well is not measured.
+- **Cost**: about 420 tokens more per spec prompt.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+A green test run does not count as passed while a test of an `After joining:` line is missing or empty: the one repair turn is asked to write it, and a phase that still lacks it ends as not passed. When a builder wrote such a test switched off, the reviewer and the person are told.
+
+### The repair after joining is stricter, and what it does to tests is listed
+
+- **Previous behaviour**: the repair turn was told only to fix the cause, and nobody listed the tests it changed.
+- **New behaviour**: it must say for each red test which side was wrong and quote the plan's sentence that decides it, and never delete, skip or loosen a test. The reviewer gets every test file it changed, with the difference, listed by plain code (`repair_changed_tests`); files of an `After joining:` line are marked as expected, unless the repair deleted them, switched them off or took away lines that check something. The person gets a warning for everything that is not expected.
+- **Justification**: a repair that bends a test hides the very fault that the joined test run found.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+### Carrying on after the repair, and after a killed half
+
+- **Previous behaviour**: once anything was committed on the joined work, a stopped build was not carried on. A half whose builder was killed with the whole process after it had committed waited for the person to take those commits off.
+- **New behaviour**: when only the repair's own commits lie on the joined work, they are kept on a branch `osa/<run>/repair-p<phase>-<n>` and the phase goes on from the joined work (`review_restarted_from_join`). A killed half goes on by itself when git's log shows that every commit on its branch is the build's own. Anything else stays where it is, and the run stops with the reason; so does a file that was changed after the build had stopped.
+- **Justification**: with waiting tests a repair after joining is common, and with it a stop at that point.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+### Said before the approval in the chat
+
+- **Previous behaviour**: the message before the approval did not mention two builders.
+- **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
+- **Justification**: the person approves the spending there, and learned only after the build that the setting had not been used.
 - **Opt-out**: leave `build.parallel` off (the default).
