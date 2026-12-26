@@ -50,7 +50,7 @@ import { GATE_NOT_PASSED, checkParallelGate, runningBuildStamp } from "./paralle
 import type { ParallelGateCheck } from "./parallel-gate.ts";
 import { PART_LETTERS } from "../dispatch/parts-index.ts";
 import { partTurnPlan } from "../dispatch/parts-run.ts";
-import { decideParallel } from "./parallel-decision.ts";
+import { decideParallel, oneAfterTheOther } from "./parallel-decision.ts";
 import type { ParallelDecision } from "./parallel-decision.ts";
 import { reviewAttemptRunIds, runParallelPhase } from "./parallel-phase.ts";
 import type { TurnResumeStart } from "../dispatch/turn-resume.ts";
@@ -2627,7 +2627,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       testsWouldNotRun: await testsWouldNotRun(opts.repoDir, runId, testPin),
       tokenCap: config.providers.maxRunTokens !== undefined,
     });
-    await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason });
+    await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason, ...(decision.parallel ? {} : { to_person: oneAfterTheOther(phase, decision) }) });
     if (!decision.parallel) {
       if (inParts) return stopInParts(phase, `Phase ${String(phase)} was built in parts, so it cannot go on one part at a time: ${decision.reason}`);
       if (!parallelReasonWarned) {
@@ -2931,6 +2931,7 @@ export function plainStop(problems: readonly string[], exitCode: number, stopRea
     case ExitCode.TURN_TIMEOUT:
       return "An AI tool took too long on a step and was stopped.";
     case ExitCode.RUN_HALTED:
+      if (problems.some((p) => p.includes("was built in parts and not every part finished"))) return "At least one builder could not finish its part, so nothing was put together. Every part is kept, and the build can be carried on.";
       return "One of the AI tools stopped the build on purpose and said it should not continue.";
     case ExitCode.LOOPR_ARTIFACT_BYPASSED:
       return "An AI tool did not actually read the plan it was given, or did not produce the next plan, so the stage was rejected.";

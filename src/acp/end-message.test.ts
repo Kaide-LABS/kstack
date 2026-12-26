@@ -58,3 +58,17 @@ test("the command to try it is one that works as it stands; else the README is n
   assert.match(await counter.finished(), /```\npython3 wordcount\.py notes\.txt\n```\n\nPut the name of a file of your own in place of `notes\.txt`/);
   assert.doesNotMatch(await (await project()).finished(), /README|open a terminal/);
 });
+
+test("two builders: a common test that was made weaker or that nobody wrote is in the last message, and so is a person's change that kept the build from going back", async () => {
+  const p = await project();
+  const weaker = "phase 1: Phase 1: the repair after the two builders' work was joined changed test files: test/both.test.ts: changed, +1 -6, 2 lines that check something removed or replaced. The reviewer was given each difference to check.";
+  assert.match(await p.finished({ warnings: [weaker] }), /^- The repair after the two builders' work was joined changed test files: test\/both\.test\.ts: changed, \+1 -6/m);
+  assert.match(await p.finished({ warnings: ["phase 2: A builder wrote a test for the time after joining with a line that switches it off, so a green test run says nothing about it."] }), /^- A builder wrote a test for the time after joining/m);
+  const missing = await p.stopped({ exit_code: 26, problems: [`Phase 1's own runDispatch() call did not complete successfully: Phase 1 is not passed at 6524085aaaaa. The other tests passed, but the plan names the test file test/both.test.ts for the time after joining, and nobody has written it, so nothing checked that the two halves fit. The run stopped as unverified; all work is kept and it can be carried on..`] });
+  assert.match(missing, /\n\nThe other tests passed, but the plan names the test file test\/both\.test\.ts for the time after joining, and nobody has written it/);
+  assert.doesNotMatch(missing, /runDispatch|6524085/);
+  const edited = await p.stopped({ problems: ["Phase 1's own runDispatch() call did not complete successfully: An earlier combined-review attempt of phase 1 committed: main is at 514c0d97ff8adb, not the merge 1dde1155439c. KStack did not go back to the merge, because README.md changed after the build had stopped, so that change may be yours, and going back would take it out of the project. Nothing was run.."] });
+  assert.match(edited, /because README\.md changed after the build had stopped, so that change may be yours/);
+  assert.doesNotMatch(edited, /on purpose|runDispatch/);
+  assert.match(await p.stopped({ problems: ["Phase 1's own runDispatch() call did not complete successfully: Phase 1 was built in parts and not every part finished, so the build stopped at 1dde1155439c."] }), /At least one builder could not finish its part/);
+});

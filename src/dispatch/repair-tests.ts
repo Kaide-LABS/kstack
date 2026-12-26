@@ -203,14 +203,17 @@ export function gateWithWaitedTests(gate: PhaseSuiteGate, repoDir: string, waiti
     ...(gate.willRun !== undefined ? { willRun: () => gate.willRun?.() === true } : {}),
     verify: async (input) => {
       const verdict = await gate.verify(input);
-      if (verdict.kind !== "passed" && verdict.kind !== "flaky") return verdict;
-      const { missing } = await waitedTests(repoDir, verdict.testedCommit, waiting);
+      const green = verdict.kind === "passed" || verdict.kind === "flaky";
+      // A command that found no test, or could not start, says nothing about the halves either; that must not hide that their one common test is missing.
+      if (!green && !(verdict.kind === "unverified" && (verdict.reason === "no_tests" || verdict.reason === "could_not_start"))) return verdict;
+      const commit = green ? verdict.testedCommit : (await git(repoDir, ["rev-parse", "HEAD"])).trim();
+      const { missing } = await waitedTests(repoDir, commit, waiting);
       if (missing.length === 0) return verdict;
       const which = `${missing.length === 1 ? "the test file" : "the test files"} ${named(missing)}`;
-      const note = `The other tests passed, but the plan names ${which} for the time after joining, and nobody has written ${missing.length === 1 ? "it" : "them"}, so nothing checked that the two halves fit.`;
+      const note = `${green ? "The other tests passed, but the plan" : "The plan"} names ${which} for the time after joining, and nobody has written ${missing.length === 1 ? "it" : "them"}, so nothing checked that the two halves fit.`;
       if (said !== note) told(`${note} KStack does not count that as passed.`);
       said = note;
-      return { kind: "not_passed", testedCommit: verdict.testedCommit, result: "failed", entryId: verdict.entryId, logPath: null, baseline: "new", failedTests: missing, newFailures: missing, rerunNote: note, note, waitedMissing: missing };
+      return { kind: "not_passed", testedCommit: commit, result: "failed", entryId: green ? verdict.entryId : "", logPath: null, baseline: "new", failedTests: missing, newFailures: missing, rerunNote: note, note, waitedMissing: missing };
     },
   };
 }
@@ -218,7 +221,7 @@ export function gateWithWaitedTests(gate: PhaseSuiteGate, repoDir: string, waiti
 /** The fix notice when only tests that waited for the joining are missing ({@link gateWithWaitedTests}). Pure. */
 export function missingTestsFixNote(missing: readonly string[], commit: string | null): string {
   return (
-    `FIX NOTICE: KStack ran the project's test command at commit ${commit ?? "(unknown commit)"}. The tests that are there passed, but the plan names these test files for the time after joining and they are not there, or are empty: ${named(missing)}. ` +
+    `FIX NOTICE: KStack ran the project's test command at commit ${commit ?? "(unknown commit)"}. No test there failed, but the plan names these test files for the time after joining and they are not there, or are empty: ${named(missing)}. ` +
     "Write them now from the plan's own words and the contract between the parts, run them, fix the code where they show that the two halves do not fit, and commit. Do not change the test command or package.json scripts.test."
   );
 }

@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { plainStop, renderOsaRunReport, type OsaRunReport } from "../osa/pipeline.ts";
-import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
+import { aboutJoinedTests, aboutOwnWork, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
 import { howToTry, type HowToTry } from "../osa/how-to-try.ts";
 import { FINDING_WORDS } from "../premortem/premortem.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
@@ -29,6 +29,7 @@ const attentionList = (items: readonly string[]): string[] => (items.length === 
 function needsAttention(report: OsaRunReport): string[] {
   const out = ownWork(report);
   out.push(...after(report.warnings, FINDING_WORDS.open).map((claim) => `A second AI found a problem that is still there: ${inline(claim)}`));
+  out.push(...report.warnings.flatMap((w) => aboutJoinedTests("note", w) ?? []).map((w) => inline(forChat(w))));
   const check = report.agents?.application;
   if (check != null && check.could_not_run !== null) out.push("The final check, trying the finished project against what you asked for, could not be carried out.");
   if (report.warnings.some((w) => w.startsWith("The application check is switched off"))) out.push("Nobody tried the finished project against what you asked for: that check is switched off.");
@@ -77,7 +78,7 @@ export async function finishedMessage(cwd: string, osa: string, runId: string, r
 
 /** The message of a run that did not finish, without the step that comes next (the session adds it). */
 export async function stoppedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport): Promise<string> {
-  const own = report.problems.flatMap((p) => aboutOwnWork("stop", p) ?? []).map((p) => withCommands(forChat(p)));
+  const own = report.problems.flatMap((p) => aboutOwnWork("stop", p) ?? aboutJoinedTests("stop", p) ?? []).map((p) => withCommands(forChat(p)));
   const said = report.problems.map((p) => forChat(p).trim()).filter((p) => p !== "");
   const plain = said.filter((p) => !INTERNAL_MARK.test(p)).slice(0, 5);
   const reason =
