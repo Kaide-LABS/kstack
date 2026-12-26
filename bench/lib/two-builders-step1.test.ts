@@ -21,9 +21,9 @@ interface Built {
   readonly prompt: (who: "a" | "b" | "repair" | "review") => string;
 }
 
-async function build(t: { after: (fn: () => Promise<void>) => void }, task: TaskDef, more: Partial<BuildSpec> = {}): Promise<Built> {
+async function build(t: { after: (fn: () => Promise<void>) => void }, task: TaskDef, more: Partial<BuildSpec> = {}, told?: BuildSpec["onEvent"]): Promise<Built> {
   const events: string[] = [];
-  const session = new BuildSession({ task, parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS, oneProvider: true, onEvent: (e) => void events.push(e), ...more });
+  const session = new BuildSession({ task, parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS, oneProvider: true, onEvent: (e, data) => (events.push(e), told?.(e, data)), ...more });
   t.after(() => session.cleanup());
   await session.prepare();
   await session.invoke();
@@ -163,14 +163,22 @@ test("a waiting test that its builder wrote switched off: the reviewer and the p
   assert.ok((outcome.warnings ?? []).some((w) => /A builder wrote a test for the time after joining with a line that switches it off/.test(w)), JSON.stringify(outcome.warnings));
 });
 
-for (const words of ["Error: too many concurrent sessions for this account", "429 Too Many Requests"]) {
-  test(`a provider that refuses a second session ("${words}"): that builder waits for the other, the person is told, and nothing fails`, LONG, async (t) => {
-    const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: words } });
+for (const [words, why] of [
+  ["Error: too many concurrent sessions for this account", "did not let two builders work at the same time, so p1-[ab] waited until the other builder had ended and then went on"],
+  ["You've hit your weekly limit", "was limiting requests \\(a usage limit, or it was busy\\), so p1-[ab] waited until the other builder had ended and then tried again"],
+] as const) {
+  const limited: unknown[] = [];
+  const onEvent = (event: string, data: Readonly<Record<string, unknown>>): void => void (event === "part_waits_for_provider" && limited.push(data["limited"]));
+  test(`a provider that refuses a second session or has reached a limit ("${words}"): that builder waits for the other, the person is told the real reason, and nothing fails`, LONG, async (t) => {
+    const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: words } }, onEvent);
+    assert.deepEqual(limited, [words.includes("limit")], "what the chat is told");
     allTrue(outcome);
     assert.equal(events.filter((e) => e === "part_waits_for_provider").length, 1);
     assert.equal(events.includes("part_retried"), false, "waiting is no retry of failed work");
     assert.equal(session.turnCalls().filter((c) => c.part !== null).length, 3, "one refused turn, then one turn per half");
-    assert.ok((outcome.warnings ?? []).some((w) => /claude-code did not let two builders work at the same time, so p1-[ab] waited until the other builder had ended/.test(w)), JSON.stringify(outcome.warnings));
+    const told = (outcome.warnings ?? []).filter((w) => /waited until the other builder had ended/.test(w));
+    assert.equal(told.length, 1, JSON.stringify(outcome.warnings));
+    assert.match(told[0] ?? "", new RegExp(`claude-code ${why}`));
   });
 }
 

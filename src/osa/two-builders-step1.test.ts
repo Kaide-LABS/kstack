@@ -14,7 +14,7 @@ import { gateWithWaitedTests, joinedRepairNote, looksLikeTestFile, repairedTests
 import { specFocusFor } from "../dispatch/spec-focus.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
-import { decideParallel } from "./parallel-decision.ts";
+import { decideParallel, oneAfterTheOther } from "./parallel-decision.ts";
 import { builderLimitsFor, schedulerLimitsFor, testsWouldNotRun } from "./pipeline.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { tempGitRepo } from "./fixtures.test.ts";
@@ -116,13 +116,14 @@ test("two places only where both builders sit on one provider and no pool is set
 
 test("a refused second session is recognised by its kind or by the provider's words, and nothing else is", () => {
   const failure = (details: object): unknown => ({ details });
-  assert.equal(refusedByProvider(failure({ failureKind: "rate_limit" })), true);
+  assert.equal(refusedByProvider(failure({ failureKind: "rate_limit" })), "limit");
+  assert.equal(refusedByProvider(failure({ failureKind: "rate_limit", stderrExcerpt: "429: too many concurrent sessions" })), "second_session", "the closer reason");
   for (const text of ["Too many concurrent sessions", "Error: concurrency limit reached", "Another session is already running", "only one session at a time", "maximum number of parallel agents exceeded"]) {
-    assert.equal(refusedByProvider(failure({ failureKind: "nonzero_exit", stderrExcerpt: text })), true, text);
+    assert.equal(refusedByProvider(failure({ failureKind: "nonzero_exit", stderrExcerpt: text })), "second_session", text);
   }
-  for (const text of ["boom", "too many open files", "the session ended", "run the tests in parallel"]) assert.equal(refusedByProvider(failure({ failureKind: "nonzero_exit", stderrExcerpt: text })), false, text);
-  assert.equal(refusedByProvider(failure({ failureKind: "stalled", stop: {}, original: "too many concurrent sessions" })), false);
-  assert.equal(refusedByProvider(null), false);
+  for (const text of ["boom", "too many open files", "the session ended", "run the tests in parallel"]) assert.equal(refusedByProvider(failure({ failureKind: "nonzero_exit", stderrExcerpt: text })), null, text);
+  assert.equal(refusedByProvider(failure({ failureKind: "stalled", stop: {}, original: "too many concurrent sessions" })), null);
+  assert.equal(refusedByProvider(null), null);
 });
 
 // ---- the repair ----
@@ -223,6 +224,23 @@ test("a green test run counts only when every test that waited is there and not 
   assert.equal(strict.willRun?.(), true);
   for (let i = 0; i < 2; i += 1) assert.equal((await strict.verify(input)).kind, "not_passed");
   assert.equal(said.length, 1, "said once");
+  for (const reason of ["no_tests", "could_not_start"] as const) {
+    const nothingRan = await gateWithWaitedTests({ verify: () => Promise.resolve({ kind: "unverified", reason } as const) }, dir, ["test/none.test.ts"], () => undefined).verify(input);
+    assert.equal(nothingRan.kind === "not_passed" ? nothingRan.testedCommit : null, head, reason);
+  }
   const unverified = { kind: "unverified", reason: "no_command" } as const;
   assert.equal(await gateWithWaitedTests({ verify: () => Promise.resolve(unverified) }, dir, ["test/none.test.ts"], () => undefined).verify(input), unverified);
+});
+
+test("why a phase is not built by two at once is one sentence, whatever the reason was", () => {
+  const say = (reason: string): string => oneAfterTheOther(3, { parallel: false, reason });
+  const start = "Phase 3 is built one part after the other, not two parts at the same time";
+  assert.equal(say("Parallel parts are not used because the repository has submodules."), `${start}, because the repository has submodules.`);
+  assert.equal(say("Parallel parts are not used on a light run."), `${start}, because this is a light run.`);
+  assert.equal(say("Parallel parts are not used: Part B has no 'Files:' line."), `${start}. Part B has no 'Files:' line.`);
+  assert.equal(say("The phase has 3 parts, more than build.parallel.maxParts (2)."), `${start}. The phase has 3 parts, more than build.parallel.maxParts (2).`);
+  const own = decision("this project has no known test command");
+  assert.equal(own.parallel ? "" : oneAfterTheOther(2, own), own.parallel ? "" : own.toPerson);
+  const capped = decideParallel({ phase: 2, setting: true, maxParts: 2, gate: { allowed: true }, light: false, startedSequentially: false, partProviders: ["claude-code", "codex-cli"], limits: {}, specMd: spec("After joining: test/both.test.ts"), submodules: false, worktreeRoot: { ok: true }, suiteGate: true, testsWouldNotRun: null, tokenCap: true });
+  assert.equal(capped.parallel ? "" : oneAfterTheOther(2, capped), "Phase 2 is built one part after the other, not two parts at the same time, because a token limit is set, and it cannot be kept over two builders at once.");
 });

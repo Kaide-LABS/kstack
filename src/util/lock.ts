@@ -10,7 +10,7 @@
 // `processLivenessVerdict` for why "the liveness probe failed" and "the lock was minted on another
 // host" are both treated as held, never as stale.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { hostname, uptime } from "node:os";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
@@ -26,6 +26,8 @@ export interface LockInfo {
   /** Which start of the computer the lock is from: Linux's own name for it, and how many seconds the computer had been running. Absent in older locks. */
   readonly bootId?: string;
   readonly uptime?: number;
+  /** Linux: which container's process numbers `pid` is one of. Absent in older locks and elsewhere. */
+  readonly pidSpace?: string;
   /** When the holder's process began ({@link ownStart}), to tell it from a later program with its number. Absent in older locks. */
   readonly born?: string;
 }
@@ -46,6 +48,29 @@ export function currentBootId(): string | null {
 function fromAnotherStart(info: LockInfo): boolean {
   const boot = currentBootId();
   return (info.bootId !== undefined && boot !== null && info.bootId !== boot) || (info.uptime !== undefined && uptime() < info.uptime);
+}
+
+/** Linux gives every container process numbers of its own, and those a name; null elsewhere. */
+function currentPidSpace(): string | null {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return null;
+  }
+}
+
+/** Two looks at one start of the computer differ by less: the clock may have been set right in between. */
+const SAME_START_MS = 60_000;
+
+/**
+ * Whether the lock is for certain from this start of this computer and from this container. Only then does "nobody has its process number" mean that its
+ * holder is gone; else the holder may be at work where that number is another one's. A lock that does not even say how long its computer had been running is
+ * of a version whose holder did not touch it either: its number decides, as it did there.
+ */
+function numberIsFromHere(info: LockInfo): boolean {
+  if (info.uptime === undefined) return true;
+  if ((info.bootId ?? null) !== currentBootId() || (info.pidSpace ?? null) !== currentPidSpace()) return false;
+  return Math.abs(Date.parse(info.acquiredAt) - info.uptime * 1000 - (Date.now() - uptime() * 1000)) < SAME_START_MS;
 }
 
 /** The holder touches its lock this often, as an owner does its run (src/osa/run-owner.ts). */
@@ -71,11 +96,16 @@ function startBeat(lockPath: string): void {
 /** Whether nobody touches the lock for `ms`. Its time is compared only with itself, so no clock has to be right. Reading it first makes a network folder look again. */
 async function staysSilent(lockPath: string, ms: number): Promise<boolean> {
   process.stderr.write(`osa: checking whether the build that holds ${lockPath} still works. This can take half a minute.\n`);
-  const touched = (): Promise<number | null> => readFile(lockPath).then(() => stat(lockPath)).then((s) => s.mtimeMs, () => null);
+  const touched = (): Promise<number | null> => readFile(lockPath).then(() => stat(lockPath)).then((s) => s.mtimeMs, (err: unknown) => (isNodeError(err) && err.code === "ENOENT" ? 0 : null));
   const first = await touched();
-  for (const from = performance.now(); performance.now() - from < ms; ) {
+  // A lock that cannot be read (a network folder that is away) says nothing about its holder.
+  if (first === null) return false;
+  // A computer that slept between two looks slept for its holder too (on Windows this clock goes on meanwhile), so one look never counts for much time.
+  for (let silent = 0; silent < ms; ) {
+    const from = performance.now();
     await new Promise((r) => setTimeout(r, 250));
     if ((await touched()) !== first) return false;
+    silent += Math.min(performance.now() - from, 1_000);
   }
   return true;
 }
@@ -97,7 +127,7 @@ function parseLockInfo(raw: string): LockInfo | null {
       typeof d["host"] === "string" &&
       typeof d["acquiredAt"] === "string"
     ) {
-      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}), ...(typeof d["born"] === "string" ? { born: d["born"] } : {}) };
+      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}), ...(typeof d["pidSpace"] === "string" ? { pidSpace: d["pidSpace"] } : {}), ...(typeof d["born"] === "string" ? { born: d["born"] } : {}) };
     }
     return null;
   } catch {
@@ -146,6 +176,9 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  * 2. **Alive.** The usual case: the holder's pid answers the probe. When that process did not begin when the holder's did, it is a later program with the same
  *    number: then the lock is held only as long as somebody touches it. When the lock is from another start of the computer that pid is another program's: then
  *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's), whatever its process began.
+ *    When the system cannot tell when that process began, the number is looked up again: a program that was only passing by is gone by then.
+ *    A number that nobody has ("dead") proves something only for a lock from here ({@link numberIsFromHere}). Any other lock is held as long as somebody touches
+ *    it, or when it is another computer's.
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
@@ -162,8 +195,10 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
 export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeFn = defaultKillProbe, silentMs = LOCK_SILENT_MS): Promise<void> {
   let raw = await readLock(lockPath);
   // Its maker may be writing it at this moment.
+  let madeAt: number | null = null;
   if (raw !== null && parseLockInfo(raw) === null) {
     await new Promise((r) => setTimeout(r, 1_000));
+    madeAt = await mtimeOf(lockPath);
     raw = await readLock(lockPath);
   }
   // Disappeared since the EEXIST -- nothing to reclaim; retry the create.
@@ -194,14 +229,30 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     let liveness = processLivenessVerdict(parsed.pid, killFn);
     const otherStart = fromAnotherStart(parsed);
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
-    if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
-    // The number belongs to a later program now, and nobody touches the lock: its holder is gone. The silence is asked too, because in another container that
-    // shares this folder the number means another process.
-    if (liveness === "alive" && !otherStart && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    const fromHere = numberIsFromHere(parsed);
+    let same: boolean | null = null;
+    if (otherStart) {
+      if (!ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+      else if (liveness === "dead") liveness = "alive";
+    } else if (liveness === "dead") {
+      if (!fromHere && !(await staysSilent(lockPath, silentMs))) liveness = "alive";
+    } else if (liveness === "alive" && parsed.born !== undefined) {
+      same = await beganAt(parsed.pid, parsed.born);
+      // The system cannot tell the start of a program that ended while it was asked. On Windows such a short one (a `git` command) often has the number of a
+      // build that was killed a moment ago. When the number is free at a later look, its holder is gone, if the number is one of here at all.
+      let free = false;
+      for (let look = 0; look < 3 && same === null && !free; look++) {
+        free = processLivenessVerdict(parsed.pid, killFn) === "dead";
+        if (!free) same = await beganAt(parsed.pid, parsed.born);
+      }
+      // The silence is asked too: in another container that shares this folder the number means another process.
+      if ((same === false || free) && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    }
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
-          (otherStart ? ` It may be a build on another computer or container that is also called "${localHost}". If that build is gone, delete ${lockPath} by hand.` : ""),
+          // Its process was found here: then it is no other computer's, although the clock was set since.
+          (!fromHere && same !== true ? ` It may be a build on another computer or container that is also called "${localHost}". If that build is gone, delete ${lockPath} by hand.` : ""),
         { holderPid: parsed.pid, acquiredAt: parsed.acquiredAt, lockPath, reason: "holder-alive" },
       );
     }
@@ -229,8 +280,12 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     throw new LockHeldError(`Another process is taking over the run lock at ${lockPath} at this moment. Try again. If this message stays, delete ${taking} by hand.`, { lockPath });
   }
   try {
+    const madeAtNow = await mtimeOf(lockPath);
     const now = await readLock(lockPath);
-    if (now !== null && now !== raw) throw new LockHeldError(`Run lock at ${lockPath} was re-acquired by another process during reclaim.`, { lockPath });
+    // Another one took it away already. Nothing is unlinked: the next holder may make its lock at this very moment.
+    if (now === null) return;
+    // Two locks that nobody has written into yet have the same text, so for a corrupt one its time is compared too.
+    if (now !== raw || (parsed === null && madeAtNow !== madeAt)) throw new LockHeldError(`Run lock at ${lockPath} was re-acquired by another process during reclaim.`, { lockPath });
     await removeFile(lockPath);
   } finally {
     await removeFile(taking);
@@ -245,6 +300,10 @@ async function readLock(lockPath: string): Promise<string | null> {
     if (isNodeError(err) && err.code === "ENOENT") return null;
     throw new InternalError(`Failed to read lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`, { lockPath });
   }
+}
+
+async function mtimeOf(path: string): Promise<number | null> {
+  return stat(path).then((s) => s.mtimeMs, () => null);
 }
 
 /** Unlinks a lock file. Absent is not an error. */
@@ -273,6 +332,7 @@ export async function acquireRunLock(repoDir: string, runId: string): Promise<Lo
  */
 export async function acquireLockAt(lockPath: string, runId: string): Promise<LockInfo> {
   const boot = currentBootId();
+  const pidSpace = currentPidSpace();
   const born = await ownStart();
   const info: LockInfo = {
     pid: process.pid,
@@ -281,6 +341,7 @@ export async function acquireLockAt(lockPath: string, runId: string): Promise<Lo
     acquiredAt: new Date().toISOString(),
     ...(boot !== null ? { bootId: boot } : {}),
     uptime: uptime(),
+    ...(pidSpace !== null ? { pidSpace } : {}),
     ...(born !== null ? { born } : {}),
   };
 

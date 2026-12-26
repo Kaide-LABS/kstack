@@ -169,6 +169,8 @@ export class RunFollower {
   private buildNote = "";
   private researched = 0;
   private lastSaid = "";
+  /** The reasons for building one part after the other that were said already. */
+  private readonly saidOneAfterTheOther = new Set<string>();
   usage: AcpUsage | null = null;
 
   constructor(input: { readonly repoDir: string; readonly runId: string; readonly stage: number; readonly send: SendUpdate }) {
@@ -261,9 +263,22 @@ export class RunFollower {
         return;
       case "parallel_decided":
         if (d["parallel"] === true) await say(`Phase ${phase} is built in parts, by several builders at once.`);
+        else if (typeof d["to_person"] === "string") {
+          // The same reason holds for most phases of a run: it is said once.
+          const why = d["to_person"].replace(/^Phase \d+ /, "");
+          if (!this.saidOneAfterTheOther.has(why)) await say(inline(d["to_person"]));
+          this.saidOneAfterTheOther.add(why);
+        }
+        return;
+      case "review_restarted_from_join":
+        await say(`Phase ${phase}: the build had stopped after the repair of the joined work had begun. KStack went back to the joined work and does the test run, the repair and the review again. The earlier repair is kept on the branch \`${inline(String(d["branch"]))}\`.`);
         return;
       case "part_waits_for_provider":
-        await say(`Phase ${phase}: ${inline(String(d["provider"]))} did not let two builders work at the same time. One of them waits for the other, then goes on.`);
+        await say(
+          d["limited"] === true
+            ? `Phase ${phase}: ${inline(String(d["provider"]))} is limiting requests right now (a usage limit, or it is busy). One of the two builders waits for the other, then tries again.`
+            : `Phase ${phase}: ${inline(String(d["provider"]))} did not let two builders work at the same time. One of them waits for the other, then goes on.`,
+        );
         return;
       case "combine_done":
         await say(`Phase ${phase}: the parts were combined. An independent reviewer checks the result.`);

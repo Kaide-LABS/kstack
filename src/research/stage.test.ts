@@ -145,10 +145,12 @@ test("research.maxItems holds for a plan made before it covered documentation, a
       repoDir, runId: "66666666-6666-4666-8666-666666666666", prd, config: OsaConfig.parse({ research: { maxItems } }), textCall: model.call, events,
       http: { fetchFn, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {},
     });
-    return { result, events, read: model.log.map((l) => l.purpose).filter((p) => p.startsWith("research:")) };
+    return { result, events, read: model.log.map((l) => l.purpose).filter((p) => p.startsWith("research:")).sort() };
   };
   const first = await stage(3);
+  // The topics of a batch are looked up side by side, so which call goes out first is up to the disk; what is chosen, and the order of the results, is not.
   assert.deepEqual(first.read, ["research:docs-library0", "research:docs-library1", `research:${prd.researchPlan.items[0]?.slug as string}`]);
+  assert.deepEqual(first.result.outcomes.map((o) => o.slug), first.result.outline?.items.map((i) => i.slug));
   assert.match(first.result.limited ?? "", /^Research is limited to 3 of 14 planned topics/);
   assert.ok(first.result.warnings.includes(first.result.limited as string), "the summary's warnings name it");
   assert.equal(first.events.events.find((e) => e.event === "research_limited")?.data["planned"], 14);

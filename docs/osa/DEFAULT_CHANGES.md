@@ -963,7 +963,7 @@ With the setting off, every prompt, record and call is byte for byte as before (
 ### One provider is enough
 
 - **Previous behaviour**: with both builders on one provider and no `providers.pool`, the parts were built one after the other. A part whose provider limited requests was tried again at once, then recorded as failed, which cannot be carried on.
-- **New behaviour**: that provider gets two places for the builders of a phase. The run's other calls keep one place, no pool appears, and so the research and spec swarms stay off. A pool that is set counts as written. A provider that refuses a second session, or limits requests while two builders share it, gets one builder at a time from then on: the refused one waits, goes on in its own copy, and the person is told (`part_waits_for_provider`, a warning). Refused again, that part is recorded as stopped, so the build can be carried on.
+- **New behaviour**: that provider gets two places for the builders of a phase. The run's other calls keep one place, no pool appears, and so the research and spec swarms stay off. A pool that is set counts as written. A provider that refuses a second session, or limits requests while two builders share it, gets one builder at a time from then on: the refused one waits, goes on in its own copy, and the person is told which of the two it was (`part_waits_for_provider`, a warning). Refused again, that part is recorded as stopped, so the build can be carried on.
 - **Justification**: most people have one AI tool, and for them the setting did nothing.
 - **Opt-out**: `providers.pool` with `maxConcurrent: 1`.
 
@@ -995,5 +995,15 @@ A green test run does not count as passed while a test of an `After joining:` li
 
 - **Previous behaviour**: the message before the approval did not mention two builders.
 - **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
+While it builds, the chat says once why a phase is built one part after the other, and that a repair cut off by a stop is done again. The last message names a common test of the two halves that was made weaker, switched off or never written.
 - **Justification**: the person approves the spending there, and learned only after the build that the setting had not been used.
 - **Opt-out**: leave `build.parallel` off (the default).
+
+## Locks: a process number that nobody has proves something only at home
+
+- **Previous behaviour**: a lock was free at once when nobody on this computer had its process number, also when a living build in another container, or on another computer of the same name that shares the folder, had made it. On Windows a lock stayed held when a short program had the number of a killed build for a moment.
+- **New behaviour**: only a lock that is for certain from this start of this computer and from this container is free at once. Any other is held as long as its holder touches it, and at once when it is another computer's. A number that somebody had only for a moment is looked up again; then the lock is free after the same silence of 30 seconds.
+  Of two builds that find the same left-over lock at the same moment only one gets it; before, both could. A computer that slept meanwhile gives the holder its whole time to answer.
+- **Justification**: two builds must never work in one folder.
+- **Cost**: after a restart of the computer, or in a new container, a lock that was left over is free after 30 seconds, not at once.
+- **Opt-out**: none.

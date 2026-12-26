@@ -192,6 +192,8 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
   return { kind: "nonzero_exit", plain: `The AI provider stopped with an error (it ${how}).` };
 }
 
+export type ProviderRefusal = "second_session" | "limit";
+
 /** How a provider says that it does not let a second session run beside the first. */
 const SECOND_SESSION_TEXT = [
   /\b(?:too many|max(?:imum)?(?: number of)?) (?:concurrent|parallel|simultaneous|active|open) (?:sessions?|connections?|requests?|tasks?|agents?|runs?)\b/i,
@@ -201,16 +203,16 @@ const SECOND_SESSION_TEXT = [
 ];
 
 /**
- * True when a labelled failure ({@link labelFailure}) says that the provider limits requests, or that it does not let a second session run beside the first.
+ * What a labelled failure ({@link labelFailure}) says about two turns at once: that the provider does not let a second session run beside the first
+ * ("second_session"), that it limits requests ("limit": a usage limit, or it is busy), or neither (null).
  * Only asked about a builder of a part (`parts-swarm.ts`): the kind of the failure, and what every other caller sees, stay as they are. Pure.
  */
-export function refusedByProvider(failure: unknown): boolean {
+export function refusedByProvider(failure: unknown): ProviderRefusal | null {
   const details = (failure as { readonly details?: Readonly<Record<string, unknown>> } | null | undefined)?.details;
-  if (details === undefined) return false;
-  if (details["failureKind"] === "rate_limit") return true;
-  if (details["stop"] !== undefined) return false;
+  if (details === undefined || details["stop"] !== undefined) return null;
   const text = [details["original"], details["stderrExcerpt"], details["stdoutExcerpt"]].filter((t): t is string => typeof t === "string").join("\n");
-  return SECOND_SESSION_TEXT.some((re) => re.test(text));
+  if (SECOND_SESSION_TEXT.some((re) => re.test(text))) return "second_session";
+  return details["failureKind"] === "rate_limit" ? "limit" : null;
 }
 
 /**

@@ -155,6 +155,18 @@ function notSplitByPlan(phase: number, specMd: string, splitReason: string): Par
   return { parallel: false, reason: `Parallel parts are not used: ${splitReason} The plan's reason: "${shown}".`, toPerson: `${sequential} the plan found no sound way to cut the work in two: "${shown}".` };
 }
 
+/** Why a phase is not built by two builders at once, as one sentence for the person. Pure. */
+export function oneAfterTheOther(phase: number, decision: Extract<ParallelDecision, { parallel: false }>): string {
+  if (decision.toPerson !== undefined) return decision.toPerson;
+  const start = `Phase ${String(phase)} is built one part after the other, not two parts at the same time`;
+  // The "gate" is a word of KStack's own code: the person knows it as the safety check.
+  const reason = decision.reason.replace("the parallel-parts gate record", "the record of the safety check for two builders").replaceAll("the parallel-parts gate", "the safety check for two builders");
+  const m = /^Parallel parts are not used(?: (because|on)|:) ([\s\S]*)$/.exec(reason);
+  if (m === null) return `${start}. ${reason}`;
+  const why = m[2] as string;
+  return m[1] === "because" ? `${start}, because ${why}` : m[1] === "on" ? `${start}, because this is ${why}` : `${start}. ${why}`;
+}
+
 /** The decision for one phase. Pure. */
 export function decideParallel(input: ParallelDecisionInput): ParallelDecision {
   const no = (reason: string): ParallelDecision => ({ parallel: false, reason });
@@ -180,6 +192,12 @@ export function decideParallel(input: ParallelDecisionInput): ParallelDecision {
       toPerson: `Phase ${String(input.phase)} is built one part after the other, not two parts at the same time, because ${why}, so nothing would test the joined work.`,
     };
   }
-  if (input.tokenCap) return no("Parallel parts are not used on a run with a token cap, because the cap counts each part's turns only.");
+  if (input.tokenCap) {
+    return {
+      parallel: false,
+      reason: "Parallel parts are not used on a run with a token cap, because the cap counts each part's turns only.",
+      toPerson: `Phase ${String(input.phase)} is built one part after the other, not two parts at the same time, because a token limit is set, and it cannot be kept over two builders at once.`,
+    };
+  }
   return { parallel: true, parts: split.parts, ...(queue.warning !== null ? { warning: queue.warning } : {}) };
 }
