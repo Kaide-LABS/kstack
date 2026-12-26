@@ -1,13 +1,12 @@
 // Whether the spec discussion (docs/osa/spec-discussion-v2.md) is held in a run, and the one plain line that tells the person before it is paid for.
 // The person's word for this run wins over `spec.discussion.enabled`; `auto` holds it when the task is large and the run is full. Pure, no model call.
 
-import type { Seat } from "../domain/independence.ts";
 import type { TaskGrade } from "../domain/intake.ts";
-import { resolvePool, specDiscussionOf } from "../domain/osa-config.ts";
+import { specDiscussionOf } from "../domain/osa-config.ts";
 import type { OsaConfig } from "../domain/osa-config.ts";
 import { GRADE_REASONS } from "./process-level.ts";
 import type { DiscussionChoice, ProcessLevelRecord, TaskGradeRecord } from "./process-level.ts";
-import { chooseDebaterSeats } from "./spec-discussion-rules.ts";
+import { debaterSeatsFor } from "./debater-seats.ts";
 import type { DebaterSeats } from "./spec-discussion-rules.ts";
 
 /** `auto`, `on` or `off` for this run: the person's word, else the config. */
@@ -17,12 +16,9 @@ export function discussionMode(config: OsaConfig, choice: DiscussionChoice | und
   return enabled === "auto" ? "auto" : enabled ? "on" : "off";
 }
 
-/** The seats the debaters would get. `refusal` is set when they must not be used, for example because all of them are on one provider. */
+/** The seats the debaters would get. `refusal` is set when they must not be used, because all of them are one and the same model. */
 export function debaterSeats(config: OsaConfig): DebaterSeats {
-  const cfg = specDiscussionOf(config);
-  const pool = resolvePool(config, { pair: config.providers.pair, seatModels: config.providers.seatModels });
-  const explicit: Seat[] | undefined = cfg.seats?.map((s) => ({ provider: s.provider, model: s.model ?? null }));
-  return chooseDebaterSeats({ count: cfg.debaters, explicit, pool, allowSingleProvider: cfg.allowSingleProvider });
+  return debaterSeatsFor(config, specDiscussionOf(config));
 }
 
 export interface DiscussionPlan {
@@ -57,8 +53,6 @@ export function describeGrade(g: TaskGradeRecord): string {
   return `${g.grade} (${[...(told.length > 0 ? [told.join(", ")] : []), counted.join(", "), ...(why !== "" ? [why] : [])].join("; ")})`;
 }
 
-const ONE_PROVIDER = "A debate about the plan between AIs of two providers was due, but all its seats are on one provider, so one AI writes the spec (spec.discussion.allowSingleProvider: true allows a debate on one provider).";
-
 function sentence(config: OsaConfig, answer: DiscussionPlan["answer"], mode: DiscussionChoice, refusal: string | null): string {
   switch (answer) {
     case "held": {
@@ -73,7 +67,7 @@ function sentence(config: OsaConfig, answer: DiscussionPlan["answer"], mode: Dis
     case "no_grade":
       return "The AIs will not debate the plan: that costs more and is only done for large tasks.";
     case "no_seats":
-      return debaterSeats(config).providers === 1 ? ONE_PROVIDER : `A debate about the plan was due, but ${refusal ?? "it has no seats"}, so one AI writes the spec.`;
+      return `A debate about the plan was due, but ${refusal ?? "it has no seats"}, so one AI writes the spec.`;
   }
 }
 

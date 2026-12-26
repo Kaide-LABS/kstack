@@ -4,7 +4,7 @@ import { cheapestModel } from "../code-index/rewrite-seat.ts";
 import { chooseReviewerSeat, independenceOf } from "../domain/independence.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import { planSeats } from "../osa/seats.ts";
-import { classifyModel, classifyModelName, knownModels } from "./model-classes.ts";
+import { classifyModel, classifyModelName, knownModels, compareModels, isDearer } from "./model-classes.ts";
 
 test("classifyModelName: family and capability band from the model's own name, wherever it is reached from", () => {
   assert.deepEqual(classifyModelName("claude-opus-4-8"), { family: "claude", band: "high" });
@@ -103,4 +103,40 @@ test("an explicitly named kimi-k3 still works: a seat that names it in osa.confi
   const config = OsaConfig.parse({ providers: { pair: ["kiro-cli", "kiro-cli"], seatModels: ["kimi-k3", null] } });
   const plan = planSeats({ config, pairSet: true, healthy: ["kiro-cli"] });
   assert.equal(plan.seatModels[0], "kimi-k3");
+});
+
+test("compareModels tells which seats reach the same model, whichever provider they go through, and says when names cannot tell", () => {
+  const seat = (provider: "claude-code" | "kiro-cli" | "codex-cli" | "opencode-cli", model: string | null) => ({ provider, model });
+  const cases: [ReturnType<typeof seat>, ReturnType<typeof seat>, string][] = [
+    [seat("claude-code", "opus"), seat("claude-code", "sonnet"), "different"],
+    [seat("claude-code", "opus"), seat("claude-code", "Opus"), "same"],
+    [seat("claude-code", "claude-opus-4-8[1m]"), seat("kiro-cli", "claude-opus-4.8"), "same"],
+    [seat("claude-code", "claude-sonnet-4-5-20250929"), seat("opencode-cli", "anthropic/claude-sonnet-4.5#high"), "same"],
+    [seat("claude-code", "claude-opus-4-8"), seat("claude-code", "claude-opus-5-5"), "different"],
+    [seat("claude-code", "sonnet"), seat("kiro-cli", "claude-sonnet-5.5"), "same"],
+    [seat("claude-code", "opus"), seat("claude-code", "claude-opus-4-8"), "unknown"],
+    [seat("codex-cli", "gpt-5.6"), seat("codex-cli", "gpt-5.6-mini"), "different"],
+    [seat("codex-cli", "gpt-5.6"), seat("opencode-cli", "openai/gpt-5.6"), "same"],
+    [seat("claude-code", null), seat("claude-code", null), "same"],
+    [seat("claude-code", null), seat("claude-code", "default"), "same"],
+    [seat("claude-code", null), seat("claude-code", "opus"), "unknown"],
+    [seat("claude-code", null), seat("codex-cli", null), "different"],
+    [seat("claude-code", null), seat("kiro-cli", null), "unknown"],
+  ];
+  for (const [a, b, want] of cases) {
+    assert.equal(compareModels(a, b), want, JSON.stringify([a, b]));
+    assert.equal(compareModels(b, a), want, `symmetric: ${JSON.stringify([a, b])}`);
+  }
+});
+
+test("isDearer knows the order of Claude's lines and of the bands inside one family, and does not guess across families", () => {
+  assert.equal(isDearer("fable", "opus"), true, "both are in the top band, but not at one price");
+  assert.equal(isDearer("opus", "claude-fable-5"), false);
+  assert.equal(isDearer("sonnet", "sonnet"), false);
+  assert.equal(isDearer("haiku", null), false);
+  assert.equal(isDearer("sonnet", null), null);
+  assert.equal(isDearer("gpt-9-mini", "gpt-9"), false);
+  assert.equal(isDearer("gpt-9-pro", "gpt-9"), true);
+  assert.equal(isDearer("gpt-9", "gpt-8"), null);
+  assert.equal(isDearer("gpt-5.6-terra", "claude-sonnet-5.5"), null);
 });

@@ -538,7 +538,7 @@ const SpecDiscussionConfig = z.strictObject({
   debaters: z.number().int().min(2).max(4).default(2),
   /**
    * The seat of each debater, in order (a provider and optionally a model). Absent = the seats of the run's pool (`providers.pool`, else `providers.pair`) in
-   * order. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
+   * order; when that is one provider with one model, KStack adds a second model of it that costs no more. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
    * unless the pool lets that provider run more than one call at once.
    */
   seats: z.array(RoleRefSchema).min(1).max(4).optional(),
@@ -550,12 +550,18 @@ const SpecDiscussionConfig = z.strictObject({
    * explicit `true` it stays off unless this is true. With `enabled: false` a push of true does nothing but a warning.
    */
   push: z.boolean().optional(),
-  /** Debaters on one provider are not independent. False (default): a discussion whose debaters all sit on one provider is not run, and the one-agent spec is written instead. */
+  /**
+   * Lets the very same model sit on every debater's seat. False (default): the debaters must be at least two different models, or the one-agent spec is written
+   * instead. One provider is enough either way: the name is older than that rule and is kept so that existing configs still load.
+   */
   allowSingleProvider: z.boolean().default(false),
   /** Token budget of the discussion itself (all debater calls and the writer), kept by the discussion between its steps. The run's own `providers.maxRunTokens` is separate and also counts these calls. */
   maxTokens: z.number().int().min(1000).default(300_000),
-  /** The discussion starts no new step when the time spent plus twice the last step's time would pass this. */
-  maxStageMs: z.number().int().min(10_000).max(7_200_000).default(1_200_000),
+  /**
+   * The discussion starts no new step when the time spent plus twice the last step's time would pass this. 30 minutes: two debaters on one provider run one after
+   * the other, and at 170 s a call (the slow end of the paper range) their third step only starts under a limit of at least 22 min 40 s.
+   */
+  maxStageMs: z.number().int().min(10_000).max(7_200_000).default(1_800_000),
   /** Timeout of one debater call (shorter than `providers.textTimeoutMs`: a debater call has one job). The writer call keeps `providers.textTimeoutMs`. */
   callTimeoutMs: z.number().int().min(1000).max(7_200_000).default(300_000),
 });

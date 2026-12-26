@@ -3,7 +3,9 @@
 // No model calls, no files. Design: docs/osa/spec-discussion-v2.md sections 3.3, 4.6, 7 and 12.
 
 import { planPartSplit, parseDeclaredFiles, normaliseDeclaredPath } from "../dispatch/part-split.ts";
+import { classifyModel, compareModels, isDearer, knownModels } from "../adapters/model-classes.ts";
 import type { Seat } from "../domain/independence.ts";
+import type { ProviderId } from "../domain/run.ts";
 import { findSpecDirectives } from "./untrusted.ts";
 import { oneLine, splitAssumption, standardAssumption } from "./spec-risky.ts";
 import {
@@ -595,27 +597,102 @@ export interface DebaterSeats {
   readonly seats: readonly Seat[];
   /** How many different providers the seats sit on. */
   readonly providers: number;
-  /** Non-null when the discussion must not run: its debaters would all sit on one provider and `allowSingleProvider` is false. */
+  /** How many different models the seats reach, whichever provider they reach them through. A pair the names cannot tell apart counts as two. */
+  readonly models: number;
+  /** The second model KStack chose by itself, because the pool offered one provider with one model; null when it chose none. */
+  readonly picked: Seat | null;
+  /** Non-null when the discussion must not run: its debaters would all be one and the same model and `allowSingleProvider` is false. */
   readonly refusal: string | null;
-  /** Notes for the run's warnings: a repeated seat shares a provider slot and so runs after the first. */
+  /** Notes for the run's warnings: which model was chosen, how different the debaters are, who waits for whom. */
   readonly warnings: readonly string[];
 }
 
+export interface DebaterSeatsInput {
+  readonly count: number;
+  readonly explicit?: readonly Seat[] | undefined;
+  readonly pool: readonly Seat[];
+  readonly allowSingleProvider: boolean;
+  /** The seats the run already uses outside the pool (the build pair, the planner). They bound the price of a chosen model and are tried first. */
+  readonly inUse?: readonly Seat[];
+  /** `providers.models`: the models the person listed for a provider. */
+  readonly listed?: Readonly<Partial<Record<ProviderId, readonly string[]>>> | undefined;
+}
+
+/** How many of the seats are different models: the largest group in which no two are known to be the same. Pure. */
+export function countDifferentModels(seats: readonly Seat[]): number {
+  let best = 0;
+  for (let mask = 1; mask < 1 << seats.length; mask++) {
+    const group = seats.filter((_, n) => (mask & (1 << n)) !== 0);
+    if (group.length > best && group.every((a, n) => group.slice(n + 1).every((b) => compareModels(a, b) !== "same"))) best = group.length;
+  }
+  return best;
+}
+
 /**
- * The seat of each debater. `explicit` (spec.discussion.seats) when it is given, else the seats of the run's pool in order; the list is used again from the
- * start when there are fewer seats than debaters. A repeated provider holds one slot of the scheduler (one per provider unless `providers.pool` says
- * more), so its debaters run one after the other: slower, not wrong. Debaters all on one provider are refused unless `allowSingleProvider`. Pure.
+ * A second model for a pool of one provider with one model: first a model the run already uses there, then one the person listed (`providers.models`), then
+ * one KStack knows the provider serves, strongest first. Never one that is dearer than the dearest in use; a model KStack only knows of must be KNOWN not to
+ * be. Null when there is none. Pure.
  */
-export function chooseDebaterSeats(i: { readonly count: number; readonly explicit?: readonly Seat[] | undefined; readonly pool: readonly Seat[]; readonly allowSingleProvider: boolean }): DebaterSeats {
-  const source = i.explicit !== undefined && i.explicit.length > 0 ? i.explicit : i.pool;
-  if (source.length === 0) return { seats: [], providers: 0, refusal: "there is no seat to put a debater on", warnings: [] };
+function secondModel(only: Seat, i: DebaterSeatsInput): Seat | null {
+  const { provider } = only;
+  const inUse = [only, ...(i.inUse ?? []).filter((s) => s.provider === provider)];
+  const other = (model: string | null): model is string => {
+    if (model === null) return false;
+    const c = compareModels(only, { provider, model });
+    return c === "different" || (c === "unknown" && only.model === null);
+  };
+  const dearer = (model: string): (boolean | null)[] => inUse.map((u) => isDearer(model, u.model));
+  const model =
+    inUse.map((s) => s.model).find(other) ??
+    (i.listed?.[provider] ?? []).find((m) => other(m) && !dearer(m).every((d) => d === true)) ??
+    knownModels(provider).find((m) => other(m) && dearer(m).includes(false));
+  return model === undefined || model === null ? null : { provider, model };
+}
+
+const seatName = (s: Seat): string => (s.model === null ? `${s.provider} (its default model)` : `${s.provider} (${s.model})`);
+const seatNames = (seats: readonly Seat[]): string => [...new Set(seats.map(seatName))].join(" and ");
+
+/**
+ * The seat of each debater. `explicit` (spec.discussion.seats) as written when it is given, else the seats of the run's pool in order; the list is used again
+ * from the start when there are fewer seats than debaters. When the pool offers one provider with one model, KStack adds a second model of that provider
+ * ({@link secondModel}). What counts is different MODELS: debaters known to be all one model are refused unless `allowSingleProvider`; the number of
+ * providers never is a reason. A repeated provider holds one slot of the scheduler (one per provider unless `providers.pool` says more), so its debaters run
+ * one after the other: slower, not wrong. Seats must carry the model they will be asked for (null = the provider's default). Pure.
+ */
+export function chooseDebaterSeats(i: DebaterSeatsInput): DebaterSeats {
+  const written = i.explicit !== undefined && i.explicit.length > 0;
+  let source = written ? (i.explicit as readonly Seat[]) : i.pool;
+  const first = source[0];
+  if (first === undefined) return { seats: [], providers: 0, models: 0, picked: null, refusal: "there is no seat to put a debater on", warnings: [] };
+  const picked = !written && source.every((s) => s.provider === first.provider) && countDifferentModels(source) < 2 ? secondModel(first, i) : null;
+  if (picked !== null) source = [first, picked];
   const seats = Array.from({ length: i.count }, (_, n) => source[n % source.length] as Seat);
   const providers = new Set(seats.map((s) => s.provider)).size;
+  const models = countDifferentModels(seats);
   const warnings: string[] = [];
-  if (providers < 2 && !i.allowSingleProvider) {
-    return { seats, providers, refusal: "all debaters would sit on one provider, so they would not be independent (set spec.discussion.allowSingleProvider to allow it)", warnings };
+  const result = { seats, providers, models, picked, warnings };
+  if (models < 2 && !i.allowSingleProvider) {
+    const why = written
+      ? `spec.discussion.seats puts every debater on the same model, ${seatNames(seats)}`
+      : providers > 1
+        ? `${seatNames(seats)} reach the same model`
+        : `only one model can be had, ${seatNames(seats)}, and KStack knows no second model of ${first.provider} that is sure not to cost more`;
+    return { ...result, refusal: `${why}; a discussion needs two different models, which you can name in spec.discussion.seats` };
   }
-  if (providers < 2) warnings.push("The spec discussion's debaters all sit on one provider (spec.discussion.allowSingleProvider), so they run one after the other and are only weakly independent.");
-  else if (providers < i.count) warnings.push(`The spec discussion has ${String(i.count)} debaters on ${String(providers)} providers. Debaters on the same provider run one after the other unless providers.pool lets that provider run more than one call at once.`);
-  return { seats, providers, refusal: null, warnings };
+  if (picked !== null) warnings.push(`KStack chose ${seatName(picked)} as the second model of the spec discussion, because this run offered only ${seatName(first)}. To choose yourself, set spec.discussion.seats.`);
+  if (models < 2) {
+    warnings.push(`The spec discussion's debaters are all the same model, ${seatNames(seats)} (spec.discussion.allowSingleProvider), so they differ only in what each is told to look at first.`);
+  } else if (providers < 2) {
+    const sure = seats.some((a) => seats.some((b) => compareModels(a, b) === "different"));
+    const families = new Set(seats.map((s) => classifyModel(s).family));
+    const oneMaker = families.size === 1 && !families.has("unknown");
+    warnings.push(
+      `The spec discussion's debaters are different models of one provider: ${seatNames(seats)}.` +
+        (sure ? "" : " KStack cannot tell from these names whether they really are different models; name a model for each seat to be sure.") +
+        (oneMaker ? " Different models of one maker are less different than models of two makers; nobody has measured here by how much." : "") +
+        " They run one after the other unless providers.pool lets that provider run more than one call at once.",
+    );
+  }
+  if (providers > 1 && providers < i.count) warnings.push(`The spec discussion has ${String(i.count)} debaters on ${String(providers)} providers. Debaters on the same provider run one after the other unless providers.pool lets that provider run more than one call at once.`);
+  return { ...result, refusal: null };
 }
