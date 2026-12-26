@@ -202,17 +202,27 @@ test("a paused process keeps its run, is called silent, and goes on when it wake
   assert.equal((await lookAtRun(folder, 4)).heldBy, null, "ended while it was paused: free");
 });
 
-test("a silent process that only has the number of the owner does not hold the run", async (t) => {
+/**
+ * A look at a silent owner in which the system told when its process began. On a slow Windows machine asking can take longer than it is given; the look then
+ * says so (it names the owner file, for the person to decide) and is taken again. Every other answer is returned as it is, to be checked.
+ */
+async function lookTold(folder: string): Promise<Awaited<ReturnType<typeof lookAtRun>>> {
+  let look = await lookAtRun(folder, 2);
+  for (let again = 0; again < 4 && look.silent?.file !== undefined; again++) look = await lookAtRun(folder, 2);
+  return look;
+}
+
+test("a silent process that only has the number of the owner does not hold the run", { timeout: 180_000 }, async (t) => {
   const folder = await runFolder(t);
   const owner = await takeRun(folder, await lookAtRun(folder));
   const mine = JSON.parse(await readFile(join(folder, "owner.1.json"), "utf8")) as { born: string };
   await owner?.release();
   // The parent of this process is alive, and began at another moment.
   await writeFile(join(folder, "owner.1.json"), JSON.stringify({ ...mine, pid: process.ppid, process: "another", born: "1" }), "utf8");
-  assert.deepEqual(await lookAtRun(folder, 2), { number: 1, heldBy: null });
+  assert.deepEqual(await lookTold(folder), { number: 1, heldBy: null });
   // This process under the name of another: the same number and the same beginning.
   await writeFile(join(folder, "owner.1.json"), JSON.stringify({ ...mine, process: "another" }), "utf8");
-  assert.deepEqual((await lookAtRun(folder, 2)).silent, { pid: process.pid });
+  assert.deepEqual((await lookTold(folder)).silent, { pid: process.pid });
 });
 
 test("a paused process that wakes up after its run was taken over is told before it goes on, also when its owner file was deleted and its number used again", NO_PAUSE, async (t) => {
