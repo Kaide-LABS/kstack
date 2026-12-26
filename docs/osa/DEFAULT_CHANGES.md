@@ -961,4 +961,5 @@ A green test run does not count as passed while a test of an `After joining:` li
 
 - **Previous behaviour**: the message before the approval did not mention two builders.
 - **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
+- **Justification**: the person approves the spending there, and learned only after the build that the setting had not been used.
 - **Opt-out**: leave `build.parallel` off (the default).
