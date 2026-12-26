@@ -18,7 +18,7 @@ import type { ChatLogEntry } from "../domain/chat-log.ts";
 import { CHAT_LOG_SCHEMA_VERSION } from "../domain/chat-log.ts";
 import { InternalError } from "../domain/errors.ts";
 import { chatLogGitignorePath } from "../util/paths.ts";
-import { replyHoldsSecret } from "./reply-secrets.ts";
+import { secretKindsIn } from "./reply-secrets.ts";
 import { redactJson, redactSecrets } from "../util/redact.ts";
 
 /**
@@ -62,7 +62,7 @@ export const CHAT_LOG_GITIGNORE_CONTENT: string = [
  * flag only; it does not alter the texts it inspects. The log file itself is redacted when the entry is serialised ({@link serialiseChatLogEntry}).
  */
 export function detectCredentialShapedContent(texts: readonly (string | null)[]): boolean {
-  return texts.some((t) => t !== null && replyHoldsSecret(t));
+  return texts.some((t) => t !== null && secretKindsIn(t).length > 0);
 }
 
 /** Input to {@link buildPromptEntry}. */
@@ -155,7 +155,7 @@ export function serialiseChatLogEntry(entry: ChatLogEntry): string {
 }
 
 /**
- * [DET] Returns a human-readable warning naming the phase, turn index, role, provider and
+ * [DET] Returns a human-readable warning naming the phase, turn index, role, provider, the kind of secret and
  * `entry_kind` when `entry.credential_shaped_content_detected` is `true`, stating that the
  * credential-shaped text was redacted in the log file -- and, when `gitignored === false`, adding that the override means
  * the (redacted) log is committable and should still be reviewed first. Returns `null` when the
@@ -165,9 +165,10 @@ export function credentialWarningFor(entry: ChatLogEntry, gitignored: boolean): 
   if (!entry.credential_shaped_content_detected) {
     return null;
   }
+  const kinds = [...new Set(Object.values(entry.transcript).flatMap((t) => (t === null ? [] : secretKindsIn(t))))];
   const base =
     `chat log: credential-shaped content detected in phase ${String(entry.phase)} turn ` +
-    `${String(entry.turn_index)} (${entry.role}/${entry.provider}, ${entry.entry_kind} entry). The matching text ` +
+    `${String(entry.turn_index)} (${entry.role}/${entry.provider}, ${entry.entry_kind} entry)${kinds.length === 0 ? "" : `: ${kinds.join(", ")}`}. The matching text ` +
     "was replaced with a [redacted:...] marker in the log file.";
   if (!gitignored) {
     return (

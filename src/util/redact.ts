@@ -9,6 +9,7 @@
 // span coverage. `findSecret`'s own behaviour is not changed.
 
 import { AUTH_HEADER_SOURCE, CLOUD_KEY_SOURCE, CREDENTIAL_NAME_SOURCE, VENDOR_TOKEN_SOURCE, WEBHOOK_URL_SOURCE, entropy, findSecret } from "../memory/secrets.ts";
+import { isEncodingWord, isLongFieldName, isStatusWord, isTokenTalk } from "./token-counts.ts";
 
 /** A span `[start, end)` of `text` that was redacted, and why. */
 interface Span {
@@ -33,6 +34,10 @@ const CRED_WORD = "(?:api[ _-]?key|secret|token|password|passwd|credential|beare
 /** Longest `_name-part` that may follow a credential word before the `=` (`DB_PASSWORD_FOR_STAGING=`): it keeps the work per start position constant, so a long run of `token_token_...` stays linear. */
 const NAME_SUFFIX_MAX = 80;
 
+/** The start of an assignment: a credential name, with what may follow it before the `=`. */
+const ASSIGNED_NAME = String.raw`${CREDENTIAL_NAME_SOURCE}s?(?:[_-][A-Za-z0-9_-]{0,${String(NAME_SUFFIX_MAX)}})?`;
+const ASSIGNED_VALUE = String.raw`(?:"[^"\n]*"|'[^'\n]*'|["']?[^\s"']{6,})`;
+
 // Ordered span-finding rules mirroring the detection rules in src/memory/secrets.ts. Specific keys come before generic
 // ones so the most precise reason wins when spans overlap. Every regex carries the global flag.
 const PATTERNS: readonly { readonly reason: string; readonly re: RegExp; readonly logRe?: RegExp; readonly logOnly?: boolean; readonly logAccept?: (match: string, text: string, start: number) => boolean }[] = [
@@ -55,10 +60,16 @@ const PATTERNS: readonly { readonly reason: string; readonly re: RegExp; readonl
   { reason: "an Authorization header", re: new RegExp(AUTH_HEADER_SOURCE, "gi") },
   { reason: "a webhook URL", re: new RegExp(WEBHOOK_URL_SOURCE, "g") },
   { reason: "a cloud account key", re: new RegExp(CLOUD_KEY_SOURCE, "gi") },
-  { reason: "a credential assignment", re: new RegExp(String.raw`${CREDENTIAL_NAME_SOURCE}s?(?:[_-][A-Za-z0-9_-]{0,${String(NAME_SUFFIX_MAX)}})?["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|["']?[^\s"']{6,})`, "gi"), logAccept: (match, text, start) => plausibleSecretValue(match, text.slice(Math.max(0, start - NAME_SUFFIX_MAX), start)) },
+  {
+    reason: "a credential assignment",
+    re: new RegExp(String.raw`${ASSIGNED_NAME}["']?\s*[:=]\s*${ASSIGNED_VALUE}`, "gi"),
+    // Also in JSON that is quoted inside JSON, as an AI tool's reply holds it: `\"api_key\":\"...\"`.
+    logRe: new RegExp(String.raw`${ASSIGNED_NAME}(?:\\*["'])?\s*[:=]\s*(?:\\+"(?:[^"\\\n]|\\+[^"\\\n])*|${ASSIGNED_VALUE})`, "gi"),
+    logAccept: (match, text, start) => plausibleSecretValue(match, text.slice(Math.max(0, start - NAME_SUFFIX_MAX), start), text.slice(start + match.length, start + match.length + 60)),
+  },
   // `mysql --password hunter2x`, `docker login --token abc123def`: a long option followed by its value, with a space instead of `=`. Log profile only (global memory keeps its rule set): the value must not be a placeholder or a plain lowercase word.
   { reason: "a credential passed as an option", re: /(?<![\w-])--(?:password|passwd|pass|pwd|token|secret|api[_-]?key|auth[_-]?token|access[_-]?key|client[_-]?secret)[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'-][^\s"']{5,})/gi, logOnly: true, logAccept: plausibleOptionValue },
-  { reason: "a credential stated in a sentence", re: /\b(?:password|passcode|passphrase|passwd|secret|api[ _-]?key|token|credentials?)\s+(?:is|was|are|=|:)\s+["']?[^\s"']*\d[^\s"']{5,}/gi },
+  { reason: "a credential stated in a sentence", re: /\b(?:password|passcode|passphrase|passwd|secret|api[ _-]?key|token|credentials?)\s+(?:is|was|are|=|:)\s+["']?[^\s"']*\d[^\s"']{5,}/gi, logAccept: plausibleStatedValue },
   // The scheme starts only at the start of a run of scheme characters (a lookbehind, not `\b`): with `\b`, every word of `a.a.a.a...` or `a-a-a-...` was a start that scanned to
   // the end of the run, which is quadratic. A password may itself hold an `@` (`user:p@ss@host`): the match runs to the LAST `@` before a space or slash, so no part of it is left behind.
   { reason: "a connection string with embedded credentials", re: /(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/]+@/gi },
@@ -72,6 +83,14 @@ const PATTERNS: readonly { readonly reason: string; readonly re: RegExp; readonl
     logRe: new RegExp(`(?<![A-Za-z0-9])${CRED_WORD}s?(?![A-Za-z0-9])[^\\w\\r\\n]{0,24}${UUID}|${UUID}(?:[ \\t]*[:=(,\\u2013-][ \\t]*(?:the |a |an |my |our )?|[ \\t]+(?:is|as|was)[ \\t]+(?:the |a |an |my |our )?)${CRED_WORD}s?(?![A-Za-z0-9])`, "gi"),
   },
 ];
+
+/** Log profile: `the token is base64-encoded` and `token = cache_5m_input_tokens` state no credential. */
+function plausibleStatedValue(match: string): boolean {
+  const m = /^(\S[\s\S]*?)\s+(?:is|was|are|=|:)\s+["']?([^\s"']*)$/i.exec(match);
+  if (m === null) return true;
+  const [name, v] = [m[1] ?? "", m[2] ?? ""];
+  return !isEncodingWord(v) && !(/^token$/i.test(name) && isTokenTalk(name, "", v, ""));
+}
 
 /** Log profile: whether the value after `--password ` can be a credential: six or more characters, not a placeholder, and not a plain lowercase word. */
 function plausibleOptionValue(match: string): boolean {
@@ -99,22 +118,25 @@ const TOKEN_LABEL_NAME = /^tokens?[_-](?:source|type|kind|mode|status)$/;
  * (`token: string`, `tokens = hits.reduce(...)`, `token: randomToken()`), a placeholder (`<token>`, `${TOKEN}`, `***`) and a value of under six characters
  * are the ordinary text a transcript is full of; a real password or key is none of those. Quoted values are judged on what is inside the quotes.
  * A number is a count ONLY after a counting word: `token` is one (unless the name also holds a secret word, as in `auth_token`); `password`, `secret`, `api_key`, `auth` and
- * `credential` never are, so `password=123456` is redacted. `before` is the text just before the match, to see a prefix such as `auth_` or `secret`.
+ * `credential` never are, so `password=123456` is redacted. `before` is the text just before the match, to see a prefix such as `auth_` or `secret`; `after` is
+ * the text behind it, to see that a sentence goes on. Names of fields and sentences about tokens are told apart in token-counts.ts.
  */
-function plausibleSecretValue(match: string, before = ""): boolean {
-  const m = /^([^:=]*?)["']?\s*([:=])\s*([\s\S]*)$/.exec(match);
+function plausibleSecretValue(match: string, before = "", after = ""): boolean {
+  const m = /^([^:=\\]*?)(?:\\*["'])?\s*([:=])\s*([\s\S]*)$/.exec(match);
   if (m === null) return true;
   const name = (m[1] ?? "").toLowerCase();
   const sep = m[2];
-  const raw = m[3] ?? "";
+  const raw = (m[3] ?? "").replace(/^\\+(?=")/, "");
   const quoted = /^["']/.test(raw);
-  const v = raw.replace(/^["']/, "").replace(/["']$/, "");
-  if (v.length < 6) return false;
+  const v = raw.replace(/^["']/, "").replace(/["']$/, "").replace(/\\+$/, "");
+  if (v.length < 6 || isStatusWord(v)) return false;
   if (/token/.test(name)) {
-    const fullName = (/[A-Za-z0-9_.-]*$/.exec(before)?.[0] ?? "").toLowerCase() + name;
+    const prefix = /[A-Za-z0-9_.-]*$/.exec(before)?.[0] ?? "";
+    const fullName = prefix.toLowerCase() + name;
     if (!SECRET_NAME.test(fullName.replace(/[_.-]/g, ""))) {
       if (COUNT_VALUE.test(v) || BARE_NUMBER.test(v)) return false; // a token count
       if (TOKEN_LABEL_NAME.test(name) && /^[a-z][a-z_-]{0,19}$/.test(v)) return false; // `token_source: estimated`
+      if (isTokenTalk(prefix + (m[1] ?? ""), before.slice(0, before.length - prefix.length), v, after)) return false; // `total_input_tokens = cache_read_input_tokens`
     }
   }
   // `for token in tokens:` then an indented line of code: a word on the NEXT line, with no digit, is the block's first word, not a token's value.
@@ -160,6 +182,7 @@ function looksLikeIdentifier(text: string, start: number, tok: string): boolean 
   const after = text[start + tok.length] ?? "";
   if (after === "/" || after === "\\" || (after === "." && /[A-Za-z0-9]/.test(text[start + tok.length + 1] ?? ""))) return true;
   if (tok.length >= 40 && isCamelCaseName(tok)) return true; // 32-39 characters is where keys are; names that long are rare
+  if (isLongFieldName(tok)) return true;
   const parts = tok.split(/[-_]/);
   return parts.length >= 4 && parts.every((p) => p.length <= 16);
 }

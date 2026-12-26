@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { renderRunSummary, writeRunSummary } from "./summary.ts";
+import { renderChoices, renderRunSummary, writeRunSummary } from "./summary.ts";
 import type { RunSummaryInput } from "./summary.ts";
 import { samplePrd, tempGitRepo } from "./fixtures.test.ts";
 
@@ -29,12 +29,13 @@ test("a finished run's summary is plain language: TL;DR, stages, choices, how it
   assert.ok(!/sha256|runDispatch|HandoffRecord|exit code/i.test(md), "no engineering jargon");
 });
 
-test("a stopped run says so first and plainly; risky assumptions the person confirmed are listed as such", () => {
-  const md = renderRunSummary(base({ outcome: "stopped", stoppedBecause: "The second AI disagreed with the first twice.", stages: [{ phase: 1, ok: false, summary: "## What was built\nPart of it.\n" }], lockedRiskyAssumptions: ["Input may contain personal data."], warnings: ["3 research claims were not confirmed."] }));
+test("a stopped run says so first and plainly; risky assumptions the person confirmed are listed as such, in the file with all the choices", () => {
+  const input = base({ outcome: "stopped", stoppedBecause: "The second AI disagreed with the first twice.", stages: [{ phase: 1, ok: false, summary: "## What was built\nPart of it.\n" }], lockedRiskyAssumptions: ["Input may contain personal data."], warnings: ["3 research claims were not confirmed."] });
+  const md = renderRunSummary(input);
   assert.match(md, /^# What KStack got done before it stopped/);
   assert.match(md, /## It did not finish\nThe second AI disagreed/);
   assert.match(md, /### Stage 1 \(did not complete\)/);
-  assert.match(md, /\(you confirmed this risky one\) Input may contain personal data\./);
+  assert.match(renderChoices(input) ?? "", /\(you confirmed this risky one\) Input may contain personal data\./);
   assert.match(md, /- 3 research claims were not confirmed\./);
 });
 
@@ -69,7 +70,9 @@ test("raw technical detail appears ONLY under 'For engineers' at the very end; t
 });
 
 test("items accepted by --yes / --accept-risky are labelled auto-accepted and name the flag, never 'you confirmed'", () => {
-  const md = renderRunSummary(base({ autoAcceptedBy: "--yes --accept-risky", lockedRiskyAssumptions: ["Input may contain personal data."], lockedSpecRiskyAssumptions: ["Uses a local file."], lockedDefaultedAssumptions: ["Output is plain text."] }));
+  const input = base({ autoAcceptedBy: "--yes --accept-risky", lockedRiskyAssumptions: ["Input may contain personal data."], lockedSpecRiskyAssumptions: ["Uses a local file."], lockedDefaultedAssumptions: ["Output is plain text."] });
+  const md = renderChoices(input) ?? "";
+  assert.match(renderRunSummary(input), /also the 2 risky one\(s\) that nobody confirmed \(accepted by --yes --accept-risky\), are in `choices\.md`/);
   assert.match(md, /\(auto-accepted by --yes --accept-risky; nobody confirmed this risky one\) Input may contain personal data\./);
   assert.match(md, /\(auto-accepted by --yes --accept-risky; nobody confirmed this risky one, from the spec\) Uses a local file\./);
   assert.match(md, /\(auto-accepted as-is by --yes --accept-risky\) Output is plain text\./);

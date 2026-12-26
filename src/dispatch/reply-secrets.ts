@@ -34,10 +34,11 @@ function unescaped(text: string): string {
   return out;
 }
 
-export function replyHoldsSecret(text: string): boolean {
+/** What the text holds, by the names the redactor gives it ("a GitHub token"), each once; empty when it holds no secret. */
+export function secretKindsIn(text: string): string[] {
   const whole = cleaned(text);
   const read = unescaped(whole === text ? text.split("\n").map(cleaned).join("\n") : whole);
-  if (redactSecrets(read, { keepIdentifiers: true }).redactions.length > 0) return true;
+  const found = redactSecrets(read, { keepIdentifiers: true }).redactions;
   // Whatever a named rule finds in the raw text counts too.
-  return redactSecrets(text, { keepIdentifiers: true }).redactions.some((r) => !BY_LOOKS_ALONE.has(r));
+  return [...new Set([...found, ...redactSecrets(text, { keepIdentifiers: true }).redactions.filter((r) => !BY_LOOKS_ALONE.has(r))])];
 }

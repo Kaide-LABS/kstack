@@ -9,8 +9,9 @@ import { aboutOwnWork } from "./for-a-person.ts";
 import { howToTry } from "./how-to-try.ts";
 import { finalTests, type FinalTests } from "./tests-passed.ts";
 import { isRecordedTestCommand, recordNamedTestCommand, specNamedTestCommand } from "./spec-test-command.ts";
-import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
+import { saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { ExitCode, PrdLockViolationError, StageError, UsageError, RunHaltedError } from "../domain/errors.ts";
@@ -118,7 +119,7 @@ import type { TestScope } from "../domain/run.ts";
 import { assumptionCorrectionBlock, executorContextRel, initialExecutorContext, runStep14, step14DirRel } from "./step14.ts";
 import type { CombineBase } from "./step14.ts";
 import type { TestsMode } from "./step14.ts";
-import { writeRunSummary } from "./summary.ts";
+import { choicesPathOf, writeRunSummary } from "./summary.ts";
 import { plainChoices } from "./plain-choices.ts";
 import { caveatFor, createCodeSearcher } from "../code-index/searcher.ts";
 import { rewriteSeatFor } from "../code-index/rewrite-seat.ts";
@@ -2391,7 +2392,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       if (keptTestsLine !== undefined) testLines.push({ phase: p, line: keptTestsLine });
       const keptReviewLine = text.match(/^Review: .+$/m)?.[0];
       if (keptReviewLine !== undefined) reviewLines.push({ phase: p, line: keptReviewLine });
-      stageNotes.push({ phase: p, ok: true, summary: summary === "" ? "(this phase finished before the build was interrupted; its note was not kept)" : summary });
+      stageNotes.push({ phase: p, ok: true, summary: summary === "" ? "(this phase finished before the build was interrupted; its note was not kept)" : summary, ...(summary === "" ? {} : { file: `${step14DirRel(runId)}/phase-${String(p)}-summary.md` }) });
       oneLiners.push(`phase ${String(p)}: ${firstBullet(summary)}`);
       phaseRecords.push({ phase: p, ok: true, retriedTurns: 0, problems: [] });
     }
@@ -2535,7 +2536,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         });
         if (s14.testsLine !== null) testLines.push({ phase: ctx.phase, line: s14.testsLine });
         if (s14.reviewLine !== null) reviewLines.push({ phase: ctx.phase, line: s14.reviewLine });
-        stageNotes.push({ phase: ctx.phase, ok: result.ok, summary: s14.summary });
+        stageNotes.push({ phase: ctx.phase, ok: result.ok, summary: s14.summary, file: s14.summaryPath });
         phaseRecords.push({ phase: ctx.phase, ok: result.ok, retriedTurns: result.turns.filter((t) => t.retried).length, problems: [...result.problems] });
         oneLiners.push(`phase ${String(ctx.phase)}: ${firstBullet(s14.summary)}`);
         await acct.emit(events, ctx.phase);
@@ -2758,7 +2759,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const completed = driven.ok && driven.pausedAfterPhase === null && !applicationFailed && finalCheckNotRun === null;
 
   // The spec's decisions are engineering text: rewrite the ones that matter to the person in plain words, and keep the raw
-  // list for the summary's "For engineers" section only.
+  // list for the file with all the choices only.
   const rawDecisions = [
     ...carried.spec.specAssumptions,
     ...(architecture !== null ? [`Architecture: ${architecture.chosen === "planned" ? "kept the original plan" : `switched to "${architecture.chosen}"`} after an independent review -- ${architecture.why}`] : []),
@@ -2800,15 +2801,16 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     lockedSpecRiskyAssumptions: specShown,
     ...(opts.yes ? { autoAcceptedBy: opts.acceptRisky === true ? "--yes --accept-risky" : "--yes" } : {}),
     ...(opts.acceptRisky === true ? { lockedDefaultedAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "defaulted").map((a) => a.text) } : {}),
-    specDecisions: plain.rewritten ? plain.bullets : [`${String(rawDecisions.length)} technical decision(s) were made while writing the spec; they are listed under "For engineers" at the end.`],
+    specDecisions: plain.bullets,
+    rawDecisions,
     research: { ...researchSummary, degradedCheck: carried.research.degradedCheck, limited: [limitNoteOf(outcome.prd), carried.research.limited].filter((t) => t != null) },
     warnings: saidOnce(warnings),
-    technicalDetail: [...warnings.filter(isCredentialWarning), ...driven.problems, ...rawDecisions.map((d) => `decision: ${d}`), `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
+    technicalDetail: [...driven.problems, `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
     ...(application !== null ? { applicationNotes: applicationNotes(application) } : {}),
   }, stoppedInParts.size > 0 ? ".osa/runs" : "runs");
   // A build that stopped with a phase built in parts keeps its summary under .osa/ and commits nothing: a commit would move HEAD past the base or the merge
   // the carry-on looks for, and a loose file would count as work left behind. The carry-on writes and commits the summary in the usual place when it ends.
-  if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath]);
+  if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath, ...(existsSync(repoRelToAbs(opts.repoDir, choicesPathOf(summaryPath))) ? [choicesPathOf(summaryPath)] : [])]);
   void measurements.endStage("summary", "ok");
   await assertPrdUnchanged(opts.repoDir, runId, "end of run", events, pinned);
   if (completed) {
