@@ -90,7 +90,12 @@ export interface GateRunRecord {
   readonly wallMs: number;
   readonly tokens: number | null;
   readonly continuity: readonly string[];
+  /** Why the run failed: at least one line for every check that is false; [] on a pass. */
   readonly problems: readonly string[];
+  /** What the pipeline decided about building in parts, with its reason when it did not. */
+  readonly partsDecision?: BuildOutcome["partsDecision"];
+  /** What the reviewer's hand-over records say. */
+  readonly reviewSaid?: readonly string[];
   readonly resume?: { readonly killedTurn: number; readonly killedSlot: number | null; readonly resumedSlot: number | null; readonly resumedAtTurn: number | null; readonly rerunCompletedTurns: readonly string[] };
 }
 
@@ -106,6 +111,25 @@ export interface GateResult {
 
 function allPass(c: BuildChecks): boolean {
   return Object.values(c).every((v) => v === true);
+}
+
+/** The reasons a build gave, as fields of a run record (absent when the build gave none, as a stand-in build in a test may not). */
+function reasonsOf(o: BuildOutcome): Pick<GateRunRecord, "partsDecision" | "reviewSaid"> {
+  return { ...(o.partsDecision !== undefined ? { partsDecision: o.partsDecision } : {}), ...(o.reviewSaid !== undefined ? { reviewSaid: o.reviewSaid } : {}) };
+}
+
+/** Why a kill/resume run failed, for what the build's own checks do not cover. Pure. */
+export function resumeProblems(k: Pick<KillResumeResult, "passed" | "firstStopped" | "resumedAtExactTurn" | "killedSlot" | "resumedSlot" | "rerunCompletedTurns" | "killedAfterCommit" | "cutOffRecorded">): string[] {
+  if (k.passed) return [];
+  const out: string[] = [];
+  if (!k.firstStopped) out.push("kill: the first attempt finished although part A was to be killed");
+  if (!k.resumedAtExactTurn) out.push(`resume: part A did not carry on at the turn that was cut off (cut-off slot ${String(k.killedSlot)}, carried on at slot ${String(k.resumedSlot)}, finished slots run again: ${k.rerunCompletedTurns.length === 0 ? "none" : k.rerunCompletedTurns.join(", ")})`);
+  if (k.killedAfterCommit && !k.cutOffRecorded) out.push("resume: the ledger entry of the cut-off turn has no head_after or no commits");
+  return out;
+}
+
+function printProblems(out: (line: string) => void, problems: readonly string[]): void {
+  for (const p of problems) out(`  why: ${p}`);
 }
 
 function seatModels(seats: Seats, mode: RunMode): { builder: string; reviewer: string } {
@@ -228,8 +252,9 @@ export async function runGate(args: GateArgs, deps: GateDeps = {}): Promise<Gate
     const o = await build({ task, parts: 2, parallel: true, mode: args.mode, seats: args.seats, fake }, { keep: args.keep === true });
     if (args.keep === true) out(keptLine(`run ${String(i)}`, o));
     const passed = allPass(o.checks);
-    runs.push({ index: i, kind: "main", checks: o.checks, passed, wallMs: o.wallMs, tokens: o.tokens, continuity: o.continuity, problems: o.problems });
-    out(`run ${String(i)}/${String(args.runs)}: ${passed ? "PASS" : "FAIL"} in ${(o.wallMs / 1000).toFixed(1)} s, ${String(o.tokens ?? "?")} tokens${passed ? "" : ` -- ${failedChecks(o.checks).join(", ")}${o.problems.length > 0 ? `: ${o.problems.join("; ")}` : ""}`}`);
+    runs.push({ index: i, kind: "main", checks: o.checks, passed, wallMs: o.wallMs, tokens: o.tokens, continuity: o.continuity, problems: o.problems, ...reasonsOf(o) });
+    out(`run ${String(i)}/${String(args.runs)}: ${passed ? "PASS" : "FAIL"} in ${(o.wallMs / 1000).toFixed(1)} s, ${String(o.tokens ?? "?")} tokens${passed ? "" : ` -- ${failedChecks(o.checks).join(", ")}`}`);
+    if (!passed) printProblems(out, o.problems);
     if (!passed) break;
   }
   const runsPassed = runs.filter((r) => r.passed).length;
@@ -238,6 +263,7 @@ export async function runGate(args: GateArgs, deps: GateDeps = {}): Promise<Gate
     const k = await runKillResumeScenario({ task, mode: args.mode, seats: args.seats, keep: args.keep === true });
     if (args.keep === true) out(keptLine("kill/resume", k.outcome));
     resumeChecked = k.passed;
+    const problems = [...resumeProblems(k), ...k.outcome.problems];
     runs.push({
       index: args.runs + 1,
       kind: "kill-resume",
@@ -246,10 +272,12 @@ export async function runGate(args: GateArgs, deps: GateDeps = {}): Promise<Gate
       wallMs: k.outcome.wallMs,
       tokens: k.outcome.tokens,
       continuity: k.outcome.continuity,
-      problems: k.outcome.problems,
+      problems,
+      ...reasonsOf(k.outcome),
       resume: { killedTurn: k.killedTurn, killedSlot: k.killedSlot, resumedSlot: k.resumedSlot, resumedAtTurn: k.resumedAtTurn, rerunCompletedTurns: k.rerunCompletedTurns },
     });
     out(`kill/resume: ${k.passed ? "PASS" : "FAIL"}: part A killed at turn ${String(k.killedTurn)} (slot ${String(k.killedSlot)}), resumed on slot ${String(k.resumedSlot)} as turn ${String(k.resumedAtTurn)}, finished slots run again: ${k.rerunCompletedTurns.length === 0 ? "none" : k.rerunCompletedTurns.join(", ")}; killed ${k.killedAfterCommit ? "after a commit, cut-off entry has head_after and commits: " + (k.cutOffRecorded ? "yes" : "NO") : "before any commit"}`);
+    if (!k.passed) printProblems(out, problems);
   } else {
     out("kill/resume: not run, because a run above failed.");
   }
