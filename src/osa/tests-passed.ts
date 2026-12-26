@@ -24,7 +24,7 @@ const SUMMARIES: readonly (readonly [RegExp, (m: RegExpMatchArray) => readonly [
   [/^\s*(?:# |ℹ )?(?:pass +(\d+)|(\d+) pass(?:ing)?(?: \(.*\))?)$/gm, (m) => [Number(m[1] ?? m[2]), 0]],
   [/^\s*(?:# |ℹ )?(?:fail +(\d+)|(\d+) fail(?:ing)?)$/gm, (m) => [Number(m[1] ?? m[2]), Number(m[1] ?? m[2])]],
   // node --test counts a file that holds no test as one test, named after the file
-  [/^(?:ok \d+ - |✔ )\S+\.[cm]?[jt]sx?(?: \([\d.]+ms\))?$/gm, () => [-1, 0]],
+  [/^(?:ok \d+ - |✔ ).+\.[cm]?[jt]sx?(?: \([\d.]+ms\))?$/gm, () => [-1, 0]],
   // go (with -v, see test-runner.ts: its "ok" line for a package does not tell that every test was skipped), cargo
   [/^--- PASS: /gm, () => [1, 0]],
   [/^(?:--- FAIL: |FAIL[ \t]+\S+[ \t](?!\[setup failed\]))/gm, () => [1, 1]],

@@ -58,6 +58,11 @@
       "seconds": 0.89,
       "reason": "measured"
     },
+    "src/acp/first-real-run-acp.test.ts": {
+      "tier": "slow",
+      "seconds": 17.67,
+      "reason": "measured"
+    },
     "src/acp/folder-claim.test.ts": {
       "tier": "fast",
       "seconds": 1.44,
@@ -1023,6 +1028,11 @@
       "seconds": 0.14,
       "reason": "measured"
     },
+    "src/osa/first-real-run.test.ts": {
+      "tier": "fast",
+      "seconds": 1.21,
+      "reason": "measured"
+    },
     "src/osa/fixtures.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
@@ -1388,6 +1398,11 @@
       "seconds": 0.16,
       "reason": "measured"
     },
+    "src/osa/spec-test-command.test.ts": {
+      "tier": "fast",
+      "seconds": 0.54,
+      "reason": "measured"
+    },
     "src/osa/spec.test.ts": {
       "tier": "fast",
       "seconds": 1.01,
@@ -1473,6 +1488,11 @@
       "seconds": 0.21,
       "reason": "measured"
     },
+    "src/osa/tests-passed.test.ts": {
+      "tier": "slow",
+      "seconds": 6.38,
+      "reason": "measured"
+    },
     "src/osa/text-cap.test.ts": {
       "tier": "fast",
       "seconds": 0.83,
@@ -1536,6 +1556,11 @@
     "src/premortem/stage.test.ts": {
       "tier": "fast",
       "seconds": 1.82,
+      "reason": "measured"
+    },
+    "src/premortem/weigh.test.ts": {
+      "tier": "fast",
+      "seconds": 1.4,
       "reason": "measured"
     },
     "src/research/academic.test.ts": {

@@ -40,7 +40,7 @@ const NO_TEST: Record<string, string> = {
   "pytest, all skipped": "=== 2 skipped in 0.01s ===\n",
   "node, none": "TAP version 13\n1..0\n# tests 0\n# pass 0\n# fail 0\n# skipped 0\n",
   "node, a file without a test in it (node counts the file)": "TAP version 13\n# Subtest: a.test.js\nok 1 - a.test.js\n1..1\n# tests 1\n# pass 1\n# fail 0\n",
-  "the same, for people": "✔ test/a.test.js (43.9ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0\n",
+  "the same, for people": "✔ my tests/a.test.js (43.9ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0\n",
   "node, all skipped": "ok 1 - x # SKIP\n1..1\n# tests 1\n# pass 0\n# fail 0\n# skipped 1\n",
   "go, all skipped": "=== RUN   TestA\n    x_test.go:3: no\n--- SKIP: TestA (0.00s)\nPASS\nok  \texample.com/wc\t0.004s\n",
   "go, no test files": "?   \texample.com/wc\t[no test files]\n",
