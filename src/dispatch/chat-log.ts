@@ -18,6 +18,7 @@ import type { ChatLogEntry } from "../domain/chat-log.ts";
 import { CHAT_LOG_SCHEMA_VERSION } from "../domain/chat-log.ts";
 import { InternalError } from "../domain/errors.ts";
 import { chatLogGitignorePath } from "../util/paths.ts";
+import { replyHoldsSecret } from "./reply-secrets.ts";
 import { redactJson, redactSecrets } from "../util/redact.ts";
 
 /**
@@ -61,7 +62,7 @@ export const CHAT_LOG_GITIGNORE_CONTENT: string = [
  * flag only; it does not alter the texts it inspects. The log file itself is redacted when the entry is serialised ({@link serialiseChatLogEntry}).
  */
 export function detectCredentialShapedContent(texts: readonly (string | null)[]): boolean {
-  return texts.some((t) => t !== null && redactSecrets(t, { keepIdentifiers: true }).redactions.length > 0);
+  return texts.some((t) => t !== null && replyHoldsSecret(t));
 }
 
 /** Input to {@link buildPromptEntry}. */

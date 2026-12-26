@@ -117,6 +117,8 @@ function plausibleSecretValue(match: string, before = ""): boolean {
       if (TOKEN_LABEL_NAME.test(name) && /^[a-z][a-z_-]{0,19}$/.test(v)) return false; // `token_source: estimated`
     }
   }
+  // `for token in tokens:` then an indented line of code: a word on the NEXT line, with no digit, is the block's first word, not a token's value.
+  if (/token/.test(name) && sep === ":" && /:[ \t]*\r?\n/.test(match) && /^[A-Za-z_]+(?:\[\w*\])?$/.test(v)) return false;
   if (/^[<$*{%[`]/.test(v)) return false; // a placeholder, a template, an array or object literal
   if (!quoted) {
     if (/[(<]/.test(v)) return false; // a call or a generic type
