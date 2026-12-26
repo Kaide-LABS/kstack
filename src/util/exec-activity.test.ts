@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runProcess } from "./exec.ts";
+import { runProcess, trustTrackedPids } from "./exec.ts";
 import type { ActivityProbe } from "./exec.ts";
 import { commitProbe, fileChangeProbe, processTreeProbe, sessionLogProbe } from "../dispatch/activity.ts";
 import { describeStop } from "../dispatch/failure-kind.ts";
@@ -54,14 +54,31 @@ async function newRepo(dir: string): Promise<string> {
   return repo;
 }
 
-function monitored(script: string, cwd: string, probes: readonly ActivityProbe[], ceilingMs: number, k: number) {
+/**
+ * A clock for the watchdog that the test moves, for a check that must not depend on how fast the machine starts or schedules processes: a real
+ * clock turns any pause longer than the stall window into a stall. `step` is one piece of the fake's time passing; `start` lets real time run
+ * from now on. Until one of them is called no time passes.
+ */
+function testClock() {
+  const origin = Date.now();
+  let stepped = 0;
+  let since: number | null = null;
+  return {
+    now: (): number => origin + stepped + (since === null ? 0 : Date.now() - since),
+    step: (ms: number): void => void (stepped += ms),
+    start: (): void => void (since ??= Date.now()),
+  };
+}
+
+function monitored(script: string, cwd: string, probes: readonly ActivityProbe[], ceilingMs: number, k: number, own: { readonly now?: () => number; readonly onStdout?: () => void } = {}) {
   return runProcess({
+    ...(own.onStdout === undefined ? {} : { onStdout: own.onStdout }),
     command: process.execPath,
     args: [script],
     cwd,
     env: fakeEnv(),
     timeoutMs: ceilingMs,
-    activity: { stallMs: STALL_MS * k, pollMs: POLL_MS, probes },
+    activity: { stallMs: STALL_MS * k, pollMs: POLL_MS, probes, ...(own.now === undefined ? {} : { now: own.now }) },
   });
 }
 
@@ -70,7 +87,9 @@ test("AC1: a provider that goes silent is stopped as stalled, naming output as t
   await withTmp(async (dir) => {
     const repo = await newRepo(dir);
     const script = await writeScript(dir, "silent.mjs", silentAfterHello(60_000));
-    const r = await monitored(script, repo, [commitProbe(repo), fileChangeProbe(repo), processTreeProbe(noChildProcesses)], Math.min(15_000, 10_000 * k), k);
+    // Time starts at the fake's first output: a process that takes longer to start than the stall window would be stopped before it said anything.
+    const clock = testClock();
+    const r = await monitored(script, repo, [commitProbe(repo), fileChangeProbe(repo), processTreeProbe(noChildProcesses)], Math.min(15_000, 10_000 * k), k, { now: clock.now, onStdout: clock.start });
     assert.ok(r.stop !== undefined, "expected a watchdog stop");
     assert.equal(r.stop.reason, "stall", JSON.stringify(r.stop));
     assert.equal(r.timedOut, true);
@@ -102,12 +121,27 @@ test("after KStack itself stood still (Ctrl+Z, a computer asleep) the provider g
 });
 
 test("AC2: a provider that only keeps changing repo files is not stopped before the ceiling", { timeout: STRETCHED_TEST_MS }, async () => {
-  const k = await loadScale({ git: true });
   await withTmp(async (dir) => {
     const repo = await newRepo(dir);
     const script = await writeScript(dir, "files.mjs", writeFilesEvery(repo, 100, 60_000));
-    const ceiling = Math.min(15_000, 2500 * k);
-    const r = await monitored(script, repo, [fileChangeProbe(repo), processTreeProbe(noChildProcesses)], ceiling, k);
+    // Time passes only when the probe sees the files changed, 100 ms each time, so a slow start or a slow git is no silence. Were a change not
+    // taken as a sign of life, the fourth would fill the stall window.
+    const clock = testClock();
+    const files = fileChangeProbe(repo);
+    let seen: string | undefined;
+    const probe: ActivityProbe = {
+      kind: "file_change",
+      async sample(ctx) {
+        const r = await files.sample(ctx);
+        if (r !== null && "fingerprint" in r) {
+          if (seen !== undefined && seen !== r.fingerprint) clock.step(100);
+          seen = r.fingerprint;
+        }
+        return r;
+      },
+    };
+    const ceiling = 2500;
+    const r = await monitored(script, repo, [probe, processTreeProbe(noChildProcesses)], ceiling, 1, { now: clock.now });
     assert.ok(r.stop !== undefined);
     assert.equal(r.stop.reason, "ceiling", JSON.stringify(r.stop));
     assert.ok(r.stop.stoppedAt - r.stop.startedAt >= ceiling, `stopped after ${String(r.stop.stoppedAt - r.stop.startedAt)} ms`);
@@ -239,7 +273,18 @@ test("AC5: a silent child process that outlives the stall window but not the idl
   const { k } = await measureLoad();
   await withTmp(async (dir) => {
     const script = await writeScript(dir, "child.mjs", silentChild(900 * k));
-    const r = await monitored(script, dir, [processTreeProbe()], 10_000 * k, k);
+    // Time starts when the probe first sees the child, so that the time two processes take to start is no silence.
+    const clock = testClock();
+    const tree = processTreeProbe();
+    const probe: ActivityProbe = {
+      ...tree,
+      async sample(ctx) {
+        const r = await tree.sample(ctx);
+        if (r !== null && !("error" in r)) clock.start();
+        return r;
+      },
+    };
+    const r = await monitored(script, dir, [trustTrackedPids(probe)], 10_000 * k, k, { now: clock.now });
     assert.equal(r.exitCode, 0, `stderr: ${r.stderr}; stop: ${JSON.stringify(r.stop)}`);
     assert.equal(r.stop, undefined);
     const control = await monitored(script, dir, [], 10_000 * k, k);
@@ -248,13 +293,17 @@ test("AC5: a silent child process that outlives the stall window but not the idl
 });
 
 test("AC6: a provider that is always busy is stopped at the hard ceiling", { timeout: STRETCHED_TEST_MS }, async () => {
-  const k = await loadScale();
   await withTmp(async (dir) => {
     const script = await writeScript(dir, "print.mjs", printEvery(100));
-    const r = await monitored(script, dir, [], 1500 * k, k);
+    // Time passes only when output arrives, 100 ms each time, so no pause of the machine is a silence of the fake. Were output not taken as a
+    // sign of life, the fourth piece would fill the stall window.
+    const clock = testClock();
+    const ceiling = 1500;
+    const r = await monitored(script, dir, [], ceiling, 1, { now: clock.now, onStdout: () => clock.step(100) });
     assert.ok(r.stop !== undefined);
     assert.equal(r.stop.reason, "ceiling", JSON.stringify(r.stop));
     assert.equal(r.timedOut, true);
+    assert.ok(r.stop.stoppedAt - r.stop.startedAt >= ceiling, `stopped after ${String(r.stop.stoppedAt - r.stop.startedAt)} ms`);
     const msg = describeStop(r.stop);
     assert.match(msg, /hit the hard ceiling/);
     assert.match(msg, /process output/);
