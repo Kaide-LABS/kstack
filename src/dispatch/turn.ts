@@ -379,7 +379,7 @@ async function finishTurn(req: TurnRequest, deps: RunTurnDeps, ground: { readonl
       draft = await deps.codeTurn.record({ req, branch: ground.branch, headBefore: ground.headBefore, headAfter: await revParse(req.repoDir, "HEAD"), startedAt: tail.startedAt, completedAt: new Date().toISOString() });
     } catch (err) {
       if (err instanceof RunCancelledError) throw err;
-      const failure = new RelaySchemaError(`Harnessify could not write this turn's hand-over record: ${err instanceof Error ? err.message : String(err)}`);
+      const failure = new RelaySchemaError(`KStack could not write this turn's hand-over record: ${err instanceof Error ? err.message : String(err)}`);
       return { outcome: { ok: false, record: null, failure }, record: null, chatLogWarnings };
     }
   } else {

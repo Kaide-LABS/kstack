@@ -65,7 +65,7 @@ test("a record made by build A is refused by build B: each build's stamp decides
   const recordOfA = ok({ osa_build_hash: "b".repeat(64) });
   const check = parallelGateCheck(recordOfA, stamp("c".repeat(64)));
   assert.equal(check.allowed, false);
-  assert.match(check.allowed ? "" : check.reason, /by a different Harnessify build/);
+  assert.match(check.allowed ? "" : check.reason, /by a different KStack build/);
   assert.deepEqual(parallelGateCheck(recordOfA, stamp("b".repeat(64))), { allowed: true });
 });
 

@@ -58,7 +58,7 @@ export async function assertNeutralCommits(repoDir: string, oids: readonly strin
   const result = await checkCommitNeutrality(repoDir, oids);
   if (!result.clean) {
     throw new BoundaryViolationError(
-      "Commit(s) carry AI-attribution trailers, violating Harnessify's neutral-commits invariant " +
+      "Commit(s) carry AI-attribution trailers, violating KStack's neutral-commits invariant " +
         `(PRD §7 I4): ${result.offenders.map((o) => `${o.oid} ("${o.matched}")`).join(", ")}`,
       { offenders: result.offenders },
     );

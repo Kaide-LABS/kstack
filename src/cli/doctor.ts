@@ -325,7 +325,7 @@ async function kiroWarnings(reports: readonly PreflightReport[], repoRoot: strin
   const run = await kiroRunWarnings(["kiro-cli"], repoRoot, deps.homeDir ?? homedir());
   if (models === null) return run;
   const names = models.map((m) => (m.kiroExcluded ? `${m.id} (Excluded Model)` : m.id));
-  const excluded = models.filter((m) => m.kiroExcluded).map((m) => `kiro-cli: Kiro marks ${m.id} as an Excluded Model, so the AWS output indemnity may not cover it. Harnessify may still choose it automatically, and it runs when you name it in osa.config.json.`);
+  const excluded = models.filter((m) => m.kiroExcluded).map((m) => `kiro-cli: Kiro marks ${m.id} as an Excluded Model, so the AWS output indemnity may not cover it. KStack may still choose it automatically, and it runs when you name it in osa.config.json.`);
   return [...run, `kiro-cli models: ${names.join(", ")}.`, ...excluded];
 }
 

@@ -206,7 +206,7 @@ test("STOP: no sign of life at all names the turn's start; probe errors are appe
 test("STOP: a ceiling reached while the process check could not run says so, and no stall is claimed", () => {
   const msg = describeStop(stopOf({ reason: "ceiling", stallHeldBack: true, probeErrors: ["ps: exited 1"], stoppedAt: STARTED + 7_200_000 }));
   assert.match(msg, /^The build turn hit the hard ceiling of 2h 0m 0s/);
-  assert.match(msg, /The check for running processes could not run, so Harnessify could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it\./);
+  assert.match(msg, /The check for running processes could not run, so KStack could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it\./);
   assert.match(msg, /Some activity checks could not run: ps: exited 1\.$/);
   assert.doesNotMatch(describeStop(stopOf({ reason: "ceiling" })), /could not run/);
 });

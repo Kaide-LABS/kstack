@@ -692,7 +692,7 @@ export async function unstagePaths(repoDir: string, paths: readonly string[]): P
 export async function commitPaths(repoDir: string, message: string, paths: readonly string[]): Promise<string> {
   const osaPath = paths.find(isOsaPath);
   if (osaPath !== undefined) {
-    throw new InternalError(`refusing to commit "${osaPath}": files under ${OSA_DIR_NAME}/ are Harnessify's own and are never committed`, { repoDir, path: osaPath });
+    throw new InternalError(`refusing to commit "${osaPath}": files under ${OSA_DIR_NAME}/ are KStack's own and are never committed`, { repoDir, path: osaPath });
   }
   return wholeWhenAsked(() => addAndCommit(repoDir, message, paths));
 }

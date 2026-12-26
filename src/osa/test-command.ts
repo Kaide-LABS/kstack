@@ -248,7 +248,7 @@ export async function writePin(repoDir: string, pin: TestCommandPin): Promise<vo
   } catch {
     // Still a hard error: a run with no saved test command would be silently unverified.
     const rel = toRepoRelPosix(repoDir, path);
-    throw new InternalError(`Harnessify could not save the test command for this run (${rel}); nothing was built.`, { path: rel });
+    throw new InternalError(`KStack could not save the test command for this run (${rel}); nothing was built.`, { path: rel });
   }
 }
 
@@ -327,7 +327,7 @@ function formatLimit(ms: number): string {
 /** The line of the approval TL;DR for the install step of parts built side by side: a program the config names must be seen before it is approved. */
 export function describeInstallCommand(parallel: OsaConfig["build"]["parallel"]): string[] {
   if (!parallel.enabled || parallel.installCommand === undefined) return [];
-  return [`**Install command:** \`${showHidden(parallel.installCommand.join(" "))}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
+  return [`**Install command:** \`${showHidden(parallel.installCommand.join(" "))}\` (set in build.parallel.installCommand). After you approve, KStack runs it in the copy of the project that a part is built in.`];
 }
 
 /** The lines shown in the approval TL;DR for this pin. */
@@ -342,7 +342,7 @@ export function describeTestCommand(pin: TestCommandPin): string[] {
   const limit = explicit || !pin.baseline_enabled
     ? `limits each run to ${formatLimit(pin.timeout_ms)}`
     : `limits the baseline run to ${formatLimit(pin.timeout_ms)} and each phase run to the larger of that and twice the baseline's measured time (at most ${formatLimit(MAX_TEST_TIMEOUT_MS)}; set tests.timeoutMs to use one flat limit instead)`;
-  const tail = pin.baseline_enabled ? `. After you approve, Harnessify runs it once now as a baseline and ${limit}.` : `. Harnessify ${limit}.`;
+  const tail = pin.baseline_enabled ? `. After you approve, KStack runs it once now as a baseline and ${limit}.` : `. KStack ${limit}.`;
   if (pin.source === "spec") {
     return [
       `**Test command KStack will run on this computer:** \`${shown}\` (named by the spec for this new project; there are no tests yet). After you approve, KStack runs it itself after each build phase and at the end, and ${limit}. It runs the tests the AI tools write during the build.`,

@@ -49,7 +49,7 @@ test("two usable providers: the pair is the most independent one (different mode
   const plan = planSeats({ config: cfg(), pairSet: false, healthy: ["claude-code", "codex-cli", "antigravity-cli"] });
   assert.deepEqual(plan.pair, ["claude-code", "codex-cli"]);
   assert.equal(plan.review.level, "different-family");
-  assert.match(plan.notes.join(" "), /Harnessify chose/);
+  assert.match(plan.notes.join(" "), /KStack chose/);
   // a router whose models are not recognised ranks below a pair of known, different families
   const router = planSeats({ config: cfg(), pairSet: false, healthy: ["opencode-cli", "codex-cli", "claude-code"].sort((a, b) => PROVIDER_PREFERENCE.indexOf(a as ProviderId) - PROVIDER_PREFERENCE.indexOf(b as ProviderId)) as ProviderId[] });
   assert.deepEqual(router.pair, ["claude-code", "codex-cli"]);
@@ -153,8 +153,8 @@ test("automatic choice sticks to providers OSA has run builds on (Claude Code, C
   const withOthers = planSeats({ config: cfg(), pairSet: false, healthy: ["claude-code", "opencode-cli", "antigravity-cli"] });
   assert.deepEqual(withOthers.pair, ["claude-code", "claude-code"], "Claude Code alone, on two models, beats an unproven second provider");
   assert.equal(withOthers.review.level, "different-class");
-  assert.match(withOthers.notes.join(" "), /opencode-cli and antigravity-cli also answered, but Harnessify only chooses providers it has run builds on.*providers\.pair/);
-  assert.match(withOthers.notes.join(" "), /Only claude-code is among the providers Harnessify chooses on its own/);
+  assert.match(withOthers.notes.join(" "), /opencode-cli and antigravity-cli also answered, but KStack only chooses providers it has run builds on.*providers\.pair/);
+  assert.match(withOthers.notes.join(" "), /Only claude-code is among the providers KStack chooses on its own/);
   assert.deepEqual(AUTO_PROVIDERS, ["claude-code", "codex-cli", "kiro-cli"]);
   // nothing proven is usable: the others are chosen after all
   const onlyOthers = planSeats({ config: cfg(), pairSet: false, healthy: ["opencode-cli", "antigravity-cli"] });

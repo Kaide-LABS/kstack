@@ -416,7 +416,7 @@ export async function planTurnResumeFromRunEntries(input: {
     return {
       refused:
         `The build-turn ledger has turn ${String(slotIndex + 1)} of phase ${String(phase)}, which runs only after a "blocked" turn ${String(slotIndex)}, but no such blocked record is there, ` +
-        "so Harnessify cannot tell where to carry on. Nothing was changed.",
+        "so KStack cannot tell where to carry on. Nothing was changed.",
     };
   }
 
@@ -426,7 +426,7 @@ export async function planTurnResumeFromRunEntries(input: {
         return {
           refused:
             `The build-turn ledger shows turn ${String(later + 1)} of phase ${String(phase)} as completed while turn ${String(unfinishedSlot + 1)} before it did not finish, ` +
-            "so Harnessify cannot tell where to carry on. Nothing was changed.",
+            "so KStack cannot tell where to carry on. Nothing was changed.",
         };
       }
     }

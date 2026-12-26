@@ -114,7 +114,7 @@ export class LexicalEngine implements CodeSearchEngine {
     const t0 = Date.now();
     if (this.refreshOnSearch) await this.refresh();
     const hits = await searchIndex(this.repoDir, query, { k: opts.k ?? 8 });
-    return { engine: "lexical", hits, confidence: "unassessed", abstained: false, reason: "Harnessify's local index; no independent check", signals: null, stale: [], ms: Date.now() - t0 };
+    return { engine: "lexical", hits, confidence: "unassessed", abstained: false, reason: "KStack's local index; no independent check", signals: null, stale: [], ms: Date.now() - t0 };
   }
 
   close(): Promise<void> {

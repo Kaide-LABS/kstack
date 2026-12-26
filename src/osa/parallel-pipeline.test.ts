@@ -457,7 +457,7 @@ async function gatedRun(gateRecord: ParallelGate | null, gateText: string | null
 for (const [label, gateRecord, gateText, reason] of [
   ["the gate record is absent", null, null, "the parallel-parts gate has not been passed"],
   ["the gate record is invalid", null, "{ not json", "the parallel-parts gate record is not valid (it is not valid JSON)"],
-  ["the gate was passed by another OSA build", passedGate({ osa_build_hash: "d".repeat(64) }), null, "the parallel-parts gate was passed by a different Harnessify build"],
+  ["the gate was passed by another OSA build", passedGate({ osa_build_hash: "d".repeat(64) }), null, "the parallel-parts gate was passed by a different KStack build"],
   ["the gate passed fewer than three runs", passedGate({ runs_passed: 2, runs_total: 2 }), null, "the parallel-parts gate recorded 2 run(s); at least 3 are needed"],
   ["the gate did not check a resume", passedGate({ resume_checked: false }), null, "the parallel-parts gate did not check resuming a stopped part"],
 ] as const) {
@@ -509,7 +509,7 @@ test(
     assert.equal(sequential.report.ok, true, JSON.stringify(sequential.report.problems));
     const files = (repo: string): string[] => git(repo, "ls-files").split("\n").filter((f) => !f.startsWith("runs/") && f !== "README.md").sort();
     assert.deepEqual(files(parallel.repo), files(sequential.repo), "the parallel build leaves the same files as a sequential build of the same spec");
-    assert.ok(files(parallel.repo).includes("BUILD_COMPLETE.md"));
+    assert.ok(existsSync(join(parallel.repo, "runs", RUN_ID, "BUILD_COMPLETE.md")), "the marker is kept with the run's files");
   },
 );
 
@@ -523,7 +523,7 @@ for (const parts of [false, true]) {
     const handoff = await readFile(join(built.repo, "runs", RUN_ID, "step14", "phase-1-handoff.md"), "utf8");
     for (const name of [files.a, files.b]) assert.ok(handoff.includes(`\n- ${name}\n`), `step 14 names ${name} as the project does:\n${handoff}`);
     const names = git(built.repo, "ls-files", "-z", "--full-name", ":(top)").split("\0").filter((f) => f !== "" && !f.startsWith("mein prøjekt/runs/"));
-    assert.deepEqual(names.sort(), ["README.md", "other/changed", "other/staged", "mein prøjekt/README.md", ...["BUILD_COMPLETE.md", files.a, files.b].map((f) => `mein prøjekt/${f}`)].sort(), "everything is in the project's folder, and nothing of .osa/");
+    assert.deepEqual(names.sort(), ["README.md", "other/changed", "other/staged", "mein prøjekt/README.md", ...[files.a, files.b].map((f) => `mein prøjekt/${f}`)].sort(), "everything is in the project's folder, and nothing of .osa/");
     assert.equal(git(built.repo, "log", "--format=", "--name-only", "--diff-filter=M", "--", "../other"), "", "no commit holds the person's work beside the project");
     assert.deepEqual(git(built.repo, "status", "--porcelain", "--", "../other").split("\n").map((l) => l.trim()).sort(), ["?? other/private", "M  other/staged", "M other/changed"], "and it is as the person left it");
     assert.ok(!built.report.warnings.some((w) => w.includes("outside the project")), JSON.stringify(built.report.warnings));

@@ -193,7 +193,7 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
       } catch (err) {
         if (err instanceof Error && err.message.startsWith(QUEUE_TIMEOUT_PREFIX)) return { kind: "unverified", reason: "queue_timeout" };
         if (!(err instanceof SuiteRunStoreError)) throw err;
-        warnings.push("Harnessify could not record a test-suite run; the tests are treated as unverified for this phase.");
+        warnings.push("KStack could not record a test-suite run; the tests are treated as unverified for this phase.");
         return { kind: "unverified", reason: "store_unreadable" };
       }
       const run = outcome.entry;

@@ -127,19 +127,19 @@ export async function planPartsResume(input: PartsResumeInput): Promise<PartsRes
   try {
     index = await readPartsIndex(repoDir, osaRunId);
   } catch (err) {
-    return refused(`The parts index could not be read (${errorText(err)}), so Harnessify cannot tell where each part stands`);
+    return refused(`The parts index could not be read (${errorText(err)}), so KStack cannot tell where each part stands`);
   }
 
   let mainLedger: BuildTurnLedger | null;
   try {
     mainLedger = await readTurnLedger(repoDir, osaRunId);
   } catch (err) {
-    return refused(`The build-turn ledger could not be read (${errorText(err)}), so Harnessify cannot tell where each part stands`);
+    return refused(`The build-turn ledger could not be read (${errorText(err)}), so KStack cannot tell where each part stands`);
   }
   const inMain = (mainLedger?.entries ?? []).filter((e) => e.phase === phase).length;
   if (inMain > 0) {
     return refused(
-      `The build-turn ledger of the main folder has ${String(inMain)} turn(s) of phase ${String(phase)}, but a part's turns are recorded in its own worktree, so Harnessify cannot tell where each part stands`,
+      `The build-turn ledger of the main folder has ${String(inMain)} turn(s) of phase ${String(phase)}, but a part's turns are recorded in its own worktree, so KStack cannot tell where each part stands`,
     );
   }
 
@@ -171,7 +171,7 @@ async function planOnePart(input: {
   const short = (oid: string): string => oid.slice(0, 10);
 
   const recorded = index?.entries.find((e) => e.name === part.name);
-  if (recorded === undefined) return fail("parts.json has no entry for it, so Harnessify cannot tell whether it has started");
+  if (recorded === undefined) return fail("parts.json has no entry for it, so KStack cannot tell whether it has started");
   if (recorded.phase_run_id !== part.phaseRunId) return fail(`parts.json records it under phase run ${recorded.phase_run_id}, not ${part.phaseRunId}`);
   const started = recorded.state !== "pending";
 

@@ -396,7 +396,7 @@ test("a totals file from a newer version is said to be that, and deleting it is 
     await writeFile(tokenTotalsPath(repo, RUN), JSON.stringify(newer), "utf8");
     const stopped = await session(opts(repo, SPEC), deps(w, config(HUGE), m.call));
     assert.equal(stopped.exit, ExitCode.RUN_HALTED);
-    assert.match(stopped.text, /newer version of Harnessify/);
+    assert.match(stopped.text, /newer version of KStack/);
     assert.doesNotMatch(stopped.text, /delete/i);
   }
 });

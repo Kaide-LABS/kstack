@@ -277,7 +277,7 @@ test("any unrecognized flag passed to setup is a usage error (exit 2)", async ()
 
 test("USAGE_TEXT contains an osa setup line", async () => {
   const { stdout } = await runMain(["--help"]);
-  assert.match(stdout, /harnessify setup \[--json\]\s+Register Harnessify's own MCP server/);
+  assert.match(stdout, /harnessify setup \[--json\]\s+Register KStack's own MCP server/);
 });
 
 test("mcp-config prints a paste-ready MCP entry for the installation it runs from, and takes no flags", async () => {

@@ -197,7 +197,7 @@ test("a run approved and cancelled before any build turn is offered for carrying
   if ("refusal" in done) throw new Error(done.refusal);
   assert.equal(done.state, "finished", done.message);
   assert.deepEqual(done.seats?.seats, NEW_SEATS);
-  assert.ok(await exists(`${repoDir}/BUILD_COMPLETE.md`), "the fake build ran");
+  assert.ok(await exists(`${repoDir}/runs/${planned.runId}/BUILD_COMPLETE.md`), "the fake build ran");
 });
 
 test("a run approved and cancelled whose turn ledger exists but holds no entry is still buildable", async () => {

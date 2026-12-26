@@ -69,7 +69,7 @@ export async function backfillPlanRequest(repoDir: string, runId: string): Promi
       // a damaged line says nothing
     }
   }
-  if (!started) return refuse("its event log has no run_started event, so it was not started by Harnessify.");
+  if (!started) return refuse("its event log has no run_started event, so it was not started by KStack.");
   const draft = await readText(`${repoDir}/runs/${runId}/baby-prd.md`);
   if (draft === null) return refuse(`its plan file runs/${runId}/baby-prd.md is missing.`);
   try {

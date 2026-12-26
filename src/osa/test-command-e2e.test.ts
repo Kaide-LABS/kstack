@@ -410,7 +410,7 @@ test("a run saved before the pin existed carries on under its old process: nothi
   assert.equal(second.stage, "done");
   assert.equal(await markerLines(suite.marker), 0);
   assert.equal(existsSync(testCommandPath(repo, RUN_ID)), false);
-  assert.ok(second.warnings.some((w) => w.includes("earlier Harnessify version")));
+  assert.ok(second.warnings.some((w) => w.includes("earlier KStack version")));
 });
 
 test("the measurement record's starting commit is the HEAD read before the run", { timeout: E2E_TEST_MS }, async () => {

@@ -162,7 +162,7 @@ test("a finding on the last phase adds a fix phase; its tests pass at the suite 
   const checks = await eventsOf(repo, "premortem_check");
   assert.deepEqual(checks.map((c) => [c["phase"], c["confirmed"], c["closed"], c["open"], c["suite"]]), [[1, 0, 0, 0, null], [2, 1, 0, 1, null], [3, 0, 1, 0, "passed"]]);
   assert.ok(!report.warnings.some((w) => /still open/.test(w)), report.warnings.join("; "));
-  assert.equal(git(repo, "ls-files", "BUILD_COMPLETE.md"), "BUILD_COMPLETE.md");
+  assert.equal(git(repo, "ls-files", "*BUILD_COMPLETE.md"), `runs/${RUN_ID}/BUILD_COMPLETE.md`);
 });
 
 test("a failed fix phase stops the build: the pre-mortem is not run after it, and no further fix phase is added", { timeout: E2E_TEST_MS }, async () => {

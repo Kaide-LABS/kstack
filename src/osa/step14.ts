@@ -375,9 +375,9 @@ const sha12 = (commit: string | null): string => (commit === null ? "an unknown 
 /** The one deterministic "Tests:" line of a phase note, built from OSA's own result only (never model text or test output). Pure. */
 export function testsLine(tests: RunTests | undefined, mode: TestsMode): string {
   if (tests === undefined) {
-    if (mode === "legacy") return "Tests: unverified (this run started before Harnessify ran test commands).";
+    if (mode === "legacy") return "Tests: unverified (this run started before KStack ran test commands).";
     if (mode === "unreadable") return "Tests: unverified (the test command saved for this run could not be read).";
-    return "Tests: unverified (the stage stopped before Harnessify could run the tests).";
+    return "Tests: unverified (the stage stopped before KStack could run the tests).";
   }
   if (tests.state === "passed") return `Tests: passed at ${sha12(tests.commit)}.`;
   if (tests.state === "flaky") return `Tests: flaky at ${sha12(tests.commit)}, not a pass (${tests.reason ?? "tests not named"}); the failed tests passed when run again alone.`;
@@ -449,7 +449,7 @@ export async function runStep14(input: Step14Input): Promise<Step14Result> {
   if (input.commit !== false) {
     if (input.combine !== undefined) {
       const blocked = await (input.mergeCheck ?? mergeInProgressProblem)(input.repoDir);
-      if (blocked !== null) throw new InternalError(`${blocked} Phase ${String(input.phase)} of Harnessify run ${input.runId} was not committed.`, { phase: input.phase, runId: input.runId });
+      if (blocked !== null) throw new InternalError(`${blocked} Phase ${String(input.phase)} of KStack run ${input.runId} was not committed.`, { phase: input.phase, runId: input.runId });
     }
     await commitPaths(input.repoDir, `chore: step 14 handoff for phase ${String(input.phase)} of OSA run ${input.runId}`, [dir]);
   }

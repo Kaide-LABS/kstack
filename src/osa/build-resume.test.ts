@@ -396,7 +396,7 @@ async function preChangeWithCutOffCommit(): Promise<{ repo: string; boundary: st
 
 const unprovable = [
   ["a crash or restart with no recorded stop", crashedInPhase2, /never saw attempt 0 of this turn stop/],
-  ["HEAD moved after the recorded stop", movedInPhase2, /HEAD moved after Harnessify recorded where the last attempt of this turn stopped/],
+  ["HEAD moved after the recorded stop", movedInPhase2, /HEAD moved after KStack recorded where the last attempt of this turn stopped/],
   ["a run recorded before the ledger existed", preChangeWithCutOffCommit, /no record of an attempt/],
 ] as const;
 

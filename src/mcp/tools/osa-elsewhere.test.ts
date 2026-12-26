@@ -99,7 +99,7 @@ test("a run open somewhere else: every answer says where, and what to do there, 
   await appendFile(`${folder}/events.jsonl`, `${JSON.stringify({ schema_version: 1, at: new Date().toISOString(), run_id: plan.run_id, event: "build_started", data: {} })}\n`, "utf8");
   const closeTool = await openIn(t, "mcp", folder);
   for (const said of await everyAnswer()) {
-    assert.match(said, /open in an AI tool that uses Harnessify.*is being worked on there/s);
+    assert.match(said, /open in an AI tool that uses KStack.*is being worked on there/s);
     assert.doesNotMatch(said, /waits there for your answer/);
     assert.doesNotMatch(said, noCall);
   }

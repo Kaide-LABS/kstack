@@ -110,7 +110,7 @@ function assertFts5(db: DatabaseSync): void {
     db.exec("CREATE VIRTUAL TABLE temp._osa_fts5_probe USING fts5(x)");
     db.exec("DROP TABLE temp._osa_fts5_probe");
   } catch {
-    throw new MemoryDbError("this Node.js build has no SQLite FTS5 support, which Harnessify memory requires (expected in Node 22+)", "fts-unavailable");
+    throw new MemoryDbError("this Node.js build has no SQLite FTS5 support, which KStack memory requires (expected in Node 22+)", "fts-unavailable");
   }
 }
 

@@ -129,7 +129,7 @@ function sectionFiles(body: readonly string[], part: PartLetter): { ok: true; fi
   const files: string[] = [];
   for (const token of tokens) {
     const normalised = normaliseDeclaredPath(token);
-    if (normalised === null) return refuse(`Part ${part} declares a path Harnessify cannot read: "${token}".`);
+    if (normalised === null) return refuse(`Part ${part} declares a path KStack cannot read: "${token}".`);
     files.push(normalised);
   }
   return { ok: true, files };

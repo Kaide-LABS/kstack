@@ -20,7 +20,7 @@ export const MAX_FACT_CHARS = 300;
 export const DEFAULT_MAX_FACTS_PER_FILE = 200;
 
 const HEADERS: Readonly<Record<MemoryCategory, string>> = {
-  decisions: "# Decisions\n\nChoices made on this project and why. One fact per line. Written by Harnessify from each run's record; safe to edit by hand.\n",
+  decisions: "# Decisions\n\nChoices made on this project and why. One fact per line. Written by KStack from each run's record; safe to edit by hand.\n",
   conventions: "# Conventions\n\nStack, tools and conventions this project uses. One fact per line.\n",
   failures: "# Failures and fixes\n\nWhat went wrong in past runs and what resolved it. One fact per line.\n",
   preferences: "# Preferences\n\nThis project's user preferences, as shown by their choices at the lock. One fact per line.\n",

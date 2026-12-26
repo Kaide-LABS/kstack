@@ -57,7 +57,7 @@ test("codexInstructionWarning: names the path in one plain sentence and never in
     await writeFile(`${home}/AGENTS.md`, SECRET, "utf8");
     const path = `${home}/AGENTS.md`;
     const warning = codexInstructionWarning(codexGlobalInstructionFiles({ CODEX_HOME: home }));
-    assert.equal(warning, `Codex will load a global instruction file from ${path} into its runs, so personal instructions may reach its agents. Harnessify has not changed this.`);
+    assert.equal(warning, `Codex will load a global instruction file from ${path} into its runs, so personal instructions may reach its agents. KStack has not changed this.`);
     assert.ok(!(warning ?? "").includes(SECRET), "the file's contents must not appear in the warning");
   });
 });

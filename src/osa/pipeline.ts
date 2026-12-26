@@ -451,7 +451,7 @@ interface StopTracker {
 }
 
 const MEASUREMENT_FLUSH_WAIT_MS = 5_000;
-const MEASUREMENT_FLUSH_TIMEOUT_WARNING = "Harnessify could not finish writing this run's measurement record in time; the build itself was not affected.";
+const MEASUREMENT_FLUSH_TIMEOUT_WARNING = "KStack could not finish writing this run's measurement record in time; the build itself was not affected.";
 
 /** Ends every stage still open as stopped, then waits a bounded time for pending measurement writes; a hung write never holds up the run. */
 async function closeMeasurements(track: StopTracker): Promise<void> {
@@ -482,7 +482,7 @@ async function closeMeasurements(track: StopTracker): Promise<void> {
 async function reportTestCommandDrift(repoDir: string, pin: TestCommandPin, config: OsaConfig, events: EventSink, warnings: string[], phase: number): Promise<void> {
   try {
     for (const drift of await checkTestCommandDrift(repoDir, pin, config, phase)) {
-      warnings.push(`The approved test command or the script it runs changed during the build (${drift.kind}, phase ${String(phase)}); Harnessify keeps using the approved command.`);
+      warnings.push(`The approved test command or the script it runs changed during the build (${drift.kind}, phase ${String(phase)}); KStack keeps using the approved command.`);
       await events.emit("test_command_changed", { kind: drift.kind, phase });
     }
   } catch {
@@ -514,7 +514,7 @@ async function loadSavedTestPin(repoDir: string, runId: string, warnings: string
     warnings.push("The test command saved for this run could not be read, so its tests are unverified; the saved file was left unchanged.");
     return null;
   }
-  warnings.push("This run was started by an earlier Harnessify version and has no saved test command, so its tests are unverified.");
+  warnings.push("This run was started by an earlier KStack version and has no saved test command, so its tests are unverified.");
   return null;
 }
 
@@ -641,7 +641,7 @@ async function runBaseline(repoDir: string, runId: string, pin: TestCommandPin, 
     if (entry.result === "failed") {
       warnings.push(`The test suite was already failing before the build (baseline at ${(entry.tested_commit ?? "unknown").slice(0, 12)}).`);
     } else if (entry.result !== "passed") {
-      warnings.push(`Harnessify could not tell whether tests were failing before the build (${entry.result}).`);
+      warnings.push(`KStack could not tell whether tests were failing before the build (${entry.result}).`);
     }
     void measurements.endStage("baseline", "ok");
   } catch {
@@ -673,7 +673,7 @@ async function openMeasurements(opts: OsaCommandOptions, runId: string, config: 
   const recorder = await MeasurementRecorder.open(opts.repoDir, runId, measurementSessionKind(opts), {
     ...(mdeps ?? {}),
     onFailure: (message) => {
-      warnings.push(`Harnessify could not write this run's measurement record (${message}); the build itself was not affected.`);
+      warnings.push(`KStack could not write this run's measurement record (${message}); the build itself was not affected.`);
       void events.emit("measurements_write_failed", { reason: message });
     },
   });
@@ -1133,7 +1133,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
   if (!opts.yes && !interactive) {
     throw new UsageError(
-      "Harnessify needs an interactive terminal to confirm the lock. Re-run in a terminal, or pass --yes for an " +
+      "KStack needs an interactive terminal to confirm the lock. Re-run in a terminal, or pass --yes for an " +
         "unattended run (it locks automatically only when there are no risky assumptions).",
     );
   }
@@ -1144,7 +1144,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const refusal = await gitRefusal(opts.repoDir);
     if (refusal !== null) throw new UsageError(refusal);
     throw new UsageError(
-      `"${opts.repoDir}" is not a git repository with at least one commit. Harnessify builds inside git (it verifies every ` +
+      `"${opts.repoDir}" is not a git repository with at least one commit. KStack builds inside git (it verifies every ` +
         "phase through git history): run `git init` and make an initial commit, then try again.",
       { repoDir: opts.repoDir },
     );
@@ -2095,7 +2095,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     warnings.push("The session id you gave was not used: the build was not carried on at an unfinished turn, so there was no conversation to reopen.");
   }
   if (opts.resumeAcceptHead !== undefined && buildResume !== null && buildResume.kind !== "refused" && turnResume?.cutOff?.acceptedByPerson !== true) {
-    warnings.push("The commit id you accepted was not used: the build had no commits of an unfinished turn that Harnessify could not show were that turn's own.");
+    warnings.push("The commit id you accepted was not used: the build had no commits of an unfinished turn that KStack could not show were that turn's own.");
   }
   // ---- pre-mortem (src/premortem, ported from Harness Anything): after each finished phase it tries to prove the build fails; open findings go to the next phase ----
   // On by default, off for a light run (and for the one phase a build carried on from light still has to finish as light). Nothing it does stops the build.
@@ -2217,12 +2217,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
             ? ""
             : cutOff.acceptedByPerson
               ? ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work.`
-              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: Harnessify's record of where each attempt stopped shows they are the turn's own.`;
+              : ` ${String(cutOff.commits.length)} commit(s) since the turn first started are counted as its work: KStack's record of where each attempt stopped shows they are the turn's own.`;
         if (cutOff?.acceptedByPerson === true) {
           const accepted = await commitSummaries(opts.repoDir, cutOff.unproven);
           const list = accepted.map((c) => `${c.id} ${c.subject}`).join("; ");
           warnings.push(
-            `A person accepted ${String(accepted.length)} commit(s) as the work of the cut-off turn ${String(unfinished.slotIndex + 1)} of phase ${String(k + 1)}, because Harnessify could not show they were its own (${cutOff.why ?? "unproven"}): ${list}. ` +
+            `A person accepted ${String(accepted.length)} commit(s) as the work of the cut-off turn ${String(unfinished.slotIndex + 1)} of phase ${String(k + 1)}, because KStack could not show they were its own (${cutOff.why ?? "unproven"}): ${list}. ` +
               `They were accepted by naming HEAD ${cutOff.unproven.at(-1) ?? cutOff.head}; the turn's record, checks and reviewer diff start at ${cutOff.base}.`,
           );
           await events.emit("build_turn_commits_accepted", { phase: k + 1, slot_index: unfinished.slotIndex, accepted_by: "person", head: cutOff.unproven.at(-1) ?? cutOff.head, base: cutOff.base, commits: [...cutOff.unproven], why: cutOff.why });
@@ -2365,7 +2365,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     onSpecSize: (phase, bytes) => void measurements.recordSpecSize(phase, bytes),
   });
   if (specCheck === null) {
-    warnings.push("This run's context has no acceptance-criteria mapping (it started before Harnessify checked it), so later phase specs are not checked.");
+    warnings.push("This run's context has no acceptance-criteria mapping (it started before KStack checked it), so later phase specs are not checked.");
   }
 
   const carriedOn = opts.resumeBuild === true;

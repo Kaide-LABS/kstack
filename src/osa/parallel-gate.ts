@@ -130,9 +130,9 @@ export function parallelGateCheck(read: ParallelGateRead, stamp: BuildStamp | nu
   if (read.kind === "absent" || read.kind === "unlocated") return { allowed: false, reason: GATE_NOT_PASSED };
   if (read.kind === "invalid") return { allowed: false, reason: `the parallel-parts gate record is not valid (${read.reason})` };
   const buildHash = usableBuildHash(stamp);
-  if (buildHash === null) return { allowed: false, reason: "this Harnessify build has no usable build stamp (dist/build-stamp.json), so the parallel-parts gate cannot apply to it" };
+  if (buildHash === null) return { allowed: false, reason: "this KStack build has no usable build stamp (dist/build-stamp.json), so the parallel-parts gate cannot apply to it" };
   const gate = read.record;
-  if (gate.osa_build_hash !== buildHash) return { allowed: false, reason: "the parallel-parts gate was passed by a different Harnessify build, so it does not apply to this one" };
+  if (gate.osa_build_hash !== buildHash) return { allowed: false, reason: "the parallel-parts gate was passed by a different KStack build, so it does not apply to this one" };
   if (gate.runs_total < PARALLEL_GATE_MIN_RUNS) return { allowed: false, reason: `the parallel-parts gate recorded ${String(gate.runs_total)} run(s); at least ${String(PARALLEL_GATE_MIN_RUNS)} are needed` };
   if (gate.runs_passed !== gate.runs_total) return { allowed: false, reason: `the parallel-parts gate passed ${String(gate.runs_passed)} of ${String(gate.runs_total)} runs; all must pass` };
   if (!gate.resume_checked) return { allowed: false, reason: "the parallel-parts gate did not check resuming a stopped part" };

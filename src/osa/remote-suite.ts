@@ -85,7 +85,7 @@ export function describeRemoteTests(tests: OsaConfig["tests"]): string[] {
   const r = tests.remote;
   const workflow = r.workflow === undefined ? "any workflow the push triggers" : `the workflow ${showHidden(r.workflow)}`;
   return [
-    `**Test runner:** GitHub Actions (tests.runner). Tests will run on GitHub Actions: Harnessify pushes branch \`${showHidden(r.branchPrefix)}<run id>-p<phase>\` to remote \`${showHidden(r.remote)}\` (this sends the code under test to that remote), waits up to ${formatMinutes(r.waitMs)} for ${workflow}, then deletes the branch. The command above is not run on this machine, and if the remote run cannot be read the tests are reported as unverified; they are never run locally instead.`,
+    `**Test runner:** GitHub Actions (tests.runner). Tests will run on GitHub Actions: KStack pushes branch \`${showHidden(r.branchPrefix)}<run id>-p<phase>\` to remote \`${showHidden(r.remote)}\` (this sends the code under test to that remote), waits up to ${formatMinutes(r.waitMs)} for ${workflow}, then deletes the branch. The command above is not run on this machine, and if the remote run cannot be read the tests are reported as unverified; they are never run locally instead.`,
   ];
 }
 
@@ -310,7 +310,7 @@ export function createRemoteSuiteRunner(options: RemoteSuiteOptions): (input: Ru
         if (valid.exitCode !== 0) return { state: "unverified", reason: `The branch name ${branch} is not a valid git ref; change tests.remote.branchPrefix. Nothing was pushed.` };
         const existing = await runCommand("git", ["ls-remote", "--heads", settings.remote, ref], repoDir, { ...env, GIT_TERMINAL_PROMPT: "0" }, GIT_TIMEOUT_MS);
         if (existing.exitCode !== 0) return { state: "unverified", reason: `The remote "${settings.remote}" could not be reached (${firstLines(existing.stderr) || "git ls-remote failed"}). The tests were not run.` };
-        if (existing.stdout.trim() !== "") return { state: "unverified", reason: `The branch ${branch} already exists on "${settings.remote}"; Harnessify never pushes to an existing branch. The tests were not run.` };
+        if (existing.stdout.trim() !== "") return { state: "unverified", reason: `The branch ${branch} already exists on "${settings.remote}"; KStack never pushes to an existing branch. The tests were not run.` };
 
         const push = await runCommand("git", ["push", settings.remote, `${sha}:${ref}`], repoDir, { ...env, GIT_TERMINAL_PROMPT: "0" }, GIT_TIMEOUT_MS);
         if (push.exitCode !== 0) return { state: "unverified", reason: `Pushing the test branch ${branch} to "${settings.remote}" was refused or failed (${firstLines(push.stderr) || "no message"}). The tests were not run.` };

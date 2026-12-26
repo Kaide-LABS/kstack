@@ -75,10 +75,10 @@ export function describeFeatures(config: OsaConfig, explicit: ExplicitFeatureKey
       flags: "--index-engine lexical|cbm|hybrid",
       note:
         engine === "cbm"
-          ? "codebase-memory-mcp answers code searches behind Harnessify's confidence guard and falls back to the lexical index when unsure or unavailable"
+          ? "codebase-memory-mcp answers code searches behind KStack's confidence guard and falls back to the lexical index when unsure or unavailable"
           : engine === "hybrid"
             ? "lexical candidates are re-ranked by an embeddings model you configure (index.semantic); falls back to the lexical index when the endpoint is not set or fails"
-            : "Harnessify's own lexical index answers; no CBM process, no embeddings call, no extra files (CBM missed its pass bar, docs/osa/archive/TEST_REPORT.md Suite 7)",
+            : "KStack's own lexical index answers; no CBM process, no embeddings call, no extra files (CBM missed its pass bar, docs/osa/archive/TEST_REPORT.md Suite 7)",
     },
     {
       id: "trim.enabled",

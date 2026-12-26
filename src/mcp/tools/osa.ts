@@ -237,18 +237,18 @@ export const StatusOutput = z.strictObject({
 export type StatusOutput = z.infer<typeof StatusOutput>;
 
 export const PLAN_TOOL_DESCRIPTION =
-  "Step 1 of Harnessify's one-shot build. Turns a request into a plain-language plan (TL;DR, scope, acceptance criteria, tagged assumptions) and writes it " +
+  "Step 1 of KStack's one-shot build. Turns a request into a plain-language plan (TL;DR, scope, acceptance criteria, tagged assumptions) and writes it " +
   "into the repository. Show the person the plan (risky assumptions first) before proceeding. The plan lists up to 3 recommended questions when scope is broad; " +
   "answering them (by calling osa_plan again with answers) saves a ~20 minute research and spec run. NOTHING is built or locked. Skipping answers is fine: " +
-  "they become defaults listed as 'defaulted assumptions'. Show the person any warnings; one saying Harnessify's compiled code is out of date means the running server is behind the source and needs a rebuild and restart. The result's seats say which provider and model will do the work (model null = that provider's own default): show them too. Only after the person has explicitly approved, call osa_spec to start research and spec. Takes about a minute.";
+  "they become defaults listed as 'defaulted assumptions'. Show the person any warnings; one saying KStack's compiled code is out of date means the running server is behind the source and needs a rebuild and restart. The result's seats say which provider and model will do the work (model null = that provider's own default): show them too. Only after the person has explicitly approved, call osa_spec to start research and spec. Takes about a minute.";
 export const SPEC_TOOL_DESCRIPTION =
-  "Step 2 of Harnessify's one-shot build: start research and spec in the background after the person has seen the plan from osa_plan. Returns immediately; the " +
+  "Step 2 of KStack's one-shot build: start research and spec in the background after the person has seen the plan from osa_plan. Returns immediately; the " +
   "run reaches the post-spec gate and stops there waiting for approval. Follow progress with osa_status. Never call this step without the person's explicit yes. " +
   "Typically takes 15 to 20 minutes. Once the spec is ready, osa_status shows awaiting_confirmation and the deterministic TL;DR; only then call osa_build. " +
   "Also carries on a run that was lost, stopped with osa_cancel, or stopped by the token cap (once providers.maxRunTokens is raised or removed), before any build turn ran (call it again with the same run_id and plan_sha256; research that " +
   "already finished is kept). osa_status says when a run can be carried on this way.";
 export const BUILD_TOOL_DESCRIPTION =
-  "Step 3 of Harnessify's one-shot build. Only after osa_status shows awaiting_confirmation at stage spec and the person has seen the TL;DR: lock the spec and " +
+  "Step 3 of KStack's one-shot build. Only after osa_status shows awaiting_confirmation at stage spec and the person has seen the TL;DR: lock the spec and " +
   "run the build in the background. Pass the spec_sha256 from osa_status; it must match the spec the person was shown. Show the person the TL;DR (risky " +
   "assumptions first) and call this only on their explicit yes. If risky assumptions are present, set accept_risky_assumptions to true only after the " +
   "person has read and accepted each one: never set accept_risky_assumptions yourself. decision \"cancel\" stops the run without building. Also works after the MCP server restarted, when osa_status still shows awaiting_confirmation at stage spec: the run is carried on from its saved spec. And it carries on a build that was interrupted part-way (osa_status says so and gives the spec_sha256): finished phases are kept. It also carries on a build that stopped with an error " +
@@ -260,7 +260,7 @@ export const BUILD_TOOL_DESCRIPTION =
   "stop_after_phase=N finishes phase N, with its review and notes, then pauses the build (state paused) until the person approves the next phase by calling osa_build again. " +
   "A build that stopped part-way through a phase carries on at the turn that did not finish, reopening that turn's recorded conversation; session_id gives the conversation to reopen " +
   "for a run recorded without one (claude-code: a UUID, opencode-cli: a ses_ id) and is ignored when the build is not carried on at a turn. If the cut-off turn had already " +
-  "committed and Harnessify cannot show those commits are its own (a crash, HEAD moved after the stop, an older run), the call is refused with the commits listed and nothing is changed or run; only after the " +
+  "committed and KStack cannot show those commits are its own (a crash, HEAD moved after the stop, an older run), the call is refused with the commits listed and nothing is changed or run; only after the " +
   "person has reviewed them, call again with accept_cut_off_head set to the HEAD commit id the refusal gives (never set it yourself; a stale or wrong id is refused). " +
   "When the run is carried on from its gate (lost to a restart, or stopped or declined before its build began), its seats are re-read from osa.config.json, so a different provider or model can be chosen at the gate; a build already under way keeps its seats, and a config change applies to a new run. Typically " +
   "30 to 60 minutes. The result's seats echo the provider and model the build will use. Follow with osa_status.";
@@ -271,7 +271,7 @@ export const CANCEL_TOOL_DESCRIPTION =
   "finished (use this when a step was stuck, not when the person wants the run abandoned). A run that is only waiting for a decision can also be declined through osa_build or osa_spec with decision \"cancel\". " +
   "Only works on runs started by this server process; after a server restart a run shows as interrupted and has nothing left to stop.";
 export const STATUS_TOOL_DESCRIPTION =
-  "Progress and result of an Harnessify run: its state (awaiting_confirmation, running, finished, stopped, paused, cancelled, interrupted; paused means the build finished the phase it was asked to stop after and waits for osa_build to approve the next one), the stage, recent events, and, " +
+  "Progress and result of an KStack run: its state (awaiting_confirmation, running, finished, stopped, paused, cancelled, interrupted; paused means the build finished the phase it was asked to stop after and waits for osa_build to approve the next one), the stage, recent events, and, " +
   "when awaiting_confirmation at spec stage, the TL;DR, spec_sha256, and risky/defaulted assumptions. A run that is open in another window, terminal or AI tool is shown as running, and the message says where: tell the person, who must answer or close it there first; no call here can carry it on until then. Once the run has ended, the report and the " +
   "plain-language summary are attached. seats shows the provider and model each seat actually resolved to for this run. Poll it every few minutes while a run executes.";
 
@@ -669,7 +669,7 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
     opts,
     { interactive: true, io: { ...NO_TERMINAL, choose: () => Promise.resolve("cancel" as const) }, ...(deps.pipeline ?? {}) },
   );
-  if (!report.ok) throw new UsageError(report.problems.join(" ") || "Harnessify could not make a plan.");
+  if (!report.ok) throw new UsageError(report.problems.join(" ") || "KStack could not make a plan.");
   const lightRead = await readProcessLevel(input.repo_dir, report.run_id);
   const lightRisk = report.light_risk !== undefined
     ? { refused: true, hard: report.light_risk.hard, message: report.light_risk.message, reasons: [...report.light_risk.reasons] }
@@ -1380,7 +1380,7 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
         : afterCancel !== null
           ? "The spec is confirmed. The run had been stopped or its spec declined before the build began, so it is carried on from its saved spec (the research and spec are not repeated; the cancel record is kept as mcp-result.cancelled.json) and the build is running in the background (typically 30 to 60 minutes, then a final check). Follow it with osa_status."
           : "The spec is confirmed. The server had restarted since the spec was written, so the run is carried on from its saved spec (the research and spec are not repeated) and the build is running in the background (typically 30 to 60 minutes, then a final check). Follow it with osa_status.";
-  const acceptNote = input.accept_cut_off_head === undefined ? "" : buildCarriedOn ? " accept_cut_off_head is used only if Harnessify refuses to count commits of a cut-off turn without it; if it is not needed, it is ignored and the build's warnings say so." : " accept_cut_off_head was not used: this is not a build carried on at an unfinished turn.";
+  const acceptNote = input.accept_cut_off_head === undefined ? "" : buildCarriedOn ? " accept_cut_off_head is used only if KStack refuses to count commits of a cut-off turn without it; if it is not needed, it is ignored and the build's warnings say so." : " accept_cut_off_head was not used: this is not a build carried on at an unfinished turn.";
   // A build carried on at a turn keeps the seats it started with, and says so when the config now names others. A build carried on from its saved spec
   // reports the seats the config names now (the job reads the config when it starts), or none when OSA chooses them when the build starts.
   const saved = await readResolvedSeats(input.repo_dir, input.run_id);
@@ -1554,7 +1554,7 @@ async function gateSeatsStatus(repoDir: string, status: Omit<StatusOutput, "seat
 
 async function runStatusWithoutSeats(input: StatusInput, deps: OsaToolDeps): Promise<Omit<StatusOutput, "seats"> | { readonly refusal: string }> {
   const runId = input.run_id ?? (await latestRunId(input.repo_dir));
-  if (runId === null) return { refusal: `No Harnessify run found in ${input.repo_dir}.` };
+  if (runId === null) return { refusal: `No KStack run found in ${input.repo_dir}.` };
   const dir = runDir(input.repo_dir, runId);
   // Looked at before the files are read, so a run that ends meanwhile is described by what it wrote. A run this process has is known without looking.
   const look: RunLook = jobs.get(runId)?.owner.stillOwns() === true ? { number: 0, heldBy: null } : await lookAtRun(dir, undefined, deps.onSlowLook);

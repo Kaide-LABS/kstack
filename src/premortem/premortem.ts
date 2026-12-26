@@ -500,7 +500,7 @@ export function buildFixPhaseSpec(phase: number, open: readonly Finding[], testS
     "",
     "## Part B (second agent)",
     testScope === "touched"
-      ? "Add each finding's regression test (or an equivalent test) to the project's test suite, run only the test files that cover the files you changed (not the whole suite: Harnessify runs the full suite once after the phase), and fix anything Part A missed. Commit the tests."
+      ? "Add each finding's regression test (or an equivalent test) to the project's test suite, run only the test files that cover the files you changed (not the whole suite: KStack runs the full suite once after the phase), and fix anything Part A missed. Commit the tests."
       : "Add each finding's regression test (or an equivalent test) to the project's test suite, run the whole suite, and fix anything Part A missed. Commit the tests.",
     "",
     "## Findings",

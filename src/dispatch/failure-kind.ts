@@ -58,7 +58,7 @@ export function describeStop(stop: ProcessStop): string {
     stop.reason === "stall"
       ? `The build turn stalled: no sign of life for ${formatDuration(stop.stoppedAt - lastAt)} (stall window ${formatDuration(stop.stallMs)}${stop.idleChildMs !== undefined ? `; ${formatDuration(stop.idleChildMs)} while child processes were running but idle` : ""}), so it was stopped. `
       : `The build turn hit the hard ceiling of ${formatDuration(stop.ceilingMs)} (providers.turnTimeoutMs) and was stopped. `;
-  const held = stop.stallHeldBack === true ? " The check for running processes could not run, so Harnessify could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it." : "";
+  const held = stop.stallHeldBack === true ? " The check for running processes could not run, so KStack could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it." : "";
   const errors = stop.probeErrors.length > 0 ? ` Some activity checks could not run: ${stop.probeErrors.join("; ")}.` : "";
   const notes = stop.notes !== undefined && stop.notes.length > 0 ? ` Notes: ${stop.notes.join("; ")}.` : "";
   return `${head}${clause}${held}${errors}${notes}`;

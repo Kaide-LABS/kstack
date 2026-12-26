@@ -58,7 +58,7 @@ export interface RunOwner {
 /** What a person sees of a process that works on a run. */
 const PLACES = {
   terminal: "a terminal window",
-  mcp: "an AI tool that uses Harnessify (such as Claude Code or Codex)",
+  mcp: "an AI tool that uses KStack (such as Claude Code or Codex)",
   chat: "a chat with KStack (in T3 Code or a similar app)",
 } as const;
 type Place = keyof typeof PLACES;

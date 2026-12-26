@@ -59,7 +59,7 @@ export async function runCbmCommand(o: CbmCommandOptions, deps: { readonly insta
     out.installed = true;
     out.version = await binaryVersion(binaryPath, { binaryPath, workDir });
     if (out.version === null) out.problems.push("The program did not answer --version.");
-    else if (!out.version.includes(CBM_VERSION)) out.problems.push(`The installed version (${out.version}) is not the one Harnessify was evaluated against (${CBM_VERSION}).`);
+    else if (!out.version.includes(CBM_VERSION)) out.problems.push(`The installed version (${out.version}) is not the one KStack was evaluated against (${CBM_VERSION}).`);
     try {
       const s = await CbmSession.open({ binaryPath, workDir }, { handshakeMs: 60_000 });
       await s.close();

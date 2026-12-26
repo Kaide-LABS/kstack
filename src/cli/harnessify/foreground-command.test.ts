@@ -45,7 +45,7 @@ test("a foreground run that throws still sends one FAILED notification when noti
     /boom/,
   );
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.title, "Harnessify run failed");
+  assert.equal(calls[0]?.title, "KStack run failed");
   assert.ok(calls[0]?.body.startsWith(`${RUN} | tests:`));
   assert.deepEqual(printed, [], "no report is printed for a thrown run");
 });
@@ -63,7 +63,7 @@ test("a normal return prints the report, then notifies once with the run's statu
   assert.deepEqual(r, report);
   assert.deepEqual(printed, [report]);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.title, "Harnessify run completed");
+  assert.equal(calls[0]?.title, "KStack run completed");
 });
 
 test("the foreground run records its repo dir so the verbs can find it from another cwd", async (t) => {

@@ -45,7 +45,7 @@ import { redactJson, redactText } from "../util/redact.ts";
 
 const USAGE_TEXT = `Usage: harnessify <command> [options]
 
-Harnessify -- ${PRODUCT_TAGLINE}.
+KStack -- ${PRODUCT_TAGLINE}.
 \`osa\` still works: it is the same command, so existing scripts and MCP registrations keep working.
 
 One-shot:
@@ -58,7 +58,7 @@ One-shot:
                                             spec's own assumptions (else exit 19, which lists them);
                                             --yes --accept-risky approves all of them, the plan's and the spec's, and records it.
                                             --spec-only stops after research and the spec (no build).
-                                            --level light|full overrides the process level Harnessify decides from the request;
+                                            --level light|full overrides the process level KStack decides from the request;
                                             --accept-light-risk (with --level light) accepts the risk for work that light was refused for
                                             (the hard list: secrets, destructive git or data migrations, CI or release config; or any flagged risk with level.lightRisk "refuse").
                                             By default a light run warns and proceeds; the plan shows the risk reasons and approving it accepts them.
@@ -69,14 +69,14 @@ Code index:
                                             Find where something lives: ranked paths + line ranges + snippets.
 
 Project memory:
-  harnessify memory [--repo-dir <path>] [--json]  Show what Harnessify remembers about this project (.osa/memory).
+  harnessify memory [--repo-dir <path>] [--json]  Show what KStack remembers about this project (.osa/memory).
 
 Global memory (one store at ~/.osa/memory.db, shared across projects; override with OSA_MEMORY_DB):
   harnessify memory search <query> [--project p] [--limit n] [--json]  Find stored facts, ranked (FTS5 bm25).
   harnessify memory save <text> [--project p] [--kind fact|decision|note] [--json]
                                             Store a fact; secret-shaped spans are redacted and reported.
   harnessify memory forget --project p | --all [--yes] [--json]   Purge a project or everything (--all needs --yes).
-  harnessify memory dashboard [--out file.html] [--project p]      Write ONE self-contained page to browse and search what Harnessify remembers.
+  harnessify memory dashboard [--out file.html] [--project p]      Write ONE self-contained page to browse and search what KStack remembers.
   harnessify memory export [--out file.json] [--project p]         Write the facts as JSON, to move them to another machine.
   harnessify memory import <file.json> [--project p]               Read an export back, through the same checks as \`memory save\`.
 
@@ -111,7 +111,7 @@ Commands:
                                             flow) and run/drive/doctor/evidence/code_search/memory.
   harnessify acp                             Run as an agent for apps that speak the Agent Client Protocol (ACP)
                                             over stdin/stdout, such as T3 Code. The app starts it; see docs/osa/ACP.md.
-  harnessify setup [--json]                  Register Harnessify's own MCP server into your Claude Code
+  harnessify setup [--json]                  Register KStack's own MCP server into your Claude Code
                                             configuration, at user scope.
   harnessify mcp-config                      Print the MCP server entry (JSON, plus the Claude Code
                                             command) to paste into any other MCP client.
@@ -133,7 +133,7 @@ export function renderMcpConfig(entryPath: string): string {
     "For Claude Code, `harnessify setup` does this for you; the equivalent command is:",
     `  claude mcp add --scope user --transport stdio osa -- node ${quoted} mcp`,
     "",
-    "Then ask your assistant to build something with Harnessify (it will show you a plan and ask before anything is built).",
+    "Then ask your assistant to build something with KStack (it will show you a plan and ask before anything is built).",
     "",
   ].join("\n");
 }

@@ -1136,7 +1136,7 @@ test("only one run per repository at a time; a second must wait", async () => {
 test("osa_status: a run that locked but has no result and no live job (server restarted) is 'interrupted'; no run at all is a clear refusal", async () => {
   const repoDir = await tempGitRepo();
   const none = await osaRunStatus({ repo_dir: repoDir });
-  assert.ok("refusal" in none && /No Harnessify run found/.test(none.refusal));
+  assert.ok("refusal" in none && /No KStack run found/.test(none.refusal));
   const id = "66666666-6666-4666-8666-666666666666";
   await mkdir(`${repoDir}/.osa/runs/${id}`, { recursive: true });
   const line = (event: string) => JSON.stringify({ schema_version: 1, at: "2026-01-01T00:00:00.000Z", run_id: id, event, data: {} }) + "\n";

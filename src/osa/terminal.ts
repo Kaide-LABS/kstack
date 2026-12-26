@@ -88,7 +88,7 @@ export interface NudgeIO {
 
 /** What the person is told before the questions. Only the measured figure is quoted: the last full spec-only run took about 22 minutes. */
 export const NUDGE_TEXT =
-  "Your request is broad, so Harnessify has a few questions. Answering them is highly recommended: research and the spec take about 20 minutes, and a wrong " +
+  "Your request is broad, so KStack has a few questions. Answering them is highly recommended: research and the spec take about 20 minutes, and a wrong " +
   "direction means paying for that again, plus rewriting your prompt. Press Enter to accept the suggested answer.";
 
 /** Builds the terminal {@link NudgeIO}. */
