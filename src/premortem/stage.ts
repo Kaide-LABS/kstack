@@ -17,7 +17,7 @@ import { nextPhaseSpecPath } from "../dispatch/artifacts.ts";
 import { commitPaths, unstagePaths } from "../verify/git.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import type { Finding, PremortemVerdict, PriorFindings, SuiteOutcome } from "./premortem.ts";
-import { buildFixPhaseSpec, premortemContextBlock, runPremortem, suitePassesAtHead, withholdIfSecret, writePremortemReport } from "./premortem.ts";
+import { FINDING_WORDS, buildFixPhaseSpec, premortemContextBlock, runPremortem, suitePassesAtHead, withholdIfSecret, writePremortemReport } from "./premortem.ts";
 
 export type PremortemProviderChoice = { readonly ok: true; readonly provider: ProviderId } | { readonly ok: false; readonly warning: string };
 
@@ -33,8 +33,9 @@ export function choosePremortemProvider(premortem: OsaConfig["premortem"], pair:
 }
 
 /** The pre-mortem state a resumed build starts from: the open findings of its last finished phase, or a refusal when they cannot be read. */
-export function resumedPremortemState(prior: PriorFindings, fixPhasesUsed: number): Pick<PremortemStageInput, "earlier" | "fixPhasesUsed" | "refusal"> {
-  return prior.ok ? { earlier: prior.open, fixPhasesUsed } : { refusal: prior.reason };
+export function resumedPremortemState(prior: PriorFindings, fixPhasesUsed: number): Pick<PremortemStageInput, "earlier" | "fixPhasesUsed" | "refusal" | "repaired" | "noted" | "accepted"> {
+  const { ok: _ok, open, ...rest } = prior.ok ? prior : { ok: false as const, open: [] };
+  return prior.ok ? { earlier: open, fixPhasesUsed, ...rest } : { refusal: prior.reason };
 }
 
 export interface PremortemStageInput {
@@ -51,6 +52,10 @@ export interface PremortemStageInput {
   readonly sandboxFactory?: (repoDir: string) => Promise<Sandbox>;
   readonly earlier?: readonly Finding[];
   readonly fixPhasesUsed?: number;
+  /** A resumed build also carries in what the last report said: which open findings were repaired, and what is not to be repaired. */
+  readonly repaired?: readonly string[];
+  readonly noted?: readonly Finding[];
+  readonly accepted?: readonly Finding[];
   /** Set when a resumed build's findings cannot be read: the pre-mortem then runs nothing for the build. */
   readonly refusal?: string;
   /**
@@ -86,6 +91,11 @@ export interface PremortemStage {
 export function createPremortemStage(i: PremortemStageInput): PremortemStage {
   let open: readonly Finding[] = i.earlier ?? [];
   let fixPhasesUsed = i.fixPhasesUsed ?? 0;
+  // Open findings the second AI saw repaired although KStack could not run the tests. A check that could not be made leaves this as it was.
+  let repaired: ReadonlySet<string> = new Set(i.repaired ?? []);
+  let noted: readonly Finding[] = i.noted ?? [];
+  let accepted: readonly Finding[] = i.accepted ?? [];
+  const merged = (kept: readonly Finding[], fresh: readonly Finding[]): Finding[] => [...kept, ...fresh.filter((f) => !kept.some((k) => k.claim === f.claim))];
   const warnings: string[] = [...codexRunWarnings([i.provider])];
   if (i.refusal !== undefined) {
     warnings.push(`The pre-mortem refused to run on this resumed build: ${withholdIfSecret(i.refusal)}. It is skipped for the rest of the build, and no finding is assumed.`);
@@ -172,16 +182,20 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
     });
     if (i.scheduler !== undefined && i.usageTotal !== undefined) i.scheduler.recordUsage(Math.max(0, i.usageTotal() - usageBefore));
     open = verdict.open;
+    if (verdict.couldNotRun === null) repaired = new Set(verdict.unconfirmed);
+    noted = merged(noted, verdict.noted ?? []);
+    accepted = merged(accepted, verdict.accepted ?? []);
     if (verdict.couldNotRun !== null) warnings.push(`The pre-mortem of stage ${String(ctx.phase)} could not be carried out (${verdict.couldNotRun}).`);
     if (verdict.suite === "could_not_run" && verdict.unconfirmed.length > 0) {
-      warnings.push(`The pre-mortem could not run this project's tests, so it cannot confirm ${String(verdict.unconfirmed.length)} finding(s) as fixed. They stay open and no extra fix stage is added for them.`);
+      warnings.push(`The pre-mortem could not run this project's tests, so ${String(verdict.unconfirmed.length)} repair(s) are checked only by the second AI. No extra fix stage is added for them.`);
     }
-    const dir = await writePremortemReport(i.repoDir, i.runId, verdict);
+    // The report carries everything set aside so far, so a resumed build that reads the last one has it all.
+    const dir = await writePremortemReport(i.repoDir, i.runId, { ...verdict, noted, accepted });
     await commitPaths(i.repoDir, `chore: pre-mortem for phase ${String(ctx.phase)} of OSA run ${i.runId}`, [dir]);
     const needsFix = open.filter((f) => !verdict.unconfirmed.includes(f.id));
     if (!ctx.isFinalPhase || needsFix.length === 0) return { contextBlock: premortemContextBlock(open), outcome: undefined, verdict };
     if (fixPhasesUsed >= i.premortem.fixPhases) {
-      warnings.push(`${String(open.length)} proven problem(s) are still open after ${String(fixPhasesUsed)} fix stage(s), the limit set by premortem.fixPhases.`);
+      warnings.push(`${String(needsFix.length)} proven problem(s) are still open after ${String(fixPhasesUsed)} fix stage(s), the limit set by premortem.fixPhases.`);
       return { contextBlock: premortemContextBlock(open), outcome: undefined, verdict };
     }
     const outcome = await scheduleFixPhase(ctx, needsFix);
@@ -190,7 +204,13 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
 
   return {
     open: () => open,
-    warnings: () => [...warnings, ...open.map((f) => `Pre-mortem finding still open: ${f.claim}`)],
+    warnings: () => [
+      ...warnings,
+      ...open.filter((f) => !repaired.has(f.id)).map((f) => `${FINDING_WORDS.open}: ${f.claim}`),
+      ...open.filter((f) => repaired.has(f.id)).map((f) => `${FINDING_WORDS.repaired}: ${f.claim}`),
+      ...noted.map((f) => `${FINDING_WORDS.noted}: ${f.claim}`),
+      ...accepted.map((f) => `${FINDING_WORDS.accepted}: ${f.claim}`),
+    ],
     async afterPhase(ctx, result) {
       const passThrough = (): PremortemPhaseResult => ({ contextBlock: premortemContextBlock(open), outcome: undefined, verdict: null });
       if (i.refusal !== undefined || !result.ok) return passThrough();

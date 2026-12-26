@@ -203,3 +203,24 @@ test("decision 5: the disposable copy has no origin remote, and the repository i
     await box.cleanup();
   }
 });
+
+// ---- the first real build (docs/osa/FIRST_REAL_RUN.md) ----
+
+test("a finding the second AI saw repaired is not reported as still open when KStack could not run the tests", async () => {
+  const { stage } = stageFor(await repo(), RECHECK_FIXED, { earlier: [earlier("PM1-1")], suiteOutcome: () => Promise.resolve("could_not_run") });
+  await stage.afterPhase(ctx(2, true), ok);
+  const said = stage.warnings().join("\n");
+  assert.doesNotMatch(said, /still open/);
+  assert.match(said, /repaired[^\n]*not run by KStack[^\n]*the first defect/);
+});
+
+test("closing standard error does not start a fix phase in a small tool for a person; it is one line", async () => {
+  const exotic = JSON.stringify({ hypotheses: [{ claim: "when a script closes standard error the tool exits 120 instead of 1", severity: "medium", status: "confirmed", location: "wordcount.py:30", evidence: { command: "python3 wordcount.py missing.txt 2>&-", output: "exit 120" }, regression_test: null }], rechecks: [] });
+  const dir = await repo();
+  const { stage, events } = stageFor(dir, exotic);
+  const r = await stage.afterPhase(ctx(1, true), ok);
+  assert.equal(r.outcome, undefined, "no extra phase");
+  assert.ok(!events.names().includes("premortem_fix_phase"));
+  assert.equal(r.contextBlock, "");
+  assert.match(stage.warnings().join("\n"), /unlikely[^\n]*closes standard error/);
+});

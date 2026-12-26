@@ -53,6 +53,10 @@ const HypothesisSchema = z.strictObject({
   location: z.string().max(300).nullable().default(null),
   evidence: EvidenceSchema.nullable().default(null),
   regression_test: z.string().max(4000).nullable().default(null),
+  // What decides whether a proven problem is worth a build stage (see `weigh`). A reply without them is weighed as an ordinary wrong result.
+  likelihood: z.enum(["ordinary", "unusual", "exotic"]).optional().catch(undefined),
+  harm: z.enum(["data_loss", "security", "acceptance", "wrong_result", "minor"]).optional().catch(undefined),
+  accepted: z.boolean().optional().catch(undefined),
 });
 
 const RecheckSchema = z.strictObject({
@@ -78,6 +82,29 @@ export interface Finding {
   readonly command: string;
   readonly output: string;
   readonly regressionTest: string | null;
+  readonly likelihood?: z.infer<typeof HypothesisSchema>["likelihood"];
+  readonly harm?: z.infer<typeof HypothesisSchema>["harm"];
+  readonly accepted?: boolean;
+}
+
+/** Ways of running a program that people do not come to by themselves: a closed standard stream, a full disk device, a lowered system limit. */
+const EXOTIC_SETUP = /[012]?>&-|<&-|\/dev\/full|\bulimit\b/;
+
+export type Weight = "fix" | "note" | "accepted";
+
+/**
+ * What a proven problem leads to: `fix` (the build repairs it, with an extra stage after the last one), `note` (one line in the summary) or `accepted`
+ * (the plan allows it). Loss of data and security are always repaired, as is an acceptance criterion broken in ordinary use.
+ */
+export function weigh(f: Pick<Finding, "severity" | "command" | "likelihood" | "harm" | "accepted">): Weight {
+  const harm = f.harm ?? "wrong_result";
+  const likelihood = f.likelihood ?? "ordinary";
+  if (harm === "data_loss" || harm === "security") return "fix";
+  if (f.accepted === true) return "accepted";
+  if (harm === "acceptance" && likelihood === "ordinary") return "fix";
+  if (likelihood === "exotic" || (harm !== "acceptance" && EXOTIC_SETUP.test(f.command))) return "note";
+  if (likelihood === "unusual") return f.severity === "critical" || f.severity === "high" ? "fix" : "note";
+  return f.severity === "low" && harm === "minor" ? "note" : "fix";
 }
 
 /** The project's test suite at the committed HEAD: passed, failed, or could not be run at all (no install, no runner, no test script). */
@@ -96,6 +123,9 @@ export interface PremortemVerdict {
   readonly suite: SuiteOutcome | null;
   /** Open findings reported fixed with passing output that the suite could not confirm (suite `could_not_run`). */
   readonly unconfirmed: readonly string[];
+  /** Proven problems that are not repaired: unlikely or harmless in normal use (`noted`), or allowed by the plan (`accepted`). */
+  readonly noted?: readonly Finding[];
+  readonly accepted?: readonly Finding[];
 }
 
 function hasEvidence(e: z.infer<typeof EvidenceSchema> | null): e is z.infer<typeof EvidenceSchema> {
@@ -137,6 +167,8 @@ export function evaluatePremortem(phase: number, earlier: readonly Finding[], re
   const refuted: string[] = [];
   const unverified: string[] = [];
   const downgraded: string[] = [];
+  const noted: Finding[] = [];
+  const accepted: Finding[] = [];
   report.hypotheses.forEach((h, i) => {
     const claim = withholdIfSecret(h.claim);
     if (h.status === "refuted") return void refuted.push(claim);
@@ -145,7 +177,7 @@ export function evaluatePremortem(phase: number, earlier: readonly Finding[], re
       downgraded.push(claim);
       return void unverified.push(claim);
     }
-    newlyConfirmed.push({
+    const finding: Finding = {
       id: `PM${String(phase)}-${String(i + 1)}`,
       phase,
       claim,
@@ -153,9 +185,15 @@ export function evaluatePremortem(phase: number, earlier: readonly Finding[], re
       location: h.location === null ? null : withholdIfSecret(h.location),
       ...screenEvidence(h.evidence),
       regressionTest: h.regression_test === null ? null : withholdIfSecret(h.regression_test),
-    });
+      ...(h.likelihood !== undefined ? { likelihood: h.likelihood } : {}),
+      ...(h.harm !== undefined ? { harm: h.harm } : {}),
+      ...(h.accepted === true ? { accepted: true } : {}),
+    };
+    // Weighed on the reply's own command: a withheld one says nothing about how it was run.
+    const weight = weigh({ ...finding, command: h.evidence.command });
+    (weight === "fix" ? newlyConfirmed : weight === "note" ? noted : accepted).push(finding);
   });
-  return { phase, open: [...carried, ...newlyConfirmed], newlyConfirmed, closed, refuted, unverified, downgraded, couldNotRun: null, suite, unconfirmed };
+  return { phase, open: [...carried, ...newlyConfirmed], newlyConfirmed, closed, refuted, unverified, downgraded, couldNotRun: null, suite, unconfirmed, noted, accepted };
 }
 
 function renderEarlier(earlier: readonly Finding[]): string {
@@ -177,9 +215,10 @@ export function buildPremortemPrompt(input: { readonly phase: number; readonly i
     '3. Mark each "confirmed" only when the command output shows the failure. Mark it "refuted" when you ran a check and the code behaves correctly. Mark it "unverified" when you could not check it. A "confirmed" without a command and its output does not count.',
     '4. For each confirmed one, give a regression test (full file content or a test case) that fails now and passes when the defect is fixed, in "regression_test".',
     "Do not fix the code. Your job is to find and prove failures; the coding agents fix them.",
+    `5. For each one also say who would meet it. Judge by the people the thing is for, as ${input.prdPath} describes them. "likelihood": "ordinary" (they will meet it in normal use), "unusual" (an uncommon input or situation) or "exotic" (only a deliberately strange setup, such as a closed standard stream). "harm": "data_loss", "security", "acceptance" (an acceptance criterion is broken), "wrong_result" or "minor". "accepted": true only when the plan or the spec says this behaviour is allowed.`,
     renderEarlier(input.earlier),
     "Reply with ONLY one JSON object, no prose before or after:",
-    '{"hypotheses":[{"claim":"...","severity":"critical|high|medium|low","status":"confirmed|refuted|unverified","location":"file:line or null","evidence":{"command":"...","output":"..."} or null,"regression_test":"... or null"}],"rechecks":[{"id":"...","status":"fixed|still-failing|unverified","evidence":{"command":"...","output":"...","exit_code":0} or null}]}',
+    '{"hypotheses":[{"claim":"...","severity":"critical|high|medium|low","status":"confirmed|refuted|unverified","location":"file:line or null","evidence":{"command":"...","output":"..."} or null,"regression_test":"... or null","likelihood":"ordinary|unusual|exotic","harm":"data_loss|security|acceptance|wrong_result|minor","accepted":false}],"rechecks":[{"id":"...","status":"fixed|still-failing|unverified","evidence":{"command":"...","output":"...","exit_code":0} or null}]}',
     ...(retryNote !== null ? [`Your previous reply could not be used: ${retryNote}. Reply again with the JSON object only.`] : []),
   ].join("\n\n");
 }
@@ -478,13 +517,26 @@ export function buildFixPhaseSpec(phase: number, open: readonly Finding[], testS
   ].join("\n");
 }
 
+/** How a proven problem is said, by what became of it. Shared by the report's notes and the run's warnings. */
+export const FINDING_WORDS = {
+  open: "Pre-mortem finding still open",
+  repaired: "Pre-mortem finding repaired (checked by a second AI, not run by KStack)",
+  noted: "Not repaired because it is unlikely or harmless in normal use",
+  accepted: "A limit the plan accepts",
+} as const;
+
 export function premortemNotes(v: PremortemVerdict): string[] {
   if (v.couldNotRun !== null) return [`The pre-mortem check of stage ${String(v.phase)} could NOT be carried out (${v.couldNotRun}).`];
+  const repaired = v.open.filter((f) => v.unconfirmed.includes(f.id));
+  const open = v.open.filter((f) => !v.unconfirmed.includes(f.id));
   const lines = [
-    `Pre-mortem of stage ${String(v.phase)}: ${String(v.newlyConfirmed.length)} new problem(s) proven, ${String(v.refuted.length)} suspected problem(s) disproven, ${String(v.closed.length)} earlier problem(s) shown fixed, ${String(v.open.length)} still open.`,
+    `Pre-mortem of stage ${String(v.phase)}: ${String(v.newlyConfirmed.length)} new problem(s) proven, ${String(v.refuted.length)} suspected problem(s) disproven, ${String(v.closed.length)} earlier problem(s) shown fixed, ${String(open.length)} still open.`,
   ];
   if (v.suite !== null) lines.push(`Test suite at the committed HEAD: ${v.suite}.`);
-  for (const f of v.open) lines.push(`Still open: ${f.claim}`);
+  for (const f of open) lines.push(`Still open: ${f.claim}`);
+  for (const f of repaired) lines.push(`${FINDING_WORDS.repaired}: ${f.claim}`);
+  for (const f of v.noted ?? []) lines.push(`${FINDING_WORDS.noted}: ${f.claim}`);
+  for (const f of v.accepted ?? []) lines.push(`${FINDING_WORDS.accepted}: ${f.claim}`);
   return lines;
 }
 
@@ -519,12 +571,15 @@ const FindingSchema = z.strictObject({
   command: z.string(),
   output: z.string(),
   regressionTest: z.string().nullable(),
+  likelihood: HypothesisSchema.shape.likelihood.optional(),
+  harm: HypothesisSchema.shape.harm.optional(),
+  accepted: z.boolean().optional(),
 });
 
 /** A finding read back from an earlier report is screened as a new one is, so no secret-looking text reaches a prompt or a fix spec. */
 function screenPriorFinding(f: z.infer<typeof FindingSchema>): Finding {
   return {
-    ...f,
+    ...(f as Finding),
     claim: withholdIfSecret(f.claim),
     location: f.location === null ? null : withholdIfSecret(f.location),
     regressionTest: f.regressionTest === null ? null : withholdIfSecret(f.regressionTest),
@@ -533,7 +588,9 @@ function screenPriorFinding(f: z.infer<typeof FindingSchema>): Finding {
 }
 
 /** The open findings a resumed build carries in, or the reason they cannot be read. A missing, corrupt or misshapen report is never "no findings". */
-export type PriorFindings = { readonly ok: true; readonly open: readonly Finding[] } | { readonly ok: false; readonly reason: string };
+export type PriorFindings =
+  | { readonly ok: true; readonly open: readonly Finding[]; readonly repaired?: readonly string[]; readonly noted?: readonly Finding[]; readonly accepted?: readonly Finding[] }
+  | { readonly ok: false; readonly reason: string };
 
 export async function readOpenFindings(repoDir: string, runId: string, phase: number): Promise<PriorFindings> {
   const rel = `${premortemDirRel(runId)}/phase-${String(phase)}.json`;
@@ -545,8 +602,17 @@ export async function readOpenFindings(repoDir: string, runId: string, phase: nu
   } catch {
     return { ok: false, reason: `the pre-mortem report for phase ${String(phase)} is not valid JSON (${rel})` };
   }
-  const parsed = z.looseObject({ open: z.array(FindingSchema) }).safeParse(raw);
-  return parsed.success ? { ok: true, open: parsed.data.open.map(screenPriorFinding) } : { ok: false, reason: `the pre-mortem report for phase ${String(phase)} is malformed (${rel})` };
+  const parsed = z.looseObject({ open: z.array(FindingSchema), unconfirmed: z.array(z.string()).default([]), noted: z.array(FindingSchema).default([]), accepted: z.array(FindingSchema).default([]) }).safeParse(raw);
+  const { data } = parsed;
+  return parsed.success && data !== undefined
+    ? {
+        ok: true,
+        open: data.open.map(screenPriorFinding),
+        ...(data.unconfirmed.length > 0 ? { repaired: data.unconfirmed } : {}),
+        ...(data.noted.length > 0 ? { noted: data.noted.map(screenPriorFinding) } : {}),
+        ...(data.accepted.length > 0 ? { accepted: data.accepted.map(screenPriorFinding) } : {}),
+      }
+    : { ok: false, reason: `the pre-mortem report for phase ${String(phase)} is malformed (${rel})` };
 }
 
 /** True when this run has written at least one pre-mortem report (so a resumed build can tell "never ran" from "its report is missing"). */
