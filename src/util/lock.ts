@@ -145,7 +145,7 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    probing, and name both hosts so an operator can actually diagnose it.
  * 2. **Alive.** The usual case: the holder's pid answers the probe. When that process did not begin when the holder's did, it is a later program with the same
  *    number: then the lock is held only as long as somebody touches it. When the lock is from another start of the computer that pid is another program's: then
- *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's).
+ *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's), whatever its process began.
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
@@ -198,7 +198,7 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     // Its number is another program's now. The silence is asked for too: a holder in another container has a number that means nothing here.
     // The system cannot tell the start of a program that ended while it was asked. On Windows such a short one (a `git` command) often has the number of a build
     // that was killed a moment ago. So the number is looked up again: when nobody has it any more, the holder is gone for certain.
-    for (let ask = 0; ask < 3 && liveness === "alive" && parsed.born !== undefined; ask++) {
+    for (let ask = 0; ask < 3 && liveness === "alive" && !otherStart && parsed.born !== undefined; ask++) {
       const same = await beganAt(parsed.pid, parsed.born);
       if (same === true) break;
       if (same === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";

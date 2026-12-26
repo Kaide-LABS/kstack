@@ -1,4 +1,4 @@
-// The ambition push's words (docs/osa/spec-discussion-v2.md section 5; setting `spec.discussion.push`, off by default). ONE module imports this file:
+// The ambition push's words (docs/osa/spec-discussion-v2.md section 5; setting `spec.discussion.push`). ONE module imports this file:
 // spec-discussion-prompts.ts, whose brainstorm prompt builder adds it. A test fails if any other module imports it or if a line of it reaches another
 // prompt. Every debater pays for its length, so keep it short. No worked example on purpose: an example becomes the next obvious answer.
 // The ideas are from antialgorithm (MIT, mankidev) and from move-37, be-delusional and be-ambitious (MIT, Dan McAteer), in our own words:

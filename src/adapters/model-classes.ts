@@ -106,3 +106,67 @@ export function knownModels(provider: ProviderId): readonly string[] {
       return [];
   }
 }
+
+/** Claude's model lines, cheapest first. The order is what the vendor charges per token; the amounts are not kept here. */
+const CLAUDE_LINES = ["haiku", "sonnet", "opus", "fable"] as const;
+
+/** Words a command line takes as a model but that name none: the provider's own choice. */
+const UNNAMED = /^(default|auto)$/i;
+
+function isUnnamed(model: string | null): model is null {
+  return model === null || UNNAMED.test(model.trim());
+}
+
+/**
+ * What a name says about WHICH model it is: its line (`opus`, or the whole name when the vendor has no lines we know) and its version, null when the
+ * name is an alias that carries none. A routing prefix, a `#variant`, a `[1m]` suffix, a release date and `4-8` against `4.8` make no difference.
+ */
+function modelIdentity(model: string): { readonly line: string; readonly version: string | null } {
+  const name = bareName(model.trim())
+    .name.replace(/\[[^\]]*\]$/, "")
+    .replace(/^(?:[a-z-]+\.)*anthropic\./, "")
+    .replace(/-v\d+(?::\d+)?$/, "")
+    .replace(/[-@](?:\d{8}|\d{4}-\d{2}-\d{2})$/, "")
+    .replace(/-latest$/, "")
+    .replace(/(\d)-(?=\d)/g, "$1.");
+  const line = classifyModelName(name).family === "claude" ? CLAUDE_LINES.find((l) => name.includes(l)) : undefined;
+  return line === undefined ? { line: name, version: "" } : { line, version: /\d+(?:\.\d+)*/.exec(name)?.[0] ?? null };
+}
+
+/**
+ * Whether two seats reach the same model, whichever provider they reach it through. `unknown` when the names cannot tell: a seat on its provider's unnamed
+ * default against a seat that may be that very model, or, on ONE provider, an alias beside a dated version of the same line (a person who writes both
+ * means two). Across providers such an alias counts as the same model. Two unnamed defaults of one provider are the same model.
+ */
+export function compareModels(a: Seat, b: Seat): "same" | "different" | "unknown" {
+  if (isUnnamed(a.model) || isUnnamed(b.model)) {
+    if (isUnnamed(a.model) && isUnnamed(b.model) && a.provider === b.provider) return "same";
+    const [fa, fb] = [a, b].map((s) => classifyModel(isUnnamed(s.model) ? { ...s, model: null } : s).family);
+    return fa !== "unknown" && fb !== "unknown" && fa !== fb ? "different" : "unknown";
+  }
+  const x = modelIdentity(a.model);
+  const y = modelIdentity(b.model);
+  if (x.line !== y.line) return "different";
+  if (x.version === y.version) return "same";
+  if (x.version === null || y.version === null) return a.provider === b.provider ? "unknown" : "same";
+  return "different";
+}
+
+/**
+ * Whether `model` costs more than `than` (null = a provider's unnamed default), as far as names tell: true, false, or null when they do not. Claude's lines
+ * have a known order; in another family a lower capability band is taken as cheaper; two families are never compared.
+ */
+export function isDearer(model: string, than: string | null): boolean | null {
+  const rank = (m: string): number => CLAUDE_LINES.findIndex((l) => l === modelIdentity(m).line);
+  const mine = rank(model);
+  // The cheapest line cannot cost more than a default nobody named.
+  if (isUnnamed(than)) return mine === 0 ? false : null;
+  const theirs = rank(than);
+  if (mine >= 0 && theirs >= 0) return mine > theirs;
+  if (modelIdentity(model).line === modelIdentity(than).line) return false;
+  const a = classifyModelName(model);
+  const b = classifyModelName(than);
+  if (a.family === "unknown" || a.family !== b.family || a.band === "unknown" || b.band === "unknown" || a.band === b.band) return null;
+  const order: readonly PowerBand[] = ["low", "mid", "high"];
+  return order.indexOf(a.band) > order.indexOf(b.band);
+}

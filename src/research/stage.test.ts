@@ -148,7 +148,8 @@ test("research.maxItems holds for a plan made before it covered documentation, a
     return { result, events, read: model.log.map((l) => l.purpose).filter((p) => p.startsWith("research:")) };
   };
   const first = await stage(3);
-  assert.deepEqual(first.read, ["research:docs-library0", "research:docs-library1", `research:${prd.researchPlan.items[0]?.slug as string}`]);
+  // The topics are read side by side, so on a busy machine they do not always start in the order of the plan.
+  assert.deepEqual([...first.read].sort(), ["research:docs-library0", "research:docs-library1", `research:${prd.researchPlan.items[0]?.slug as string}`].sort());
   assert.match(first.result.limited ?? "", /^Research is limited to 3 of 14 planned topics/);
   assert.ok(first.result.warnings.includes(first.result.limited as string), "the summary's warnings name it");
   assert.equal(first.events.events.find((e) => e.event === "research_limited")?.data["planned"], 14);

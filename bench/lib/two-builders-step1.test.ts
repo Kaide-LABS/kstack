@@ -10,6 +10,8 @@ import { BuildSession, DEFAULT_SEATS, git, loadMeetingTask, type BuildOutcome, t
 import { inspectMeeting, meetingProblems } from "../../evals/sw5/gate.ts";
 
 const LONG = { timeout: 300_000 };
+/** After the review KStack runs the tests once more, on the finished files: the reviewer added its completion marker, so they are not the ones tested before (src/osa/tests-passed.ts). */
+const FINAL = "passed";
 
 interface Built {
   readonly outcome: BuildOutcome;
@@ -41,13 +43,6 @@ async function direct(solution: Record<string, string> = {}, repair?: TaskDef["r
   return { ...task, solution: { ...task.solution, "src/round-trip.test.ts": waiting, ...solution }, repair: repair ?? {} };
 }
 
-/** The test runs on the joined work, in order. After them KStack may run the tests once more, on the finished project. */
-function testRuns(outcome: BuildOutcome, expected: readonly string[]): void {
-  const all = outcome.suiteResults ?? [];
-  assert.deepEqual(all.slice(0, expected.length), expected, JSON.stringify(all));
-  assert.ok(all.length <= expected.length + 1 && all.slice(expected.length).every((r) => r === "passed"), JSON.stringify(all));
-}
-
 const allTrue = (o: BuildOutcome): void => assert.deepEqual(Object.entries(o.checks).filter(([, v]) => !v), [], JSON.stringify(o.problems));
 const order = (s: BuildSession): string[] => s.turnCalls().map((c) => (c.repair === true ? "repair" : (c.part ?? c.archetype)));
 const overlaps = (o: BuildOutcome): boolean => {
@@ -61,7 +56,7 @@ test("one provider and no pool: both builders work at the same time by KStack's 
   allTrue(outcome);
   assert.ok(overlaps(outcome), JSON.stringify(outcome.builderTimes));
   assert.deepEqual([...new Set(session.turnCalls().map((c) => c.provider))], ["claude-code"]);
-  testRuns(outcome, ["passed"]);
+  assert.deepEqual(outcome.suiteResults, ["passed", FINAL]);
   assert.equal(outcome.repairTurns, 0);
   assert.deepEqual(order(session).sort(), ["a", "b", "reviewer"]);
   assert.deepEqual(events.filter((e) => /swarm/.test(e)), [], "neither the research swarm nor the spec swarm started");
@@ -75,7 +70,7 @@ test("a waiting test that is red after joining gets exactly one repair turn, the
   const { outcome, session, prompt } = await build(t, await loadMeetingTask());
   allTrue(outcome);
   assert.deepEqual(meetingProblems({ ...outcome, found: await inspectMeeting(session.repo) }), []);
-  testRuns(outcome, ["failed", "passed"]);
+  assert.deepEqual(outcome.suiteResults, ["failed", "passed", FINAL]);
   assert.deepEqual(order(session).slice(2), ["repair", "reviewer"]);
   const repair = prompt("repair");
   assert.match(repair, /RED TEST <name>: <the code \| the test> was wrong; the plan says "<the sentence, quoted word for word>"/);
@@ -108,7 +103,7 @@ test("a fault between the halves, with each half's own tests green, reaches the 
   const task = await direct({ "src/from-line.ts": COMMA_CODE, "src/from-line.test.ts": COMMA_TEST }, { "src/from-line.ts": right["src/from-line.ts"] as string, "src/from-line.test.ts": right["src/from-line.test.ts"] as string });
   const { outcome, prompt } = await build(t, task);
   allTrue(outcome);
-  testRuns(outcome, ["failed", "passed"]);
+  assert.deepEqual(outcome.suiteResults, ["failed", "passed", FINAL]);
   assert.deepEqual(outcome.repairedTests?.map((r) => [r.path, r.change, r.expected, r.skip_marks]), [["src/from-line.test.ts", "changed", false, 0]]);
   const review = prompt("review");
   assert.match(review, /The repair changed this test file\./);
@@ -144,7 +139,7 @@ test("a waiting test that no builder wrote is no pass, though the other tests ar
   const written = { "src/index.ts": task.solution["src/index.ts"] as string, "src/round-trip.test.ts": task.solution["src/round-trip.test.ts"] as string };
   const { outcome, session, prompt } = await build(t, { ...(await withoutWaiting()), repair: written });
   allTrue(outcome);
-  testRuns(outcome, ["passed", "passed"]);
+  assert.deepEqual(outcome.suiteResults, ["passed", "passed", FINAL]);
   assert.deepEqual(order(session).slice(2), ["repair", "reviewer"]);
   assert.match(prompt("repair"), /they are not there, or are empty: src\/round-trip\.test\.ts\. Write them now from the plan's own words/);
   assert.deepEqual(await inspectMeeting(session.repo), []);

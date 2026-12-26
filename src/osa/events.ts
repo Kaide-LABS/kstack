@@ -127,7 +127,7 @@ export const OSA_EVENT_NAMES = [
   "handover_fallback",
   "handover_turn",
   "handover_done",
-  // the spec discussion (docs/osa/spec-discussion-v2.md); logged only when `spec.discussion.enabled` is true
+  // the spec discussion (docs/osa/spec-discussion-v2.md); logged only when a discussion is held
   "spec_discussion_started",
   "spec_discussion_progress",
   "spec_discussion_debater_dropped",

@@ -13,6 +13,7 @@ import type { Scheduler } from "../dispatch/scheduler.ts";
 import { planPartSplit } from "../dispatch/part-split.ts";
 import { MinIntervalLimiter } from "../research/net/http.ts";
 import { NoopTrimmer } from "../trim/trimmer.ts";
+import { knownModels } from "../adapters/model-classes.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { collectCriteria } from "../agents/application.ts";
 import { checkCoverage } from "./criteria-map.ts";
@@ -249,4 +250,17 @@ test("the run's token cap covers every debater call: usage reaches the scheduler
   assert.equal(capped.model.log.filter((l) => l.purpose === "spec-debate:attack").length, 0, "no step started after the cap was reached");
   assert.ok(capped.events.names().includes("spec_discussion_fallback"), "no pair of debaters was left, so the one-agent spec was tried, and refused by the same cap");
   assert.ok(!capped.events.names().includes("spec_written"), "no spec was written; a rerun redoes the stage");
+});
+
+test("one provider on both build seats: the seat plan gives two models and the discussion runs on them without any permission", async () => {
+  const [top, mid] = knownModels("claude-code") as [string, string];
+  const repoDir = await tempGitRepo();
+  const model = combined();
+  const base = OsaConfig.parse({ providers: { pair: ["claude-code", "claude-code"] } });
+  const report = await run(repoDir, deps({ config: withDiscussion({ enabled: true }, base), textCall: model.call }));
+  assert.equal(report.ok, true, report.problems.join(" | "));
+  const asked = new Set(model.log.filter((l) => l.purpose.startsWith("spec-debate:")).map((l) => l.req.modelOverride));
+  assert.deepEqual([...asked].sort(), [top, mid].sort());
+  assert.ok(report.warnings.some((w) => /different models of one provider/.test(w)));
+  assert.ok(!report.warnings.some((w) => /one-agent spec was written instead/.test(w)));
 });

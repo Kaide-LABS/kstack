@@ -526,11 +526,14 @@ const BuildConfig = z.strictObject({
 
 /**
  * The spec discussion (docs/osa/spec-discussion-v2.md): several debaters think about the plan alone, attack one another's plan in a fixed rotation,
- * defend, and one writer writes the spec. OFF by default. Everything below is read only when `enabled` is true.
+ * defend, and one writer writes the spec. Held only on large tasks by default (`auto`). Everything below is read only when a discussion is held.
  */
 const SpecDiscussionConfig = z.strictObject({
-  /** Off by default: with it off the spec stage is exactly what it was. On, a full (not light) run holds the discussion before the spec is written. */
-  enabled: z.boolean().default(false),
+  /**
+   * `"auto"` (default): held when the task's grade is large and the run is full (docs/osa/TASK_GRADE.md). `true` (on): every full run holds it. `false` (off):
+   * never, and the run is exactly what it was before the discussion and the grade existed. A light run never holds it.
+   */
+  enabled: z.union([z.boolean(), z.literal("auto")]).default("auto"),
   /**
    * How many debaters. 2 to 4; default 2. Each debater makes three calls (brainstorm, attack, defend) whatever the number, because each one attacks only
    * the next debater's plan, so the cost grows by a fixed amount per debater, not with the square of the number. Why 4 is the top: docs/osa/spec-discussion-v2.md section 12.
@@ -538,7 +541,7 @@ const SpecDiscussionConfig = z.strictObject({
   debaters: z.number().int().min(2).max(4).default(2),
   /**
    * The seat of each debater, in order (a provider and optionally a model). Absent = the seats of the run's pool (`providers.pool`, else `providers.pair`) in
-   * order. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
+   * order; when that is one provider with one model, KStack adds a second model of it, one that costs no more where there is one. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
    * unless the pool lets that provider run more than one call at once.
    */
   seats: z.array(RoleRefSchema).min(1).max(4).optional(),
@@ -546,18 +549,31 @@ const SpecDiscussionConfig = z.strictObject({
   writer: RoleRefSchema.optional(),
   /**
    * The ambition push (docs/osa/spec-discussion-v2.md section 5): every debater's brainstorm prompt, and no other prompt, asks for a less obvious design.
-   * Off unless written as true; no default, so a config that does not set it parses as it did before. Without `enabled` it does nothing but a warning.
+   * No default, so that a config that does not set it parses as it did: unset, the push comes with every discussion; false switches it off. With `enabled: false` a push of true does nothing but a warning.
    */
   push: z.boolean().optional(),
-  /** Debaters on one provider are not independent. False (default): a discussion whose debaters all sit on one provider is not run, and the one-agent spec is written instead. */
+  /**
+   * Lets the very same model sit on every debater's seat. False (default): the debaters must be at least two different models, or the one-agent spec is written
+   * instead. One provider is enough either way: the name is older than that rule and is kept so that existing configs still load.
+   */
   allowSingleProvider: z.boolean().default(false),
   /** Token budget of the discussion itself (all debater calls and the writer), kept by the discussion between its steps. The run's own `providers.maxRunTokens` is separate and also counts these calls. */
   maxTokens: z.number().int().min(1000).default(300_000),
-  /** The discussion starts no new step when the time spent plus twice the last step's time would pass this. */
-  maxStageMs: z.number().int().min(10_000).max(7_200_000).default(1_200_000),
+  /**
+   * The discussion starts no new step when the time spent plus twice the last step's time would pass this. 30 minutes: two debaters on one provider run one after
+   * the other, and at 170 s a call (the slow end of the paper range) their third step only starts under a limit of at least 22 min 40 s.
+   */
+  maxStageMs: z.number().int().min(10_000).max(7_200_000).default(1_800_000),
   /** Timeout of one debater call (shorter than `providers.textTimeoutMs`: a debater call has one job). The writer call keeps `providers.textTimeoutMs`. */
   callTimeoutMs: z.number().int().min(1000).max(7_200_000).default(300_000),
 });
+
+export type SpecDiscussionConfig = z.infer<typeof SpecDiscussionConfig>;
+
+/** The discussion's settings of a config, with the defaults when the config has no `spec` key. Pure. */
+export function specDiscussionOf(config: { readonly spec?: { readonly discussion: SpecDiscussionConfig } | undefined }): SpecDiscussionConfig {
+  return config.spec?.discussion ?? SpecDiscussionConfig.parse({});
+}
 
 /** Settings of the spec stage. The whole key is absent unless the config sets it. */
 const SpecConfig = z.strictObject({
