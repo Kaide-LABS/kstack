@@ -32,7 +32,7 @@ What counts as an approval is unchanged.
 **Tests.** Types pass. Full suite in 4 parts side by side: 4,542 tests, 4,496 passed, 46 skipped, 0 failed. I undid each repair in turn, and its new test failed each time. Online: [run 52010629325](https://github.com/Kaide-LABS/kstack/actions/runs/52010629325) is green on Ubuntu and Windows, Node 22. That is the branch run (quick tests and those the change touches); macOS and Node 24 are not part of it.
 
 **Open**
-- A plain word after `token:` is still hidden, also in a harmless sentence. A value made only of names of token fields (`token = contextWindow`) is not hidden.
-- The stops in point 3 are known by KStack's own sentences. Only the failed builder was played through in the real chat program; the others were checked with their texts. A stop nobody listed still says "Reply `continue`".
+- A plain word after `token:` is still hidden, also in a harmless sentence. A value made only of names of token fields (`tokens = contextWindow`) is not hidden; after the review of 26 December it is hidden again when the name is that of a key (`token = contextWindow`, `access_token = ...`).
+- The stops in point 3 are known by KStack's own sentences. Only the failed builder was played through in the real chat program; the others were checked with their texts. A stop nobody listed still says "Reply `continue`". (The review took some stops off the list, because `continue` does help there: see FIRST_BUILD_NOTES_REVIEW.md.)
 - The five choices are picked by an AI tool. If that call fails, the first five risky ones stand there instead, as you confirmed them.
 - The new wording was not tried in a real build with real AI tools.
