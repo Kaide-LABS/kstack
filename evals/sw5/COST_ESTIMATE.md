@@ -1,6 +1,6 @@
 # SW5 gate and comparison: cost estimate
 
-What a REAL gate and a REAL comparison would spend, in provider turns and tokens. No price is given. Every seat is assumed to be
+What a REAL gate and a REAL comparison would spend, in provider turns and tokens. No price is estimated here. Every seat is assumed to be
 `claude-code` on `claude-haiku-5-5` (the harness default), so every token below is a Haiku token. The same numbers are printed by
 `node evals/sw5/estimate.ts`, by every `--dry-run`, and before any `--real` run. Computed in `evals/sw5/estimate.ts`.
 
@@ -14,8 +14,10 @@ What a REAL gate and a REAL comparison would spend, in provider turns and tokens
 | Comparison, 4 parts (a full third comparison) | 120 / 120 / 150 | 1.2 M / 4.0 M / 25.7 M |
 | Gate + 2-part comparison (what is needed first) | 103 / 103 / 137 | 1.1 M / 3.4 M / 23.4 M |
 
-The 3- and 4-part comparisons cannot start on this build yet: `build.parallel.maxParts` is capped at 2 (plan decision 5). They are listed as
-the extra a later decision would cost.
+The 3- and 4-part comparisons are listed as the extra a later decision would cost (`build.parallel.maxParts` allows up to 5).
+
+One real run exists (2026-12-26, Haiku, a gate that failed in run 1 and built one part after the other): 3 turns, 51,219 tokens in OSA's estimate, so
+17,073 per turn, between low and expected; 20 requests, 0.0343 dollars at list prices. A turn that builds one part of two has not been measured.
 
 ## Method
 

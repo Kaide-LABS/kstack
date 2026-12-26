@@ -5,11 +5,11 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, statSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readParallelGate } from "../../src/osa/parallel-gate.ts";
-import { DEFAULT_GATE_OUT, main as gateMain, parseGateArgs, runGate, runKillResumeScenario } from "./gate.ts";
+import { DEFAULT_GATE_OUT, main as gateMain, parseGateArgs, resumeProblems, runGate, runKillResumeScenario } from "./gate.ts";
 import { loadGateTask, runBuild } from "./lib.ts";
 
 const LONG = { timeout: 900_000 };
@@ -60,12 +60,15 @@ test("the fake gate passes 3 of 3 runs and the kill/resume run, and writes the g
 
 test("the gate fails when one run's review fails: no record is written, and the kill/resume run is not attempted", LONG, async () => {
   const out = join(home, "out-fail", "gate.json");
-  const result = await runGate(parseGateArgs(["--fake", "--gate-out", out]), { out: () => undefined, fake: { failReviewerOnRun: 2 } });
+  const lines: string[] = [];
+  const result = await runGate(parseGateArgs(["--fake", "--gate-out", out]), { out: (l) => lines.push(l), fake: { failReviewerOnRun: 2 } });
   assert.equal(result.passed, false);
   const failed = result.runs.find((r) => r.index === 2);
   assert.ok(failed !== undefined);
   assert.equal(failed.checks.reviewPassed, false);
   assert.equal(failed.passed, false);
+  assert.match(failed.problems.join("\n"), /^reviewPassed: \S/m, "a failed run records why");
+  assert.match(lines.join("\n"), /^ {2}why: reviewPassed: \S/m, "and prints it");
   assert.equal(result.runs.some((r) => r.kind === "kill-resume"), false, "a failed gate stops before spending on the kill/resume run");
   assert.equal(existsSync(out), false, "no gate record on a failed gate");
   assert.deepEqual(result.gateWritten, []);
@@ -132,4 +135,28 @@ test("--install-gate is refused with --fake: a fake pass never becomes the real 
   const code = await gateMain(["--fake", "--install-gate"], { out: (l) => lines.push(l) });
   assert.equal(code, 2);
   assert.match(lines.join("\n"), /--install-gate.*--real/);
+});
+
+// The failure of 2026-12-26: the pipeline refused to build in parts, and the check said only that four things were false.
+test("when the pipeline does not build in parts, the check prints and records the pipeline's reason and what the review said", LONG, async () => {
+  const out = join(home, "out-refused", "gate.json");
+  const lines: string[] = [];
+  const overlapping = (spec: Parameters<typeof runBuild>[0]) => ({ ...spec, task: { ...spec.task, parts: spec.task.parts.map((p) => ({ ...p, files: [...p.files, "src/shared.ts"] })) } });
+  const result = await runGate(parseGateArgs(["--fake", "--gate-out", out]), { out: (l) => lines.push(l), runBuildFn: (spec, opts) => runBuild(overlapping(spec), opts) });
+  assert.equal(result.passed, false);
+  const run = result.runs[0];
+  assert.equal(run?.checks.parallelUsed, false);
+  assert.match(run?.partsDecision?.reason ?? "", /Parts A and B overlap on src\/shared\.ts/);
+  assert.match(lines.join("\n"), /why: parallelUsed: .*overlap on src\/shared\.ts/);
+  assert.match(lines.join("\n"), /why: reviewPassed: no combined review ran.*The reviewer said: \[completed\] did the part's work/);
+  const saved = JSON.parse(await readFile(join(home, "out-refused", "gate-report-fake.json"), "utf8")) as typeof result;
+  assert.deepEqual(saved.runs[0]?.problems, run?.problems);
+});
+
+test("a failed kill/resume run says what did not resume", () => {
+  const good = { passed: true, firstStopped: true, resumedAtExactTurn: true, killedSlot: 0, resumedSlot: 0, rerunCompletedTurns: [], killedAfterCommit: true, cutOffRecorded: true };
+  assert.deepEqual(resumeProblems(good), []);
+  assert.match(resumeProblems({ ...good, passed: false, firstStopped: false }).join(), /^kill: /);
+  assert.match(resumeProblems({ ...good, passed: false, resumedAtExactTurn: false, resumedSlot: 1 }).join(), /cut-off slot 0, carried on at slot 1/);
+  assert.match(resumeProblems({ ...good, passed: false, cutOffRecorded: false }).join(), /head_after/);
 });
