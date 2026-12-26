@@ -56,8 +56,8 @@ export async function keepBeforeReset(repoDir: string, target: string, also: rea
     ["core.safecrlf", "false"],
     ...(typeof switches === "string" ? [] : switches.settings.filter(([name]) => name.startsWith("hook."))),
   ]);
-  const git = async (args: readonly string[], stdin?: string): Promise<string> => {
-    const r = await runProcess({ command: "git", args, cwd: repoDir, env, timeoutMs: GIT_TIMEOUT_MS, ...(stdin !== undefined ? { stdin } : {}) });
+  const git = async (args: readonly string[], stdin?: string, as: Readonly<Record<string, string>> = env): Promise<string> => {
+    const r = await runProcess({ command: "git", args, cwd: repoDir, env: as, timeoutMs: GIT_TIMEOUT_MS, ...(stdin !== undefined ? { stdin } : {}) });
     if (r.exitCode !== 0) throw stop(repoDir, `KStack could not keep what is in your project now (git ${args.find((a) => !a.startsWith("-")) ?? ""}: ${r.stderr.trim().slice(0, 300)})`);
     return r.stdout;
   };
@@ -68,16 +68,27 @@ export async function keepBeforeReset(repoDir: string, target: string, also: rea
     // An edit of a file git was told not to look at: git refuses to reset over it, and in a folder `git restore` writes over it. Neither is wanted.
     const flagged = await list(["ls-files", "-v", "-z", "--", "."]);
     const replaced = new Set(await list(["diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", target, "--", "."]));
-    const hidden: string[] = [];
+    const hidden: (readonly [flag: string, paths: readonly string[]])[] = [];
     for (const [tag, option] of [[/^[a-z]/, "--no-assume-unchanged"], [/^[Ss]/, "--no-skip-worktree"]] as const) {
       const paths = flagged.filter((e) => tag.test(e)).map((e) => e.slice(2)).filter((p) => replaced.has(p) && existsSync(join(repoDir, p)));
       if (paths.length === 0) continue;
       await git(["update-index", option, "-z", "--stdin"], paths.map((p) => `${p}\0`).join(""));
-      hidden.push(...paths);
+      hidden.push([option.replace("--no-", "--"), paths]);
     }
     if (hidden.length > 0) {
-      const edited = await list(["diff", "--name-only", "--relative", "-z", "--", ...hidden.map((p) => `:(literal)${p}`)]);
+      const all = hidden.flatMap(([, paths]) => paths);
+      const edited = await list(["diff", "--name-only", "--relative", "-z", "--", ...all.map((p) => `:(literal)${p}`)]);
       if (edited.length > 0) throw stop(repoDir, `it would write over your changes in ${edited.join(", ")}, which git was told not to look at (\`git update-index --assume-unchanged\` or \`--skip-worktree\`). Copy them somewhere else and take them out of the file`);
+      // git's note of when such a file was written may be old, and then the reset refuses although nothing was edited. It is brought up to date, and the
+      // flag set again.
+      const real: Record<string, string> = { ...env };
+      delete real["GIT_INDEX_FILE"];
+      for (const [flag, paths] of hidden) {
+        const lines = paths.map((p) => `${p}\0`).join("");
+        await git(["update-index", flag.replace("--", "--no-"), "-z", "--stdin"], lines, real);
+        await git(["update-index", "-q", "--refresh"], undefined, real);
+        await git(["update-index", flag, "-z", "--stdin"], lines, real);
+      }
     }
     // In a folder of a larger repository only the folder is put back.
     if ((await projectPrefix(repoDir)) !== "") await git(["reset", "--quiet", target, "--", ":(top)", ":(exclude)."]);

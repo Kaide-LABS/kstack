@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -115,20 +115,24 @@ for (const sub of [false, true]) {
     assert.deepEqual(keptRefs(dir), []);
   });
 
-  test(`a redo does nothing over an edit that git was told not to look at, and goes over such a file without one (${where})`, async (t) => {
-    const { dir, base } = await project(sub, t);
-    await put(dir, "tool.txt", "the tool's\n");
-    tool(dir, "commit", "-qm", "the tool's commit", "--", "tool.txt");
-    const head = person(dir, "rev-parse", "HEAD");
-    person(dir, "update-index", "--assume-unchanged", "tool.txt");
-    await put(dir, "tool.txt", "a hidden edit\n");
-    await assert.rejects(redo(dir, base), /not to look at/);
-    assert.equal(person(dir, "rev-parse", "HEAD"), head);
-    assert.equal(await read(join(dir, "tool.txt")), "a hidden edit\n");
-    await put(dir, "tool.txt", "the tool's\n");
-    await redo(dir, base);
-    assert.equal(await read(join(dir, "tool.txt")), "base\n");
-  });
+  for (const flag of ["assume-unchanged", "skip-worktree"] as const) {
+    test(`a redo does nothing over an edit hidden with --${flag}, and goes over such a file without one (${where})`, async (t) => {
+      const { dir, base } = await project(sub, t);
+      await put(dir, "tool.txt", "the tool's\n");
+      tool(dir, "commit", "-qm", "the tool's commit", "--", "tool.txt");
+      const head = person(dir, "rev-parse", "HEAD");
+      person(dir, "update-index", `--${flag}`, "tool.txt");
+      await put(dir, "tool.txt", "a hidden edit\n");
+      await assert.rejects(redo(dir, base), /not to look at/);
+      assert.equal(person(dir, "rev-parse", "HEAD"), head);
+      assert.equal(await read(join(dir, "tool.txt")), "a hidden edit\n");
+      // The same content as committed, written at another time: git does not look, and would take it for changed.
+      await put(dir, "tool.txt", "the tool's\n");
+      await utimes(join(dir, "tool.txt"), new Date(2001, 0, 1), new Date(2001, 0, 1));
+      await redo(dir, base);
+      assert.equal(await read(join(dir, "tool.txt")), "base\n");
+    });
+  }
 
   test(`a redo does nothing while a merge of the person is not finished (${where})`, async (t) => {
     const { top, dir, base } = await project(sub, t);
