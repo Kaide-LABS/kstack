@@ -75,7 +75,7 @@ export async function stoppedMessage(cwd: string, osa: string, runId: string, re
       ? `The build paused after phase ${String(report.paused_after_phase)}.`
       : plain.length > 0
         ? plain.map((p) => inline(p.slice(0, 600))).join("\n\n")
-        : plainStop(report.problems, report.exit_code);
+        : forChat(plainStop(report.problems, report.exit_code));
   const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
   return ["## Stopped before the end", reason, "Work already saved stays in the folder.", ...(rest !== "" ? [rest] : [])].join("\n\n");
 }
