@@ -18,6 +18,7 @@ import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry, recordWorktreeEntry } from "../dispatch/worktree-registry.ts";
 import type { WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
+import { LockHeldError } from "../domain/errors.ts";
 import { reclaimIfStaleOrThrow } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
 import { projectIn } from "../verify/git.ts";
@@ -66,8 +67,36 @@ async function neverStarted(repoDir: string, runId: string, e: WorktreeEntry): P
   return tip === null || tip === e.base_sha;
 }
 
-/** Clears the leftovers of every part of the run that never started. Returns their names. The run must have no live job. */
-export async function clearUnstartedParts(repoDir: string, runId: string): Promise<string[]> {
+/** The waits before another try, in ms: right after a stop or a kill, Windows can hold a folder or a file for a moment longer. */
+const CLEAR_WAITS_MS: readonly number[] = [200, 400, 800, 1600, 3200];
+
+const SLOW_TRY_MS = 10_000;
+const NOT_DELETED = "git would not delete its branch";
+
+/** A part that was set up could not be cleared away, so a build cannot make it again yet. The message holds no path: it is shown to the person. */
+export class UnclearedPartError extends Error {}
+
+/** Takes away what one part that never started left. Safe to run again after it failed half way. */
+async function clearPart(repoDir: string, runId: string, e: WorktreeEntry, move: typeof rename): Promise<void> {
+  await keepLooseCommits(repoDir, runId, e);
+  const removed = (await isThere(e.path)) && (await holdsNothingElse(e.path)) && (await removePartWorktree({ repoDir, runId, path: e.path, branch: e.branch, phaseBranch: e.base_sha })).removed;
+  if (!removed) {
+    // A `git worktree add` that was killed leaves its entry locked, and prune passes a locked one over.
+    await git(repoDir, "worktree", "unlock", e.path);
+    if (await isThere(e.path)) await move(e.path, `${e.path}.unused-${randomUUID().slice(0, 8)}`);
+    await git(repoDir, "worktree", "prune");
+  }
+  if ((await tipOf(repoDir, e.branch)) !== null && (await git(repoDir, "branch", "-D", e.branch)).exitCode !== 0) throw new Error(NOT_DELETED);
+  await recordWorktreeEntry(repoDir, runId, { ...e, state: "removed", reason: "The build was stopped before this part started, so the part is made again.", updated_at: new Date().toISOString() });
+  await forgetPart(repoDir, runId, e.part);
+}
+
+/**
+ * Clears the leftovers of every part of the run that never started. Returns their names. The run must have no live job. A step that fails is tried a few times.
+ * What cannot be proven never to have started stays as it is. When a part still cannot be checked or cleared after those tries, and it was proven never to have
+ * started or is not in the parts index (the parts path would then refuse it for sure), this throws {@link UnclearedPartError}.
+ */
+export async function clearUnstartedParts(repoDir: string, runId: string, deps: { readonly rename?: typeof rename; readonly waitsMs?: readonly number[] } = {}): Promise<string[]> {
   const cleared: string[] = [];
   const registry = await readWorktreeRegistry(repoDir, runId).catch(() => null);
   const index = await readPartsIndex(repoDir, runId).catch(() => undefined);
@@ -75,22 +104,28 @@ export async function clearUnstartedParts(repoDir: string, runId: string): Promi
   for (const e of registry.entries) {
     const part = index?.entries.find((p) => p.name === e.part);
     if (part?.state === "built" || (e.state === "removed" && part === undefined)) continue;
-    try {
-      if (!(await neverStarted(repoDir, runId, e))) continue;
-      await keepLooseCommits(repoDir, runId, e);
-      const removed = (await holdsNothingElse(e.path)) && (await removePartWorktree({ repoDir, runId, path: e.path, branch: e.branch, phaseBranch: e.base_sha })).removed;
-      if (!removed) {
-        // A `git worktree add` that was killed leaves its entry locked, and prune passes a locked one over.
-        await git(repoDir, "worktree", "unlock", e.path);
-        if (await isThere(e.path)) await rename(e.path, `${e.path}.unused-${randomUUID().slice(0, 8)}`);
-        await git(repoDir, "worktree", "prune");
+    let proven = false;
+    for (let attempt = 0; ; attempt++) {
+      const began = Date.now();
+      try {
+        // Asked again on every try: what was true before a wait need not be true after it.
+        if (!(await neverStarted(repoDir, runId, e))) break;
+        proven = true;
+        await clearPart(repoDir, runId, e, deps.rename ?? rename);
+        cleared.push(e.part);
+        break;
+      } catch (err) {
+        const wait = (deps.waitsMs ?? CLEAR_WAITS_MS)[attempt];
+        // A try that was slow already waited (a lock from before a restart is watched for half a minute), so it is not repeated.
+        if (wait !== undefined && Date.now() - began < SLOW_TRY_MS) {
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
+        // Not proven, and the parts index knows the part: left as it is, and the parts path says what is wrong with it.
+        if (!proven && part !== undefined) break;
+        const why = err instanceof LockHeldError ? "another process seems to hold its lock" : ((err as NodeJS.ErrnoException).code ?? (err instanceof Error && err.message === NOT_DELETED ? NOT_DELETED : "a step failed"));
+        throw new UnclearedPartError(`Part ${e.part} was set up, and KStack could not clear it away to make it again (${why}). Something may still be using its folder or its branch ${e.branch}. Nothing was built.`);
       }
-      if ((await tipOf(repoDir, e.branch)) !== null && (await git(repoDir, "branch", "-D", e.branch)).exitCode !== 0) continue;
-      await recordWorktreeEntry(repoDir, runId, { ...e, state: "removed", reason: "The build was stopped before this part started, so the part is made again.", updated_at: new Date().toISOString() });
-      await forgetPart(repoDir, runId, e.part);
-      cleared.push(e.part);
-    } catch {
-      // Left as it is: the parts path says what is wrong with it.
     }
   }
   return cleared;
