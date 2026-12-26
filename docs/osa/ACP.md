@@ -136,6 +136,7 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 | Your request, in your own words | About a minute later you see a plan: summary, assumptions, who does what, cost notes, sometimes questions |
 | `go` (also `yes`, `ok go ahead`, `start`, `let's go`), a few seconds after the plan | Research and the spec, usually 15 to 20 minutes |
 | `use haiku for the builder, go` | The job is changed, one line says who does what now, and research starts. No new plan is paid for |
+| `no debate` or `debate`, alone or as `go without debate`, `go with debate` | The debate between AIs before the spec is skipped or held for this run. Alone it starts nothing; no new plan is paid for |
 | `add a --lines option, go` | What is built changes, so a new plan is made. It waits for `go` |
 | `1: my answer` (one line per question), or a change in your own words | A new plan |
 | `ok`, `thanks`, `looks good` and the like, also in other widely spoken languages | Nothing. KStack repeats what to type. Only when the plan has exactly one question, a bare `right`, `fine`, `sure`, `correct`, `agreed` or `yep` is taken as its answer |

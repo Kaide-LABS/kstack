@@ -1,7 +1,7 @@
 # Spec discussion layer: design, version 2
 
 Status: **slices B, C and E are built** (settings, schemas, pure rules, the orchestrator without questions, and the ambition push; section 12 to 14 say how, and where the code differs
-from the text above). Slices A, D, F and G are not built. Everything is behind `spec.discussion.enabled`, off by default. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
+from the text above). Slices A, D, F and G are not built. Everything is behind `spec.discussion.enabled`. Since 2026-12-26 that is `"auto"` by default: held on large tasks only, together with the push (`TASK_GRADE.md`); where the text below says "off by default", it describes the state before that. Written 2026-12-09. It replaces `spec-discussion-design.md` (v1, 796 lines) and answers
 `spec-discussion-redteam.md` (findings F-01 to F-24, verdicts D1 to D12). Every code claim below was re-read in this checkout (the integration
 branch plus the two docs); line numbers are for it. The contract branch (`origin/feat/swarm-part-reviewers`, head `f8f2e3d`) is not in this
 checkout; I read it with `git show` where I cite it.

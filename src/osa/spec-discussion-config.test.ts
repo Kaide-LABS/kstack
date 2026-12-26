@@ -1,4 +1,4 @@
-// The spec discussion's settings: off by default, nothing new in the default config, unknown keys refused, ranges checked.
+// The spec discussion's settings: auto by default (large tasks only, see task-grade.test.ts), nothing new in the default config, unknown keys refused, ranges checked.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,10 +13,11 @@ test("the default config has no spec key at all, so it is exactly what it was be
   assert.equal(cfg.spec?.discussion.enabled === true, false);
 });
 
-test("a spec key with nothing set gives the discussion OFF with its defaults: 2 debaters, the stated budgets", () => {
+test("a spec key with nothing set gives the discussion on auto with its defaults: 2 debaters, the stated budgets", () => {
   const d = OsaConfig.parse({ spec: {} }).spec?.discussion;
-  assert.deepEqual(d, { enabled: false, debaters: 2, allowSingleProvider: false, maxTokens: 300_000, maxStageMs: 1_200_000, callTimeoutMs: 300_000 });
-  assert.equal(OsaConfig.parse({ spec: { discussion: {} } }).spec?.discussion.enabled, false);
+  assert.deepEqual(d, { enabled: "auto", debaters: 2, allowSingleProvider: false, maxTokens: 300_000, maxStageMs: 1_200_000, callTimeoutMs: 300_000 });
+  assert.equal(OsaConfig.parse({ spec: { discussion: {} } }).spec?.discussion.enabled, "auto");
+  for (const enabled of [true, false]) assert.equal(OsaConfig.parse({ spec: { discussion: { enabled } } }).spec?.discussion.enabled, enabled, "what a config says keeps its meaning");
   assert.equal(OsaConfig.parse({ spec: { discussion: { enabled: true } } }).spec?.discussion.debaters, 2);
 });
 

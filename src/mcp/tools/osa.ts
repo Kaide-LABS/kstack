@@ -46,8 +46,12 @@ import { NOT_STARTED_FINAL_STATE, classifyErroredBuild } from "../../osa/errored
 import { resolveAssumptions } from "../../osa/assumptions.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines, withoutSpecApprovalLines } from "../../osa/spec-risky.ts";
 import { PrdLockRecord, prdLockRecordPath } from "../../osa/lock.ts";
-import { readProcessLevel, switchLevelAtGate } from "../../osa/process-level.ts";
-import type { ProcessLevel } from "../../osa/process-level.ts";
+import { TASK_GRADES } from "../../domain/intake.ts";
+import { ProviderIdSchema } from "../../domain/run.ts";
+import { DISCUSSION_CHOICES, readProcessLevel, switchLevelAtGate, writeDiscussionChoice } from "../../osa/process-level.ts";
+import type { DiscussionChoice, ProcessLevel } from "../../osa/process-level.ts";
+import { planDiscussion } from "../../osa/discussion-choice.ts";
+import type { DiscussionPlan } from "../../osa/discussion-choice.ts";
 import { loadOsaConfig } from "../../util/config-file.ts";
 import { buildFreshnessWarning } from "../../verify/build-stamp.ts";
 import { runCancelScope, runWithWholeCommits } from "../../util/exec.ts";
@@ -70,6 +74,8 @@ export const PlanInput = z.strictObject({
   level: z.enum(["light", "full"]).optional(),
   /** Acknowledges light for work flagged as risky. Only valid with `level: "light"`. */
   accept_light_risk: z.boolean().optional(),
+  /** The debate between AIs before the spec: `on`, `off` or `auto` (only for a large task) for this run. Absent = what the config says. */
+  discussion: z.enum(DISCUSSION_CHOICES).optional(),
 });
 export type PlanInput = z.infer<typeof PlanInput>;
 
@@ -124,6 +130,11 @@ export const PlanOutput = z.strictObject({
    * risk) or osa_build as usual (full). `refused: false` means light was kept and the reasons are shown here so approving the plan accepts them.
    */
   light_risk: z.strictObject({ refused: z.boolean(), hard: z.boolean(), message: z.string(), reasons: z.array(z.string()) }).optional(),
+  /**
+   * How big and difficult the task is, and whether several AIs will debate the plan before the spec is written, which costs more. `line` says it for the
+   * person: show it before they approve the plan. osa_spec with `discussion` changes it. Absent when the debate is switched off in the config.
+   */
+  task_size: z.strictObject({ grade: z.enum(TASK_GRADES).nullable(), discussion: z.boolean(), line: z.string() }).optional(),
   /** The seats the planning stage resolved. They are resolved again when osa_spec starts, so editing osa.config.json before osa_spec still takes effect. */
   seats: ResolvedSeats.nullable(),
 });
@@ -177,6 +188,8 @@ export const SpecInput = z.strictObject({
   plan_sha256: z.string().regex(/^[0-9a-f]{64}$/),
   /** "go" = start research and spec in the background; "cancel" = discard the plan. */
   decision: z.enum(["go", "cancel"]),
+  /** With "go": the person's own word on the debate between AIs before the spec, for this run: `on`, `off` or `auto`. Absent = as the plan said. */
+  discussion: z.enum(DISCUSSION_CHOICES).optional(),
 });
 export type SpecInput = z.infer<typeof SpecInput>;
 
@@ -241,13 +254,14 @@ export const PLAN_TOOL_DESCRIPTION =
   "Step 1 of Harnessify's one-shot build. Turns a request into a plain-language plan (TL;DR, scope, acceptance criteria, tagged assumptions) and writes it " +
   "into the repository. Show the person the plan (risky assumptions first) before proceeding. The plan lists up to 3 recommended questions when scope is broad; " +
   "answering them (by calling osa_plan again with answers) saves a ~20 minute research and spec run. NOTHING is built or locked. Skipping answers is fine: " +
-  "they become defaults listed as 'defaulted assumptions'. Show the person any warnings; one saying Harnessify's compiled code is out of date means the running server is behind the source and needs a rebuild and restart. The result's seats say which provider and model will do the work (model null = that provider's own default): show them too. Only after the person has explicitly approved, call osa_spec to start research and spec. Takes about a minute.";
+  "they become defaults listed as 'defaulted assumptions'. Show the person any warnings; one saying Harnessify's compiled code is out of date means the running server is behind the source and needs a rebuild and restart. The result's seats say which provider and model will do the work (model null = that provider's own default): show them too. Only after the person has explicitly approved, call osa_spec to start research and spec. task_size says how big the task is and whether several AIs will debate the plan first, which costs more: show its line too; the person can change that in osa_spec. Takes about a minute.";
 export const SPEC_TOOL_DESCRIPTION =
   "Step 2 of Harnessify's one-shot build: start research and spec in the background after the person has seen the plan from osa_plan. Returns immediately; the " +
   "run reaches the post-spec gate and stops there waiting for approval. Follow progress with osa_status. Never call this step without the person's explicit yes. " +
   "Typically takes 15 to 20 minutes. Once the spec is ready, osa_status shows awaiting_confirmation and the deterministic TL;DR; only then call osa_build. " +
   "Also carries on a run that was lost, stopped with osa_cancel, or stopped by the token cap (once providers.maxRunTokens is raised or removed), before any build turn ran (call it again with the same run_id and plan_sha256; research that " +
-  "already finished is kept). osa_status says when a run can be carried on this way.";
+  "already finished is kept). osa_status says when a run can be carried on this way. " +
+  "discussion \"on\" or \"off\" holds or skips the debate between AIs before the spec for this run; set it only when the person says so.";
 export const BUILD_TOOL_DESCRIPTION =
   "Step 3 of Harnessify's one-shot build. Only after osa_status shows awaiting_confirmation at stage spec and the person has seen the TL;DR: lock the spec and " +
   "run the build in the background. Pass the spec_sha256 from osa_status; it must match the spec the person was shown. Show the person the TL;DR (risky " +
@@ -734,6 +748,7 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
     stopAfterPlan: true,
     ...(input.level !== undefined ? { level: input.level } : {}),
     ...(input.accept_light_risk === true ? { acceptLightRisk: true, acceptLightRiskBy: "mcp" as const } : {}),
+    ...(input.discussion !== undefined ? { discussion: input.discussion } : {}),
   };
   const opts = Object.keys(input.answers).length > 0 ? { ...baseOpts, answers: input.answers } : baseOpts;
   const report = await run(
@@ -765,6 +780,8 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
     ? `Highly recommended: answer these questions (saves redoing a ~20 minute research and spec run): ${prd.recommendedQuestions.map(q => q.question).join("; ")}. ` +
       `Answering means calling osa_plan again with answers. ${nextStepMain}`
     : nextStepMain;
+  const size = report.task_size;
+  const sizeStep = size === undefined ? "" : ` Show the person task_size.line as well${size.change === null ? "" : `; if they want it otherwise, call osa_spec with discussion "${size.change}"`}.`;
   return {
     run_id: report.run_id,
     plan_sha256: sha,
@@ -777,10 +794,28 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
     safe_assumptions: safe,
     // First, so it is seen: every flow starts with osa_plan, and a stale build means the fixes in the source are not what is running.
     warnings: [...(staleBuild === null ? [] : [staleBuild]), ...report.warnings],
-    next_step: lightRisk?.refused === true ? `${lightRisk.message} Show this to the person; one confirmation continues the same plan: osa_build with level "light" and accept_light_risk true, or osa_build as usual for the full process. ${nextStep}` : nextStep,
+    next_step: lightRisk?.refused === true ? `${lightRisk.message} Show this to the person; one confirmation continues the same plan: osa_build with level "light" and accept_light_risk true, or osa_build as usual for the full process. ${nextStep}${sizeStep}` : `${nextStep}${sizeStep}`,
     ...(lightRisk !== undefined ? { light_risk: lightRisk } : {}),
+    ...(size !== undefined ? { task_size: { grade: size.grade, discussion: size.discussion, line: size.line } } : {}),
     seats: await readResolvedSeats(input.repo_dir, report.run_id),
   };
+}
+
+/**
+ * Whether a planned run will hold the debate before its spec, with the seats its plan resolved. Null when its record or the config cannot be read. Asks no provider.
+ */
+export async function discussionOfRun(repoDir: string, runId: string, deps: OsaToolDeps): Promise<DiscussionPlan | null> {
+  const read = await readProcessLevel(repoDir, runId);
+  const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
+  if (read.kind !== "ok" || config === null) return null;
+  const seats = (await readResolvedSeats(repoDir, runId))?.seats.map((s) => ProviderIdSchema.safeParse(s.provider).data);
+  const pair = seats !== undefined && seats[0] !== undefined && seats[1] !== undefined ? ([seats[0], seats[1]] as const) : null;
+  return planDiscussion(pair === null ? config : { ...config, providers: { ...config.providers, pair: [...pair] } }, read.record);
+}
+
+/** Keeps the person's word on the debate with a planned run and returns what holds now, or null when the run has no readable record to keep it in. */
+export async function chooseDiscussion(repoDir: string, runId: string, choice: DiscussionChoice, deps: OsaToolDeps): Promise<DiscussionPlan | null> {
+  return (await writeDiscussionChoice(repoDir, runId, choice)) ? discussionOfRun(repoDir, runId, deps) : null;
 }
 
 type PlanRequest = z.infer<typeof PlanRequestFile>;
@@ -1269,6 +1304,10 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   const overCap = await tokenCapRefusal(input.repo_dir, input.run_id, deps);
   if (overCap !== null) return { refusal: overCap };
 
+  if (input.discussion !== undefined && (await readProcessLevel(input.repo_dir, input.run_id)).kind !== "ok") {
+    return { refusal: `The process level record for run ${input.run_id} is missing or unreadable, so the debate cannot be switched for it. Nothing was started. Call osa_spec without discussion, or osa_plan again with it.` };
+  }
+
   // Keep the record of the stop beside the run; the run is live again.
   const owner = await takeAndArchive(input.repo_dir, input.run_id, look, afterCap ? "capped" : carryingOn ? "cancelled" : null);
   if (owner === null) return { refusal: ANOTHER_CALL_CARRYING_ON };
@@ -1279,13 +1318,21 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
   } catch { /* an unlocked or incomplete run follows the normal authoring path */ }
   // `specReused` above is only what is reported. The pipeline makes the same reuse test itself and emits spec_reused; launching it in carry-on mode
   // (resume: true) would skip that branch, so the run would reuse the spec without recording that it did.
+  let debate = "";
+  if (input.discussion !== undefined) {
+    const now = await chooseDiscussion(input.repo_dir, input.run_id, input.discussion, deps).catch(async (err: unknown) => {
+      await owner.release();
+      throw err;
+    });
+    debate = specReused ? "The spec is already written, so discussion changes nothing. " : now?.line != null ? `${now.line} ` : "";
+  }
   const late: LateBuildOptions = {};
   launchRunJob({ repoDir: input.repo_dir, runId: input.run_id, request, resume: false, late, gateIo: makeWaitingGate(input.repo_dir, input.run_id, late), deps, afterCapStop: capCarryOn, owner });
   return {
     run_id: input.run_id,
     status: "started",
     spec_reused: specReused,
-    message: (specReused ? "The existing matching spec was reused; the run is going straight to the approval gate. " : (carryingOn ? "The cancelled run is carried on; research that finished before the cancel is kept. " : afterCap ? "The run the token cap stopped is carried on; its plan and the research that finished are kept, and the tokens already used still count. " : "")) + "Research and spec are running in the background (typically 15 to 20 minutes). Follow progress with osa_status, and once the spec is ready, call osa_build. The providers and models it resolved are shown by osa_status (seats) as soon as the job starts.",
+    message: (specReused ? "The existing matching spec was reused; the run is going straight to the approval gate. " : (carryingOn ? "The cancelled run is carried on; research that finished before the cancel is kept. " : afterCap ? "The run the token cap stopped is carried on; its plan and the research that finished are kept, and the tokens already used still count. " : "")) + debate + "Research and spec are running in the background (typically 15 to 20 minutes). Follow progress with osa_status, and once the spec is ready, call osa_build. The providers and models it resolved are shown by osa_status (seats) as soon as the job starts.",
   };
 }
 

@@ -61,6 +61,8 @@ One-shot:
                                             --level light|full overrides the process level Harnessify decides from the request;
                                             --accept-light-risk (with --level light) accepts the risk for work that light was refused for
                                             (the hard list: secrets, destructive git or data migrations, CI or release config; or any flagged risk with level.lightRisk "refuse").
+                                            --discussion on|off holds or skips the debate between AIs before the spec, for this run
+                                            (auto, the default: only large tasks get one; it costs more).
                                             By default a light run warns and proceeds; the plan shows the risk reasons and approving it accepts them.
 
 Code index:
@@ -364,6 +366,7 @@ function parsePromptArgs(args: readonly string[], repoDirDefault: string): Comma
   let build = true;
   let stopAfterSpec = false;
   let level: "light" | "full" | undefined;
+  let discussion: "auto" | "on" | "off" | undefined;
   let acceptLightRisk = false;
   let features: FeatureFlags = {};
   for (let i = 0; i < args.length; i++) {
@@ -382,6 +385,13 @@ function parsePromptArgs(args: readonly string[], repoDirDefault: string): Comma
         throw new UsageError(`--level must be light or full${value === undefined ? "" : `; got "${value}"`}.`, { flag: "--level" });
       }
       level = value;
+      i += 1;
+    } else if (arg === "--discussion") {
+      const value = args[i + 1];
+      if (value !== "auto" && value !== "on" && value !== "off") {
+        throw new UsageError(`--discussion must be auto, on or off${value === undefined ? "" : `; got "${value}"`}.`, { flag: "--discussion" });
+      }
+      discussion = value;
       i += 1;
     } else if (arg === "--accept-light-risk") {
       acceptLightRisk = true;
@@ -432,6 +442,7 @@ function parsePromptArgs(args: readonly string[], repoDirDefault: string): Comma
     acceptRisky,
     stopAfterSpec,
     ...(level !== undefined ? { level } : {}),
+    ...(discussion !== undefined ? { discussion } : {}),
     ...(acceptLightRisk ? { acceptLightRisk: true, acceptLightRiskBy: "flag" as const } : {}),
     ...(Object.keys(features).length > 0 ? { features } : {})
   };
@@ -1012,7 +1023,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           pollIntervalMs: DEFAULT_CANCEL_POLL_MS,
           err: process.stderr,
           now: () => new Date(),
-          run: (abort) => runCancelScope(abort.signal, () => runOsaCommand(command, { runId })),
+          run: (abort) => runCancelScope(abort.signal, () => runOsaCommand(command, { runId, say: (line) => void process.stderr.write(`${line.replaceAll("**", "")}\n`) })),
           print: async (r) => writeFlushed(process.stdout, command.json ? safeJson(r) : redactText(renderOsaRunReport(r, await readTestsState(join(command.repoDir, ".osa", "runs", runId))))),
           notifyEnabled: async () => notifyFlag || (await loadNotifyConfig(command.repoDir, process.stderr)),
           notifier: realNotifier(),

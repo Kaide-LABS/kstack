@@ -910,3 +910,17 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Cost**: per debater, about 550 tokens more in the brainstorm prompt and, on paper, about 800 more in its reply; a retry for a missing field costs one more brainstorm call. The paper estimate and the token cap check count it. Tool use of a debater that looks harder is not counted and not measured.
 - **Opt-out**: leave `spec.discussion.push` unset (the default). With it off every prompt, event and file is as before. No command-line flag or tool input: the discussion has none either.
 - **New events** (only when on): `spec_discussion_moves`, `spec_discussion_push_dropped`; `spec_discussion_started` gets `push: true`. `osa_status` shows them as the `spec` stage.
+
+## Every task is graded, and large ones get the spec discussion
+
+### The spec discussion is held on large tasks by default (`spec.discussion.enabled`, now `"auto"`)
+
+- **Previous behaviour**: `false` by default. No task was graded; the discussion ran on every full run or on none.
+- **New behaviour**: `"auto"` by default. Intake's one model call also gives a grade (small, medium, large) with facts, and code settles it (`settleTaskGrade` in `src/osa/process-level.ts`; the rule is in `docs/osa/TASK_GRADE.md`). The discussion is held when the grade is large and the run is full, and the ambition push comes with it unless the config says `push: false`. A missing or malformed grade never holds one and never stops a run. The light/full decision does not read the grade. A config without a `spec` key, or with a `spec.discussion` that does not set `enabled`, is now on auto.
+- **Unchanged**: `true` holds the discussion on every full run, with the push only when `push: true` is written. `false` gives the calls, prompts, events and spec hash of before, so no grade is asked for or shown.
+- **What the person sees**: one line with the grade, why, whether the AIs will debate and that it costs more: in the terminal after the plan (which asks `Hold this debate? (Y/n)` when auto chose one), in `osa_plan` (`task_size`), in the chat's plan, and in the approval summary. New: `--discussion auto|on|off`, `discussion` on `osa_plan` and `osa_spec`, and `debate` / `no debate` in a chat.
+- **One provider**: when auto would hold a debate and all its seats are on one provider, the one-agent spec is written and that line names `spec.discussion.allowSingleProvider`. No warning, event or error.
+- **Record**: `task_grade` and `discussion_choice` in `.osa/runs/<id>/process-level.json`: ids, numbers and fixed reasons. Runs without them carry on as before.
+- **Justification**: a debate is meant for work where the way is not clear; small and ordinary tasks must not pay for it. How well a real model grades is NOT measured, and neither is a gain from the discussion.
+- **Cost**: about 200 tokens more in the intake prompt and 60 in its reply. On a large task, the discussion and its push (see their entries above).
+- **Opt-out**: `"spec": { "discussion": { "enabled": false } }`, or `--discussion off` for one run.

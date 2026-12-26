@@ -26,6 +26,16 @@ test("--accept-light-risk without --level light is a usage error", () => {
   assert.throws(() => parseArgs(["node", "osa", "make a word counter", "--level", "full", "--accept-light-risk"]), UsageError);
 });
 
+test("--discussion takes auto, on or off, and is absent when it was not given", () => {
+  for (const value of ["auto", "on", "off"] as const) {
+    const command = parseArgs(["node", "osa", "make a word counter", "--discussion", value]);
+    assert.equal(command.kind === "osa" && command.discussion, value);
+  }
+  const plain = parseArgs(["node", "osa", "make a word counter"]);
+  assert.equal("discussion" in plain, false);
+  for (const args of [["--discussion", "yes"], ["--discussion"]]) assert.throws(() => parseArgs(["node", "osa", "make a word counter", ...args]), (e: unknown) => e instanceof UsageError && /auto, on or off/.test(e.message));
+});
+
 test("--level takes only light or full", () => {
   assert.throws(() => parseArgs(["node", "osa", "make a word counter", "--level", "medium"]), (e: unknown) => e instanceof UsageError && /light or full/.test(e.message));
   assert.throws(() => parseArgs(["node", "osa", "make a word counter", "--level"]), UsageError);

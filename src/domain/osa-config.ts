@@ -523,11 +523,14 @@ const BuildConfig = z.strictObject({
 
 /**
  * The spec discussion (docs/osa/spec-discussion-v2.md): several debaters think about the plan alone, attack one another's plan in a fixed rotation,
- * defend, and one writer writes the spec. OFF by default. Everything below is read only when `enabled` is true.
+ * defend, and one writer writes the spec. Held only on large tasks by default (`auto`). Everything below is read only when a discussion is held.
  */
 const SpecDiscussionConfig = z.strictObject({
-  /** Off by default: with it off the spec stage is exactly what it was. On, a full (not light) run holds the discussion before the spec is written. */
-  enabled: z.boolean().default(false),
+  /**
+   * `"auto"` (default): held when the task's grade is large and the run is full (docs/osa/TASK_GRADE.md). `true` (on): every full run holds it. `false` (off):
+   * never, and the run is exactly what it was before the discussion and the grade existed. A light run never holds it.
+   */
+  enabled: z.union([z.boolean(), z.literal("auto")]).default("auto"),
   /**
    * How many debaters. 2 to 4; default 2. Each debater makes three calls (brainstorm, attack, defend) whatever the number, because each one attacks only
    * the next debater's plan, so the cost grows by a fixed amount per debater, not with the square of the number. Why 4 is the top: docs/osa/spec-discussion-v2.md section 12.
@@ -543,7 +546,8 @@ const SpecDiscussionConfig = z.strictObject({
   writer: RoleRefSchema.optional(),
   /**
    * The ambition push (docs/osa/spec-discussion-v2.md section 5): every debater's brainstorm prompt, and no other prompt, asks for a less obvious design.
-   * Off unless written as true; no default, so a config that does not set it parses as it did before. Without `enabled` it does nothing but a warning.
+   * No default, because what an unset value means depends on `enabled`: with `"auto"` the push comes with the discussion unless this is false; with an
+   * explicit `true` it stays off unless this is true. With `enabled: false` a push of true does nothing but a warning.
    */
   push: z.boolean().optional(),
   /** Debaters on one provider are not independent. False (default): a discussion whose debaters all sit on one provider is not run, and the one-agent spec is written instead. */
@@ -555,6 +559,13 @@ const SpecDiscussionConfig = z.strictObject({
   /** Timeout of one debater call (shorter than `providers.textTimeoutMs`: a debater call has one job). The writer call keeps `providers.textTimeoutMs`. */
   callTimeoutMs: z.number().int().min(1000).max(7_200_000).default(300_000),
 });
+
+export type SpecDiscussionConfig = z.infer<typeof SpecDiscussionConfig>;
+
+/** The discussion's settings of a config, with the defaults when the config has no `spec` key. Pure. */
+export function specDiscussionOf(config: { readonly spec?: { readonly discussion: SpecDiscussionConfig } | undefined }): SpecDiscussionConfig {
+  return config.spec?.discussion ?? SpecDiscussionConfig.parse({});
+}
 
 /** Settings of the spec stage. The whole key is absent unless the config sets it. */
 const SpecConfig = z.strictObject({

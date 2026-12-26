@@ -14,7 +14,6 @@
 
 import { RunCancelledError, StageError } from "../domain/errors.ts";
 import type { Seat } from "../domain/independence.ts";
-import { resolvePool } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { currentRunCancelled } from "../util/exec.ts";
@@ -50,7 +49,6 @@ import {
   attackTarget,
   capDiscussionAssumptions,
   checkWrittenSpec,
-  chooseDebaterSeats,
   debaterLabel,
   describeChecks,
   discussionCriteria,
@@ -64,6 +62,7 @@ import {
   type PointSettlement,
 } from "./spec-discussion-rules.ts";
 import { buildAttackPrompt, buildBrainstormPrompt, buildDebatePrefix, buildDefendPrompt, buildWriterSections, retryNote, type DebateContext } from "./spec-discussion-prompts.ts";
+import { debaterSeats } from "./discussion-choice.ts";
 import { DiscussionStore, promptHash, specDiscussionDirRel } from "./spec-discussion-store.ts";
 import { compareMoves, parsePushedBrainstorm, storedPushedBrainstorm, type PushedBrainstorm } from "./spec-discussion-push-reply.ts";
 
@@ -227,9 +226,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   if (cfg === undefined || !cfg.enabled) return fallbackWith("the spec discussion is not enabled");
 
   // ---- seats and the start-up check ----
-  const pool = resolvePool(i.config, { pair: i.config.providers.pair, seatModels: i.config.providers.seatModels });
-  const explicit: Seat[] | undefined = cfg.seats?.map((s) => ({ provider: s.provider, model: s.model ?? null }));
-  const chosen = chooseDebaterSeats({ count: cfg.debaters, explicit, pool, allowSingleProvider: cfg.allowSingleProvider });
+  const chosen = debaterSeats(i.config);
   if (chosen.refusal !== null) return fallbackWith(chosen.refusal);
   warnings.push(...chosen.warnings);
   const modelFor = (s: Seat): string | null => s.model ?? i.config.providers.modelOverrides?.[s.provider] ?? null;

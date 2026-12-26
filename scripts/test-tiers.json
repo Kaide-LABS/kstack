@@ -58,6 +58,11 @@
       "seconds": 0.48,
       "reason": "measured"
     },
+    "src/acp/debate-words.test.ts": {
+      "tier": "slow",
+      "seconds": 6.98,
+      "reason": "measured"
+    },
     "src/acp/fakes.test.ts": {
       "tier": "fast",
       "seconds": 0.89,
@@ -893,6 +898,11 @@
       "seconds": 12.51,
       "reason": "measured"
     },
+    "src/mcp/tools/osa-discussion.test.ts": {
+      "tier": "fast",
+      "seconds": 4.54,
+      "reason": "measured"
+    },
     "src/mcp/tools/osa-elsewhere.test.ts": {
       "tier": "slow",
       "seconds": 24.02,
@@ -1471,6 +1481,21 @@
     "src/osa/tail-overlap-resume.test.ts": {
       "tier": "slow",
       "seconds": 38.3,
+      "reason": "measured"
+    },
+    "src/osa/task-grade-examples.test.ts": {
+      "tier": "fast",
+      "seconds": 0.58,
+      "reason": "measured"
+    },
+    "src/osa/task-grade-pipeline.test.ts": {
+      "tier": "slow",
+      "seconds": 7.62,
+      "reason": "measured"
+    },
+    "src/osa/task-grade.test.ts": {
+      "tier": "fast",
+      "seconds": 0.74,
       "reason": "measured"
     },
     "src/osa/test-command-e2e.test.ts": {

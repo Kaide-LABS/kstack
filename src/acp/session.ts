@@ -24,11 +24,12 @@ import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
-import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
+import type { DiscussionChoice } from "../osa/process-level.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { runCancelScope, stopsInDoubt } from "../util/exec.ts";
@@ -50,7 +51,7 @@ import { endOfRun, forChat, wayOutOf } from "./chat-text.ts";
 import { claimFolder } from "./folder-claim.ts";
 import type { FolderClaim } from "./folder-claim.ts";
 import { CODE_LENGTH, EXAMPLE_CORRECTION, isRemark, isReplyWord, isRewrite, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem, speaksOfApproval } from "./prompt.ts";
-import type { ParsedPrompt } from "./prompt.ts";
+import type { ParsedPrompt, PlanReply } from "./prompt.ts";
 import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
 import { planUpdate, RunFollower, STAGE, textUpdate } from "./progress.ts";
 import type { AcpUsage, SendUpdate } from "./progress.ts";
@@ -132,7 +133,7 @@ function decides(text: string): boolean {
   const rest = readRoleWords(text).rest.trim();
   if (rest === "") return false;
   const gate = parseGateReply(rest).kind;
-  return gate === "approve" || gate === "example" || ["go", "too_early"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null;
+  return gate === "approve" || gate === "example" || ["go", "too_early", "debate"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null;
 }
 
 /**
@@ -421,8 +422,8 @@ export class AcpSession {
 
   // ---- stop 1: the plan ----
 
-  private async plan(turn: Turn, request: string, files: readonly string[], answers: Readonly<Record<string, string>>, chosen: ChosenRoles, words: RoleWords | null): Promise<Reply> {
-    const input = PlanInput.safeParse({ repo_dir: this.cwd, prompt: request, files, answers });
+  private async plan(turn: Turn, request: string, files: readonly string[], answers: Readonly<Record<string, string>>, chosen: ChosenRoles, words: RoleWords | null, discussion?: DiscussionChoice): Promise<Reply> {
+    const input = PlanInput.safeParse({ repo_dir: this.cwd, prompt: request, files, answers, ...(discussion !== undefined ? { discussion } : {}) });
     if (!input.success) throw new PromptProblem("That message is too long, or has too many files, for one request (40,000 characters and 20 files at most). Nothing was started.");
     await this.send(planUpdate(STAGE.plan));
     await this.say("Reading your request and writing a plan. This takes about a minute.");
@@ -449,7 +450,8 @@ export class AcpSession {
     const told = named ? await this.choose(w.roles, false, false) : "";
     const text = w.rest;
     if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${between(told)}Nothing was started yet. ${howPlan(startable)}`);
-    const reply = parsePlanReply(text, this.record.questions);
+    const reply = await this.debateReply(parsePlanReply(text, this.record.questions));
+    if (typeof reply === "string") return this.note(`${named ? `${await this.whoNow(false)}${between(told).trimEnd()}\n\n` : ""}${reply} ${howPlan(startable)}`);
     const files = [...new Set([...this.record.files, ...p.files])];
     const who = named ? `${await this.whoNow(false)}${between(told).trimEnd()}\n\n` : "";
     switch (reply.kind) {
@@ -480,11 +482,38 @@ export class AcpSession {
       // A go-ahead said with a change is not taken: the new plan is shown first, and ends with "say go".
       case "answers": {
         const answers = Object.fromEntries(Object.entries(reply.answers).map(([q, a]) => [q, a.replace(AND_GO, "")]));
-        return this.plan(turn, this.record.request, files, { ...this.record.answers, ...answers }, this.record.chosen_roles, w);
+        return this.plan(turn, this.record.request, files, { ...this.record.answers, ...answers }, this.record.chosen_roles, w, await this.saidOnDebate());
       }
       case "change":
-        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text.replace(AND_GO, "")}`, files, this.record.answers, this.record.chosen_roles, w);
+        return this.plan(turn, `${this.record.request}\n\nChange asked for after seeing the first plan:\n${reply.text.replace(AND_GO, "")}`, files, this.record.answers, this.record.chosen_roles, w, await this.saidOnDebate());
     }
+  }
+
+  /**
+   * Takes the person's word on the debate and keeps it with the run. `go without debate` goes on as a `go`; a word on the debate alone comes back as the text
+   * that answers it, and starts nothing.
+   */
+  private async debateReply(reply: PlanReply): Promise<Exclude<PlanReply, { kind: "debate" }> | string> {
+    if (reply.kind !== "debate") return reply;
+    const now = await chooseDiscussion(this.cwd, this.record.run_id as string, reply.choice, this.deps);
+    if (now === null) return "Nothing was started, and nothing was changed: KStack cannot read what it noted about the size of this task. Say what to change to have a new plan made.";
+    const line = now.line === null ? "" : `${now.line}\n\n`;
+    if (!reply.go) return `${line}Nothing was started yet.`;
+    if (line !== "") await this.say(line.trim());
+    return { kind: "go", code: null, bareYes: false };
+  }
+
+  /** What the person said about the debate for the plan that waits, so that a plan made again keeps it. */
+  private async saidOnDebate(): Promise<DiscussionChoice | undefined> {
+    const read = this.record.run_id === null ? null : await readProcessLevel(this.cwd, this.record.run_id);
+    return read?.kind === "ok" ? read.record.discussion_choice : undefined;
+  }
+
+  /** The line about the size of the task and the debate, with the words that change it, or null. */
+  private async debateLine(runId: string): Promise<string | null> {
+    const now = await discussionOfRun(this.cwd, runId, this.deps);
+    if (now === null || now.line === null) return null;
+    return `${now.line}${now.change === null ? "" : now.change === "off" ? " Say `no debate` to skip it." : " Say `debate` to have one."}`;
   }
 
   /** Whether the message being answered came late enough to be an answer to what was shown at `shown`. */
@@ -507,6 +536,8 @@ export class AcpSession {
     // None of these needs a decision: they share one paragraph, each of them whole.
     if (plan.safe_assumptions.length > 0) L.push(`**Other assumptions:**\n${quote(plan.safe_assumptions.map((a) => a.replace(/\s+/g, " ").trim()).join(" · "))}`);
     if (plan.warnings.length > 0) L.push(`**Warnings:**\n${quoteList(plan.warnings)}`);
+    const debate = await this.debateLine(plan.run_id);
+    if (debate !== null) L.push(debate);
     L.push(await this.costNotes(whoLine(plan.seats?.roles ?? null, this.record.chosen_roles, false, await this.lightRun()), "Research and the spec usually take 15 to 20 minutes."));
     if (words !== null && words.taken.length > 0) L.push(`Read as who does what, so not part of what is built: ${words.taken.map((t) => `\`${inline(t)}\``).join(", ")}. If it belongs to what you want built, put it in quotes.`);
     const doubted = words === null ? [] : [...words.unclear, ...words.kept];

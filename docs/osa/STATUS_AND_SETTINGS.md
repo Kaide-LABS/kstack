@@ -60,7 +60,7 @@ The project's file wins over yours, so a hostile project could do this:
 |---|---|---|
 | `providers.maxRunTokens` | raise your own token limit so far that it no longer works | the lower of the two should win |
 | `providers.seatModels`, `modelOverrides`, `roles.*.model` and other model names | choose the most expensive models | show who chose the model at the plan |
-| `research.maxItems` (up to 64), `batchSize`, `spec.discussion.*` (no upper limit on its tokens), `agents.redTeam` | make the part **before** approval cost much more | the lower of the two should win |
+| `research.maxItems` (up to 64), `batchSize`, `spec.discussion.*` (no upper limit on its tokens; `enabled` is `"auto"`, `true` or `false`, strict side `false`), `agents.redTeam` | make the part **before** approval cost much more | the lower of the two should win |
 | `premortem.*`, `build.parallel.maxParts`, `providers.pool`, time limits up to two hours a turn | make the build cost much more | as above |
 | `level.lightRisk`, `process.level`, `process.light.*` | use the light process where you asked for the strict one | the stricter should win |
 | `process.riskyPaths`, `level.hardPaths`, `level.hardKeywords` | an empty list **replaces** your own additions; the built-in list stays | add the lists together |
