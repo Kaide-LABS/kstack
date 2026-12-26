@@ -373,3 +373,19 @@ test("a stop looks for nothing below a tool that has ended: its number, and what
     }
   });
 });
+
+test("a time limit with killTree also ends what left the process group and holds the output, and the call returns", { timeout: 30_000 }, async () => {
+  await withTmp(async (dir) => {
+    const script = join(dir, "detached.mjs");
+    await writeFile(script, 'import { spawn } from "node:child_process";\nconst c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });\nconsole.log(c.pid);\nsetInterval(() => {}, 1000);\n');
+    const raw = await runProcess({ command: process.execPath, args: [script], cwd: dir, env: fakeEnv(), timeoutMs: 2000, killTree: true });
+    assert.equal(raw.timedOut, true);
+    const pid = Number(raw.stdout.trim());
+    assert.ok(pid > 0, raw.stdout);
+    try {
+      assert.deepEqual(await waitDead([pid], 5000), []);
+    } finally {
+      killQuietly(pid);
+    }
+  });
+});

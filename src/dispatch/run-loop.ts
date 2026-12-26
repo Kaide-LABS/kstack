@@ -134,6 +134,8 @@ export interface RunTests {
   readonly reason: string | null;
   /** Tests the runner skipped in a run that passed. Absent when there were none. */
   readonly skipped?: number;
+  /** `flaky` only: the whole suite passed when it was run once more, because running the failed tests alone gave no answer. */
+  readonly wholeRerun?: true;
 }
 
 export const UNVERIFIED_SENTENCES: Record<UnverifiedReason, string> = {
@@ -156,7 +158,7 @@ type GateVerdictOtherThanFailure = Exclude<SuiteVerdict, { kind: "not_passed" }>
 
 function suiteReviewFor(verdict: GateVerdictOtherThanFailure): SuiteReview {
   if (verdict.kind === "passed") return { kind: "passed", commit: verdict.testedCommit, durationMs: verdict.durationMs };
-  if (verdict.kind === "flaky") return { kind: "flaky", commit: verdict.testedCommit, flakyTests: verdict.flakyTests };
+  if (verdict.kind === "flaky") return { kind: "flaky", commit: verdict.testedCommit, flakyTests: verdict.flakyTests, ...(verdict.wholeRerun === true ? { wholeRerun: true } : {}) };
   return { kind: "unverified", reason: unverifiedSentence(verdict) };
 }
 
@@ -180,7 +182,7 @@ function reviewableFailure(verdict: Extract<SuiteVerdict, { kind: "not_passed" }
 
 function testsFor(verdict: GateVerdictOtherThanFailure): RunTests {
   if (verdict.kind === "passed") return { state: "passed", commit: verdict.testedCommit, reason: null, ...(verdict.skipped !== undefined ? { skipped: verdict.skipped } : {}) };
-  if (verdict.kind === "flaky") return { state: "flaky", commit: verdict.testedCommit, reason: `flaky: ${verdict.flakyTests.join(", ") || "tests not named"}` };
+  if (verdict.kind === "flaky") return { state: "flaky", commit: verdict.testedCommit, reason: `flaky: ${verdict.flakyTests.join(", ") || "tests not named"}`, ...(verdict.wholeRerun === true ? { wholeRerun: true } : {}) };
   return { state: "unverified", commit: null, reason: unverifiedSentence(verdict) };
 }
 
@@ -197,6 +199,7 @@ function notPassedProblem(phase: number, verdict: Extract<SuiteVerdict, { kind: 
   return (
     (verdict.waitedMissing !== undefined ? `Phase ${String(phase)} is not passed at ${sha}. ` : `Phase ${String(phase)}: the test command did not pass at ${sha} (${verdict.result}, ${BASELINE_WORDS[verdict.baseline]}${detail}). `) +
     (verdict.note !== undefined && verdict.note !== null && verdict.note !== "" ? `${verdict.note} ` : "") +
+    (verdict.wholeRerun === true && verdict.rerunNote ? `${verdict.rerunNote} ` : "") +
     (reviewed === "parallel" ? "The reviewer reviewed the work while the tests ran; its verdict is recorded. " : reviewed ? "The reviewer still reviewed the work and was told the tests did not pass; its verdict is recorded. " : "") +
     "The run stopped as unverified; all work is kept and it can be carried on."
   );
