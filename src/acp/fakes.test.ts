@@ -60,6 +60,8 @@ export interface FakeScenario {
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
   /** AI tools that are not signed in, and model names that the tools do not know. */
+  /** With `broad`: only the first question waits. */
+  readonly oneQuestion?: boolean;
   readonly signedOut?: readonly string[];
   readonly noSuchModels?: readonly string[];
 }
@@ -211,7 +213,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   }
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {

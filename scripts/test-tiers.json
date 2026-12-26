@@ -78,6 +78,11 @@
       "seconds": 87.7,
       "reason": "measured"
     },
+    "src/acp/plain-words.test.ts": {
+      "tier": "slow",
+      "seconds": 118,
+      "reason": "measured"
+    },
     "src/acp/prompt.test.ts": {
       "tier": "fast",
       "seconds": 0.74,
@@ -86,6 +91,11 @@
     "src/acp/quote.test.ts": {
       "tier": "fast",
       "seconds": 0.2,
+      "reason": "measured"
+    },
+    "src/acp/role-words.test.ts": {
+      "tier": "fast",
+      "seconds": 0.37,
       "reason": "measured"
     },
     "src/acp/server-stop.test.ts": {

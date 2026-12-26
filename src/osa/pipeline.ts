@@ -861,7 +861,11 @@ export async function planChosenSeats(repoDir: string, config: OsaConfig, pairSe
   const usual = await planRunSeats(repoDir, config, pairSet, deps, options);
   if (!hasChoice(chosen)) return usual;
   if (usual.resolvedRoles === null) throw new UsageError("The models you named cannot be used: the roles of this setup cannot be worked out. Nothing was started.");
-  return planRunSeats(repoDir, withChosenRoles(usual.config, usual.resolvedRoles, chosen), true, deps, options);
+  const planned = await planRunSeats(repoDir, withChosenRoles(usual.config, usual.resolvedRoles, chosen), true, deps, options);
+  const review = planned.resolvedRoles?.review;
+  if (review === undefined) return planned;
+  // The notes about the review name the turns that will run; the two seats alone do not say which of them that is.
+  return { ...planned, seatPlan: { ...planned.seatPlan, review, notes: [describeIndependence(review.level, review.author, review.reviewer)] } };
 }
 
 /** Refusal of a build that had begun when its saved seats cannot be read: nothing is changed and the run is not carried on. */
@@ -989,7 +993,7 @@ function pinsGiving(saved: SavedSeats, builder: Seat, reviewer: Seat): { readonl
  * (no provider is asked, no listing is read). The config supplies only what is not a seat or a role. The build's turns are set up to give the saved
  * builder and reviewer, and the planner and application roles are checked against the config; a config that cannot give them is refused.
  */
-function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps): RunSeatChoice {
+function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps, rolesChosen: boolean): RunSeatChoice {
   const { roles } = saved;
   const builder = roles.builder;
   const reviewer = roles.reviewer;
@@ -997,6 +1001,8 @@ function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps): 
   const reproduced = pinsGiving(saved, builder, reviewer);
   if (reproduced === null) throw new UsageError("This build's saved seats cannot be carried on safely: osa.config.json can no longer give its builder and reviewer, so start a new run.");
   const { pins } = reproduced;
+  // A builder chosen in a chat wrote every builder turn (src/osa/chosen-roles.ts); the saved builder and reviewer alone do not show the first one.
+  const builderModel = rolesChosen && builder.model !== null ? builder.model : reproduced.builderModel;
   const pairSeats = saved.pair.map((provider, i) => ({ provider, model: saved.seatModels[i] ?? null }));
   const overrides = pinnedOverrides([...pairSeats, ...ROLE_NAMES.map((n) => roles[n]).filter((s): s is Seat => s !== null)]);
   const { rolePins: _rolePins, builderModel: _builderModel, reviewerModel: _reviewerModel, planner: _planner, modelOverrides: _overrides, ...rest } = config.providers;
@@ -1008,7 +1014,7 @@ function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps): 
       pair: saved.pair,
       seatModels: saved.seatModels,
       ...(Object.keys(pins).length > 0 ? { rolePins: pins } : {}),
-      ...(reproduced.builderModel !== undefined ? { builderModel: reproduced.builderModel } : {}),
+      ...(builderModel !== undefined ? { builderModel } : {}),
       ...(reviewer.model !== null ? { reviewerModel: reviewer.model } : {}),
       ...(roles.planner !== null ? { planner: { provider: roles.planner.provider, ...(roles.planner.model !== null ? { model: roles.planner.model } : {}) } } : {}),
       ...(overrides !== undefined ? { modelOverrides: overrides } : {}),
@@ -1096,7 +1102,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const chosen = deps.chosenRoles ?? (await readChosenRoles(opts.repoDir, runId));
   if (deps.chosenRoles !== undefined && hasChoice(chosen)) await writeChosenRoles(opts.repoDir, runId, chosen);
   const choice =
-    saved === null ? await planChosenSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps, chosen) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
+    saved === null ? await planChosenSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps, chosen) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps, hasChoice(chosen)) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
 
   const seatPlan: SeatPlan = choice.seatPlan;
   let config = choice.config;

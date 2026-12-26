@@ -52,12 +52,15 @@ export function withChosenRoles(config: OsaConfig, before: ResolvedRoles, chosen
   const crossChecker = chosen.crossChecker ?? before.seats.crossChecker;
   const { rolePins: _pins, builderModel: _builder, reviewerModel: _reviewer, planner: _planner, ...providers } = config.providers;
   const { lateralArchitecture, implication, redTeam, application } = before.seats;
+  // With one provider in both seats, the first builder turn of a phase runs on the FIRST seat's model. A builder on the tool's default model has no name to
+  // give as `builderModel`, so that seat must name none either; the reviewer's model is then given by `reviewerModel` alone.
+  const firstSeatModel = reviewer.provider === builder.provider && builder.model === null ? null : reviewer.model;
   return {
     ...config,
     providers: {
       ...providers,
       pair: [reviewer.provider, builder.provider],
-      seatModels: [reviewer.model, builder.model],
+      seatModels: [firstSeatModel, builder.model],
       // Exactly as chosen: no other model is picked to make the review more independent. A weak review is still reported.
       independence: "off",
       planner: ref(planner),
