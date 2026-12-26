@@ -585,6 +585,12 @@ export async function writeDiscussionChoice(repoDir: string, runId: string, choi
   return true;
 }
 
+/** The person's word on the discussion that is kept with a run; undefined when there is none, or no readable record. */
+export async function keptDiscussionChoice(repoDir: string, runId: string): Promise<DiscussionChoice | undefined> {
+  const read = await readProcessLevel(repoDir, runId);
+  return read.kind === "ok" ? read.record.discussion_choice : undefined;
+}
+
 /** The level a run is in force at: its record's level, or full when there is none. */
 export function levelOf(record: ProcessLevelRecord | null): ProcessLevel {
   return record?.level ?? "full";

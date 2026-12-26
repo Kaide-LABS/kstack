@@ -20,14 +20,14 @@ const RUN_ID = "77777777-7777-4777-8777-777777777777";
 const LARGE = { grade: "large", separateParts: 5, unknowns: 4, outsideServices: 1, code: "new", reason: "MODEL WORDS" };
 const LIGHT: ProcessAssessment = { level: "light", smallSize: true, easyToReverse: true, riskyAreas: [], declaredPaths: ["src/word-count.ts"], reason: "one small file" };
 
-interface World { readonly discussion?: Record<string, unknown>; readonly pair?: readonly string[]; readonly grade?: unknown; readonly light?: boolean; readonly over?: Partial<OsaCommandOptions>; readonly answer?: string }
+interface World { readonly providers?: Record<string, unknown>; readonly discussion?: Record<string, unknown>; readonly pair?: readonly string[]; readonly grade?: unknown; readonly light?: boolean; readonly over?: Partial<OsaCommandOptions>; readonly answer?: string }
 async function world(w: World) {
   const repoDir = await tempGitRepo();
   const base = fakeModel({ prd: { ...samplePrd(), ...(w.light === true ? { assumptions: [], processAssessment: LIGHT } : {}), ...(w.grade !== undefined ? { taskGrade: w.grade } : {}) } as never });
   const debate = discussionModel();
-  const calls: { purpose: string; prompt: string }[] = [];
+  const calls: { purpose: string; prompt: string; seat: string }[] = [];
   const textCall: TextCall = (provider, req, purpose) => {
-    calls.push({ purpose, prompt: req.prompt });
+    calls.push({ purpose, prompt: req.prompt, seat: `${provider} (${req.modelOverride ?? "its default model"})` });
     return purpose.startsWith("spec-debate:") || (purpose === "spec" && req.prompt.includes("=== SETTLED POINTS ===")) ? debate.call(provider, req, purpose) : base.call(provider, req, purpose);
   };
   const events = new MemoryEventSink(RUN_ID);
@@ -36,7 +36,7 @@ async function world(w: World) {
   const deps: OsaDeps = {
     events, textCall, runId: RUN_ID, interactive: w.answer !== undefined,
     io: { show: () => undefined, choose: () => Promise.resolve("cancel" as const), edit: () => Promise.resolve() },
-    config: OsaConfig.parse({ providers: { pair: w.pair ?? ["claude-code", "codex-cli"] }, ...(w.discussion === undefined ? {} : { spec: { discussion: w.discussion } }) }),
+    config: OsaConfig.parse({ providers: { pair: w.pair ?? ["claude-code", "codex-cli"], ...w.providers }, ...(w.discussion === undefined ? {} : { spec: { discussion: w.discussion } }) }),
     say: (line) => void said.push(line),
     ...(w.answer !== undefined ? { nudgeIo: { show: (t: string) => void said.push(t), ask: (q: string) => { asked.push(`${q} after ${calls.map((c) => c.purpose).join(",")}`); return Promise.resolve(w.answer as string); } } } : {}),
     research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
@@ -46,8 +46,8 @@ async function world(w: World) {
   const report = await runOsaCommand({ prompt: "make me a word counter", files: [], repoDir, yes: w.answer === undefined, json: false, build: false, ...w.over }, deps);
   assert.equal(report.ok, true, report.problems.join(" | "));
   const record = JSON.parse(await readFile(processLevelPath(repoDir, RUN_ID), "utf8")) as { task_grade?: { grade: string }; discussion_choice?: string };
-  return { repoDir, report, said, asked, record, recordText: JSON.stringify(record), events: events.names() as readonly string[], purposes: calls.map((c) => c.purpose), intakePrompt: calls[0]?.prompt ?? "", // One per debater: the fake debaters leave the push's fields out, so each is asked once more.
-    debates: [...new Map(calls.filter((c) => c.purpose === "spec-debate:brainstorm").map((c) => [/you are D(\d)/.exec(c.prompt)?.[1], c])).values()], tldr: (report.tldr ?? []).join("\n"), warnings: report.warnings.join("\n") };
+  return { debaters: [...new Set(calls.filter((c) => c.purpose.startsWith("spec-debate:")).map((c) => c.seat))].sort(), repoDir, report, said, asked, record, recordText: JSON.stringify(record), events: events.names() as readonly string[], purposes: calls.map((c) => c.purpose), intakePrompt: calls[0]?.prompt ?? "",
+    debates: calls.filter((c) => c.purpose === "spec-debate:brainstorm"), tldr: (report.tldr ?? []).join("\n"), warnings: report.warnings.join("\n") };
 }
 const pushed = (prompt: string): boolean => prompt.includes('"firstCheck"');
 
@@ -79,22 +79,40 @@ test("auto and large on a light run: no debate", async () => {
   assert.match(r.tldr, /this is a light run/);
 });
 
-test("push: false is respected with auto; an explicit true without a push setting holds the debate on any size, without the push, as before", async () => {
+test("push: false is respected with auto; an explicit true holds the debate on any size, and the push comes along as well", async () => {
   const no = await world({ grade: LARGE, discussion: { enabled: "auto", push: false } });
   assert.deepEqual(no.debates.map((d) => pushed(d.prompt)), [false, false]);
   const on = await world({ grade: { ...LARGE, grade: "small" }, discussion: { enabled: true } });
-  assert.deepEqual(on.debates.map((d) => pushed(d.prompt)), [false, false]);
+  assert.deepEqual(on.debates.map((d) => pushed(d.prompt)), [true, true]);
+  const without = await world({ grade: { ...LARGE, grade: "small" }, discussion: { enabled: true, push: false } });
+  assert.deepEqual(without.debates.map((d) => pushed(d.prompt)), [false, false]);
 });
 
-test("one provider: auto writes the one-agent spec and says why once, with the setting; no warning, no event, no error", async () => {
+test("the number of calls in the line is the number a debate adds: the same run without one, and with 2 or 3 AIs", async () => {
+  const plain = (await world({ grade: LARGE, over: { discussion: "off" } })).purposes.length;
+  for (const debaters of [2, 3]) {
+    const r = await world({ grade: LARGE, discussion: { debaters } });
+    assert.equal(r.purposes.length - plain, Number(/usually (\d+) more AI calls/.exec(r.said[0] as string)?.[1]), `${String(debaters)} AIs`);
+  }
+});
+
+test("one provider with two models: they debate, on exactly the models the line named, with no setting", async () => {
+  const r = await world({ grade: LARGE, pair: ["claude-code", "claude-code"] });
+  assert.deepEqual(r.debaters, ["claude-code (opus)", "claude-code (sonnet)"]);
+  assert.match(r.said[0] as string, /: claude-code \(opus\) and claude-code \(sonnet\)\. The debate costs more/);
+  assert.doesNotMatch(r.warnings, /could not give a spec/);
+});
+
+test("one model only: one AI writes the spec and one plain sentence says why, also with an explicit true; no warning, no error", async () => {
   const r = await world({ grade: LARGE, pair: ["codex-cli", "codex-cli"] });
   assert.equal(r.debates.length, 0);
-  assert.equal(r.said.filter((s) => /one provider/.test(s)).length, 1);
-  assert.equal(r.tldr.split("\n").filter((l) => /allowSingleProvider/.test(l)).length, 1);
+  assert.equal(r.said.filter((s) => /One AI writes the spec, without a debate/.test(s)).length, 1);
+  assert.equal(r.tldr.split("\n").filter((l) => /KStack knows only one here/.test(l)).length, 1);
   assert.doesNotMatch(r.warnings, /discussion|debate/);
   assert.ok(!r.events.some((e) => e.startsWith("spec_discussion")));
   const explicit = await world({ grade: LARGE, pair: ["codex-cli", "codex-cli"], discussion: { enabled: true } });
-  assert.ok(explicit.events.includes("spec_discussion_fallback"), "an explicit true reports it as it always did");
+  assert.ok(explicit.events.includes("spec_discussion_fallback"), "an explicit true keeps its event");
+  assert.equal([...explicit.said, explicit.warnings].join("\n").match(/two different models/g)?.length, 1, "said once, not again as a warning");
 });
 
 test("off: no grade is asked for, kept or shown, whatever the model answers; the calls, events and spec hash are those of a run without a grade", async () => {

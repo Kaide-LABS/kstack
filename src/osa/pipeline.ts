@@ -16,7 +16,7 @@ import { createScheduler } from "../dispatch/scheduler.ts";
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import { testEvidenceFor } from "./test-evidence.ts";
 import { RunTokenLedger, capRefusal, damagedTotalsMessage } from "./token-totals.ts";
-import { buildProcessLevelRecord, capLightResearch, classifyProcessLevel, countTask, decideProcessLevel, processLevelTldrLines, readProcessLevel, settleTaskGrade, switchLevelAtGate, writeDiscussionChoice, writeProcessLevel } from "./process-level.ts";
+import { buildProcessLevelRecord, capLightResearch, classifyProcessLevel, countTask, decideProcessLevel, keptDiscussionChoice, processLevelTldrLines, readProcessLevel, settleTaskGrade, switchLevelAtGate, writeDiscussionChoice, writeProcessLevel } from "./process-level.ts";
 import type { DiscussionChoice, LevelRequest, LevelDecision, ProcessLevel, ProcessLevelRecord } from "./process-level.ts";
 import { buildLightRiskCheck, guardedRiskCheck, recordedRiskStop } from "./light-risk-check.ts";
 import type { PhaseRiskCheck } from "../dispatch/risk-check-types.ts";
@@ -1151,7 +1151,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, limits) : null;
   if (partsPoolWarning !== null) warnings.push(partsPoolWarning);
   track.warnings = warnings;
-  if (config.spec?.discussion.push === true && config.spec.discussion.enabled === false && (opts.discussion ?? "off") === "off") warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
+  if (config.spec?.discussion.push === true && config.spec.discussion.enabled === false && (opts.discussion ?? (opts.fromDraft === true ? await keptDiscussionChoice(opts.repoDir, runId) : undefined) ?? "off") === "off") warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
   const interactive = deps.interactive ?? (process.stdin.isTTY && process.stdout.isTTY);
   const measurements = await openMeasurements(opts, runId, config, warnings, events, deps.measurements);
   track.measurements = measurements;
@@ -1544,7 +1544,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       discussionPlan.answer === "held" || (discussionPlan.answer === "no_seats" && processRecord?.discussion_choice === undefined && config.spec?.discussion.enabled === true)
         ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
         : null;
-    if (discussion !== null) warnings.push(...discussion.warnings);
+    // With no second model nothing was tried, and the line about the task's size has said why: once is enough.
+    if (discussion !== null && discussionPlan.answer === "held") warnings.push(...discussion.warnings);
     const spec: SpecStageResult = discussion?.kind === "written" ? discussion.spec : await runSpecStage(specInput);
     let architecture: { chosen: string; why: string; provider: string } | null = null;
     let implications: { acceptanceAdded: number; outOfScopeAdded: number } | null = null;

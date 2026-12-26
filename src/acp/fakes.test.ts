@@ -35,13 +35,17 @@ import { setAcpClockForTests, setAcpToolDepsForTests } from "./server.ts";
 export interface FakeScenario {
   /** What intake's model says about the size of the task (`taskGrade`). With it, the debaters answer too. */
   readonly grade?: unknown;
+  /** The config's `providers`, instead of Codex and Claude Code. */
+  readonly providers?: unknown;
+  /** The project has no memory of earlier runs. */
+  readonly noMemory?: boolean;
   readonly risky?: boolean;
   readonly broad?: boolean;
   readonly parts?: boolean;
   /** A light run whose last reviewer changes a file in a risky area. */
   readonly light?: boolean;
   /** The step that starts a real, silent child process (with a child of its own) and never ends by itself. `turn-once`: only while the marker file is new. */
-  readonly hang?: "intake" | "spec" | "turn" | "turn-once";
+  readonly hang?: "intake" | "spec" | "spec-debate:attack" | "turn" | "turn-once";
   /** With `hang: "turn-once"`: hang at this turn (1 = the first), so the turns before it finish. */
   readonly hangAt?: number;
   /** The hanging turn first commits its file, as an agent does that is cut off after its commit. */
@@ -240,7 +244,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd: s.grade === undefined ? prd : ({ ...prd, taskGrade: s.grade } as never) }).call;
-  const debaters = discussionModel();
+  const debaters = discussionModel(s.risky === true ? { writer: (_prompt, n) => (n > 1 && s.riskLater !== undefined ? spec.replaceAll(s.risk as string, s.riskLater) : spec) } : {});
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
     appendFileSync(join(s.dir, "models.txt"), `${purpose} ${provider} ${req.modelOverride ?? "default"}\n`);
@@ -276,8 +280,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     buildWarning: () => null,
     pipeline: {
       ...(s.ownConfig !== undefined ? {} : { config: OsaConfig.parse({
-        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
-        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+        providers: s.providers ?? { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
+        memory: { enabled: s.noMemory !== true, global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
         ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
       }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),

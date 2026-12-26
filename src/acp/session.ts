@@ -29,6 +29,7 @@ import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
+import { setAsideWrittenSpec } from "../osa/spec-discussion-store.ts";
 import type { DiscussionChoice } from "../osa/process-level.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
@@ -447,7 +448,11 @@ export class AcpSession {
     const problem = await this.modelProblem(turn, { ...w, unknown: [...w.unknown, ...namesNotKnown(w.rest)] });
     if (problem !== null) return this.note(problem);
     const named = w.taken.length > 0;
-    const told = named ? await this.choose(w.roles, false, false) : "";
+    const debateBefore = named ? await this.debateLine(this.record.run_id as string) : null;
+    const rolesTold = named ? await this.choose(w.roles, false, false) : "";
+    // Other models can mean other debaters, or none: the line shown with the plan no longer holds then.
+    const debateNow = named ? await this.debateLine(this.record.run_id as string) : null;
+    const told = [rolesTold, ...(debateNow !== null && debateNow !== debateBefore ? [`${debateNow}`] : [])].filter((t) => t !== "").join("\n\n");
     const text = w.rest;
     if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${between(told)}Nothing was started yet. ${howPlan(startable)}`);
     const reply = await this.debateReply(parsePlanReply(text, this.record.questions));
@@ -598,12 +603,14 @@ export class AcpSession {
 
   /**
    * Has a spec that cannot be approved, because of what was taken out of it, written again. The research is kept. Without the saved state the pipeline does not
-   * use the old spec again; the file is only moved aside.
+   * use the old spec again; the file is only moved aside, and so is what a debate's writer wrote, which would be used again as well.
    */
   private async rewriteSpec(turn: Turn, status: StatusOutput): Promise<Reply> {
     await this.reject(status.run_id, status);
     const saved = `${osaDir(this.cwd)}/runs/${status.run_id}/resume-state.json`;
-    await rename(saved, `${saved}.refused-${randomUUID().slice(0, 8)}`);
+    const refused = `${saved}.refused-${randomUUID().slice(0, 8)}`;
+    await rename(saved, refused);
+    await setAsideWrittenSpec(this.cwd, status.run_id, `${refused}-spec`);
     return this.startSpec(turn);
   }
 
@@ -620,6 +627,9 @@ export class AcpSession {
     const review = ahead?.review ?? null;
     // The summary's line about the review was written with the spec. After roles were named since, it says what the build will do now.
     const current = review === null || !hasChoice(this.record.chosen_roles) ? summary : summary.map((l) => (l.startsWith("**Review:** ") ? `**Review:** ${describeIndependence(independenceOf(review.author, review.reviewer, classifyModel), review.author, review.reviewer)}` : l));
+    // Stopping at the approval adds to the project's memory, which the debaters read, so a spec written again after that comes with a new debate.
+    const debate = startable ? null : await discussionOfRun(this.cwd, status.run_id, this.deps);
+    const rewriteCalls = debate?.answer === "held" ? `${String(6 + debate.calls)} calls: the debate again, the spec` : "six calls: the spec";
     const L = [title, "This is the whole summary of the spec. What is in a quote bar comes from the plan and the spec, which AI tools wrote; KStack itself speaks only outside of it.", quoteSummary(current[0] === title ? current.slice(current[1] === "" ? 2 : 1) : current)];
     if (notes.length > 0) L.push(`**Notes:**\n${quote(notes.join("\n\n"))}`);
     if (risky) {
@@ -628,7 +638,7 @@ export class AcpSession {
     }
     if (startable && MARK.test(L.join())) L.push(HARMLESS_TEXT);
     L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes."));
-    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about six calls: the spec and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
+    L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about ${rewriteCalls} and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
 

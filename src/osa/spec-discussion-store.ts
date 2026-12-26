@@ -3,7 +3,7 @@
 // Every file goes through the redactor before it is written. Nothing here calls a model.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson } from "../util/redact.ts";
 import type { IgnoredField } from "./spec-discussion-schemas.ts";
@@ -13,10 +13,26 @@ export function specDiscussionDirRel(runId: string): string {
   return `runs/${runId}/spec-discussion`;
 }
 
+/** How many debater calls of a run are on file from before a stop (the writer's is not counted). Zero when there are none. Never throws. */
+export async function finishedDebateCalls(repoDir: string, runId: string): Promise<number> {
+  const names = await readdir(repoRelToAbs(repoDir, specDiscussionDirRel(runId))).catch(() => []);
+  return names.filter((n) => /^step-[123]-\w+\.d\d\.json$/.test(n)).length;
+}
+
+/** Moves the writer's saved replies of a run into `asideDir` (absolute), so that its spec is written again and not replayed. The debaters' calls stay. */
+export async function setAsideWrittenSpec(repoDir: string, runId: string, asideDir: string): Promise<void> {
+  const dir = repoRelToAbs(repoDir, specDiscussionDirRel(runId));
+  const names = (await readdir(dir).catch(() => [])).filter((n) => /^step-4-write\.[0-9a-f]+\.json$/.test(n));
+  if (names.length === 0) return;
+  await mkdir(asideDir, { recursive: true });
+  for (const n of names) await rename(`${dir}/${n}`, `${asideDir}/${n}`);
+}
+
 /** The hash a finished call is keyed by: the exact prompt text it was sent. A changed PRD, setting or earlier answer changes the prompt, so a stale file is never used. */
 export function promptHash(prompt: string): string {
-  // The spec stage's own prompt fences the research report with a random nonce; two runs of the same prompt differ only there.
-  const steady = prompt.replace(/(<<<(?:END-)?UNTRUSTED-DATA )[0-9a-f]{12}/g, "$1<nonce>");
+  // The research report is fenced with a random nonce, says when it was put together and which findings came from an earlier run's memory. A run that is carried
+  // on puts the same research together again, so these three differ though the research does not, and without this no finished call would ever be used again after a stop.
+  const steady = prompt.replace(/(<<<(?:END-)?UNTRUSTED-DATA )[0-9a-f]{12}/g, "$1<nonce>").replace(/^(Generated )\d{4}-\d\d-\d\dT[\d:.]+Z( by OSA\. )/gm, "$1<time>$2").replace(/^_Reused from an earlier run \([^\n]*\); not researched again in this run\._\n/gm, "");
   return createHash("sha256").update(steady).digest("hex");
 }
 

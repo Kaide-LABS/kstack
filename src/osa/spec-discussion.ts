@@ -217,7 +217,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   const stepLog: { step: string; calls: number; replayed: number; tokens: number; ms: number }[] = [];
   let stoppedEarly: string | null = null;
   // Which models debated, for the ledger: set once the seats are chosen.
-  let chosen: DebaterSeats = { seats: [], providers: 0, models: 0, picked: null, refusal: null, warnings: [] };
+  let chosen: DebaterSeats = { seats: [], providers: 0, models: 0, picked: null, pickedDearer: null, refusal: null, warnings: [] };
   let pickedKey: string | null = null;
   let active: number[] = [];
   /** Each debater with the model it was asked for; null = the provider's own default, which nobody named. */

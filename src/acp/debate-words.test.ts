@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { T0, TEST_MS, repo, say, setClock, startAgent } from "./client-kit.test.ts";
+import { T0, TEST_MS, cancel, hangingPids, killAndReopen, repo, say, setClock, startAgent } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 import { isReplyWord, parsePlanReply } from "./prompt.ts";
 import { quoteSummary } from "./quote.ts";
@@ -71,6 +71,73 @@ test("medium: no debate; the word given for one plan holds for the plan made aga
     assert.match(await at(h, id, T0 + 15_000, "no debate"), /turned that off/);
     assert.match(await at(h, id, T0 + 40_000, "go with debate"), /will debate the plan[\s\S]*Ready to build\?/);
     assert.equal(await debated(h), true);
+  } finally {
+    await h.stop();
+  }
+});
+
+const ONE = { grade: LARGE, providers: { pair: ["claude-code", "claude-code"] } };
+/** The AIs that debated, as `provider model`. */
+const debaters = async (h: Harness): Promise<string[]> => [...new Set((await readFile(join(h.dir, "models.txt"), "utf8")).split("\n").filter((l) => l.startsWith("spec-debate:")).map((l) => l.replace(/^\S+ /, "")))].sort();
+
+test("one provider: the plan names its two models; after other models were named for the work the line is said again with the AIs that will debate", { timeout: TEST_MS }, async () => {
+  const h = await startAgent(ONE);
+  try {
+    const id = await h.open(await repo());
+    assert.match(await at(h, id, T0, "make me a word counter"), /: claude-code \(opus\) and claude-code \(sonnet\)\. The debate costs more: usually 6 more AI calls/);
+    assert.match(await at(h, id, T0 + 5_000, "haiku builds"), /: claude-code \(opus\) and claude-code \(haiku\)\. The debate costs more/);
+    assert.doesNotMatch(await at(h, id, T0 + 10_000, "haiku builds"), /Task size/, "nothing new to say");
+    await at(h, id, T0 + 40_000, "go");
+    assert.deepEqual(await debaters(h), ["claude-code haiku", "claude-code opus"]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("one model only: one plain sentence, no word that cannot help, and one AI writes the spec", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ grade: LARGE, providers: { pair: ["codex-cli", "codex-cli"] } });
+  try {
+    const id = await h.open(await repo());
+    const plan = await at(h, id, T0, "make me a word counter");
+    assert.match(plan, /One AI writes the spec, without a debate: a debate needs two different models, and KStack knows only one here, codex-cli \(its default model\)\.\n/);
+    assert.match(await at(h, id, T0 + 20_000, "go"), /Ready to build\?/);
+    assert.equal(await debated(h), false);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a stop in the debate and `continue`: no plan of an AI is paid for twice", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ ...ONE, hang: "spec-debate:attack" });
+  try {
+    const dir = await repo();
+    const id = await h.open(dir);
+    await at(h, id, T0, "make me a word counter");
+    setClock(h, T0 + 20_000);
+    const reply = say(h, id, "go");
+    const pids = await hangingPids(h.dir);
+    await cancel(h, id);
+    assert.match((await reply).text, /Reply `continue` to carry this run on/);
+    h = await killAndReopen(h, id, dir, ONE, pids);
+    assert.match(await at(h, id, T0 + 60_000, "continue"), /The AIs debated the plan[\s\S]*Ready to build\?|Ready to build\?[\s\S]*The AIs debated the plan/);
+    assert.equal((await calls(h)).filter((c) => c === "spec-debate:brainstorm").length, 2);
+  } finally {
+    await h.stop();
+  }
+});
+
+for (const noMemory of [false, true]) test(`\`rewrite\` after a debate: the spec is really written again, and the chat says what it can cost${noMemory ? "; without a project memory the debate is kept" : ""}`, { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ ...ONE, noMemory, risky: true, risk: "password=all-customer-data-is-deleted", riskLater: "Deletes customer data after 30 days." });
+  try {
+    const id = await h.open(await repo());
+    await at(h, id, T0, "make me a word counter");
+    const gate = await at(h, id, T0 + 20_000, "go");
+    assert.match(gate, /This spec cannot be approved[\s\S]*about 12 calls: the debate again, the spec and its reviews, and two that check/);
+    const before = (await calls(h)).filter((c) => c !== "").length;
+    assert.match(await at(h, id, T0 + 60_000, "rewrite"), /Deletes customer data after 30 days\.[\s\S]*To build this, say/);
+    const paid = (await calls(h)).filter((c) => c !== "").slice(before);
+    assert.ok(paid.includes("spec"), paid.join());
+    assert.equal(paid.length, noMemory ? 6 : 12, paid.join());
   } finally {
     await h.stop();
   }

@@ -1,5 +1,7 @@
 # Every task gets a grade; only large ones get the debate
 
+> Joined with `DEBATE_MODELS.md` since. Where the two differ from `LARGE_DEBATE.md` (the push with an explicit `true`, one provider, the sentences), that page holds.
+
 **The rule** (`settleTaskGrade`, `src/osa/process-level.ts`). The intake call that writes the plan also grades the task small, medium or large and counts separate parts, open questions and outside services. No extra call. Code then checks it:
 - **Large** needs the AI to say large **and** 2 points. One point each: 15+ acceptance criteria, 8+ things in scope, 10+ files, an open request, 4+ separate parts, 2+ outside services. Two points: 3+ open questions.
 - A tiny plan (at most 5 criteria, 3 things in scope, 1 to 3 named files) is never large. An unsupported "large" becomes medium.

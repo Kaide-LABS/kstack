@@ -601,6 +601,8 @@ export interface DebaterSeats {
   readonly models: number;
   /** The second model KStack chose by itself, because the pool offered one provider with one model; null when it chose none. */
   readonly picked: Seat | null;
+  /** Whether `picked` costs more per call than every model the run uses on that provider: true, false, or null when the names do not tell (or none was picked). */
+  readonly pickedDearer: boolean | null;
   /** Non-null when the discussion must not run: its debaters would all be one and the same model and `allowSingleProvider` is false. */
   readonly refusal: string | null;
   /** Notes for the run's warnings: which model was chosen, how different the debaters are, who waits for whom. */
@@ -630,10 +632,11 @@ export function countDifferentModels(seats: readonly Seat[]): number {
 
 /**
  * A second model for a pool of one provider with one model: first a model the run already uses there, then one the person listed (`providers.models`), then
- * one KStack knows the provider serves, strongest first. Never one that is dearer than the dearest in use; a model KStack only knows of must be KNOWN not to
- * be. Null when there is none. Pure.
+ * one KStack knows the provider serves, strongest first. One that is not dearer than the dearest in use comes first; a model KStack only knows of must be KNOWN
+ * not to be. When every other model may cost more, it is the cheapest of them, because a debate is given up only when there is no second model at all (owner's
+ * decision); the person is told ({@link DebaterSeats.pickedDearer}). Null when there is none. Pure.
  */
-function secondModel(only: Seat, i: DebaterSeatsInput): Seat | null {
+function secondModel(only: Seat, i: DebaterSeatsInput): { readonly seat: Seat; readonly dearer: boolean | null } | null {
   const { provider } = only;
   const inUse = [only, ...(i.inUse ?? []).filter((s) => s.provider === provider)];
   const other = (model: string | null): model is string => {
@@ -645,12 +648,26 @@ function secondModel(only: Seat, i: DebaterSeatsInput): Seat | null {
   const model =
     inUse.map((s) => s.model).find(other) ??
     (i.listed?.[provider] ?? []).find((m) => other(m) && !dearer(m).every((d) => d === true)) ??
-    knownModels(provider).find((m) => other(m) && dearer(m).includes(false));
-  return model === undefined || model === null ? null : { provider, model };
+    knownModels(provider).find((m) => other(m) && dearer(m).includes(false)) ??
+    (i.listed?.[provider] ?? []).find(other) ??
+    knownModels(provider).findLast(other);
+  if (model === undefined || model === null) return null;
+  const costs = dearer(model);
+  const used = inUse.some((s) => s.model === model);
+  return { seat: { provider, model }, dearer: used || costs.includes(false) ? false : costs.every((d) => d === true) ? true : null };
 }
 
-const seatName = (s: Seat): string => (s.model === null ? `${s.provider} (its default model)` : `${s.provider} (${s.model})`);
-const seatNames = (seats: readonly Seat[]): string => [...new Set(seats.map(seatName))].join(" and ");
+// A model name comes from a config file, which a project can bring along, and these texts are shown as KStack's own words: nothing that could format or end a line.
+const plainModel = (model: string): string => model.replace(/[^\w./:@#[\]-]/g, "").slice(0, 80);
+const seatName = (s: Seat): string => (s.model === null ? `${s.provider} (its default model)` : `${s.provider} (${plainModel(s.model)})`);
+const joined = (names: readonly string[]): string => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) as string}`);
+const seatNames = (seats: readonly Seat[]): string => joined([...new Set(seats.map(seatName))]);
+
+/** Who debates, for the one line a person reads: `claude-code (opus) and claude-code (sonnet)`, or `2 x codex-cli (its default model)`. Pure. */
+export function describeDebaters(seats: readonly Seat[]): string {
+  const names = seats.map(seatName);
+  return joined([...new Set(names)].map((n) => (names.filter((x) => x === n).length === 1 ? n : `${String(names.filter((x) => x === n).length)} x ${n}`)));
+}
 
 /**
  * The seat of each debater. `explicit` (spec.discussion.seats) as written when it is given, else the seats of the run's pool in order; the list is used again
@@ -663,23 +680,24 @@ export function chooseDebaterSeats(i: DebaterSeatsInput): DebaterSeats {
   const written = i.explicit !== undefined && i.explicit.length > 0;
   let source = written ? (i.explicit as readonly Seat[]) : i.pool;
   const first = source[0];
-  if (first === undefined) return { seats: [], providers: 0, models: 0, picked: null, refusal: "there is no seat to put a debater on", warnings: [] };
-  const picked = !written && source.every((s) => s.provider === first.provider) && countDifferentModels(source) < 2 ? secondModel(first, i) : null;
+  if (first === undefined) return { seats: [], providers: 0, models: 0, picked: null, pickedDearer: null, refusal: "there is no AI to debate", warnings: [] };
+  const second = !written && source.every((s) => s.provider === first.provider) && countDifferentModels(source) < 2 ? secondModel(first, i) : null;
+  const picked = second?.seat ?? null;
   if (picked !== null) source = [first, picked];
   const seats = Array.from({ length: i.count }, (_, n) => source[n % source.length] as Seat);
   const providers = new Set(seats.map((s) => s.provider)).size;
   const models = countDifferentModels(seats);
   const warnings: string[] = [];
-  const result = { seats, providers, models, picked, warnings };
+  const result = { seats, providers, models, picked, pickedDearer: second?.dearer ?? null, warnings };
   if (models < 2 && !i.allowSingleProvider) {
     const why = written
-      ? `spec.discussion.seats puts every debater on the same model, ${seatNames(seats)}`
+      ? `spec.discussion.seats names only one, ${seatNames(seats)}`
       : providers > 1
-        ? `${seatNames(seats)} reach the same model`
-        : `only one model can be had, ${seatNames(seats)}, and KStack knows no second model of ${first.provider} that is sure not to cost more`;
-    return { ...result, refusal: `${why}; a discussion needs two different models, which you can name in spec.discussion.seats` };
+        ? `${seatNames(seats)} run the same one`
+        : `KStack knows only one here, ${seatNames(seats)}`;
+    return { ...result, refusal: `a debate needs two different models, and ${why}` };
   }
-  if (picked !== null) warnings.push(`KStack chose ${seatName(picked)} as the second model of the spec discussion, because this run offered only ${seatName(first)}. To choose yourself, set spec.discussion.seats.`);
+  if (picked !== null) warnings.push(`KStack chose ${seatName(picked)} as the second model of the spec discussion, because this run offered only ${seatName(first)}.${second?.dearer === true ? " It costs more per call than that one." : second?.dearer === null ? " KStack cannot tell whether it costs more per call." : ""} To choose yourself, set spec.discussion.seats.`);
   if (models < 2) {
     warnings.push(`The spec discussion's debaters are all the same model, ${seatNames(seats)} (spec.discussion.allowSingleProvider), so they differ only in what each is told to look at first.`);
   } else if (providers < 2) {

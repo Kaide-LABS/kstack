@@ -19,19 +19,15 @@ import { runSpecDiscussion } from "./spec-discussion.ts";
 import { PUSH_BLOCK, PUSH_EXAMPLE_FIELDS, PUSH_FIELD_LINES } from "./spec-discussion-push-text.ts";
 import { NOT_GIVEN, PUSH_AXES, compareMoves, type PushFields } from "./spec-discussion-push-reply.ts";
 import { estimateDiscussionTokens } from "./spec-discussion-rules.ts";
+import { promptHash } from "./spec-discussion-store.ts";
 import { buildBrainstormPrompt } from "./spec-discussion-prompts.ts";
-import { RUN_ID, brainstormJson, discussionConfig, discussionModel, harness } from "./spec-discussion-fixtures.test.ts";
+import { PUSH_FIELDS, RUN_ID, brainstormJson, discussionConfig, discussionModel, harness } from "./spec-discussion-fixtures.test.ts";
 import type { CallLogEntry, ModelOptions } from "./spec-discussion-fixtures.test.ts";
 
 type Json = Record<string, unknown>;
 
 const fields = (over: Partial<Record<keyof PushFields, unknown>> = {}): Json => ({
-  default: "one module per part",
-  banned: "a shared types file; an event bus; a config object",
-  axis: "representation",
-  move: "one plain function, 1 shared name instead of 3",
-  floor: "1 shared name cannot go lower while there are two parts",
-  firstCheck: "count the names both parts mention",
+  ...PUSH_FIELDS,
   ...over,
 });
 
@@ -341,6 +337,13 @@ test("killed after one pushed debater finished, the resumed run asks only the ot
   const off = await run({}, discussionConfig());
   const on = await run(good, pushed(), off.repoDir);
   assert.equal(brainstorms(on.model.log).length, 2, "a plan made without the push is not served to a pushed debater");
+});
+
+test("a finished call is found again although the report was put together at another time, or its findings now come from memory; other research is other research", () => {
+  const prompt = (at: string, note: string, finding: string): string => `<<<UNTRUSTED-DATA 0123456789ab kind="k">>>\nGenerated ${at} by OSA. Researched by x.\n### Docs\n${note}*Find it.*\n${finding}`;
+  const first = promptHash(prompt("2026-12-26T14:31:10.969Z", "_Reused from an earlier run (project a, 0 days old); not researched again in this run._\n", "A"));
+  assert.equal(promptHash(prompt("2026-12-27T01:02:03.004Z", "", "A")), first);
+  assert.notEqual(promptHash(prompt("2026-12-26T14:31:10.969Z", "", "B")), first);
 });
 
 // ---- cost -----------------------------------------------------------------------------------------------------------------------

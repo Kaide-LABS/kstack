@@ -1,5 +1,7 @@
 # The debate needs two models, not two providers
 
+> Joined with `TASK_GRADE.md` since. Where the two differ from `LARGE_DEBATE.md` (a dearer second model, the sentences), that page holds.
+
 **Rule.** The spec discussion runs when its debaters are at least two different models, on one provider or more. Seats you wrote are used as written. Two providers that reach the same model count as one model. If no second model can be had, or the provider refuses the one KStack added, one agent writes the spec and one line says why.
 
 **Pair on a single provider, when you wrote no seats.**

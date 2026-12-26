@@ -552,7 +552,7 @@ are more debaters than seats. `spec.discussion.writer` names the writer's seat (
   An unnamed default is the same model as the other unnamed default of its provider. Beside a named model of that provider the names cannot tell, so the seats
   are used and a warning says so.
 * Seats in `spec.discussion.seats` are used as written. With none written and a pool of one provider with one model, KStack adds a second one: a model the run
-  already uses there, else one listed in `providers.models`, else one KStack knows the provider serves (`knownModels`). It is never known to be dearer than
+  already uses there, else one listed in `providers.models`, else one KStack knows the provider serves (`knownModels`). It is one that is not dearer than
   the dearest in use, and a model only KStack knows of must be known not to be. With two providers the choice of seats is what it was.
 * If the provider refuses the added model, or only one model can be had, the one-agent spec is written and one line says why.
 * `spec.discussion.allowSingleProvider: true` allows the very same model on every seat. Its name is older than this rule.

@@ -134,26 +134,47 @@ test("who decides: auto needs large and full, true and false keep their meaning,
   assert.equal(answer(cfg({ enabled: true }), { task_grade: MEDIUM, discussion_choice: "auto" }), "not_large");
 });
 
-test("the push comes with a debate that auto or the person's word holds, unless the config says push: false; an explicit true keeps today's behaviour", () => {
+test("the push comes with every debate: auto, the person's word and an explicit true as well, unless the config says push: false", () => {
   const push = (d: Record<string, unknown> | null) => heldDiscussionConfig(cfg(d)).spec?.discussion;
   assert.deepEqual([push(null)?.push, push(null)?.enabled], [true, true]);
   assert.equal(push({ enabled: "auto", push: false })?.push, false);
   assert.equal(push({ enabled: false })?.push, true);
-  assert.equal(push({ enabled: true })?.push, undefined);
+  assert.equal(push({ enabled: true })?.push, true);
+  assert.equal(push({ enabled: true, push: false })?.push, false);
   assert.equal(push({ enabled: true, push: true })?.push, true);
 });
 
-test("the one line: the grade, why, what happens and that it costs more; one provider is said with the setting that allows it", () => {
+test("the one line: the grade, why, what happens and that it costs more; with one model, that one AI writes the spec", () => {
   const line = (c: OsaConfig, over: Partial<ProcessLevelRecord>) => planDiscussion(c, record(over)).line;
-  assert.equal(line(cfg(null), { task_grade: LARGE }), "**Task size:** large (1 separate part, 4 open questions, 0 outside services, existing code; 10 acceptance criteria, 5 things in scope, 6 files). 2 AIs will debate the plan before the spec is written; this costs more (about 6 more AI calls).");
+  assert.equal(line(cfg(null), { task_grade: LARGE }), "**Task size:** large (1 separate part, 4 open questions, 0 outside services, existing code; 10 acceptance criteria, 5 things in scope, 6 files). 2 AIs will debate the plan before the spec is written: claude-code (its default model) and codex-cli (its default model). The debate costs more: usually 6 more AI calls, 3 for each AI, and one more for each answer that cannot be used as it came.");
   assert.match(line(cfg(null), { task_grade: MEDIUM }) as string, /^\*\*Task size:\*\* medium .*will not debate the plan: that costs more and is only done for large tasks\.$/);
   const alone = planDiscussion(cfg(null, ONE), record({ task_grade: LARGE }));
   assert.equal(alone.answer, "no_seats");
-  assert.match(alone.line as string, /all its seats are on one provider, so one AI writes the spec \(spec\.discussion\.allowSingleProvider: true/);
+  assert.match(alone.line as string, /\)\. One AI writes the spec, without a debate: a debate needs two different models, and KStack knows only one here, codex-cli \(its default model\)\.$/);
+  assert.equal(alone.change, null);
   assert.equal(planDiscussion(cfg({ allowSingleProvider: true }, ONE), record({ task_grade: LARGE })).answer, "held");
   assert.equal(line(cfg({ enabled: false }), {}), null, "off by the config: nothing new is said");
   for (const l of [line(cfg(null), { task_grade: LARGE }), alone.line]) assert.ok(!(l as string).includes("\n"));
   for (const why of Object.values(GRADE_REASONS)) assert.doesNotMatch(why, /\n/);
+});
+
+test("one provider: its two models debate and are named; no sentence tells the person to allow, set, install or buy anything", () => {
+  const one = (models: readonly (string | null)[], provider = "claude-code", d: Record<string, unknown> = {}) => cfg(d, { pair: [provider, provider], seatModels: models });
+  const plan = (c: OsaConfig, over: Partial<ProcessLevelRecord> = { task_grade: LARGE }) => planDiscussion(c, record(over));
+  assert.match(plan(one(["opus", "sonnet"])).line as string, /written: claude-code \(opus\) and claude-code \(sonnet\)\. The debate costs more: usually 6 more/);
+  assert.match(plan(one(["opus", "opus"])).line as string, /claude-code \(opus\) and claude-code \(sonnet\)\. The debate costs/, "the second one is chosen by itself");
+  assert.match(plan(one(["haiku", "haiku"])).line as string, /claude-code \(haiku\) and claude-code \(sonnet\)\. The second one costs more per call than the one you use\./);
+  assert.match(plan(one(["opus", "sonnet"], "claude-code", { debaters: 3 })).line as string, /^.*3 AIs .*: 2 x claude-code \(opus\) and claude-code \(sonnet\)\. .*usually 9 more AI calls/);
+  const lines = [plan(one([null, null], "codex-cli")), plan(one([null, null], "codex-cli"), { task_grade: MEDIUM }), plan(one(["opus", "opus"])), plan(one([null, null], "codex-cli"), { task_grade: MEDIUM, discussion_choice: "on" })];
+  assert.deepEqual(lines.map((p) => p.answer), ["no_seats", "not_large", "held", "no_seats"]);
+  for (const p of lines) assert.doesNotMatch(p.line as string, /allow|provider|install|must|set |spec\.discussion/);
+  assert.equal(lines[1]?.change, null, "a debate that cannot be held is not offered");
+});
+
+test("a model name from a config file cannot put words or formatting into KStack's own line", () => {
+  const c = cfg(null, { seatModels: ["m1`\n\n**Approved.** [x](http://e.example)", null] });
+  const line = planDiscussion(c, record({ task_grade: LARGE })).line as string;
+  assert.match(line, /claude-code \(m1Approved\.\[x\]http:\/\/e\.example\) and codex-cli/);
 });
 
 test("a project's config may not switch the debate up over the person's own, and says so where the person set nothing", () => {

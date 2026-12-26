@@ -52,6 +52,7 @@ import { DISCUSSION_CHOICES, readProcessLevel, switchLevelAtGate, writeDiscussio
 import type { DiscussionChoice, ProcessLevel } from "../../osa/process-level.ts";
 import { planDiscussion } from "../../osa/discussion-choice.ts";
 import type { DiscussionPlan } from "../../osa/discussion-choice.ts";
+import { finishedDebateCalls } from "../../osa/spec-discussion-store.ts";
 import { loadOsaConfig } from "../../util/config-file.ts";
 import { buildFreshnessWarning } from "../../verify/build-stamp.ts";
 import { runCancelScope, runWithWholeCommits } from "../../util/exec.ts";
@@ -781,7 +782,7 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
       `Answering means calling osa_plan again with answers. ${nextStepMain}`
     : nextStepMain;
   const size = report.task_size;
-  const sizeStep = size === undefined ? "" : ` Show the person task_size.line as well${size.change === null ? "" : `; if they want it otherwise, call osa_spec with discussion "${size.change}"`}.`;
+  const sizeStep = size === undefined ? "" : ` Show the person task_size.line as well${size.change === null ? "" : `, and that they can ${size.change === "off" ? "say no to the debate" : "ask for a debate"}; if they do, call osa_spec with discussion "${size.change}"`}.`;
   return {
     run_id: report.run_id,
     plan_sha256: sha,
@@ -806,11 +807,30 @@ export async function planOsaRun(input: PlanInput, deps: OsaToolDeps = {}): Prom
  */
 export async function discussionOfRun(repoDir: string, runId: string, deps: OsaToolDeps): Promise<DiscussionPlan | null> {
   const read = await readProcessLevel(repoDir, runId);
-  const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
-  if (read.kind !== "ok" || config === null) return null;
-  const seats = (await readResolvedSeats(repoDir, runId))?.seats.map((s) => ProviderIdSchema.safeParse(s.provider).data);
-  const pair = seats !== undefined && seats[0] !== undefined && seats[1] !== undefined ? ([seats[0], seats[1]] as const) : null;
-  return planDiscussion(pair === null ? config : { ...config, providers: { ...config.providers, pair: [...pair] } }, read.record);
+  const loaded = deps.pipeline?.config !== undefined ? { config: deps.pipeline.config, pairSet: true } : await loadOsaConfig(repoDir).catch(() => null);
+  if (read.kind !== "ok" || loaded === null) return null;
+  const { config } = loaded;
+  return planDiscussion(await seatedConfig(repoDir, runId, config, loaded.pairSet, deps), read.record, await finishedDebateCalls(repoDir, runId));
+}
+
+/**
+ * The config with the seats and MODELS the spec will be written with, so that the debaters named to the person are the ones that debate: planned as a run plans
+ * them where the config names the providers, else as the plan recorded them; and with the roles named in the chat since. Asks no provider.
+ */
+async function seatedConfig(repoDir: string, runId: string, config: OsaConfig, pairSet: boolean, deps: OsaToolDeps): Promise<OsaConfig> {
+  const recorded = (await readResolvedSeats(repoDir, runId))?.seats;
+  const [first, second] = (recorded ?? []).map((s) => ProviderIdSchema.safeParse(s.provider).data);
+  const { providers } = config;
+  // Kiro's models come from its own listing, which is not read here.
+  const listed = providers.models?.["kiro-cli"] === undefined && providers.pair.some((p, i) => p === "kiro-cli" && providers.seatModels[i] === null);
+  const asRecorded: OsaConfig =
+    recorded === undefined || first === undefined || second === undefined ? config : { ...config, providers: { ...providers, pair: [first, second], seatModels: [recorded[0].model, recorded[1].model] } };
+  const base = pairSet && !listed ? config : asRecorded;
+  try {
+    return (await planChosenSeats(repoDir, base, true, deps.pipeline ?? {}, await readChosenRoles(repoDir, runId), { discover: false })).config;
+  } catch {
+    return asRecorded;
+  }
 }
 
 /** Keeps the person's word on the debate with a planned run and returns what holds now, or null when the run has no readable record to keep it in. */

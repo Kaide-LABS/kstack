@@ -102,7 +102,7 @@ test("with providers on one slot each, two debaters on two providers overlap; tw
   const one = await harness({ config: discussionConfig({ seats: [{ provider: "claude-code", model: "other" }, { provider: "claude-code", model: "other" }] }) });
   const refused = await runSpecDiscussion(one.input);
   assert.equal(refused.kind, "fallback");
-  assert.match((refused as DiscussionFallback).reason, /same model/);
+  assert.match((refused as DiscussionFallback).reason, /spec\.discussion\.seats names only one, claude-code \(other\)/);
   assert.equal(refused.warnings.length, 1, "one plain line");
   assert.equal(one.model.log.length, 0, "no call was made");
 
@@ -495,13 +495,13 @@ test("the second model KStack chose is refused by the provider: the one-agent sp
   }
 });
 
-test("only one model can be had: no call is made and one plain line says why; allowSingleProvider still lets it debate itself", async () => {
+test("KStack knows only one model: no call is made and one plain line says why; allowSingleProvider still lets it debate itself", async () => {
   const h = await harness({ config: oneModel({}, "codex-cli", null) });
   const out = await runSpecDiscussion(h.input);
   assert.equal(out.kind, "fallback");
   assert.equal(h.model.log.length, 0);
   assert.equal(out.warnings.length, 1);
-  assert.match(out.warnings[0] ?? "", /only one model can be had, codex-cli \(its default model\)/);
+  assert.match(out.warnings[0] ?? "", /KStack knows only one here, codex-cli \(its default model\)/);
   await written(await harness({ config: oneModel({ allowSingleProvider: true }, "codex-cli", null) }));
 });
 

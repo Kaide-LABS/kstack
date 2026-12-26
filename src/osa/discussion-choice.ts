@@ -7,6 +7,7 @@ import type { OsaConfig } from "../domain/osa-config.ts";
 import { GRADE_REASONS } from "./process-level.ts";
 import type { DiscussionChoice, ProcessLevelRecord, TaskGradeRecord } from "./process-level.ts";
 import { debaterSeatsFor } from "./debater-seats.ts";
+import { describeDebaters } from "./spec-discussion-rules.ts";
 import type { DebaterSeats } from "./spec-discussion-rules.ts";
 
 /** `auto`, `on` or `off` for this run: the person's word, else the config. */
@@ -30,6 +31,8 @@ export interface DiscussionPlan {
   readonly line: string | null;
   /** The word that would change it, for the hint each surface adds in its own way; null when no word would. */
   readonly change: "on" | "off" | null;
+  /** The AI calls a debate adds when every plan is attacked and every answer is usable the first time; 0 when none is held. */
+  readonly calls: number;
 }
 
 const count = (n: number, one: string, many: string): string => `${String(n)} ${n === 1 ? one : many}`;
@@ -53,11 +56,16 @@ export function describeGrade(g: TaskGradeRecord): string {
   return `${g.grade} (${[...(told.length > 0 ? [told.join(", ")] : []), counted.join(", "), ...(why !== "" ? [why] : [])].join("; ")})`;
 }
 
-function sentence(config: OsaConfig, answer: DiscussionPlan["answer"], mode: DiscussionChoice, refusal: string | null): string {
+/** Every call of one debater: its own plan, its attack on the next one, its defence. The writer's call is not one more: it takes the place of the one-agent spec's. */
+const CALLS_PER_DEBATER = 3;
+
+function sentence(answer: DiscussionPlan["answer"], mode: DiscussionChoice, chosen: DebaterSeats, finished: number): string {
   switch (answer) {
     case "held": {
-      const n = specDiscussionOf(config).debaters;
-      return `${String(n)} AIs will debate the plan before the spec is written; this costs more (about ${String(3 * n)} more AI calls).`;
+      const n = chosen.seats.length;
+      const dearer = chosen.picked === null || chosen.pickedDearer === false ? "" : chosen.pickedDearer === true ? " The second one costs more per call than the one you use." : " KStack cannot tell whether the second one costs more per call than the one you use.";
+      const kept = finished === 0 ? "" : ` This run has ${finished === 1 ? "1 of them" : `${String(finished)} of them`} already; what still fits is not asked again.`;
+      return `${String(n)} AIs will debate the plan before the spec is written: ${describeDebaters(chosen.seats)}.${dearer} The debate costs more: usually ${String(CALLS_PER_DEBATER * n)} more AI calls, ${String(CALLS_PER_DEBATER)} for each AI, and one more for each answer that cannot be used as it came.${kept}`;
     }
     case "off":
       return "The AIs will not debate the plan: you turned that off for this run.";
@@ -67,32 +75,33 @@ function sentence(config: OsaConfig, answer: DiscussionPlan["answer"], mode: Dis
     case "no_grade":
       return "The AIs will not debate the plan: that costs more and is only done for large tasks.";
     case "no_seats":
-      return `A debate about the plan was due, but ${refusal ?? "it has no seats"}, so one AI writes the spec.`;
+      return `One AI writes the spec, without a debate: ${chosen.refusal ?? "there is no AI to debate"}.`;
   }
 }
 
-/** Whether the discussion is held in this run. `record` null: an older run, which has no grade and is full. Pure. */
-export function planDiscussion(config: OsaConfig, record: Pick<ProcessLevelRecord, "level" | "task_grade" | "discussion_choice"> | null): DiscussionPlan {
+/**
+ * Whether the discussion is held in this run. `record` null: an older run, which has no grade and is full. `finished`: how many calls of its debate the run
+ * already has on file, for a run that is carried on. Pure.
+ */
+export function planDiscussion(config: OsaConfig, record: Pick<ProcessLevelRecord, "level" | "task_grade" | "discussion_choice"> | null, finished = 0): DiscussionPlan {
   const choice = record?.discussion_choice;
   const grade = record?.task_grade;
   const mode = discussionMode(config, choice);
-  const { refusal } = debaterSeats(config);
+  const chosen = debaterSeats(config);
+  const { refusal } = chosen;
   const wanted = mode === "on" || (mode === "auto" && grade?.grade === "large");
   const answer: DiscussionPlan["answer"] =
     mode === "off" ? "off" : record?.level === "light" ? "light" : !wanted ? (grade === undefined ? "no_grade" : "not_large") : refusal !== null ? "no_seats" : "held";
   // Off by the config alone, and an older run without a grade: nothing is said, as before the grade existed.
   const silent = (answer === "off" && choice === undefined) || (grade === undefined && choice === undefined && mode === "auto");
-  const line = silent ? null : `${grade === undefined ? "" : `**Task size:** ${describeGrade(grade)}. `}${sentence(config, answer, mode, refusal)}`;
-  return { mode, answer, grade: grade?.grade ?? null, line, change: answer === "held" ? "off" : answer === "off" || answer === "not_large" || answer === "no_grade" ? "on" : null };
+  const line = silent ? null : `${grade === undefined ? "" : `**Task size:** ${describeGrade(grade)}. `}${sentence(answer, mode, chosen, finished)}`;
+  return { mode, answer, grade: grade?.grade ?? null, line, change: answer === "held" ? "off" : refusal !== null ? null : answer === "off" || answer === "not_large" || answer === "no_grade" ? "on" : null, calls: answer === "held" ? CALLS_PER_DEBATER * chosen.seats.length : 0 };
 }
 
-/**
- * The config a held discussion runs with. An explicit `enabled: true` is passed on as it is, so its push stays what the config says. Held any other way (auto,
- * or the person's word for this run) the ambition push comes with it, unless the config says `push: false`. Pure.
- */
+/** The config a held discussion runs with: whoever decided it (auto, an explicit `true`, the person's word for this run), the ambition push comes with it, unless the config says `push: false`. Pure. */
 export function heldDiscussionConfig(config: OsaConfig): OsaConfig {
   const cfg = specDiscussionOf(config);
-  return cfg.enabled === true ? config : { ...config, spec: { ...config.spec, discussion: { ...cfg, enabled: true, push: cfg.push ?? true } } };
+  return { ...config, spec: { ...config.spec, discussion: { ...cfg, enabled: true, push: cfg.push ?? true } } };
 }
 
 /** The line of the approval summary: the grade, and what became of the debate. Null when nothing is said. Pure. */

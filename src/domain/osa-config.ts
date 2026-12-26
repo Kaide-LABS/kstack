@@ -538,7 +538,7 @@ const SpecDiscussionConfig = z.strictObject({
   debaters: z.number().int().min(2).max(4).default(2),
   /**
    * The seat of each debater, in order (a provider and optionally a model). Absent = the seats of the run's pool (`providers.pool`, else `providers.pair`) in
-   * order; when that is one provider with one model, KStack adds a second model of it that costs no more. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
+   * order; when that is one provider with one model, KStack adds a second model of it, one that costs no more where there is one. When there are fewer seats than debaters, the list is used again from the start, so two debaters then share a provider and run one after the other
    * unless the pool lets that provider run more than one call at once.
    */
   seats: z.array(RoleRefSchema).min(1).max(4).optional(),
@@ -546,8 +546,7 @@ const SpecDiscussionConfig = z.strictObject({
   writer: RoleRefSchema.optional(),
   /**
    * The ambition push (docs/osa/spec-discussion-v2.md section 5): every debater's brainstorm prompt, and no other prompt, asks for a less obvious design.
-   * No default, because what an unset value means depends on `enabled`: with `"auto"` the push comes with the discussion unless this is false; with an
-   * explicit `true` it stays off unless this is true. With `enabled: false` a push of true does nothing but a warning.
+   * No default, so that a config that does not set it parses as it did: unset, the push comes with every discussion; false switches it off. With `enabled: false` a push of true does nothing but a warning.
    */
   push: z.boolean().optional(),
   /**
