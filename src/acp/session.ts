@@ -25,7 +25,7 @@ import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
 import { UnclearedPartError } from "../osa/unstarted-parts.ts";
-import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, riskyOfPlan, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { finishedMessage, stoppedMessage } from "./end-message.ts";
 import { pastMending } from "./past-mending.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
@@ -114,6 +114,11 @@ const ROLE_NOUNS: Readonly<Record<ChatRole, string>> = { planner: "a planner", b
 const NOT_TYPED = "Nothing was started: that was not typed by you in this chat (T3 Code marked it as sent for someone else). Please type it yourself.";
 const CHANGED_SPEC = "The spec files are not the ones KStack wrote and summarised: they were changed, or cannot be read. So this spec cannot be approved, and nothing was built. Undo the change in the files and reply `continue` to see the summary again, or reply `reject`. After `reject`, `continue` writes the spec again (this uses your AI tools), and `new: ...` asks for something else.";
 const NEXT_AFTER_STOP = "Reply `continue` to carry this run on, or start your message with `new:` to leave it and ask for something else.";
+/** A build whose plan has risky assumptions asks for them each time it is carried on: then the reply that works is named at once. */
+const sayWithRisks = (text: string): string => {
+  const out = text.replace(/\b(reply |say )`continue`/gi, "$1`continue with risks`");
+  return out === text ? text : `${out}\n\nIt has to be \`with risks\` because the plan has risky assumptions: with it you accept them again.`;
+};
 const NOT_SURE = "KStack told the AI tools to stop, but could not check that every program they had started has ended. One may still run and use credits: look at your computer's list of running programs.";
 /** The refusals of startOsaBuild that a decision about the risks answers. */
 const RISKS_OPEN = /risky assumption\(s\) that remain unaccepted|^Some of the assumption decisions cannot be applied/;
@@ -294,7 +299,7 @@ export class AcpSession {
     const w = canCarryOn(status) ? readRoleWords(p.text) : null;
     let carryOn = parseContinue(p.text);
     if (w !== null && w.taken.length > 0 && (w.rest === "" || parseContinue(w.rest) !== null)) {
-      if (built) return this.note("Nothing was started: this build has begun, and it keeps who does what. Say `continue` alone to carry it on.");
+      if (built) return this.note(await this.howToContinue(status, "Nothing was started: this build has begun, and it keeps who does what. Say `continue` alone to carry it on."));
       const problem = await this.modelProblem(turn, w);
       if (problem !== null) return this.note(problem);
       const specDone = status.spec_sha256 !== null;
@@ -328,8 +333,9 @@ export class AcpSession {
         const debate = debatable ? await this.debateLine(runId) : null;
         const ended = status.report as Partial<OsaRunReport> | null;
         const instead = await pastMending(this.cwd, runId, (ended?.problems ?? []).join("\n"), ended?.exit_code ?? null);
-        if (instead !== null) return this.note(`This chat has an unfinished run. Nothing was started. ${instead}\n\n${quote(forChat(status.message))}`);
-        return this.note(`${debate === null ? "" : `${debate}\n\n`}This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
+        if (instead !== null) return this.note(`This chat has an unfinished run. Nothing was started. ${await this.howToContinue(status, instead)}\n\n${quote(forChat(status.message))}`);
+        const how = await this.howToContinue(status, `Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.`);
+        return this.note(`${debate === null ? "" : `${debate}\n\n`}This chat has an unfinished run. Nothing was started. ${how}\n\n${quote(forChat(status.message))}`);
       }
     }
     return this.newRequest(turn, { ...p, text: p.text.replace(NEW, "") }, hadBuild);
@@ -827,7 +833,7 @@ export class AcpSession {
     if ("refusal" in r && before !== specSha256) await this.save({ approved_spec_sha256: before });
     if ("refusal" in r && r.refusal.startsWith("The seats changed")) return this.refused(r.refusal, "Reply `reject`, then `continue`, and approve again: the build then uses the AI tools your config names now.");
     if ("refusal" in r && r.refusal.startsWith("The spec_sha256 does not match")) return this.refused(r.refusal, "Undo the change in the spec files and reply `continue`, or start your message with `new:` to ask for something else.");
-    if (uncleared !== null) return this.refused(uncleared, "Reply `continue` to try again.");
+    if (uncleared !== null) return this.refused(uncleared, `Reply \`${d.acceptRisks ? "continue with risks" : "continue"}\` to try again.`);
     if ("refusal" in r) return this.refused(r.refusal, RISKS_OPEN.test(r.refusal) ? `To accept every risky assumption, reply \`${withRisks}\`.` : "");
     this.offers.clear();
     await this.save({ roles_changed: false, rejected: false });
@@ -932,7 +938,7 @@ export class AcpSession {
     const canContinue = !("refusal" in status) && canCarryOn(status);
     const how = !stopped ? "The run had already ended." : `Cancelled. ${stopsInDoubt() > turn.doubt ? NOT_SURE : "The AI tools were stopped."} Work already committed stays in the folder.`;
     const debate = canContinue && !turn.run?.building && status.spec_sha256 === null && (await discussionOfRun(this.cwd, f.runId, this.deps))?.answer === "held";
-    const told = await this.say(`${how} ${canContinue ? `${NEXT_AFTER_STOP}${debate ? " To carry it on without the debate of the AIs, reply `continue without debate`." : ""}` : "This run cannot be carried on; send a new request to start again."}`);
+    const told = await this.say(`${how} ${canContinue ? `${await this.howToContinue(status, NEXT_AFTER_STOP)}${debate ? " To carry it on without the debate of the AIs, reply `continue without debate`." : ""}` : "This run cannot be carried on; send a new request to start again."}`);
     if (told) await this.save({ end_told: true });
     return cancelled;
   }
@@ -949,8 +955,19 @@ export class AcpSession {
     return `${await stoppedMessage(this.cwd, osaDir(this.cwd), status.run_id, report)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
   }
 
-  /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */
+  /** `text`, which tells the person to reply `continue`, with the word that is not refused for this run. */
+  private async howToContinue(status: StatusOutput, text: string): Promise<string> {
+    // Before the build has begun `continue` goes back to the approval, which asks for the risks itself.
+    if (status.spec_sha256 === null || !(await hasEvent(`${osaDir(this.cwd)}/runs/${status.run_id}`, "build_started"))) return text;
+    return (await riskyOfPlan(this.cwd, status.run_id).catch(() => [])).length > 0 ? sayWithRisks(text) : text;
+  }
+
   private async nextStep(status: StatusOutput, why: string): Promise<string> {
+    return this.howToContinue(status, await this.wayOn(status, why));
+  }
+
+  /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */
+  private async wayOn(status: StatusOutput, why: string): Promise<string> {
     if (!canCarryOn(status)) return "This run cannot be carried on. Send a new request to start again.";
     const out = await wayOutOf(this.cwd, status.run_id, why);
     if (out !== null) return out;

@@ -1,14 +1,14 @@
 // The end of a run that `continue` cannot mend: the chat says what helps instead (docs/osa/FIRST_BUILD_NOTES.md), also in the real `acp` process.
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { upsertPart } from "../dispatch/parts-index.ts";
 import { ExitCode } from "../domain/errors.ts";
 import { plainStop } from "../osa/pipeline.ts";
-import { approve, atGate, repo, say, startAgent } from "./client-kit.test.ts";
+import { approve, atGate, repo, repoInFolder, say, startAgent } from "./client-kit.test.ts";
 import { pastMending } from "./past-mending.ts";
 
 const RUN = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -29,6 +29,25 @@ test("two builders, and both fail for good: the chat does not send the person in
   }
 });
 
+test("a builder changes a file outside the project: the chat names it and that builder's folder, going on alone stops there again, and works once the file is gone", { timeout: 240_000 }, async () => {
+  const h = await startAgent({ parts: true, risky: true, leaves: "../left.txt" });
+  try {
+    const id = await atGate(h, (await repoInFolder()).dir);
+    for (const text of [(await approve(h, id, " with risks")).text, (await say(h, id, "continue with risks")).text]) {
+      assert.match(text, /\*\*`continue` alone cannot help here:\*\* a builder changed files outside your project's folder \(\.\.\/left\.txt\)/);
+      assert.match(text, /undo those changes in \S*p1-a\. /);
+      // The plan has risky assumptions, so a plain `continue` is refused: the word that works is named at once.
+      assert.match(text, /Then reply `continue with risks`\./);
+      assert.match(text, /because the plan has risky assumptions/);
+      assert.doesNotMatch(text, /[Rr]eply `continue`/);
+    }
+    await rm(join(h.dir, "parts", "p1-a", "left.txt"));
+    assert.match((await say(h, id, "continue with risks")).text, /## Finished/);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("each stop that going on runs into again has a step that helps, and the ones that going on can mend have none", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kstack-past-"));
   const tell = (why: string, code: number = ExitCode.RUN_HALTED): Promise<string | null> => pastMending(dir, RUN, `${DRIVER}${why}`, code);
@@ -36,6 +55,11 @@ test("each stop that going on runs into again has a step that helps, and the one
   for (const why of [
     `the parts conflict in src/a.ts. The merge was aborted. ${KEEP}`,
     `Part b changed x.ts, which is not among its declared files. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
+    // The words of parts-combine.ts.
+    `Part A has a declared path src/data that is a symlink or junction, so it is not followed. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
+    `Part B has a committed symlink (mode 120000) at src/link, under a declared folder, so it is not merged. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
+    `Part B changed ../beside.txt, which is not among its declared files. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
+    `Part A changed dist/x.js, which the main repository ignores, so merging it could overwrite a local copy. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
     "The combine record of phase 1 did not pass its check: no sidecar.",
     "Part p1-a is recorded stopped with no turn plan (it may be from an older KStack version), so it cannot be carried on. Nothing was changed.",
     "Phase 1 was built in parts and not every part finished, so the build stopped. Part p1-a failed: Part p1-a's branch does not descend from the phase base abc. Nothing was changed.",
@@ -50,6 +74,8 @@ test("each stop that going on runs into again has a step that helps, and the one
     assert.match(text, step);
     assert.match(text, /Then reply `continue`\. Or start your message with `new:`/);
   };
+  await alone(`Part A has modified tracked files, untracked files (x.txt) outside .osa, which would not be merged. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`, /left files that it did not save.*Look in the folder that builder worked in \(modified tracked files, untracked files \(x\.txt\)\)/);
+  await alone(`Part A changed ../beside.txt outside the project's folder, which would not be merged. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`, /outside your project's folder \(\.\.\/beside\.txt\).*undo those changes in the folder that builder worked in/);
   await alone("Phase 1 was built in parts, so it cannot go on one part at a time: Parallel parts are switched off in the configuration.", /KStack's reason: Parallel parts are switched off in the configuration\. Then/);
   await alone("Part p1-a was planned on codex-cli, claude-code but would now run on codex-cli, codex-cli, so it cannot be carried on. Nothing was changed.", /Set them back to codex-cli, claude-code \(now: codex-cli, codex-cli\)/);
   await alone("This build's saved seats cannot be carried on safely: osa.config.json now gives its reviewer as codex-cli, but the build started with claude-code. Start a new run.", /Set the reviewer back to claude-code in `osa\.config\.json` \(now: codex-cli\)/);

@@ -1388,6 +1388,11 @@ export async function startOsaBuild(input: BuildInput, deps: OsaToolDeps = {}): 
   }
 }
 
+/** The risky assumptions of a run's plan. A build is not started or carried on until each of them is accepted, every time. Throws when the plan cannot be read. */
+export async function riskyOfPlan(repoDir: string, runId: string): Promise<string[]> {
+  return parseBabyPrd(await readFile(draftPath(repoDir, runId), "utf8")).assumptions.filter((a) => a.risk === "risky").map((a) => a.text);
+}
+
 async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Promise<BuildOutput | { readonly refusal: string }> {
   const gate = pendingGates.get(input.run_id);
   if (gate === undefined && input.level === "light") return { refusal: "A build already under way cannot switch to light. Carry it on with level \"full\", or start a new run for light. Nothing was built." };
@@ -1459,7 +1464,7 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   }
   let risky: string[] = [];
   try {
-    risky = parseBabyPrd(await readFile(draftPath(input.repo_dir, input.run_id), "utf8")).assumptions.filter((a) => a.risk === "risky").map((a) => a.text);
+    risky = await riskyOfPlan(input.repo_dir, input.run_id);
   } catch {
     return { refusal: `The plan file for run ${input.run_id} is missing, so its risky assumptions cannot be checked. Nothing was built.` };
   }

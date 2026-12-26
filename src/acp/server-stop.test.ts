@@ -84,8 +84,10 @@ for (const [name, scenario] of CUT_OFF) {
       const typed = await say(h, id, "how is it going?");
       assert.equal((await build).stopReason, "cancelled");
       await gone(pids);
-      assert.match(typed.text, /Cancelled\. The AI tools were stopped[\s\S]*Reply `continue`[\s\S]*unfinished run\. Nothing was started/);
+      assert.match(typed.text, /Cancelled\. The AI tools were stopped[\s\S]*Reply `continue(?: with risks)?`[\s\S]*unfinished run\. Nothing was started/);
       assert.equal((await readFile(join(h.dir, "intake.txt"), "utf8")).split("=====\n").length - 1, 1, "only the first message was planned");
+      // With risky assumptions a plain `continue` is refused, so the chat names the word that is not.
+      assert.equal(/Reply `continue with risks`/.test(typed.text) && !/[Rr]eply `continue`/.test(typed.text), scenario.risky === true, typed.text);
       if (scenario.risky === true) assert.match((await say(h, id, "continue")).text, /remain unaccepted[\s\S]*`continue with risks`/);
       assert.match((await say(h, id, scenario.risky === true ? "continue with risks" : "continue")).text, /## Finished/);
       assert.ok(["a-p1.txt", "b-p1.txt"].every((f) => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").includes(f)) && execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f)));

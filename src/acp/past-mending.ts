@@ -2,6 +2,7 @@
 // that is not known here keeps "Reply `continue`": most stops (a limit, a crash, a failed turn, red tests) are mended by going on.
 
 import { readPartsIndex } from "../dispatch/parts-index.ts";
+import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { ExitCode } from "../domain/errors.ts";
 import { inline } from "./quote.ts";
 
@@ -27,6 +28,8 @@ const FOR_NOW = /\b(?:EACCES|EPERM|EBUSY|EMFILE|ENFILE|ENOSPC|EDQUOT|EROFS|EIO|E
 const FINAL: readonly (readonly [RegExp, string | ((m: RegExpExecArray) => string)])[] = [
   [/the parts conflict in ([^\n]*?)\. /, (m) => `the two builders changed the same place in different ways (${piece(m[1])}), and their work is finished, so putting it together fails each time.`],
   [/which is not among its declared files|declares a shared file|the parts must not share a file/, "a builder changed a file that was not its own, and its work is finished, so putting the work together is refused each time."],
+  [/ has (?:a declared path (\S+) that is a symlink or junction|a committed symlink \(mode 120000\) at (\S+?),)/, (m) => `a builder made a link (${piece(m[1] ?? m[2])}) where KStack expects a file or folder of its own. KStack does not follow links, and the builder's work is finished, so putting the work together is refused each time.`],
+  [/ changed ([^\n]*?), which the main repository ignores/, (m) => `a builder made a file that your project tells git to ignore (${piece(m[1])}). KStack does not put such a file into the project, because it could write over one of yours, and the builder's work is finished, so putting the work together is refused each time.`],
   [/The combine record of phase \d+ (?:could not be read|did not pass its check)/, "KStack's own notes about the joined work are damaged or incomplete, and it does not go on without them."],
   [/with no turn plan \(it may be from an older KStack version\)|the worktree registry records no base for them|parts index records \S+, which the spec no longer declares/, "the notes about the two builders do not say enough to go on safely."],
   [/Part p\d+-[a-e]\b[^\n]*?(?:its worktree is not recorded as created|'s branch does not descend from the phase base|its branch no longer contains the phase boundary|that is no longer on its branch|its build-turn ledger in its worktree is )/, "the folder a builder worked in was changed from outside, and KStack cannot tell any more what was finished there."],
@@ -45,6 +48,21 @@ const MENDABLE: readonly (readonly [RegExp, string, (m: RegExpExecArray) => stri
   [/The current branch no longer contains the commit that closed|The repository history no longer holds the commit that closed/, "your project is on another branch than the build, or its history was changed.", () => "Switch back to the branch the build was on, or undo that change."],
 ];
 
+/** Files a builder left beside its saved work: the check before joining refuses them each time, and the person can take them away. */
+const LEFT_FILES = /^Part ([A-E]) (?:has ((?:modified tracked|staged|untracked) files[^\n]*?) outside \.osa|changed ([^\n]*?) outside the project's folder), which would not be merged/m;
+async function leftFiles(repoDir: string, runId: string, why: string): Promise<string | null> {
+  // `The merge at HEAD ... was not recorded`: going on takes that merge up and looks again.
+  const m = MERGED.test(why) ? null : LEFT_FILES.exec(why.replace(/^.*?(?=Part [A-E] )/gm, ""));
+  if (m === null) return null;
+  const registry = await readWorktreeRegistry(repoDir, runId).catch(() => null);
+  const folders = (registry?.entries ?? []).filter((e) => e.part.endsWith(`-${(m[1] ?? "").toLowerCase()}`)).map((e) => e.path);
+  const folder = folders.at(-1);
+  const where = folder === undefined ? "the folder that builder worked in" : piece(folder);
+  return m[3] !== undefined
+    ? first(`a builder changed files outside your project's folder (${piece(m[3])}), and KStack does not put those into your project.`, `They are only in that builder's own copy: undo those changes in ${where}.`)
+    : first("a builder left files that it did not save with git, and KStack does not put work together while they lie there.", `Look in ${where} (${piece(m[2])}): keep a copy of what you want, then delete them or undo the changes there.`);
+}
+
 /** What helps instead of a plain `continue`, or null when going on can mend it. `why`: what KStack says stopped the run. */
 export async function pastMending(repoDir: string, runId: string, why: string, exitCode: number | null = null): Promise<string | null> {
   for (const [re, what, then] of MENDABLE) {
@@ -53,6 +71,8 @@ export async function pastMending(repoDir: string, runId: string, why: string, e
   }
   if (exitCode === ExitCode.DRIVER_START_INCOHERENT) return first("your project holds a file `BUILD_COMPLETE.md`, which says that a build is finished, and it is not from this run.", "Move that file to another place or give it another name.");
   if (FOR_NOW.test(why)) return null;
+  const left = await leftFiles(repoDir, runId, why);
+  if (left !== null) return left;
   for (const [re, what] of FINAL) {
     const m = re.exec(why);
     if (m !== null) return sure(typeof what === "string" ? what : what(m), why);

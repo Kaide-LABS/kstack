@@ -60,6 +60,8 @@ export interface FakeScenario {
   readonly defaulted?: string;
   /** Where the hanging step writes the pids of its processes, and the fakes log each intake prompt. */
   readonly dir: string;
+  /** With `parts`: the builder of the first half leaves this file behind, by its path from the project's folder. KStack saves what lies in that folder; what lies beside it stays. */
+  readonly leaves?: string;
   /** Text the first builder writes into its file. */
   readonly fileText?: string;
   /** Counts what KStack does (each process it starts, each file it writes) once the file `armed` is in `dir`, and stands still for a moment before that step. See {@link standStillAt}. */
@@ -276,6 +278,7 @@ class FakeWorld {
         written = files[0] as FileRef;
       } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
     }
+    if (part === "a" && this.s.leaves !== undefined) await writeFile(join(dir, this.s.leaves), "left behind\n");
     const after = await git(dir, "rev-parse", "HEAD");
     const fresh = this.s.fresh !== undefined;
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
