@@ -544,8 +544,15 @@ export async function resetHard(repoDir: string, rev: string, options: { readonl
   const kept = own ? null : await keepBeforeReset(repoDir, target, options.also, options.lineDir);
   if ((await projectPrefix(repoDir)) !== "") {
     await softReset(repoDir, target);
-    const restored = await git(repoDir, ["restore", `--source=${target}`, "--staged", "--worktree", "--no-recurse-submodules", "--", PROJECT_FOLDER]);
-    if (restored.exitCode !== 0) throw new InternalError(`git restore --source=${target} failed in ${repoDir}: ${restored.stderr.trim()}`, { repoDir, rev, stderr: restored.stderr });
+    const restore = async (paths: readonly string[]): Promise<void> => {
+      const restored = await git(repoDir, ["restore", `--source=${target}`, "--staged", "--worktree", "--no-recurse-submodules", "--", ...paths]);
+      if (restored.exitCode !== 0) throw new InternalError(`git restore --source=${target} failed in ${repoDir}: ${restored.stderr.trim()}`, { repoDir, rev, stderr: restored.stderr });
+    };
+    // The attribute files first, as `git reset --hard` does: they say with which line ends the others are written.
+    const attributes = await git(repoDir, ["diff", "--name-only", "--no-renames", "--relative", "-z", target, "--", ":(glob)**/.gitattributes"]);
+    const first = attributes.stdout.split("\0").filter((p) => p !== "");
+    if (first.length > 0) await restore(first.map((p) => `:(literal)${p}`));
+    await restore([PROJECT_FOLDER]);
     return kept;
   }
   const result = await git(repoDir, ["reset", "--hard", "--quiet", "--no-recurse-submodules", target]);
