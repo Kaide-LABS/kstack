@@ -240,8 +240,10 @@ git -C "the folder" checkout --no-overwrite-ignore main --
 - While a merge or rebase of yours is not finished, KStack shows no lines and says so.
 - If KStack was killed by force while it put the work of several builders together, its own merge is still open in your project. The chat then shows a line that puts it aside (`git stash push`), and one that
   brings back what you changed yourself meanwhile. The builders' work stays on their own branches, and `continue` puts it together again.
-- If you commit in your project while several builders work, the chat shows the same four lines for your commits, and one more that merges them back when the build has finished.
-- When a turn has to be done again and somebody else committed meanwhile, KStack stops instead of taking the branch back over that commit. `continue` does the turn again, on top of it.
+- If you commit in your project while several builders work, the chat shows the same four lines for your commits, and then one line for each branch that keeps commits of yours, also from an earlier stop, that merges it back when the build has finished.
+- When a turn has to be done again and somebody else committed meanwhile, KStack stops instead of taking the branch back over that commit. `continue` does the turn again, on top of it. Some AI tools may hide KStack's mark from git; their own commits then look like
+  somebody else's, and `continue` is the answer too.
+- Whatever a redo takes away from your project (also changes of yours that the turn's commit took along) is first kept under `refs/kstack/kept/`, and the warnings show the line that brings it back.
 - With several builders KStack puts their work together in your project, and refuses while there are changes of yours that are not committed. The chat then shows the line that puts them aside (`git stash`)
   and the one that brings them back after the build. If git cannot bring them back because the build changed the same files, it keeps them put aside, and the chat says what to do. In a project that is a
   subfolder of a larger repository only the project's own folder is put aside: changes beside it are not in the way and stay where they are.

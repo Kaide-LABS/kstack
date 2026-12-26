@@ -9,7 +9,9 @@ Branch `fix/after-join` from `7ec0d59`, last code commit `3d83dac`. Fake AI tool
 | **5** | The stop says what helps; the chat shows lines that keep the person's commit on a branch and bring it back. Nothing larger |
 | **6** | Honest warnings. No reset goes over a commit that KStack cannot show, from git's reflog, to be its own or an AI tool's |
 
-**Limits of 6:** an AI tool that drops `GIT_REFLOG_ACTION`, or a missing reflog, looks like a person: the build stops, nothing is lost. A commit made between the check and the reset is not covered. A run begun before this may refuse to reset its own commits.
+**Changed after this report** (see `AFTER_JOIN_REPAIR.md`): a redo also threw away uncommitted work, and the check did not see a person's commit that an AI tool had rewritten. Both are now kept under `refs/kstack/kept/` before a reset.
+
+**Limits of 6:** an AI tool that drops `GIT_REFLOG_ACTION` looks like a person: the build stops, nothing is lost. (A reflog that the settings switch off is now switched on for builds.) A commit made between the check and the reset is not covered. A run begun before this may refuse to reset its own commits.
 
 | Checks of `3d83dac` | Result |
 |---|---|
