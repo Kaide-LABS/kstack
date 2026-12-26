@@ -24,6 +24,8 @@ export type Tool = { id: string; title: string; status: string; text: string; di
 /** What one session of the client saw. */
 export class Seen {
   readonly updates: SessionUpdate[] = [];
+  /** When each of them came. */
+  readonly times: number[] = [];
   text(from = 0): string {
     return this.updates.slice(from).flatMap((u) => (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? [u.content.text] : [])).join("");
   }
@@ -97,7 +99,11 @@ export async function startAgent(scenario: Omit<FakeScenario, "dir"> = {}, optio
   };
   const permissionRequests: RequestPermissionRequest[] = [];
   const app = client({ name: "test-client" })
-    .onNotification(methods.client.session.update, ({ params }) => void seen(params.sessionId).updates.push(params.update))
+    .onNotification(methods.client.session.update, ({ params }) => {
+      const s = seen(params.sessionId);
+      s.updates.push(params.update);
+      s.times.push(Date.now());
+    })
     // The client every approval must be safe against: it says yes to everything by itself, as T3 Code does in Full access.
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
       permissionRequests.push(params);

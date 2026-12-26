@@ -12,6 +12,7 @@ import type { RawInvocationResult, TurnRequest } from "../domain/run.ts";
 import { buildProviderPreflightReport, runPreflight } from "../verify/preflight.ts";
 import { assertAdapterConformance } from "./conformance.ts";
 import { CLAUDE_EFFORT_VALUES, ClaudeCodeAdapter } from "./claude-code.ts";
+import { CLAUDE_NEWS } from "./claude-stream.ts";
 
 /** Only executor/reviewer are dispatched in V1 (PRD §6.3); no fixture needs any other archetype. */
 const V1_ARCHETYPES: readonly Archetype[] = ["executor", "reviewer"];
@@ -93,7 +94,9 @@ test("buildInvocation is pure and produces exactly the FM7/FM8-mandated flag set
     args: [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--effort",
       "low",
       "--permission-mode",
@@ -107,6 +110,7 @@ test("buildInvocation is pure and produces exactly the FM7/FM8-mandated flag set
     env: {},
     cwd: "/repo",
     stdin: "Implement PHASE_2_SPEC.md.",
+    news: CLAUDE_NEWS,
   });
 });
 
@@ -180,7 +184,7 @@ test("ClaudeCodeAdapter().preflight() against the real machine is self-consisten
 
 const SESSION_UUID = "0f8e2c1a-7b3d-4e5f-9a6b-1c2d3e4f5a6b";
 const CLAUDE_ARGV_WITHOUT_SESSION = [
-  "-p", "--output-format", "json", "--effort", "low", "--permission-mode", "bypassPermissions",
+  "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--effort", "low", "--permission-mode", "bypassPermissions",
   "--setting-sources", "project", "--strict-mcp-config", "--allowedTools", "Bash,Edit,Write,Read,Glob,Grep",
 ];
 

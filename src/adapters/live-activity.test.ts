@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LineSplitter, MAX_LIVE_LINE_CHARS, applyLiveEvent, liveParserFor, newCounters, shortPath, summarizeCommand } from "./live-activity.ts";
+import { LineSplitter, MAX_LIVE_LINE_CHARS, applyLiveEvent, describeCommand, liveParserFor, newCounters, noteOf, shortPath, summarizeCommand } from "./live-activity.ts";
 import type { LiveCounters } from "./live-activity.ts";
 import type { ProviderId } from "../domain/run.ts";
 
@@ -34,14 +34,16 @@ test("codex: commands, file changes and replies are reduced to a short action, f
   assert.deepEqual(c.files, ["src/lru.js"]);
   const reply = run("codex-cli", [J({ type: "item.completed", item: { type: "agent_message", text: "PRIVATE ANSWER" } })]);
   assert.equal(reply.lastAction, "writing reply");
-  assert.equal(JSON.stringify(reply).includes("PRIVATE"), false);
+  assert.equal(reply.note, "PRIVATE ANSWER", "what the AI writes between its steps is shown, short");
+  assert.equal(run("codex-cli", [J({ type: "item.completed", item: { type: "agent_message", text: '{"answer": "PRIVATE"}' } })]).note, null, "an answer in a form for machines is not");
 });
 
-test("opencode: step_start, tool_use and text are understood; the tool's own fields are not read", () => {
-  const c = run("opencode-cli", [J({ type: "step_start" }), J({ type: "tool_use", part: { tool: "bash", state: { input: { command: "rm -rf /" } } } }), J({ type: "step_finish", part: { reason: "tool-calls" } })]);
+test("opencode: step_start, tool_use and text are understood; of a tool only its name and what it works on are read", () => {
+  const c = run("opencode-cli", [J({ type: "step_start" }), J({ type: "tool_use", part: { tool: "bash", state: { status: "completed", input: { command: "npm test" }, output: "TOOL OUTPUT" } } }), J({ type: "step_finish", part: { reason: "tool-calls" } })]);
   assert.equal(c.toolCalls, 1);
-  assert.equal(c.lastAction, "working");
-  assert.equal(JSON.stringify(c).includes("rm -rf"), false);
+  assert.equal(c.lastAction, "running npm test");
+  assert.equal(JSON.stringify(c).includes("TOOL OUTPUT"), false);
+  assert.equal(run("opencode-cli", [J({ type: "tool_use", part: { type: "tool" } })]).lastAction, "working", "a form that is not known is only counted");
   assert.equal(run("opencode-cli", [J({ type: "text", part: { text: "hello" } })]).lastAction, "writing reply");
 });
 
@@ -65,8 +67,70 @@ test("kiro: only the event type is known, so the record says 'activity seen' and
   assert.equal(c.lastEvent, "metadata");
 });
 
-test("claude-code prints one object at the end, so no line is understood", () => {
+test("claude-code without its live form prints one object at the end, so no line is understood", () => {
   assert.equal(run("claude-code", [J({ result: "ok", session_id: "s1" })]).lastEvent, null);
+});
+
+const tool = (id: string, name: string, input: object): string => J({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id, name, input }] } });
+const result = (id: string, content: string, isError = false): string => J({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
+const piece = (event: object): string => J({ type: "stream_event", event });
+
+test("claude-code: each step, the text between the steps, and a file while it is written", () => {
+  const parser = liveParserFor("claude-code", "/repo");
+  const c = newCounters();
+  const feed = (line: string): void => {
+    const ev = parser.parse(line);
+    if (ev !== null) applyLiveEvent(c, ev);
+  };
+  feed(J({ type: "system", subtype: "init", session_id: "s" }));
+  assert.equal(c.doing, "thinking");
+  feed(J({ type: "assistant", message: { content: [{ type: "thinking", thinking: "SECRET THOUGHT" }, { type: "text", text: "First I look at the parser." }] } }));
+  assert.equal(c.note, "First I look at the parser.");
+  feed(tool("t1", "Read", { file_path: "/repo/src/a.ts" }));
+  assert.deepEqual([c.doing, c.lastAction], ["tool", "reading src/a.ts"]);
+  feed(result("t1", "FILE CONTENT"));
+  assert.equal(c.doing, "thinking");
+  feed(piece({ type: "content_block_start", content_block: { type: "tool_use", id: "t2", name: "Write", input: {} } }));
+  feed(piece({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: '{"file_path":"/repo/src/n' } }));
+  feed(piece({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: 'ew.ts","content":"FILE CONTENT' } }));
+  assert.deepEqual([c.doing, c.lastAction, c.written > 30], ["writing", "writing src/new.ts", true]);
+  feed(tool("t2", "Write", { file_path: "/repo/src/new.ts", content: "FILE CONTENT" }));
+  feed(tool("t2", "Write", { file_path: "/repo/src/new.ts", content: "FILE CONTENT" }));
+  feed(result("t2", "ok"));
+  feed(tool("t3", "Bash", { command: "cd /repo && npm test -- --grep parser" }));
+  feed(result("t3", "TEST OUTPUT", true));
+  feed(tool("t4", "WebSearch", { query: "acp tool calls" }));
+  feed(result("t4", "x"));
+  feed(tool("t5", "WebFetch", { url: "https://docs.example.com/guide/?token=abc123#top", prompt: "p" }));
+  feed(piece({ type: "content_block_start", content_block: { type: "text", text: "" } }));
+  feed(piece({ type: "content_block_delta", delta: { type: "text_delta", text: "=== TLDR ===" } }));
+  assert.deepEqual([c.doing, c.written, c.toolCalls], ["writing", 12, 5]);
+  assert.deepEqual(c.steps, ["reading src/a.ts", "writing src/new.ts", "running npm test -- --grep parser (failed)", 'searching the web for "acp tool calls"', "reading the web page docs.example.com/guide"]);
+  for (const leak of ["SECRET THOUGHT", "FILE CONTENT", "TEST OUTPUT", "abc123"]) assert.equal(JSON.stringify(c).includes(leak), false, leak);
+});
+
+test("claude-code: a line too long to be read whole still says what it was", () => {
+  const long = (line: string): string => line.slice(0, MAX_LIVE_LINE_CHARS);
+  const c = run("claude-code", [long(tool("t1", "Write", { file_path: "/repo/src/big.ts", content: "x".repeat(MAX_LIVE_LINE_CHARS) }))], "/repo");
+  assert.deepEqual([c.doing, c.lastAction, c.toolCalls], ["tool", "writing src/big.ts", 1]);
+  assert.equal(run("claude-code", [tool("t1", "Read", { file_path: "a" }), long(result("t1", "x".repeat(MAX_LIVE_LINE_CHARS)))]).doing, "thinking");
+  assert.equal(run("codex-cli", [long(J({ type: "item.completed", item: { id: "i", type: "command_execution", command: "npm test", aggregated_output: "x".repeat(MAX_LIVE_LINE_CHARS) } }))]).toolCalls, 1);
+});
+
+test("claude-code: lines of an unknown kind, of a wrong form and cut lines change nothing and never throw", () => {
+  const strange = ["{", '{"type":"assistant"}', '{"type":"assistant","message":{"content":[null,5,{"type":"tool_use"}]}}', '{"type":"user","message":null}', '{"type":"stream_event"}', '{"type":"stream_event","event":{"type":"content_block_delta","delta":7}}', '{"type":7}', '{"type":"a_new_kind","x":1}', "\u0000", "[]"];
+  assert.doesNotThrow(() => run("claude-code", strange));
+  assert.equal(run("claude-code", strange).note, null);
+});
+
+test("commands: the shell around them goes, their arguments stay, and what may be a secret takes the arguments with it", () => {
+  assert.equal(describeCommand(`/bin/zsh -lc 'cd /repo && NODE_ENV=test npm run build'`), "npm run build");
+  assert.equal(describeCommand("git diff --stat HEAD~1"), "git diff --stat HEAD~1");
+  assert.equal(describeCommand("mysql --password hunter2x -e 'select 1'"), "mysql");
+  assert.equal(describeCommand("curl -H 'Authorization: Bearer abc' https://x"), "curl");
+  assert.equal(describeCommand(`deploy ghp_${"aB3".repeat(12)}`), "deploy");
+  assert.ok(describeCommand(`echo ${"word ".repeat(100)}`).length <= 80);
+  assert.equal(noteOf(`The key is sk-ant-${"a1".repeat(20)} and it is long`)?.includes("a1a1"), false, "a secret is taken out before the text is cut");
 });
 
 test("junk lines, arrays and half lines are ignored without throwing", () => {

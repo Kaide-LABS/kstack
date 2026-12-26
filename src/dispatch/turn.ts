@@ -318,8 +318,8 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
   pushIfNonNull(chatLogWarnings, credentialWarningFor(promptEntry, req.chatLogGitignored));
 
   // Live view (read-only): the provider's streamed output is read while the turn runs. It never changes the turn; see live-turn.ts.
-  const live = startLiveTurnFromContext({ turnId: `${req.runId}/t${String(req.turnIndex)}`, role: req.archetype, part: deps.livePart ?? null, provider: deps.adapter.id, repoDir: req.repoDir });
-  let raw: RawInvocationResult;
+  const live = startLiveTurnFromContext({ turnId: `${req.runId}/t${String(req.turnIndex)}`, role: req.archetype, part: deps.livePart ?? null, provider: deps.adapter.id, repoDir: req.repoDir, model: req.modelOverride });
+  let raw: RawInvocationResult | null = null;
   try {
     raw = await spawn({
       ...(live !== null ? { onStdout: (chunk: Buffer) => live.onStdout(chunk) } : {}),
@@ -329,6 +329,7 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
       env,
       keepProjectPath: true,
       stdin: invocation.stdin,
+      ...(invocation.news !== undefined ? { news: invocation.news } : {}),
       timeoutMs: req.timeoutMs,
       // A build turn is stopped on a stall or at the hard ceiling (`timeoutMs`), not at a fixed time. A stopped turn returns early below
       // like any failed one, so the files and commits it made are left as they are.
@@ -350,11 +351,12 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
         : {}),
     });
   } finally {
-    live?.finish();
+    if (raw === null) live?.finish(false);
   }
 
   const interpreted = deps.adapter.interpretResult(raw);
   const outcome = interpreted.ok || interpreted.failure === null ? interpreted : { ...interpreted, failure: labelFailure(deps.adapter.id, interpreted.failure, raw) };
+  live?.finish(outcome.ok, outcome.failure?.message ?? null);
 
   // ---- CAPTURE POINT 2 [DET, FM15]: immediately after interpretation, before ANY return
   // (PHASE_10_SPEC.md §6.4). ----

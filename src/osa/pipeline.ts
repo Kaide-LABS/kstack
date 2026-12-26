@@ -44,6 +44,7 @@ import { resumingModelOf } from "../dispatch/turn-resume.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import { enterLiveContext } from "../dispatch/live-turn.ts";
+import { liveSuite } from "./live-suite.ts";
 import type { RunDispatchDeps, RunResult } from "../dispatch/run-loop.ts";
 import { readHandoffRecord } from "../domain/relay.ts";
 import { repositoryHasSubmodules, resolveWorktreeRoot, type RootResolution } from "../verify/worktree.ts";
@@ -2164,7 +2165,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     testPin = await approvePin(opts.repoDir, testPin, new Date());
     await events.emit("test_command_approved", { status: testPin.status });
   }
-  const runSuite = deps.runTestSuiteFn ?? selectSuiteRunner(config.tests, { onWarning: (message) => void warnings.push(message), ...(deps.remoteSuite !== undefined ? { overrides: deps.remoteSuite } : {}) });
+  const runSuite = liveSuite(deps.runTestSuiteFn ?? selectSuiteRunner(config.tests, { onWarning: (message) => void warnings.push(message), ...(deps.remoteSuite !== undefined ? { overrides: deps.remoteSuite } : {}) }), config.tests.runner === "github-actions");
   if (testPin !== null && testPin.approved) {
     await runBaseline(opts.repoDir, runId, testPin, config, events, measurements, warnings, (suiteInput) => scheduler.runTests(() => runSuite(suiteInput), config.tests.queueWaitMs));
     await noteScaledLimit(opts.repoDir, runId, testPin, warnings);

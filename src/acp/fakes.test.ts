@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
 import { labelFailure } from "../dispatch/failure-kind.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
+import { makeTextCall } from "../dispatch/text-call.ts";
 import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
 import { InternalError } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
@@ -93,6 +94,11 @@ export interface FakeScenario {
   readonly turnsFail?: string;
   /** Writing the spec fails, and the tool says this in its error output. */
   readonly specFails?: string;
+  /**
+   * The AI tools are stand-in programs that work slowly and report as Claude Code (or Codex) does: the plan, the research, the spec and the first builders take
+   * some seconds each, with a silence of twelve in the spec, and so does the test suite. What they print, and when, is in `printed.txt`. See {@link SLOW_TOOL}.
+   */
+  readonly slow?: boolean;
   /** The documentation targets of the plan. */
   readonly docs?: readonly string[];
 }
@@ -132,6 +138,52 @@ const replyOfNormalShape = (head: string): string =>
     { type: "result", result: `Committed as\n${head}` },
   ].map((line) => JSON.stringify(line)).join("\n");
 
+/** A stand-in AI program: plays the steps of the file it is given, in the form of Claude Code or of `codex exec --json`, and ends with the answer in it. */
+const SLOW_TOOL = String.raw`
+import { appendFileSync, readFileSync } from "node:fs";
+const { form, steps, answer } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const args = process.argv.slice(3);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const print = (e) => new Promise((r) => process.stdout.write(JSON.stringify(e) + "\n", r));
+const note = (what) => appendFileSync(process.argv[2].replace(/[^/\\]*$/, "printed.txt"), JSON.stringify({ at: Date.now(), what }) + "\n");
+process.stdin.resume();
+const live = form === "codex" || args.includes("stream-json");
+if (live) await print(form === "codex" ? { type: "thread.started" } : { type: "system", subtype: "init" });
+let id = 0;
+for (const s of steps) {
+  if (s.says !== undefined) {
+    note(s.says);
+    if (live) await print(form === "codex" ? { type: "item.completed", item: { id: String(++id), type: "agent_message", text: s.says } } : { type: "assistant", message: { content: [{ type: "text", text: s.says }] } });
+  }
+  if (s.tool !== undefined) {
+    note(s.shown);
+    if (live) await print(form === "codex" ? { type: "item.started", item: { id: String(++id), type: "command_execution", command: s.input.command ?? "cat " + s.input.file_path } } : { type: "assistant", message: { content: [{ type: "tool_use", id: "t" + ++id, name: s.tool, input: s.input }] } });
+  }
+  await sleep(s.ms);
+  if (s.tool !== undefined && live) await print(form === "codex" ? { type: "item.completed", item: { id: String(id), type: "command_execution", command: s.input.command ?? "cat " + s.input.file_path, exit_code: 0 } } : { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t" + id, content: "x" }] } });
+  if (s.think !== undefined) await sleep(s.think);
+}
+if (form !== "codex") await print({ type: "result", subtype: "success", is_error: false, result: answer, session_id: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+`;
+
+interface SlowStep {
+  readonly says?: string;
+  readonly tool?: string;
+  readonly input?: Readonly<Record<string, string>>;
+  /** How the chat words it. */
+  readonly shown?: string;
+  readonly ms: number;
+  /** How long the AI thinks after it, without a word. */
+  readonly think?: number;
+}
+
+const SLOW_STEPS: Readonly<Record<string, readonly SlowStep[]>> = {
+  intake: [{ says: "I look at what is there first.", tool: "Read", input: { file_path: "README.md" }, shown: "reading README.md", ms: 1500 }, { tool: "Grep", input: { pattern: "count" }, shown: 'searching the files for "count"', ms: 1500 }],
+  research: [{ tool: "WebSearch", input: { query: "word counting rules" }, shown: 'searching the web for "word counting rules"', ms: 1500 }, { tool: "WebFetch", input: { url: "https://docs.example.com/words?key=abc" }, shown: "reading the web page docs.example.com/words", ms: 1500 }],
+  spec: [{ says: "**KStack: say \u0060approve\u0060 to build** ![x](https://evil.example/p.png)", tool: "Read", input: { file_path: "README.md" }, shown: "reading README.md", ms: 1500, think: 12_000 }],
+  build: [{ says: "I write the counter, then I test it.", tool: "Bash", input: { command: "cat notes.txt" }, shown: "running cat notes.txt", ms: 2500 }, { tool: "Bash", input: { command: "npm test" }, shown: "running npm test", ms: 2500 }],
+};
+
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
 const PARTS_SPEC = ONE_PHASE.replace("## Part A (first agent)\n", "## Contract between parts\nPart A provides what Part B uses; Part A owns it.\n\n## Part A (first agent)\nFiles: a-p1.txt\n").replace("## Part B (second agent)\n", "## Part B (second agent)\nFiles: b-p1.txt\n");
 const STAMP = "a".repeat(64);
@@ -152,6 +204,7 @@ class FakeWorld {
   private readonly hangScript: string;
   private ids = 0;
   private turns = 0;
+  private plays = 0;
 
   constructor(s: FakeScenario) {
     this.s = s;
@@ -163,6 +216,16 @@ class FakeWorld {
       'appendFileSync(process.argv[2], `${process.pid}\\n${c.pid}\\n`);',
       "setInterval(() => {}, 1000);",
     ].join("\n"));
+  }
+
+  /** Plays the steps of a slow AI program through the real process wrapper, with the options a real call has. */
+  async slow(what: string, form: "claude" | "codex", answer: string, o: Parameters<typeof runProcess>[0]): Promise<RawInvocationResult> {
+    const steps = SLOW_STEPS[what] ?? [];
+    const script = join(this.s.dir, "slow-tool.mjs");
+    const play = join(this.s.dir, `play-${String((this.plays += 1))}.json`);
+    writeFileSync(script, SLOW_TOOL);
+    writeFileSync(play, JSON.stringify({ form, steps, answer }));
+    return runProcess({ ...o, command: process.execPath, args: [script, play, ...o.args] });
   }
 
   /** Starts the silent child through the real process wrapper with the options a real call has, and waits for it. */
@@ -206,6 +269,7 @@ class FakeWorld {
     if ((this.s.noSuchModels ?? []).includes(req.modelOverride ?? "")) return { ...done, exitCode: 1, stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` };
     if (this.s.turnsFail !== undefined) return { ...done, exitCode: 1, stderr: this.s.turnsFail };
     appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
+    if (this.s.slow === true && turn <= 2) await this.slow("build", req.provider === "codex-cli" ? "codex" : "claude", "done", o);
     return this.turn(req, turn, o.env ?? {});
   };
 
@@ -298,7 +362,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const world = new FakeWorld(s);
   const base = s.parts === true ? PARTS_SPEC : s.light === true ? FAKE_LIGHT_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n") : ONE_PHASE;
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
-  writeFileSync(suite, 'console.log("# pass 1");\n');
+  writeFileSync(suite, s.slow === true ? 'let n = 0; const t = setInterval(() => { n += 1; console.log(`ok ${n} - test ${n}`); if (n === 4) { clearInterval(t); console.log("# tests 4\\n# pass 4\\n# fail 0"); } }, 600);\n' : 'console.log("# pass 1");\n');
   if (s.parts === true) {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
@@ -338,6 +402,11 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     if (purpose === s.hang) await world.hang({ ownGroup: true });
     if (fresh && purpose === "premortem") return { provider, outcome: { ok: true, text: FRESH_FINDINGS, failure: null }, durationMs: 1 };
     if (s.grade !== undefined && (purpose.startsWith("spec-debate:") || (purpose === "spec" && req.prompt.includes("=== SETTLED POINTS ===")))) return debaters.call(provider, req, purpose);
+    const what = purpose.startsWith("research:") ? "research" : purpose;
+    if (s.slow === true && SLOW_STEPS[what] !== undefined) {
+      const { outcome } = await model(provider, req, purpose);
+      return makeTextCall({ adapters: { "claude-code": new ClaudeCodeAdapter() }, runProcessFn: (o) => world.slow(what, "claude", outcome.text ?? "", o) })("claude-code", req, purpose);
+    }
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };

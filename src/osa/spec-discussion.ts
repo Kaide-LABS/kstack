@@ -283,13 +283,13 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
 
   // ---- one model call, with a lease, a cancel check and a hard time limit ----
   const cancelled = (): RunCancelledError => new RunCancelledError("The run was cancelled; the spec discussion made no further call.");
-  const modelCall = async (seat: Seat, prompt: string, purpose: string): Promise<{ readonly ok: true; readonly text: string; readonly durationMs: number } | { readonly ok: false; readonly reason: string }> => {
+  const modelCall = async (seat: Seat, prompt: string, purpose: string, about: string): Promise<{ readonly ok: true; readonly text: string; readonly durationMs: number } | { readonly ok: false; readonly reason: string }> => {
     if (currentRunCancelled()) throw cancelled();
     const lease = await i.scheduler.acquire(seat.provider);
     try {
       if (currentRunCancelled()) throw cancelled();
       stats.calls += 1;
-      const pending = i.textCall(seat.provider, { prompt, cwd: i.repoDir, timeoutMs: cfg.callTimeoutMs, tier: "research-grade", webSearch: false, modelOverride: modelFor(seat) }, purpose);
+      const pending = i.textCall(seat.provider, { prompt, cwd: i.repoDir, timeoutMs: cfg.callTimeoutMs, tier: "research-grade", webSearch: false, modelOverride: modelFor(seat), about }, purpose);
       pending.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<"timeout">((resolve) => {
@@ -337,7 +337,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     let salvage: (() => Promise<Called<T>>) | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = note === null ? job.prompt : `${job.prompt}\n\n${retryNote(note, surplus === undefined ? undefined : { runId: i.runId, surplus })}`;
-      const r = await modelCall(seat, prompt, DEBATE_PURPOSES[job.step]);
+      const r = await modelCall(seat, prompt, DEBATE_PURPOSES[job.step], debaterLabel(job.debater));
       if (!r.ok) return salvage !== null ? salvage() : { ok: false, reason: r.reason };
       const parsed = job.parse(r.text);
       if (!parsed.ok) {

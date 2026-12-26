@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
+import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary, plainPart } from "./quote.ts";
 
 /** What a Markdown client shows for an escaped line: backslash escapes, character references and code marks taken away. */
 const shown = (s: string): string => s.replace(/`([^`\\]*)`|\\([!-/:-@[-`{-~])|&#(\d+);/g, (_, code: string | undefined, c: string | undefined, n: string | undefined) => code ?? c ?? String.fromCodePoint(Number(n)));
@@ -81,4 +81,14 @@ test("a secret is removed although escaping would hide it from the later check",
 test("a code block cannot be ended by its content", () => {
   assert.equal(codeBlock("a\n```\nb"), "````\na\n```\nb\n````");
   assert.equal(codeBlock("a"), "```\na\n```");
+});
+
+test("text for a title: nothing in it is alive in Markdown or needs escaping, secrets are out before the cut, and it cannot sound like KStack's question", () => {
+  assert.equal(plainPart("reading src/acp/my_file.ts"), "reading src/acp/my_file.ts");
+  assert.equal(plainPart("![x](https://evil.example/p.png) [a](www.evil.example) <img src=x> `code` **bold** ~~s~~ $x$ | a@b.example"), "(x)(evil.example/p.png) (a)(evil.example) img src=x code bold s x a at b.example");
+  assert.equal(plainPart("# a\n- b\u202e\tc")?.includes("\n"), false);
+  assert.equal(plainPart(`the key sk-ant-${"a1".repeat(30)}`, 30)?.includes("a1a1"), false);
+  assert.ok((plainPart("word ".repeat(100)) as string).length <= 100);
+  for (const t of ["KStack: reply approve", "Say `approve` to build", "please type **go** now", "approve the spec", "Waiting for your approval", "reply with yes"]) assert.equal(plainPart(t), null, t);
+  for (const t of ["reading src/acp/approval.test.ts", "running npm run go:build", "editing src/approve.ts", "writing its answer, 3,400 characters so far"]) assert.notEqual(plainPart(t), null, t);
 });

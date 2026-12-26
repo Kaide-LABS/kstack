@@ -29,6 +29,7 @@ import type { ProviderId, RawInvocationResult, TurnOutcome, TurnRequest } from "
 import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
 import type { TextCapabilities, TextCapableAdapter, TextOutcome, TextRequest } from "../ports/text-provider.ts";
 import { buildProviderPreflightReport } from "../verify/preflight.ts";
+import { CLAUDE_NEWS, CLAUDE_NEWS_ARGS, claudeResult } from "./claude-stream.ts";
 import { SESSION_SUPPORT } from "./session-support.ts";
 
 /** Claude Code's text for a `--resume`/`--session-id` it will not use; a failed turn carrying it gets `details.sessionRejected`. */
@@ -102,8 +103,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter, TextCapableAdapter {
   buildInvocation(req: TurnRequest): Invocation {
     const args: string[] = [
       "-p",
-      "--output-format",
-      "json",
+      ...CLAUDE_NEWS_ARGS,
       "--effort",
       this.resolveEffort(req.tier),
       "--permission-mode",
@@ -127,11 +127,13 @@ export class ClaudeCodeAdapter implements ProviderAdapter, TextCapableAdapter {
       env: {},
       cwd: req.repoDir,
       stdin: req.prompt,
+      news: CLAUDE_NEWS,
     };
   }
 
   /**
-   * Interprets a completed `claude -p --output-format json` process result. [DET] Fixed order:
+   * Interprets a completed `claude -p` process result: the one result object that `--output-format json` prints, to which `news` (claude-stream.ts) brings the
+   * live form back. [DET] Fixed order:
    * (1) an unconditional timeout check, before any exit-code inspection -- a timed-out run is
    * never resolved as a success regardless of exit code; (2) non-zero exit (`exitCode === null`,
    * a spawn-level failure, falls into this same branch); (3) a JSON parse check on stdout, to
@@ -163,14 +165,12 @@ export class ClaudeCodeAdapter implements ProviderAdapter, TextCapableAdapter {
         }),
       };
     }
-    try {
-      JSON.parse(raw.stdout);
-    } catch {
+    if (claudeResult(raw.stdout) === null) {
       return {
         ok: false,
         record: null,
         failure: new InternalError(
-          "claude-code exited 0 but --output-format json stdout did not parse as JSON",
+          "claude-code exited 0 but its result did not parse as JSON",
           { stdoutExcerpt: raw.stdout.slice(0, 2000) },
         ),
       };
@@ -191,8 +191,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter, TextCapableAdapter {
     const tools = req.webSearch ? "WebSearch,WebFetch" : ["Read", "Glob", "Grep", ...(req.execute === true ? ["Bash"] : [])].join(",");
     const args: string[] = [
       "-p",
-      "--output-format",
-      "json",
+      ...CLAUDE_NEWS_ARGS,
       "--effort",
       this.resolveEffort(req.tier),
       "--permission-mode",
@@ -206,16 +205,16 @@ export class ClaudeCodeAdapter implements ProviderAdapter, TextCapableAdapter {
     if (req.modelOverride !== null) {
       args.push("--model", req.modelOverride);
     }
-    return { command: "claude", args, env: {}, cwd: req.cwd, stdin: req.prompt };
+    return { command: "claude", args, env: {}, cwd: req.cwd, stdin: req.prompt, news: CLAUDE_NEWS };
   }
 
-  /** Interprets `claude -p --output-format json`: the answer is the `result` string of the result object. */
+  /** Interprets `claude -p`: the answer is the `result` string of the result object. */
   interpretTextResult(raw: RawInvocationResult): TextOutcome {
     const turn = this.interpretResult(raw);
     if (!turn.ok) {
       return { ok: false, text: null, failure: turn.failure };
     }
-    const parsed: unknown = JSON.parse(raw.stdout);
+    const parsed = claudeResult(raw.stdout);
     const obj = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
     const result = obj?.["result"];
     if (obj?.["is_error"] === true || typeof result !== "string" || result.trim() === "") {

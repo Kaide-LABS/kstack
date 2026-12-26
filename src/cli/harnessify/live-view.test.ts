@@ -22,6 +22,14 @@ const turn = (over: Partial<LiveTurnView> = {}): LiveTurnView => ({
   bytes_received: 900,
   quiet: false,
   last_event: null,
+  purpose: null,
+  about: null,
+  model: null,
+  doing: null,
+  doing_since: null,
+  written: 0,
+  steps: [],
+  note: null,
   ...over,
 });
 const writeLive = (run: FakeRun, turns: LiveTurnView[]): Promise<void> => writeFile(join(run.folder, "live-turns.json"), JSON.stringify({ schema_version: 1, updated_at: new Date().toISOString(), turns }), "utf8");

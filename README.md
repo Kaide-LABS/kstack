@@ -477,10 +477,11 @@ Part A | kiro-cli | builder | 42s | editing src/lru.js | 3 tool calls
 ```
 
 - It reads the output the provider CLI already streams while its turn runs. It only reads: it never changes, stops or restarts a turn, and if it fails the turn goes on.
-- The line shows the part (if any), the provider, the role, the time so far, what the agent is doing (`reading`, `editing`, `running`, `thinking`, `writing reply`) and the number of tool calls. Only short names and paths are shown, never prompts, file contents or command output.
+- The line shows the part (if any), the provider, the role (or, outside the build, what the call is for, such as `Writing the spec`), the time so far, what the agent is doing (`reading src/a.ts`, `running npm test`, `thinking for 40 s`), the number of tool calls and the last short text the agent wrote. A command is cut, and shown without its arguments when they may hold a secret. Prompts, file contents and command output are never shown.
+- Test runs have a line too, with the number of tests that passed or failed so far when the output tells it.
 - On a terminal the lines update in place. In a pipe or a log file a line is added only when something changed.
 - A turn with no provider output for `monitor.stallSeconds` (default 120) is marked `no output for 120 s`, and one `turn_quiet` event is logged. That is a note, not a verdict: an agent may think for a long time.
-- Codex CLI, OpenCode and Antigravity show the action and the tool-call count. Kiro CLI shows only that output is arriving and the last event type, because only its start, metadata and finish events are known. Claude Code prints its output once at the end of a turn, so it shows only the bytes received and the time of the last output.
+- Claude Code, Codex CLI, OpenCode and Antigravity show the action and the tool-call count (OpenCode when a tool has ended). A Claude Code version without `--output-format stream-json --verbose --include-partial-messages` is started again without them, and shows only the time. Kiro CLI shows only the time and the last event type, because only its start, metadata and finish events are known. Copilot CLI prints its answer once, at the end.
 - Events in `events.jsonl`: `turn_activity` (at most every 15 s per turn), `turn_quiet`, `turn_failed` (provider, reason, first line of the error) and `turn_retried` (attempt and reason). The live data is in `.osa/runs/<run-id>/live-turns.json`; `status --json` adds a `liveTurns` list while the run is running.
 
 ## Logs, exit codes

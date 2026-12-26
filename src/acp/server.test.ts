@@ -49,9 +49,12 @@ test("a full run: plan, go, approve, build; progress as a plan and tool calls wi
 
     const tools = h.seen(id).tools();
     const steps = ["Phase 1 · Builder (codex-cli)", "Phase 1 · Builder (claude-code)", "Phase 1 · Reviewer (codex-cli)"];
-    assert.deepEqual(tools.map((t) => t.title), ["Research", "Write and check the spec", ...steps.flatMap((t) => [t, `${t}: files changed`])]);
+    assert.ok(tools.every((t) => /(?:files changed|^Research|the spec| after (?:less than 1 s|\d+ s|\d+ min.*))$/.test(t.title)), "an entry that has ended says how long it took");
+    const titles = tools.map((t) => t.title.replace(/ · (?:done|passed) after .*$/, ""));
+    assert.deepEqual(titles.filter((t) => !t.startsWith("Running the tests")), ["Research", "Write and check the spec", ...steps.flatMap((t) => [t, `${t}: files changed`])]);
+    assert.ok(titles.includes("Running the tests before the build") && titles.includes("Running the tests after phase 1"), titles.join("; "));
     assert.ok(tools.every((t) => t.status === "completed"), JSON.stringify(tools.map((t) => t.history)));
-    const [diff] = (tools[3] as (typeof tools)[number]).diffs;
+    const [diff] = tools.find((t) => t.title === `${steps[0] as string}: files changed`)?.diffs ?? [];
     assert.equal(diff?.path, join(dir, "a-p1.txt"));
     assert.equal(diff?.oldText, null);
     assert.match(diff?.newText ?? "", /^a key /);
@@ -130,7 +133,7 @@ test("several builders: one entry per part, side by side, with that part's chang
     const all = h.seen(id).tools().filter((t) => t.title.includes("Part"));
     const parts = all.filter((t) => !t.title.endsWith("files changed"));
     // The parts start at the same moment, so either entry may come first.
-    assert.deepEqual(parts.map((t) => t.title).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
+    assert.deepEqual(parts.map((t) => t.title.replace(/ · done after .*$/, "")).sort(), ["Phase 1 · Part A · codex-cli", "Phase 1 · Part B · claude-code"]);
     assert.deepEqual(parts.map((t) => t.status), ["completed", "completed"]);
     const changed = (letter: string) => all.find((t) => t.title.includes(`Part ${letter}`) && t.title.endsWith("files changed"))?.diffs.map((d) => d.newText);
     assert.deepEqual([changed("A"), changed("B")], [["a text\n"], ["b text\n"]]);

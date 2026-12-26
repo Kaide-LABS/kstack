@@ -229,8 +229,10 @@ The other rules are unchanged: the reviewer's independence (roles you name are u
 ## What works
 
 - Plan, questions, changes, approval, build, review and the final report, all in the chat.
-- Progress: six stages as a checklist, and one entry per builder or reviewer turn. When several builders work at once there is one entry per part (Part A, Part B, ...), with that part's changed
-  files as diffs beside it.
+- Progress: six stages as a checklist, and one entry per AI turn from the first plan to the final check, and per test run. The title of an entry says what the AI does now ("Writing the spec · reading
+  src/a.ts"), how long it has been thinking when nothing new comes, and at the end how long it took; T3 Code shows only the title until you open the entry, which holds the last steps and the short text the AI wrote.
+  When several builders work at once there is one entry per part (Part A, Part B, ...), with that part's changed files as diffs beside it, and the checklist says what each of them does. Claude Code,
+  Codex, OpenCode and Antigravity tell what they do; Copilot and Kiro do not, so only the time is shown for them.
 - Stop: ends the AI processes and what they started, also when the app no longer reads what KStack writes. When KStack cannot be sure that everything has ended, it says so instead of "stopped". It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
   approval, it shows the same spec and asks for `approve` once more. A build with risky assumptions asks for `continue with risks`.
