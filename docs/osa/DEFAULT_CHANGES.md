@@ -1003,6 +1003,7 @@ While it builds, the chat says once why a phase is built one part after the othe
 
 - **Previous behaviour**: a lock was free at once when nobody on this computer had its process number, also when a living build in another container, or on another computer of the same name that shares the folder, had made it. On Windows a lock stayed held when a short program had the number of a killed build for a moment.
 - **New behaviour**: only a lock that is for certain from this start of this computer and from this container is free at once. Any other is held as long as its holder touches it, and at once when it is another computer's. A number that somebody had only for a moment is looked up again; then the lock is free after the same silence of 30 seconds.
+  Of two builds that find the same left-over lock at the same moment only one gets it; before, both could. A computer that slept meanwhile gives the holder its whole time to answer.
 - **Justification**: two builds must never work in one folder.
 - **Cost**: after a restart of the computer, or in a new container, a lock that was left over is free after 30 seconds, not at once.
 - **Opt-out**: none.

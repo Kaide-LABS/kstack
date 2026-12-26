@@ -2627,7 +2627,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       testsWouldNotRun: await testsWouldNotRun(opts.repoDir, runId, testPin),
       tokenCap: config.providers.maxRunTokens !== undefined,
     });
-    await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason, ...(decision.parallel ? {} : { to_person: oneAfterTheOther(phase, decision) }) });
+    // A phase that is in parts already is not built one part after the other: the build stops, and the stop says why.
+    await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason, ...(decision.parallel || inParts ? {} : { to_person: oneAfterTheOther(phase, decision) }) });
     if (!decision.parallel) {
       if (inParts) return stopInParts(phase, `Phase ${String(phase)} was built in parts, so it cannot go on one part at a time: ${decision.reason}`);
       if (!parallelReasonWarned) {
@@ -2931,7 +2932,9 @@ export function plainStop(problems: readonly string[], exitCode: number, stopRea
     case ExitCode.TURN_TIMEOUT:
       return "An AI tool took too long on a step and was stopped.";
     case ExitCode.RUN_HALTED:
-      if (problems.some((p) => p.includes("was built in parts and not every part finished"))) return "At least one builder could not finish its part, so nothing was put together. Every part is kept, and the build can be carried on.";
+      // Only a part that stopped goes on later; one that failed does not, so nothing is promised then.
+      if (problems.some((p) => p.includes("was built in parts and not every part finished"))) return `At least one builder could not finish its part, so nothing was put together. Every part is kept${problems.some((p) => p.includes("The unfinished part resumes from its own record")) ? ", and the build can be carried on" : ""}.`;
+      if (problems.some((p) => p.includes("was built in parts, so it cannot go on one part at a time"))) return "Two builders had begun this phase at the same time, and KStack cannot use two builders now, so it stopped. Every part is kept.";
       return "One of the AI tools stopped the build on purpose and said it should not continue.";
     case ExitCode.LOOPR_ARTIFACT_BYPASSED:
       return "An AI tool did not actually read the plan it was given, or did not produce the next plan, so the stage was rejected.";

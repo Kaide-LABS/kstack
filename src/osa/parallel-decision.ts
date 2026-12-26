@@ -159,8 +159,10 @@ function notSplitByPlan(phase: number, specMd: string, splitReason: string): Par
 export function oneAfterTheOther(phase: number, decision: Extract<ParallelDecision, { parallel: false }>): string {
   if (decision.toPerson !== undefined) return decision.toPerson;
   const start = `Phase ${String(phase)} is built one part after the other, not two parts at the same time`;
-  const m = /^Parallel parts are not used(?: (because|on)|:) ([\s\S]*)$/.exec(decision.reason);
-  if (m === null) return `${start}. ${decision.reason}`;
+  // The "gate" is a word of KStack's own code: the person knows it as the safety check.
+  const reason = decision.reason.replace("the parallel-parts gate record", "the record of the safety check for two builders").replaceAll("the parallel-parts gate", "the safety check for two builders");
+  const m = /^Parallel parts are not used(?: (because|on)|:) ([\s\S]*)$/.exec(reason);
+  if (m === null) return `${start}. ${reason}`;
   const why = m[2] as string;
   return m[1] === "because" ? `${start}, because ${why}` : m[1] === "on" ? `${start}, because this is ${why}` : `${start}. ${why}`;
 }

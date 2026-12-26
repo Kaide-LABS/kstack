@@ -15,6 +15,7 @@ import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
 import { partsIndexPath, worktreeRegistryPath, combinePath, handoffPath } from "../util/paths.ts";
+import { upsertPart } from "../dispatch/parts-index.ts";
 import { InternalError } from "../domain/errors.ts";
 import type { FileRef, HandoffRecord } from "../domain/relay.ts";
 import type { BabyPrd } from "../domain/intake.ts";
@@ -431,8 +432,9 @@ function fakeDispatch(repoDir: string): NonNullable<OsaDeps["drive"]> {
   };
 }
 
-async function gatedRun(gateRecord: ParallelGate | null, gateText: string | null = null): Promise<{ report: OsaRunReport; repo: string; events: MemoryEventSink }> {
+async function gatedRun(gateRecord: ParallelGate | null, gateText: string | null = null, before?: (repo: string) => Promise<void>): Promise<{ report: OsaRunReport; repo: string; events: MemoryEventSink }> {
   const repo = await tempGitRepo();
+  await before?.(repo);
   await setGate(gateRecord, gateText);
   const events = new MemoryEventSink(RUN_ID);
   const model = fakeModel({ prd: samplePrd({ risky: false }) });
@@ -472,11 +474,23 @@ for (const [label, gateRecord, gateText, reason] of [
     assert.ok(decided.every((e) => e.data["parallel"] === false));
     // The chat says it while the phase is built.
     assert.match(String(decided[0]?.data["to_person"]), /^Phase \d+ is built one part after the other, not two parts at the same time/);
-    assert.ok(String(decided[0]?.data["to_person"]).includes(reason), String(decided[0]?.data["to_person"]));
+    const said = String(decided[0]?.data["to_person"]);
+    assert.ok(said.includes(reason.replace("the parallel-parts gate record", "the record of the safety check for two builders").replace("the parallel-parts gate", "the safety check for two builders")), said);
+    assert.doesNotMatch(said, /parallel-parts|gate/, "no word of KStack's own code");
     assert.equal(existsSync(worktreeRegistryPath(run.repo, RUN_ID)), false, "no worktree registry");
     assert.equal(existsSync(partsIndexPath(run.repo, RUN_ID)), false, "no parts.json");
   });
 }
+
+test("a phase that two builders began, and two builders are not allowed any more: the build stops, and the chat does not say that it is built one part after the other", async () => {
+  const part = { phase: 1, part: "A" as const, name: "p1-a", phase_run_id: "11111111-1111-4111-8111-111111111111", state: "pending" as const, updated_at: "2026-12-01T10:00:00.000Z" };
+  const run = await gatedRun(null, null, (repo) => upsertPart(repo, RUN_ID, part).then(() => undefined));
+  assert.equal(run.report.ok, false);
+  assert.match(run.report.problems.join("\n"), /was built in parts, so it cannot go on one part at a time/);
+  const decided = run.events.events.filter((e) => e.event === "parallel_decided");
+  assert.equal(decided.length, 1);
+  assert.equal(decided[0]?.data["to_person"], undefined);
+});
 
 test("parallel parts enabled with a passed gate, but a spec without Files lines: the phase is built one part at a time, with the reason", async () => {
   const run = await buildWith(FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n"), true, passedGate());

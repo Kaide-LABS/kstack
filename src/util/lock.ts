@@ -100,9 +100,12 @@ async function staysSilent(lockPath: string, ms: number): Promise<boolean> {
   const first = await touched();
   // A lock that cannot be read (a network folder that is away) says nothing about its holder.
   if (first === null) return false;
-  for (const from = performance.now(); performance.now() - from < ms; ) {
+  // A computer that slept between two looks slept for its holder too (on Windows this clock goes on meanwhile), so one look never counts for much time.
+  for (let silent = 0; silent < ms; ) {
+    const from = performance.now();
     await new Promise((r) => setTimeout(r, 250));
     if ((await touched()) !== first) return false;
+    silent += Math.min(performance.now() - from, 1_000);
   }
   return true;
 }
@@ -192,8 +195,10 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
 export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeFn = defaultKillProbe, silentMs = LOCK_SILENT_MS): Promise<void> {
   let raw = await readLock(lockPath);
   // Its maker may be writing it at this moment.
+  let madeAt: number | null = null;
   if (raw !== null && parseLockInfo(raw) === null) {
     await new Promise((r) => setTimeout(r, 1_000));
+    madeAt = await mtimeOf(lockPath);
     raw = await readLock(lockPath);
   }
   // Disappeared since the EEXIST -- nothing to reclaim; retry the create.
@@ -225,13 +230,14 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     const otherStart = fromAnotherStart(parsed);
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
     const fromHere = numberIsFromHere(parsed);
+    let same: boolean | null = null;
     if (otherStart) {
       if (!ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
       else if (liveness === "dead") liveness = "alive";
     } else if (liveness === "dead") {
       if (!fromHere && !(await staysSilent(lockPath, silentMs))) liveness = "alive";
     } else if (liveness === "alive" && parsed.born !== undefined) {
-      let same = await beganAt(parsed.pid, parsed.born);
+      same = await beganAt(parsed.pid, parsed.born);
       // The system cannot tell the start of a program that ended while it was asked. On Windows such a short one (a `git` command) often has the number of a
       // build that was killed a moment ago. When the number is free at a later look, its holder is gone, if the number is one of here at all.
       let free = false;
@@ -245,7 +251,8 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
-          (!fromHere ? ` It may be a build on another computer or container that is also called "${localHost}". If that build is gone, delete ${lockPath} by hand.` : ""),
+          // Its process was found here: then it is no other computer's, although the clock was set since.
+          (!fromHere && same !== true ? ` It may be a build on another computer or container that is also called "${localHost}". If that build is gone, delete ${lockPath} by hand.` : ""),
         { holderPid: parsed.pid, acquiredAt: parsed.acquiredAt, lockPath, reason: "holder-alive" },
       );
     }
@@ -273,8 +280,12 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     throw new LockHeldError(`Another process is taking over the run lock at ${lockPath} at this moment. Try again. If this message stays, delete ${taking} by hand.`, { lockPath });
   }
   try {
+    const madeAtNow = await mtimeOf(lockPath);
     const now = await readLock(lockPath);
-    if (now !== null && now !== raw) throw new LockHeldError(`Run lock at ${lockPath} was re-acquired by another process during reclaim.`, { lockPath });
+    // Another one took it away already. Nothing is unlinked: the next holder may make its lock at this very moment.
+    if (now === null) return;
+    // Two locks that nobody has written into yet have the same text, so for a corrupt one its time is compared too.
+    if (now !== raw || (parsed === null && madeAtNow !== madeAt)) throw new LockHeldError(`Run lock at ${lockPath} was re-acquired by another process during reclaim.`, { lockPath });
     await removeFile(lockPath);
   } finally {
     await removeFile(taking);
@@ -289,6 +300,10 @@ async function readLock(lockPath: string): Promise<string | null> {
     if (isNodeError(err) && err.code === "ENOENT") return null;
     throw new InternalError(`Failed to read lock file ${lockPath}: ${err instanceof Error ? err.message : String(err)}`, { lockPath });
   }
+}
+
+async function mtimeOf(path: string): Promise<number | null> {
+  return stat(path).then((s) => s.mtimeMs, () => null);
 }
 
 /** Unlinks a lock file. Absent is not an error. */

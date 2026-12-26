@@ -12,10 +12,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, uptime } from "node:os";
 import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import type { KillProbeFn } from "./lock.ts";
 import {
@@ -569,4 +571,94 @@ test("a lock that cannot be read the whole time says nothing about its holder", 
   await assert.rejects(reclaimIfStaleOrThrow(lockPath, goesAway, 500), LockHeldError);
   await new Promise((r) => setTimeout(r, 900));
   assert.deepEqual(await readRunLock(dir), lock);
+});
+
+// ---- two builds that find the same dead lock, a clock that is set, a computer that sleeps ----
+
+/** Runs `then` each time the lock was read while somebody takes it over, before the reader gets the answer. */
+function afterLookOfTaker(t: { after: (fn: () => void) => void }, lockPath: string, then: () => void): void {
+  const real = fsPromises.readFile;
+  const put = (fn: typeof real): void => {
+    fsPromises.readFile = fn;
+    syncBuiltinESMExports();
+  };
+  put((async (...args: Parameters<typeof real>) => {
+    try {
+      return await real(...args);
+    } finally {
+      if (args[0] === lockPath && existsSync(`${lockPath}.taking`)) then();
+    }
+  }) as typeof real);
+  t.after(() => put(real));
+}
+
+test("two builds that find the same dead lock: the later one does not take away the lock that the earlier one makes at that moment", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const lockPath = runLockPath(dir);
+  const mine = JSON.stringify({ ...(await placeOfNow(dir)), pid: process.pid, runId: randomUUID() });
+  await writeLockFile(dir, { ...(await placeOfNow(dir)), pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), born: "1" });
+  // The earlier build has taken the dead lock away before the later one looks again, and makes its own just after that look.
+  afterLookOfTaker(t, lockPath, () => writeFileSync(lockPath, mine));
+  const goneMeanwhile: KillProbeFn = (pid, signal) => {
+    unlinkSync(lockPath);
+    nobody(pid, signal);
+  };
+  await reclaimIfStaleOrThrow(lockPath, goneMeanwhile, 100);
+  assert.equal(await readFile(lockPath, "utf8"), mine);
+});
+
+test("an empty lock file that a killed build left is free, and one that another build is just making is not", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const lockPath = runLockPath(dir);
+  await mkdir(osaDir(dir), { recursive: true });
+  const leave = async (): Promise<void> => {
+    await writeFile(lockPath, "");
+    await utimes(lockPath, new Date(0), new Date(0));
+  };
+  await leave();
+  await reclaimIfStaleOrThrow(lockPath);
+  assert.equal(existsSync(lockPath), false);
+  // Judged as left over; then the other build replaces it by its own, which is still empty.
+  await leave();
+  const real = fsPromises.open;
+  const put = (fn: typeof real): void => {
+    fsPromises.open = fn;
+    syncBuiltinESMExports();
+  };
+  t.after(() => put(real));
+  put((async (...args: Parameters<typeof real>) => {
+    if (args[0] === `${lockPath}.taking`) {
+      unlinkSync(lockPath);
+      writeFileSync(lockPath, "");
+    }
+    return real(...args);
+  }) as typeof real);
+  await assert.rejects(reclaimIfStaleOrThrow(lockPath), LockHeldError);
+  assert.equal(existsSync(lockPath), true);
+});
+
+test("a clock that is set while a build runs: its lock stays held, and nobody is told to delete it as another computer's", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await acquireRunLock(dir, randomUUID());
+  const now = Date.now;
+  for (const minutes of [5, -5]) {
+    t.mock.method(Date, "now", () => now() + minutes * 60_000);
+    await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100), (err: unknown) => err instanceof LockHeldError && !/another computer|by hand/.test(err.message));
+    t.mock.restoreAll();
+  }
+  await rm(runLockPath(dir));
+});
+
+test("a computer that slept while a build waited: the holder gets the whole time to touch its lock after it woke up", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await writeLockFile(dir, { ...(await placeOfNow(dir)), pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), born: "1", pidSpace: "pid:[1]", bootId: "x", uptime: uptime() + 3_600, acquiredAt: new Date(0).toISOString() });
+  const real = performance.now.bind(performance);
+  const began = real();
+  t.mock.method(performance, "now", () => real() + (real() - began > 100 ? 3_600_000 : 0));
+  setTimeout(() => void utimes(runLockPath(dir), new Date(), new Date()), 1_000);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 5_000), LockHeldError);
 });

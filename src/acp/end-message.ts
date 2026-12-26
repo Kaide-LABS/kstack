@@ -24,8 +24,8 @@ const after = (warnings: readonly string[], words: string): string[] => warnings
 
 /** What happened to the person's own files and commits, in full. */
 const ownWork = (report: OsaRunReport): string[] => report.warnings.flatMap((w) => aboutOwnWork("note", w) ?? []).map((w) => withCommands(forChat(w)));
-/** The common tests of two builders' halves that were made weaker or switched off. */
-const joinedTests = (report: OsaRunReport): string[] => report.warnings.flatMap((w) => aboutJoinedTests("note", w) ?? []).map((w) => inline(forChat(w)));
+/** The common tests of two builders' halves that were made weaker or switched off. The same sentence about two phases is said once. */
+const joinedTests = (report: OsaRunReport): string[] => [...new Set(report.warnings.flatMap((w) => aboutJoinedTests("note", w) ?? []).map((w) => inline(forChat(w))))];
 const attentionList = (items: readonly string[]): string[] => (items.length === 0 ? [] : [`**What needs your attention:**\n${items.map((a) => `- ${a.replaceAll("\n", "\n  ")}`).join("\n")}`]);
 
 function needsAttention(report: OsaRunReport): string[] {

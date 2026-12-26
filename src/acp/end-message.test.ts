@@ -15,9 +15,12 @@ const report = (over: Partial<OsaRunReport>): OsaRunReport =>
   ({ ok: true, exit_code: 0, run_id: RUN, stage: "done", prd_path: null, assumptions: { risky: [], safe: [] }, research: null, spec: null, build: null, application: null, summary_path: null, warnings: [], problems: [], tests: { state: "passed", reason: null }, ...over }) as unknown as OsaRunReport;
 
 async function project(readme?: string): Promise<{ dir: string; finished: (over?: Partial<OsaRunReport>) => Promise<string>; stopped: (over: Partial<OsaRunReport>) => Promise<string> }> {
-  const dir = await mkdtemp(join(tmpdir(), "kstack-end-"));
+  // The message names this folder, and its random part can hold any letters ("npm" was seen). It holds the words the checks look for on purpose, and the
+  // checks get the message without it.
+  const dir = await mkdtemp(join(tmpdir(), "kstack-end-npm-README-"));
+  const seen = (message: string): string => message.replaceAll(dir, "PROJECT-FOLDER");
   if (readme !== undefined) await writeFile(join(dir, "README.md"), readme);
-  return { dir, finished: (over = {}) => finishedMessage(dir, join(dir, ".osa"), RUN, report(over)), stopped: (over) => stoppedMessage(dir, join(dir, ".osa"), RUN, report({ ok: false, exit_code: 11, ...over })) };
+  return { dir, finished: (over = {}) => finishedMessage(dir, join(dir, ".osa"), RUN, report(over)).then(seen), stopped: (over) => stoppedMessage(dir, join(dir, ".osa"), RUN, report({ ok: false, exit_code: 11, ...over })).then(seen) };
 }
 
 const BACK = 'git -C "/tmp/a b" cherry-pick --no-commit -m 1 refs/kstack/kept/20261226-120613-7f1d30a080';
@@ -72,4 +75,20 @@ test("two builders: a common test that was made weaker or that nobody wrote is i
   assert.match(edited, /because README\.md changed after the build had stopped, so that change may be yours/);
   assert.doesNotMatch(edited, /on purpose|runDispatch/);
   assert.match(await p.stopped({ problems: ["Phase 1's own runDispatch() call did not complete successfully: Phase 1 was built in parts and not every part finished, so the build stopped at 1dde1155439c."] }), /At least one builder could not finish its part/);
+});
+
+test("two builders: the same sentence about two phases is said once, and a stop promises only what is true", async () => {
+  const p = await project();
+  const off = "A builder wrote a test for the time after joining with a line that switches it off, so a green test run says nothing about it. The reviewer was told to look at it.";
+  assert.equal((await p.finished({ warnings: [`phase 1: ${off}`, `phase 2: ${off}`] })).match(/A builder wrote a test/g)?.length, 1);
+  const stop = (why: string): Promise<string> => p.stopped({ problems: [`Phase 1's own runDispatch() call did not complete successfully: ${why}.`] });
+  const halted = "Phase 1 was built in parts and not every part finished, so the build stopped with every part kept and nothing combined.";
+  assert.match(await stop(`${halted} The unfinished part resumes from its own record when the build is carried on.`), /Every part is kept, and the build can be carried on\./);
+  // A part that failed is never run again.
+  const failed = await stop(`${halted} Part p1-b failed: exit 1. Its worktree /w is kept; the other parts were not undone and nothing was merged.`);
+  assert.match(failed, /Every part is kept\./);
+  assert.doesNotMatch(failed, /can be carried on/);
+  const off2 = await stop("Phase 1 was built in parts, so it cannot go on one part at a time: Parallel parts are switched off in the configuration.");
+  assert.match(off2, /cannot use two builders now, so it stopped/);
+  assert.doesNotMatch(off2, /on purpose/);
 });
