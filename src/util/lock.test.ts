@@ -12,7 +12,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, uptime } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -49,7 +49,7 @@ function killProbeFailingWith(code: string): KillProbeFn {
 /** Writes a lock file directly, bypassing acquireRunLock, so its `host`/`pid` can be chosen freely. */
 async function writeLockFile(
   dir: string,
-  info: { pid: number; runId: string; host: string; acquiredAt: string; bootId?: string; uptime?: number; born?: string },
+  info: { pid: number; runId: string; host: string; acquiredAt: string; bootId?: string; uptime?: number; pidSpace?: string; born?: string },
 ): Promise<void> {
   await mkdir(osaDir(dir), { recursive: true });
   await writeFile(runLockPath(dir), JSON.stringify(info, null, 2) + "\n", "utf8");
@@ -444,6 +444,7 @@ test("the lock file on disk matches the LockInfo shape", async () => {
       "born",
       "host",
       "pid",
+      ...(process.platform === "linux" ? ["pidSpace"] : []),
       "runId",
       "uptime",
     ]);
@@ -470,4 +471,100 @@ test("a lock whose number another program has now is taken over once nobody touc
   // An old lock does not say when its holder began: the process number decides, as before.
   await writeLockFile(dir, holder);
   await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100), LockHeldError);
+});
+
+// ---- a number that somebody had for a moment, and a number that means nothing here ----
+
+/** What a lock of this process, made now, says about its computer and container. */
+async function placeOfNow(dir: string): Promise<{ host: string; acquiredAt: string; uptime: number; bootId?: string; pidSpace?: string }> {
+  const { pid: _pid, runId, born: _born, uptime: up, ...place } = await acquireRunLock(dir, randomUUID());
+  await releaseRunLock(dir, runId);
+  return { ...place, uptime: up as number };
+}
+const nobody = killProbeFailingWith("ESRCH");
+/** Somebody has the number at the first `looks` looks, and nobody later. */
+const passingBy = (looks: number): KillProbeFn => {
+  let asked = 0;
+  return (pid, signal) => (++asked <= looks ? undefined : nobody(pid, signal));
+};
+/** Touches the lock as a holder at work does, until the returned function is called. */
+function holderAtWork(dir: string): () => void {
+  const beat = setInterval(() => void utimes(runLockPath(dir), new Date(), new Date()).catch(() => undefined), 50);
+  return () => clearInterval(beat);
+}
+
+test("a lock whose number a short-lived program had for a moment is free once nobody has the number; a number that stays in use, by a program the system says nothing about, keeps it", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  // No program can have this number, so the system never tells when it began: the case of Windows, where it ended while the system was asked.
+  const left = { ...(await placeOfNow(dir)), pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), born: "1" };
+  for (const looks of [1, 2]) {
+    await writeLockFile(dir, left);
+    await reclaimIfStaleOrThrow(runLockPath(dir), passingBy(looks), 300);
+    assert.equal(await readRunLock(dir), null);
+  }
+  await writeLockFile(dir, left);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), () => undefined, 300), LockHeldError);
+  // Somebody touches it: the number was never one of here.
+  const stop = holderAtWork(dir);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), passingBy(1), 2_000), LockHeldError);
+  stop();
+  assert.deepEqual(await readRunLock(dir), left);
+});
+
+test("that nobody has the number here does not free the lock of a build at work in another container, or on another computer of the same name", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const here = { ...(await placeOfNow(dir)), pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), born: "1" };
+  const look = (probe: KillProbeFn, ms: number): Promise<void> => reclaimIfStaleOrThrow(runLockPath(dir), probe, ms);
+  const { bootId: _bootId, pidSpace: _pidSpace, ...noNames } = here;
+  const elsewhere = {
+    "another container of this computer": { ...here, pidSpace: "pid:[1]" },
+    // Its lock names what ours does not, or the other way round: Windows and its Linux share the folder and the name.
+    "another system on this computer": process.platform === "linux" ? noNames : { ...here, bootId: "linux", pidSpace: "pid:[1]" },
+    "another computer, by when it was started": { ...here, uptime: Math.max(0, here.uptime - 3_600), acquiredAt: new Date(Date.now() + 3_600_000).toISOString() },
+  };
+  for (const [which, lock] of Object.entries(elsewhere)) {
+    await writeLockFile(dir, lock);
+    for (const probe of [nobody, passingBy(1)]) {
+      const stop = holderAtWork(dir);
+      await assert.rejects(look(probe, 2_000), (err: unknown) => err instanceof LockHeldError && err.message.includes("another computer or container"), which);
+      stop();
+    }
+    assert.deepEqual(await readRunLock(dir), lock, which);
+    await new Promise((r) => setTimeout(r, 100));
+    await look(nobody, 300);
+    assert.equal(await readRunLock(dir), null, `${which}: its holder is gone`);
+  }
+  // Another computer that was started while this one ran: held at once, also when nobody here has the number, and also when somebody had it for a moment.
+  await writeLockFile(dir, { ...here, bootId: "another-computer", uptime: here.uptime + 3_600 });
+  for (const probe of [nobody, passingBy(1)]) await assert.rejects(look(probe, 100), LockHeldError);
+  // From here: no waiting, as before.
+  await writeLockFile(dir, here);
+  const from = performance.now();
+  await look(nobody, 60_000);
+  assert.ok(performance.now() - from < 30_000);
+});
+
+test("a lock that cannot be read the whole time says nothing about its holder", async (t) => {
+  const dir = await freshRepoDir();
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const lockPath = runLockPath(dir);
+  const lock = { ...(await placeOfNow(dir)), pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), born: "1", pidSpace: "pid:[1]", bootId: "x", uptime: uptime() + 3_600, acquiredAt: new Date(0).toISOString() };
+  await writeLockFile(dir, lock);
+  // The network folder goes away just after the first look: here the name leads to a folder, which cannot be read as a file.
+  const aside = `${lockPath}.aside`;
+  const goesAway: KillProbeFn = (pid, signal) => {
+    renameSync(lockPath, aside);
+    mkdirSync(lockPath);
+    nobody(pid, signal);
+  };
+  const back = setTimeout(() => {
+    rmdirSync(lockPath);
+    renameSync(aside, lockPath);
+  }, 700);
+  t.after(() => clearTimeout(back));
+  await assert.rejects(reclaimIfStaleOrThrow(lockPath, goesAway, 500), LockHeldError);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.deepEqual(await readRunLock(dir), lock);
 });
