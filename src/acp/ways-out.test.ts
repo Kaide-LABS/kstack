@@ -40,7 +40,7 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       if (parts) await until("the other builder is done", () => ["a", "b"].every((p) => existsSync(join(h.dir, "parts", `p1-${p}`, `${p}-p1.txt`))));
       h = await killAndReopen(h, id, dir, { parts }, pids);
       // In a folder of its own a builder's commit is known by KStack's mark, and the build goes on by itself (the next test). Some AI tools hide the mark: so here.
-      if (parts) for (const p of cutOff(h.dir)) git(p, "commit", "-q", "--amend", "--no-edit");
+      if (parts) for (const p of cutOff(h.dir)) git(p, "commit", "-q", "--amend", "-m", `${git(p, "log", "-1", "--format=%s").trim()} without the mark`);
       await appendFile(join(dir, "mine.md"), "my own edit\n");
       await writeFile(join(dir, "new.md"), "my new file\n");
       const refused = (await say(h, id, "continue")).text;
@@ -73,7 +73,8 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       // Builders in folders of their own are put together in the project, which must hold no unsaved changes then.
       if (parts) {
         const [aside, back] = [...last.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
-        execSync(aside as string, { stdio: "ignore" });
+        assert.ok(aside !== undefined, last);
+        execSync(aside, { stdio: "ignore" });
         last = (await say(h, id, "continue")).text;
         execSync(back as string, { stdio: "ignore" });
       }
