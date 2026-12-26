@@ -41,7 +41,13 @@ test("a feature that speaks of models, and quoted or pasted text, name no role",
 });
 
 test("a name KStack does not know, two names for one job, and a clause it cannot read are never a silent choice", () => {
-  for (const t of ["use zeus for the reviewer", "use hauku for builder", "use haiku or sonnet for the builder", "haiku builds, opus builds"]) assert.equal(readRoleWords(t).unknown.length, 1, t);
+  for (const t of ["use llama for the reviewer", "opus 9 turbo builds", "use haiku or sonnet for the builder", "haiku builds, opus builds"]) assert.equal(readRoleWords(t).unknown.length, 1, t);
+  // A name KStack cannot recognise by its shape is no wish: the words stay, and are pointed out.
+  for (const t of ["use zeus for the reviewer", "use hauku for builder"]) {
+    const w = readRoleWords(t);
+    assert.deepEqual([w.roles, w.unknown, w.rest, w.unclear], [{}, [], t, [t]], t);
+  }
+  for (const t of ["the reviewer is anonymous", "the builder is drag-and-drop", "the planner is optional"]) assert.deepEqual([readRoleWords(t).unknown, readRoleWords(t).unclear], [[], []], t);
   for (const t of ["don't use haiku for the builder", "maybe haiku is good for review?"]) {
     const w = readRoleWords(t);
     assert.deepEqual([w.roles, w.rest], [{}, t], t);

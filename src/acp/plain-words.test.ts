@@ -281,13 +281,13 @@ test("models that do not exist, or are not signed in: one short question, and no
   await withAgent({ noSuchModels: ["claude-sonnet-9"], signedOut: ["opencode-cli"] }, async (h) => {
     const dir = await repo();
     const id = await h.open(dir);
-    for (const [words, why] of [["use sonnet 9 for the builder", /did not answer as `claude-sonnet-9`/], ["use zeus for the reviewer", /does not know what to make of `zeus`/], ["opencode builds", /opencode-cli is not installed or not signed in/]] as const) {
+    for (const [words, why] of [["use sonnet 9 for the builder", /did not answer as `claude-sonnet-9`/], ["use llama for the reviewer", /does not know what to make of `llama`/], ["opencode builds", /opencode-cli is not installed or not signed in/]] as const) {
       assert.match((await say(h, id, `make me a word counter, ${words}`)).text, why, words);
     }
     assert.equal(await plans(h), 0, "nothing was paid for");
 
     const { id: other } = await atPlan(h);
-    for (const words of ["use sonnet 9 for the builder, go", "use zeus for the reviewer, go", "opencode builds, go", "don't use haiku for the builder"]) {
+    for (const words of ["use sonnet 9 for the builder, go", "use llama for the reviewer, go", "opencode builds, go", "don't use haiku for the builder"]) {
       const answer = await at(h, other, T0 + 60_000, words);
       assert.match(answer, /Nothing was started|Which model/, words);
       assert.doesNotMatch(answer, /Research has started|## The plan/, words);
