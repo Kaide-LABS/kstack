@@ -941,16 +941,24 @@ With the setting off, every prompt, record and call is byte for byte as before (
 - **Cost**: about 420 tokens more per spec prompt.
 - **Opt-out**: leave `build.parallel` off (the default).
 
+A green test run does not count as passed while a test of an `After joining:` line is missing or empty: the one repair turn is asked to write it, and a phase that still lacks it ends as not passed. When a builder wrote such a test switched off, the reviewer and the person are told.
+
 ### The repair after joining is stricter, and what it does to tests is listed
 
 - **Previous behaviour**: the repair turn was told only to fix the cause, and nobody listed the tests it changed.
-- **New behaviour**: it must say for each red test which side was wrong and quote the plan's sentence that decides it, and never delete, skip or loosen a test. The reviewer gets every test file it changed, with the difference, listed by plain code (`repair_changed_tests`); files of an `After joining:` line are marked as expected. The person gets a warning for the others.
+- **New behaviour**: it must say for each red test which side was wrong and quote the plan's sentence that decides it, and never delete, skip or loosen a test. The reviewer gets every test file it changed, with the difference, listed by plain code (`repair_changed_tests`); files of an `After joining:` line are marked as expected, unless the repair deleted them, switched them off or took away lines that check something. The person gets a warning for everything that is not expected.
 - **Justification**: a repair that bends a test hides the very fault that the joined test run found.
 - **Opt-out**: leave `build.parallel` off (the default).
 
 ### Carrying on after the repair, and after a killed half
 
 - **Previous behaviour**: once anything was committed on the joined work, a stopped build was not carried on. A half whose builder was killed with the whole process after it had committed waited for the person to take those commits off.
-- **New behaviour**: when only the repair's own commits lie on the joined work, they are kept on a branch `osa/<run>/repair-p<phase>-<n>` and the phase goes on from the joined work (`review_restarted_from_join`). A killed half goes on by itself when git's log shows that every commit on its branch is the build's own. Anything else stays where it is, and the run stops with the reason.
+- **New behaviour**: when only the repair's own commits lie on the joined work, they are kept on a branch `osa/<run>/repair-p<phase>-<n>` and the phase goes on from the joined work (`review_restarted_from_join`). A killed half goes on by itself when git's log shows that every commit on its branch is the build's own. Anything else stays where it is, and the run stops with the reason; so does a file that was changed after the build had stopped.
 - **Justification**: with waiting tests a repair after joining is common, and with it a stop at that point.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+### Said before the approval in the chat
+
+- **Previous behaviour**: the message before the approval did not mention two builders.
+- **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
 - **Opt-out**: leave `build.parallel` off (the default).

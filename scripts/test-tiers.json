@@ -133,6 +133,11 @@
       "seconds": 21.1,
       "reason": "measured"
     },
+    "src/acp/two-builders-note.test.ts": {
+      "tier": "fast",
+      "seconds": 2.28,
+      "reason": "measured"
+    },
     "src/acp/ways-out.test.ts": {
       "tier": "slow",
       "seconds": 27.6,
