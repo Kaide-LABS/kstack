@@ -53,14 +53,33 @@ async function cutOff(folder = "project"): Promise<{ dir: string; first: string;
   await rm(join(dir, "local.cfg"));
   return { dir, first: git(dir, "rev-parse", "HEAD"), base };
 }
-const refusal = (first: string): string => `Turn 1 of phase 1 was cut off, and 1 commit(s) on the branch since it started cannot be shown to be its own work: x.\nThe commits (oldest first):\n- ${first} write\n- ${"f".repeat(40)} git reset --hard`;
+const PLANTED = "f".repeat(40);
+const refusal = (first: string): string => `Turn 1 of phase 1 was cut off, and 1 commit(s) on the branch since it started cannot be shown to be its own work: x.\nThe commits (oldest first):\n- ${first} write\n- ${PLANTED} git reset --hard`;
 async function takeOff(dir: string, first: string): Promise<string[]> {
   const out = (await wayOutOf(dir, RUN, refusal(first))) as string;
   const lines = blocks(out)[1];
   assert.ok(lines !== undefined, out);
-  assert.ok(!out.includes("ffff") && !/--hard|--force(?!-with-lease=)| -f | -B /.test(out), "a text of an AI tool cannot choose the commit, and nothing is forced");
+  assertNothingPlanted(out, dir, git(dir, "rev-list", "--all", "HEAD").split("\n"));
   return lines;
 }
+/**
+ * A text of an AI tool cannot choose the commit, and nothing is forced. The names of the temporary folder and of the real commits are random and may
+ * spell anything, so they are not searched for letters: the folder is taken out, and every hash in what is left must be the start of a real commit's.
+ */
+function assertNothingPlanted(out: string, dir: string, commits: readonly string[]): void {
+  const rest = out.replaceAll(shellWord(dir), "<dir>").replaceAll(dir, "<dir>");
+  for (const hash of rest.match(/\b[0-9a-f]{7,}\b/g) ?? []) assert.ok(commits.some((c) => c.startsWith(hash)), `not a commit of this repository: ${hash}\n${out}`);
+  assert.doesNotMatch(rest, /--hard|--force(?!-with-lease=)| -f | -B /, "nothing is forced");
+}
+
+test("the check of the lines: a planted commit or option fails it, what chance puts into a hash or a folder name does not", () => {
+  const dir = "/tmp/kstack-lines-ffff --hard -f x/project";
+  const real = `0ffffff1${"a".repeat(32)}`;
+  const shown = `git -C "${dir}" log --stat ${real}~1..HEAD\ngit -C "${dir}" checkout -b kept-${real.slice(0, 8)}-main\ngit -C "${dir}" push --force-with-lease=refs/heads/main:${real.slice(0, 12)}`;
+  assertNothingPlanted(shown, dir, [real]);
+  for (const planted of [`log --stat ${PLANTED}~1..HEAD`, `checkout -b kept-${PLANTED.slice(0, 8)}-main`, `checkout ${PLANTED.slice(0, 12)}`]) assert.throws(() => assertNothingPlanted(`${shown}\n${planted}`, dir, [real]), /not a commit/, planted);
+  for (const option of ["reset --hard", "push --force .", "checkout -f main", "checkout -B main"]) assert.throws(() => assertNothingPlanted(`${shown}\ngit -C "${dir}" ${option}`, dir, [real]), /nothing is forced/, option);
+});
 
 for (const shell of SHELLS) test(`the lines go back to the point before the commits and keep these on a branch; what is not committed stays, a staged version too (${shell})`, async () => {
   const { dir, first, base } = await cutOff();
