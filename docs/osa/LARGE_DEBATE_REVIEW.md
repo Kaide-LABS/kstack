@@ -10,7 +10,7 @@ Reviewed: `872aa2b`, joined with main `e9ba165`. **May be merged: `b8a97be`** (b
 
 **What I checked**
 - *Grade:* 30 requests of my own through `osa_plan`'s code. With honest facts, 10 of 10 large ones got a debate and no other did, also when every grade was one too high. A missing or broken grade never caused one. The reasons shown were true.
-- *Money:* `acp`, a real terminal and the MCP server name both models, the extra cost and the way to say no before the debate. Six calls told, six made. A dearer second model is announced. Stopped or killed in each step, only unfinished calls were asked again.
+- *Money:* `acp`, a real terminal and the MCP server name both models, the extra cost and the way to say no before the debate. Six calls told, six made. A dearer second model is announced. After a stop or kill in the attack, the defence, the spec or the review after it, only unfinished calls were asked again (in the plans' own step: not tried).
 - *Models:* one provider with two models, one model, two providers, a model that is gone, and a limit during the debate only: a spec was always written.
 - *Unchanged work:* with the debate off, prompts, calls and records are those of main. Small and medium tasks differ only in the plan prompt (about 230 tokens), the grade in the records, and one line shown.
 - *Old settings and runs:* ten old and new config shapes gave what they say. Plans and a killed run made by main carry on, without a debate.
