@@ -749,7 +749,7 @@ export function buildExecutorPrompt(params: BuildExecutorPromptParams): string {
 export function buildArtifactProductionInstructions(
   expectedArtifactPath: string,
   isFinalPhase: boolean,
-  nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced"> = DEFAULT_PHASE_SHAPE,
+  nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut"> = DEFAULT_PHASE_SHAPE,
 ): string {
   const contentDescription = isFinalPhase
     ? "this build's completion record"
@@ -770,7 +770,7 @@ export function buildArtifactProductionInstructions(
 }
 
 /** What the next phase's spec must contain: the part split, the contents, the acceptance-criteria mapping, the test advice. Shared by the full reviewer prompt and the hand-over spec prompt. */
-export function nextSpecContentLines(nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">): readonly string[] {
+export function nextSpecContentLines(nextShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut">): readonly string[] {
   return [
     ...nextPhasePartLines(nextShape),
     "State behaviour, interfaces (signatures and data shapes), constraints, edge cases and tests. " +
@@ -832,7 +832,7 @@ export interface BuildReviewerPromptParams {
   /** How the phase under review was assigned. Omitted = the prompt does not say. */
   readonly assignment?: ReviewedAssignment;
   /** The shape of the NEXT phase, whose spec this turn writes. Omitted = two parts, no `Files:` requirement. */
-  readonly nextPhaseShape?: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">;
+  readonly nextPhaseShape?: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut">;
   /**
    * `agents.reviewer.style`. "adversarial" ends the prompt with the adversarial review section (see {@link reviewerStyleSection}); "standard" or omitted adds
    * nothing, so the prompt is exactly what it was before the mode existed. The run loop always passes it (`RunConfig.reviewer_style`, default "adversarial");
@@ -1072,7 +1072,7 @@ export interface BuildHandoverSpecPromptParams {
   readonly contextRepoRelPath: string;
   /** The next phase's spec path. */
   readonly expectedArtifactPath: string;
-  readonly nextPhaseShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">;
+  readonly nextPhaseShape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut">;
   readonly roleTaskInstructions?: string | null;
   /** The seam check's lines (what Harnessify checked), and whether the suite runs beside this turn. */
   readonly seamCheck: SeamCheck;

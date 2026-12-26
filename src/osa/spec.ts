@@ -17,7 +17,7 @@ import type { TextCall } from "../ports/text-provider.ts";
 import type { DocsReport } from "../research/docs.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import type { EventSink } from "./events.ts";
-import { fixableDeclarationProblem } from "../dispatch/part-split.ts";
+import { fixableDeclarationProblem, notIndependentStatement } from "../dispatch/part-split.ts";
 import { DEFAULT_PHASE_SHAPE, declarationRules, NOT_INDEPENDENT_LINE, type PhaseShape } from "../dispatch/phase-shape.ts";
 import { PART_LETTERS } from "../domain/part-limits.ts";
 import { UNTRUSTED_RULES, findSpecDirectives, safeExcerpt, wrapUntrusted } from "./untrusted.ts";
@@ -374,17 +374,23 @@ function authorSeat(input: Pick<SpecStageInput, "seat" | "config">): Seat {
 /**
  * With parallel parts on, a spec whose declaration was refused for a reason the author can fix (see `fixableDeclarationProblem`) is sent back ONCE with the
  * exact reason, like the shape retry of a light run; the corrected reply replaces the draft only if it passes every check the draft passed. When the
- * re-ask fails in any way the draft stands and the build simply stays sequential: a refused declaration never fails the stage.
+ * re-ask fails in any way the draft stands and the build simply stays sequential: a refused declaration never fails the stage. A missing reason under
+ * "Parts are not independent." (none, or one that names no file or function) is asked about only when the stage has not used its one retry yet.
  */
-async function reaskDeclaration(input: SpecStageInput, draft: ParsedSpecReply): Promise<ParsedSpecReply> {
+async function reaskDeclaration(input: SpecStageInput, draft: ParsedSpecReply, retryUsed: boolean): Promise<ParsedSpecReply> {
   if (input.shape?.requireFiles !== true) return draft;
   const problem = fixableDeclarationProblem(draft.specMd);
   if (problem === null) return draft;
+  const reasonMissing = notIndependentStatement(draft.specMd) !== null;
+  if (reasonMissing && retryUsed) return draft;
   await input.events.emit("spec_declaration_reasked", { problem });
+  const fix = reasonMissing
+    ? "Change the parts only if you found a sound cut; otherwise change only the reason. Keep everything else as it was"
+    : "Fix only the parts' 'Files:' declaration (or its reason), or add the missing contract section, keep everything else as it was";
   const call = await input.textCall(
     authorSeat(input).provider,
     {
-      prompt: `${buildSpecPrompt(input)}\n\n=== YOUR PREVIOUS REPLY WAS REJECTED ===\nThe parts cannot be built at the same time: ${problem}\nFix only the parts' 'Files:' declaration (or its reason), or add the missing contract section, keep everything else as it was, and reply again with all four sections exactly as specified.`,
+      prompt: `${buildSpecPrompt(input)}\n\n=== YOUR PREVIOUS REPLY WAS REJECTED ===\nThe parts cannot be built at the same time: ${problem}\n${fix}, and reply again with all four sections exactly as specified.`,
       cwd: input.repoDir,
       timeoutMs: input.config.providers.textTimeoutMs,
       tier: "research-grade",
@@ -415,7 +421,9 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
   let parsed: ParsedSpecReply | null = null;
   let lastError = "no attempt was made";
   let noteHint = "";
+  let retryUsed = false;
   for (let attempt = 1; attempt <= 2 && parsed === null; attempt++) {
+    retryUsed = attempt === 2;
     // The second attempt after a rejected reply is the one re-ask for a mechanical problem; it goes through input.textCall like every other call, so it counts toward providers.maxRunTokens.
     if (attempt === 2 && note !== null) await input.events.emit("spec_reasked", { problem: note, attempt });
     const base = buildSpecPrompt(input);
@@ -451,7 +459,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
     }
   }
   if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`);
-  parsed = await reaskDeclaration(input, parsed);
+  parsed = await reaskDeclaration(input, parsed, retryUsed);
   // The list is the reply's SPEC_ASSUMPTIONS, plus any items the author wrote under its own Spec assumptions heading in the body (as the architecture rewrite does).
   const tagged = tagUntagged(parsed.assumptions);
   const inBody = tagUntagged(stripAssumptionsSections(parsed.specMd).items);

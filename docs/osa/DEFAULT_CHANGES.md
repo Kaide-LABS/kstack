@@ -910,3 +910,14 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Cost**: per debater, about 550 tokens more in the brainstorm prompt and, on paper, about 800 more in its reply; a retry for a missing field costs one more brainstorm call. The paper estimate and the token cap check count it. Tool use of a debater that looks harder is not counted and not measured.
 - **Opt-out**: leave `spec.discussion.push` unset (the default). With it off every prompt, event and file is as before. No command-line flag or tool input: the discussion has none either.
 - **New events** (only when on): `spec_discussion_moves`, `spec_discussion_push_dropped`; `spec_discussion_started` gets `push: true`. `osa_status` shows them as the `spec` stage.
+
+## A better cut into two (only with `build.parallel.enabled`, full runs)
+
+### The planner looks for a second cut before it says that the parts are not independent
+
+- **Previous behaviour**: the instruction allowed `Parts are not independent.` as soon as one part needed the other's code, never asked for another cut, and accepted any reason unread.
+- **New behaviour**: the author of every phase spec is told to try one other cut that keeps code that calls each other in one part; that a name, a data shape or an interface the contract can describe is no reason; that a small first shared piece may stand in the contract in full; and that a very unequal cut (more than about three to one), or one made only to have two, is worse than one builder. The reason must name a file or a function. Plain code checks that; a reason that names neither counts as missing. A missing reason is asked about at most once and only when the spec stage has not used its one retry (before, a missing reason was asked about even after that retry). The person gets one sentence with the named reason. A new optional field `next_phase_second_cut` in the run and drive configs carries the wording to later phases.
+- **Unchanged**: file ownership, the contract, joining, review, the gate, `maxParts`, and the rules for three or more parts. With parallel parts off, or on a light run, every prompt and spec is byte for byte as before.
+- **Justification**: `docs/osa/SWARM_GATE_REPAIR.md`; how real models react is not measured (`docs/osa/BETTER_CUT.md`).
+- **Cost**: about 320 tokens more per spec prompt, and at most one more spec call when the reason names nothing.
+- **Opt-out**: leave `build.parallel` off (the default).
