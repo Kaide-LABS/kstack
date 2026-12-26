@@ -955,3 +955,45 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Justification**: `docs/osa/SWARM_GATE_REPAIR.md`; how real models react is not measured (`docs/osa/BETTER_CUT.md`).
 - **Cost**: about 320 tokens more per spec prompt, and at most one more spec call when the reason names nothing.
 - **Opt-out**: leave `build.parallel` off (the default).
+
+## Two builders for real use, step 1 (only with `build.parallel.enabled`)
+
+With the setting off, every prompt, record and call is byte for byte as before (`src/osa/parallel-off-baseline.test.ts`). Plan and reasons: `docs/osa/TWO_BUILDERS_PLAN.md`; what was built and shown: `docs/osa/TWO_BUILDERS_STEP1.md`.
+
+### One provider is enough
+
+- **Previous behaviour**: with both builders on one provider and no `providers.pool`, the parts were built one after the other. A part whose provider limited requests was tried again at once, then recorded as failed, which cannot be carried on.
+- **New behaviour**: that provider gets two places for the builders of a phase. The run's other calls keep one place, no pool appears, and so the research and spec swarms stay off. A pool that is set counts as written. A provider that refuses a second session, or limits requests while two builders share it, gets one builder at a time from then on: the refused one waits, goes on in its own copy, and the person is told (`part_waits_for_provider`, a warning). Refused again, that part is recorded as stopped, so the build can be carried on.
+- **Justification**: most people have one AI tool, and for them the setting did nothing.
+- **Opt-out**: `providers.pool` with `maxConcurrent: 1`.
+
+### Tests that wait for the joining
+
+- **Previous behaviour**: a cut counted only when each half could run all its tests alone. A phase was also built in parts when no test command was known, and then nothing tested the joined work.
+- **New behaviour**: a part may have one line `After joining: <test files>`, each path also in its own `Files:` line. The planner is told the line and the rule that neither half loads what the other makes; the builder writes those tests and does not run them. Without a known and approved test command, or with one that could not be started in the test run before the build, a phase is built one part after the other, with the reason. With `partReviewers`, a phase that has waiting tests runs its suite before the turn that follows, not beside it (`tailOverlap`).
+- **Justification**: 15 of 17 real plans were not cut in two because of a few such tests (`docs/osa/TWO_BUILDERS_17.md`). Whether planners write the line well is not measured.
+- **Cost**: about 420 tokens more per spec prompt.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+A green test run does not count as passed while a test of an `After joining:` line is missing or empty: the one repair turn is asked to write it, and a phase that still lacks it ends as not passed. When a builder wrote such a test switched off, the reviewer and the person are told.
+
+### The repair after joining is stricter, and what it does to tests is listed
+
+- **Previous behaviour**: the repair turn was told only to fix the cause, and nobody listed the tests it changed.
+- **New behaviour**: it must say for each red test which side was wrong and quote the plan's sentence that decides it, and never delete, skip or loosen a test. The reviewer gets every test file it changed, with the difference, listed by plain code (`repair_changed_tests`); files of an `After joining:` line are marked as expected, unless the repair deleted them, switched them off or took away lines that check something. The person gets a warning for everything that is not expected.
+- **Justification**: a repair that bends a test hides the very fault that the joined test run found.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+### Carrying on after the repair, and after a killed half
+
+- **Previous behaviour**: once anything was committed on the joined work, a stopped build was not carried on. A half whose builder was killed with the whole process after it had committed waited for the person to take those commits off.
+- **New behaviour**: when only the repair's own commits lie on the joined work, they are kept on a branch `osa/<run>/repair-p<phase>-<n>` and the phase goes on from the joined work (`review_restarted_from_join`). A killed half goes on by itself when git's log shows that every commit on its branch is the build's own. Anything else stays where it is, and the run stops with the reason; so does a file that was changed after the build had stopped.
+- **Justification**: with waiting tests a repair after joining is common, and with it a stop at that point.
+- **Opt-out**: leave `build.parallel` off (the default).
+
+### Said before the approval in the chat
+
+- **Previous behaviour**: the message before the approval did not mention two builders.
+- **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
+- **Justification**: the person approves the spending there, and learned only after the build that the setting had not been used.
+- **Opt-out**: leave `build.parallel` off (the default).

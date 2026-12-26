@@ -183,6 +183,8 @@ export interface BuilderAssignment {
 export interface BuilderPart {
   readonly letter: string;
   readonly files: readonly string[];
+  /** The part's `After joining:` test files: written by this builder, run only once the parts are joined. Absent = none. */
+  readonly afterJoining?: readonly string[];
   /** The part's second-pass mode. Absent or "always" = two builder turns, worded as such. */
   readonly secondPass?: SecondPass;
   /** `build.parallel.partSpecFocus`: the lines of the spec this builder does not need. Absent = the builder is told to read the whole spec, as before. */
@@ -273,6 +275,7 @@ function cleanPath(raw: string): string {
 function partWorktreeParagraph(part: BuilderPart, position: "first" | "second"): string {
   const L = part.letter;
   const files = part.files.map(cleanPath).filter((f) => f !== "");
+  const waiting = (part.afterJoining ?? []).map(cleanPath).filter((f) => f !== "");
   const filesSentence =
     files.length > 0
       ? ` You may create or change ONLY these files, or files inside these folders: ${files.join(", ")}. Do not touch any other file (apart from the hand-over record you write for OSA): a change outside them makes this part fail the combine check.`
@@ -289,6 +292,10 @@ function partWorktreeParagraph(part: BuilderPart, position: "first" | "second"):
     `Your place in this phase: this worktree builds Part ${L} of the spec ONLY (the "## Part ${L}" section), and every builder turn in it, yours included, works on Part ${L} and nothing else. ${turn}${filesSentence} ` +
     `The other parts' sections of the spec belong to other builders in other worktrees: do not build them, even if the spec lists them, and do not touch their files. ` +
     `Build Part ${L} as if you were the only builder, against the spec's "## Contract between parts" section exactly: use the names, signatures, exports, file formats, flags and data shapes it gives, as it gives them. Do not edit the other parts' files. If the contract is wrong or leaves out something you need, do not guess: build what the contract says and record the problem in your hand-over record's open_questions. ` +
+    `Do not import, load or start a file that another part creates: it is not in this copy, and nothing that loads it would start here${waiting.length > 0 ? " (the test files named next are the one exception)" : ""}. ` +
+    (waiting.length > 0
+      ? `Write these test files, but do NOT run them: ${waiting.join(", ")}. They need the other part's work too, and KStack runs them with the whole suite once the parts are joined. That they cannot pass here is expected: it is no failed check, no undone item and no reason to report "blocked". Do not stub, copy or build the missing code for them. Write them from the plan and the contract exactly, commit them, and name them in work_done as not run. Run Part ${L}'s other tests as usual. `
+      : "") +
     `If anything in your context describes a build by two agents in sequence with the parts split between them, ignore that here: Part ${L} is your part${twoTurns ? ", whichever turn you are" : ""}.` +
     (part.specFocus !== undefined ? ` ${specFocusParagraph(L, part.specFocus)}` : "")
   );

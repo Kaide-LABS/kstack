@@ -85,7 +85,7 @@ import type { ResumeState } from "./resume-state.ts";
 import { buildApprovalTldr } from "./tldr.ts";
 import { writePlanRequest } from "./plan-request.ts";
 import { buildPhaseRunConfig, runDrive } from "../dispatch/driver-loop.ts";
-import type { TurnPlan } from "../dispatch/plan.ts";
+import type { TurnPlan, TurnPlanInput } from "../dispatch/plan.ts";
 import { planTurnSequence } from "../dispatch/plan.ts";
 import type { DriveDispatchDeps, DrivePhaseHooks, PhaseHookContext } from "../dispatch/driver-loop.ts";
 import { DriveConfig } from "../domain/driver.ts";
@@ -601,6 +601,39 @@ export function schedulerLimitsFor(config: OsaConfig, plan: SeatChoice): Partial
 /** The model each tool of the pool takes a failed turn over with (`providers.fallback`): the one the pool or its seat names, never silently the tool's default. */
 function backupModelsOf(config: OsaConfig, plan: SeatChoice): Partial<Record<ProviderId, string>> {
   return Object.fromEntries(resolvePool(config, plan).flatMap((s) => (s.model === null ? [] : [[s.provider, s.model]])));
+}
+
+/**
+ * The slot limits of the turns that build a phase in parts. With `build.parallel.enabled` and no `providers.pool`, a provider that holds BOTH builder seats gets
+ * two places, so that one provider is enough for two builders at once; never more than two builders in all. A pool the person set counts as written. Only for
+ * the parts: the run's own scheduler keeps {@link schedulerLimitsFor}, and without a pool the research and spec swarms stay off.
+ */
+export function builderLimitsFor(config: OsaConfig, plan: SeatChoice): Partial<Record<ProviderId, number>> {
+  const limits = schedulerLimitsFor(config, plan);
+  if (!config.build.parallel.enabled || config.providers.pool !== undefined) return limits;
+  const [first, second] = [0, 1].map(
+    (letter_index) =>
+      planTurnSequence({
+        executor_providers: [plan.pair[0], plan.pair[1]],
+        reviewer_provider: null,
+        builder_only: true,
+        part_plan: { letter_index, second_pass: "never" },
+        ...(config.providers.rolePins !== undefined ? { role_pins: config.providers.rolePins } : {}),
+      } as TurnPlanInput)[0]?.provider,
+  );
+  return first !== undefined && first === second ? { ...limits, [first]: 2 } : limits;
+}
+
+/**
+ * Why no approved test command would run on the joined work of two builders, as the end of "... because"; null when one does. It must be known, approved, and
+ * not one that already failed to start in the test run before the build.
+ */
+export async function testsWouldNotRun(repoDir: string, runId: string, pin: TestCommandPin | null): Promise<string | null> {
+  if (pin === null || pin.argv === null) return "this project has no known test command";
+  if (!pin.approved) return "the project's test command was not approved";
+  const runs = (await readSuiteRuns(repoDir, runId).catch(() => null))?.runs ?? [];
+  const before = runs.filter((r) => r.kind === "baseline" && r.command_sha256 === pin.command_sha256).at(-1);
+  return before?.result === "could_not_start" ? "the project's test command could not be started before the build" : null;
 }
 
 /** The run id the combine record of a phase built in parts carries, or null when the phase has no combine record. */
@@ -1217,6 +1250,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (usedProviders.includes("claude-code")) checkClaudeSettings(opts.repoDir);
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
+  const builderLimits = builderLimitsFor(config, seatPlan);
   let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
   // The cap is over the whole run: what the earlier sessions used, and this session's probes, are already spent.
   scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
@@ -1237,9 +1271,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const parallelStartup = parallelGate !== null && !parallelGate.allowed ? parallelGate.reason : null;
   if (parallelStartup !== null) warnings.push(sequentialBuildWarning(parallelStartup));
   // `build.parallel.partReviewers` needs a provider with room for a second turn beside a running builder, or a part's review is skipped.
-  const poolWarning = config.build.parallel.enabled ? partReviewersPoolWarning(config.build.parallel.partReviewers === true, limits) : null;
+  const poolWarning = config.build.parallel.enabled ? partReviewersPoolWarning(config.build.parallel.partReviewers === true, builderLimits) : null;
   if (poolWarning !== null) warnings.push(poolWarning);
-  const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, limits) : null;
+  const partsPoolWarning = config.build.parallel.enabled ? maxPartsPoolWarning(config.build.parallel.maxParts, config.providers.pair, builderLimits) : null;
   if (partsPoolWarning !== null) warnings.push(partsPoolWarning);
   track.warnings = warnings;
   if (config.spec?.discussion.push === true && config.spec.discussion.enabled === false && (opts.discussion ?? (opts.fromDraft === true ? await keptDiscussionChoice(opts.repoDir, runId) : undefined) ?? "off") === "off") warnings.push("spec.discussion.push is on but spec.discussion.enabled is not, so the ambition push does nothing: it only speaks to the debaters of the spec discussion.");
@@ -2585,11 +2619,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       light: processLevel === "light" || carriedFrom === "light",
       startedSequentially: inParts ? false : await phaseStartedSequentially(opts.repoDir, runId, phase, phaseDeps?.turnResume),
       partProviders: PART_LETTERS.map((letter) => partTurnPlan(runConfig, letter, config.build.parallel.secondPass)[0]?.provider as ProviderId),
-      limits,
+      limits: builderLimits,
       specMd: await readFile(repoRelToAbs(opts.repoDir, runConfig.spec_path), "utf8").catch(() => ""),
       submodules: await repositoryHasSubmodules(opts.repoDir).catch(() => true),
       worktreeRoot: root.ok ? { ok: true } : { ok: false, reason: root.reason },
       suiteGate: suiteGate !== null,
+      testsWouldNotRun: await testsWouldNotRun(opts.repoDir, runId, testPin),
       tokenCap: config.providers.maxRunTokens !== undefined,
     });
     await events.emit("parallel_decided", { phase, parallel: decision.parallel, reason: decision.parallel ? null : decision.reason });
@@ -2623,7 +2658,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         runConfig,
         parts: decision.parts,
         worktreeRoot: recorded.root,
-        limits,
+        limits: builderLimits,
         fallback: config.providers.fallback,
         secondPass: config.build.parallel.secondPass,
         ...(config.build.parallel.overlapReview && !partReviewers ? { overlapReview: true } : {}),

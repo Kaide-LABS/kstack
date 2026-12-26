@@ -3,7 +3,7 @@
 // file a builder may skip; the builder is told the line ranges in its prompt. The spec file itself is never changed or replaced: every turn must still
 // list the spec's own path and hash in `artifacts_read` (`assertLooprArtifactsReferenced`), so a trimmed copy cannot stand in for it.
 //
-// Kept visible for the builder, whatever the range: every part's heading and its `Files:` line (so it knows which files are not its own) and the whole
+// Kept visible for the builder, whatever the range: every part's heading and its `Files:` line and `After joining:` line (so it knows which files are not its own) and the whole
 // contract section, even when a malformed spec nests the contract inside a part. A spec this cannot read with certainty (a part or the contract missing,
 // a part appearing twice) gets no focus, and the builder is told nothing new. Pure.
 
@@ -27,7 +27,7 @@ export interface SpecFocus {
 
 const PART_HEADING = /^(#{1,6})\s*Part\s+([A-Za-z])\b/i;
 const HEADING = /^(#{1,6})\s/;
-const FILES_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?Files(?:\*\*)?\s*:(?:\*\*)?(.*)$/i;
+const FILES_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:Files|After\s+joining)(?:\*\*)?\s*:(?:\*\*)?(.*)$/i;
 const CONTRACT_LINE = new RegExp(`^(#{1,6})\\s*${CONTRACT_HEADING.replace(/^#+\s*/, "").replace(/\s+/g, "\\s+")}\\s*:?\\s*$`, "i");
 /** A focus that skips fewer lines than this is not worth a paragraph in the prompt. */
 export const MIN_SKIPPED_LINES = 12;

@@ -29,6 +29,7 @@ import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInt
 import { finishedMessage, stoppedMessage } from "./end-message.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
+import { checkParallelGate, runningBuildStamp } from "../osa/parallel-gate.ts";
 import { readProcessLevel } from "../osa/process-level.ts";
 import { setAsideWrittenSpec } from "../osa/spec-discussion-store.ts";
 import type { DiscussionChoice } from "../osa/process-level.ts";
@@ -577,6 +578,21 @@ export class AcpSession {
     return `${who}\n${time} Your own AI subscriptions or credits pay; KStack cannot tell the price in advance. ${limit}`;
   }
 
+  /** What `build.parallel` means for this build, said before it is approved: whether it will be used, and what it can cost. Empty when it is off. */
+  private async twoBuildersNote(): Promise<string> {
+    const config = this.deps.pipeline?.config ?? (await loadOsaConfig(this.cwd)).config;
+    if (!config.build.parallel.enabled || (await this.lightRun())) return "";
+    const not = (why: string): string => `\nTwo builders at the same time (\`build.parallel\`) are switched on, but this build will not use them, because ${why}.`;
+    if (config.providers.maxRunTokens !== undefined) return not("a token limit is set");
+    const stamp = this.deps.pipeline?.buildStamp;
+    const gate = await checkParallelGate(undefined, stamp !== undefined ? stamp : runningBuildStamp());
+    if (!gate.allowed) return not(`${gate.reason} (the part "The build swarm" of KStack's README says how to pass this check)`);
+    return (
+      "\n**Two builders at the same time** (`build.parallel`) are switched on: where the plan allows it, several parts are built at once, each in a copy of your project. That normally takes as many AI turns as one after the other. " +
+      "A builder that fails is started once more, also while another one works, so a build that goes wrong can use up to four times as many builder turns. With a token limit the parts are built one after the other."
+    );
+  }
+
   // ---- research and the spec ----
 
   private async startSpec(turn: Turn): Promise<Reply> {
@@ -652,7 +668,7 @@ export class AcpSession {
       if (startable) L.push(`To build, each one needs your decision: say \`approve with risks\` to accept all of them, or decide one by one in one message, for example with your own words instead of \`<...>\`:\n\`\`\`\naccept 1\ncorrect 2: ${EXAMPLE_CORRECTION}\napprove\n\`\`\``);
     }
     if (startable && MARK.test(L.join())) L.push(HARMLESS_TEXT);
-    L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes."));
+    L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true, await this.lightRun()), "A build usually takes 30 to 60 minutes.") + (await this.twoBuildersNote()));
     L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about ${rewriteCalls} and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }

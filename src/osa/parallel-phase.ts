@@ -6,7 +6,8 @@
 // each return a stopped result, with no retry, no restart of a part and no removal of a worktree or branch. A resumed phase reuses the part run ids the
 // parts index holds, runs built parts not again, resumes a stopped part through its own ledger (parts-run.ts), and re-seals the combine record before
 // its review. Each combined-review attempt has its own phase run id, kept in the combine folder: an attempt that crashed before any commit is followed
-// by a fresh attempt with a fresh ledger; a review whose attempt committed, or that passed without the phase being recorded, is never run again.
+// by a fresh attempt with a fresh ledger; a review whose attempt committed, or that passed without the phase being recorded, is never run again. The one
+// exception: when only the repair turn's own commits lie on the merge, they are kept on a side branch and the phase goes back to the merge (repair-restart.ts).
 // A merge committed but not yet recorded (a crash or cancel in between) is recorded on resume only when HEAD differs from the phase's base, the parts pass
 // every check a combine makes, its parents are the base and the parts' tips, and its message is neutral. A combine record written without its sidecar (a
 // crash between the two writes) gets its sidecar back when the record verifies against git. A phase that stops makes no step 14 commit (the pipeline does
@@ -44,6 +45,8 @@ import { readWorktreeRegistry, type WorktreeEntry } from "../dispatch/worktree-r
 import { currentRunCancelled, currentRunSignal, runProcess } from "../util/exec.ts";
 import { combinePath, combineReviewPath, partCopyDir, repoRelToAbs } from "../util/paths.ts";
 import { isAncestor, projectNames, revParse } from "../verify/git.ts";
+import { gateWithWaitedTests, switchedOffNote, waitedTests } from "../dispatch/repair-tests.ts";
+import { restartFromJoin, type RepairRestart } from "./repair-restart.ts";
 import { step14DirRel, type CombineBase } from "./step14.ts";
 
 export interface ParallelPhaseInput {
@@ -153,7 +156,7 @@ async function partRunIds(input: ParallelPhaseInput): Promise<{ readonly parts: 
   const unknown = index.find((e) => !input.parts.some((p) => p.letter === e.part));
   if (unknown !== undefined) return `The parts index records ${unknown.name}, which the spec no longer declares, so the phase cannot be resumed as parts.`;
   return {
-    parts: input.parts.map((declared) => ({ letter: declared.letter, files: declared.files, phaseRunId: index.find((e) => e.part === declared.letter)?.phase_run_id ?? randomUUID() })),
+    parts: input.parts.map((declared) => ({ letter: declared.letter, files: declared.files, ...(declared.afterJoining !== undefined ? { afterJoining: declared.afterJoining } : {}), phaseRunId: index.find((e) => e.part === declared.letter)?.phase_run_id ?? randomUUID() })),
     started: index.length > 0,
   };
 }
@@ -235,12 +238,13 @@ async function readReviewAttempts(repoDir: string, osaRunId: string, phase: numb
 }
 
 /** A started review attempt, or a refusal with the run id of the attempt that decided it (the record's own when there is none). */
-type ReviewStart = { readonly runId: string; readonly runIds: readonly string[] } | { readonly refused: string; readonly runId: string };
+type ReviewStart = { readonly runId: string; readonly runIds: readonly string[]; readonly restarted?: Extract<RepairRestart, { kind: "restarted" }> } | { readonly refused: string; readonly runId: string };
 
 /**
  * Starts the next combined-review attempt of the phase, or refuses. The first attempt keeps the combine record's run id. A later attempt gets a fresh
  * one, so its ledger never collides with an earlier attempt's entries. Refused, with nothing run, when an attempt already passed (the phase was not
- * recorded as done: the person decides), or when an attempt committed (main is no longer the merge: no second review over a changed branch).
+ * recorded as done: the person decides), or when an attempt committed (main is no longer the merge: no second review over a changed branch), unless the only
+ * commits are those of its cut-off repair turn, which are then set aside (`restartFromJoin`).
  */
 async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffRecord): Promise<ReviewStart> {
   const phase = input.runConfig.phase;
@@ -262,11 +266,20 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
   } catch (err) {
     return { refused: `The main repository's HEAD could not be read (${err instanceof Error ? err.message : String(err)}). Nothing was run.`, runId: reported };
   }
+  let restarted: Extract<RepairRestart, { kind: "restarted" }> | undefined;
   if (settled !== record.repo.head_after) {
-    return {
-      refused: `An earlier combined-review attempt of phase ${String(phase)} committed: main is at ${head}, not the merge ${record.repo.head_after}. KStack does not run a second review over a changed main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
-      runId: reported,
-    };
+    const back: RepairRestart =
+      last === undefined ? { kind: "no_repair" } : await restartFromJoin({ repoDir: input.repoDir, osaRunId: input.osaRunId, phase, record, attemptRunId: last.run_id });
+    if (back.kind === "restarted") {
+      restarted = back;
+      head = record.repo.head_after;
+      await input.events.emit("review_restarted_from_join", { phase, join: head, branch: back.branch, commits: back.commits });
+    } else {
+      return {
+        refused: `An earlier combined-review attempt of phase ${String(phase)} committed: main is at ${head}, not the merge ${record.repo.head_after}.${back.kind === "refused" ? ` KStack did not go back to the merge, because ${back.why}.` : ""} KStack does not run a second review over a changed main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
+        runId: reported,
+      };
+    }
   }
   if (head !== record.repo.head_after) {
     return {
@@ -277,7 +290,7 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
   const runId = last === undefined ? record.run_id : randomUUID();
   const attempts = [...file.attempts, { run_id: runId, state: "started" as const, started_at: new Date().toISOString() }];
   await writeDurably(combineReviewPath(input.repoDir, input.osaRunId, phase), `${JSON.stringify({ schema_version: 1, attempts }, null, 2)}\n`);
-  return { runId, runIds: attempts.map((a) => a.run_id) };
+  return { runId, runIds: attempts.map((a) => a.run_id), ...(restarted !== undefined ? { restarted } : {}) };
 }
 
 async function settleReviewAttempt(input: ParallelPhaseInput, runId: string, state: "passed" | "failed"): Promise<void> {
@@ -405,22 +418,30 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
   let earlierStop: string | null = null;
   const earlierTurns: TurnAttemptSummary[] = [];
   const earlierWarnings: string[] = [];
+  // A test that waits for the joining and that nobody wrote is no pass, whichever check asks.
+  const waiting = input.parts.flatMap((p) => p.afterJoining ?? []);
+  const reviewGate = gateWithWaitedTests(input.review.suiteGate, input.repoDir, waiting, (sentence) => earlierWarnings.push(sentence));
+  const offNote = switchedOffNote(await waitedTests(input.repoDir, record.repo.head_after, waiting).then((w) => w.switchedOff, () => []));
+  if (offNote !== null) earlierWarnings.push(`A builder wrote a test for the time after joining with a line that switches it off, so a green test run says nothing about it. The reviewer was told to look at it.`);
   for (let tries = 0; ; tries += 1) {
     const attempt = await startReviewAttempt(input, record);
     if ("refused" in attempt) {
       const why = earlierStop === null ? attempt.refused : `${earlierStop} The review was not run again: ${attempt.refused}`;
       return stop(why, haltCode(ExitCode.RUN_HALTED), [...partTurns, ...earlierTurns], [...partWarnings, ...earlierWarnings]);
     }
-    const earlyNote = combinedReviewNoteFor(built.earlyReviews ?? []);
+    if (attempt.restarted !== undefined) earlierWarnings.push(...attempt.restarted.told);
+    const earlyNote = joinedNotes(combinedReviewNoteFor(built.earlyReviews ?? []), offNote);
     const perPart = built.partReviews !== undefined ? partReviewersReviewFor(built.partReviews, ids) : null;
     let seamCheck = perPart?.seamCheck;
     // `build.parallel.tailOverlap`: the suite is left for the narrowed turn's side, only when it would really run (an approved test command is pinned).
-    const overlapSuite = input.tailOverlap !== false && input.review.suiteGate.willRun?.() === true;
+    // Tests that wait for the joining may well be red at first: then the suite runs first, so that the repair and the review of it stay in this run.
+    const afterJoining = waiting;
+    const overlapSuite = afterJoining.length === 0 && input.tailOverlap !== false && input.review.suiteGate.willRun?.() === true;
     let overlapped = false;
     const seamStartedAt = Date.now();
     let seamCheapMs: number | null = null;
     if (seamCheck !== undefined && input.seamCheck !== "model") {
-      const checked = await deterministicSeamChecks(input, built, baseSha, ids, record.repo.head_after, attempt.runId, overlapSuite);
+      const checked = await deterministicSeamChecks({ ...input, review: { ...input.review, suiteGate: reviewGate } }, built, baseSha, ids, record.repo.head_after, attempt.runId, overlapSuite);
       seamCheapMs = Date.now() - seamStartedAt;
       overlapped = checked.ok && overlapSuite;
       await input.events.emit("seam_check_deterministic", {
@@ -497,12 +518,13 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
       await input.events.emit(event, data);
     };
 
+    const givenDeps = { ...input.review.dispatchDeps, ...(afterJoining.length > 0 ? { afterJoining } : {}) };
     const baseReviewDeps =
       perPart !== null
-        ? { ...input.review.dispatchDeps, combinedReviewNote: perPart.note, ...(seamCheck !== undefined ? { seamCheck } : {}), ...(overlapped ? { tailOverlap: true } : {}) }
+        ? { ...givenDeps, combinedReviewNote: joinedNotes(perPart.note, offNote) as string, ...(seamCheck !== undefined ? { seamCheck } : {}), ...(overlapped ? { tailOverlap: true } : {}) }
         : earlyNote === null
-          ? input.review.dispatchDeps
-          : { ...input.review.dispatchDeps, combinedReviewNote: earlyNote };
+          ? givenDeps
+          : { ...givenDeps, combinedReviewNote: earlyNote };
     const reviewDeps = handoverApplies
       ? { ...baseReviewDeps, ...(retryNote !== null ? { turnNote: retryNote } : {}), onHandover, ...(handoverFacts !== null ? { handover: { facts: handoverFacts } } : {}), ...(deps.handoverHooks !== undefined ? { handoverHooks: deps.handoverHooks } : {}) }
       : { ...baseReviewDeps, ...(retryNote !== null ? { turnNote: retryNote } : {}) };
@@ -512,7 +534,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     try {
       review = await (deps.runCombinedReviewFn ?? runCombinedReview)(
         { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders, attemptRunIds: attempt.runIds },
-        { suiteGate: input.review.suiteGate, dispatchDeps: reviewDeps },
+        { suiteGate: reviewGate, dispatchDeps: reviewDeps },
       );
     } catch (error) {
       // A build outcome is a result, never a throw: the attempt is marked failed, the merge and every part are kept, and the build halts.
@@ -523,7 +545,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
       } catch (settleError) {
         settleNote = ` The attempt could not be marked failed: ${settleError instanceof Error ? settleError.message : String(settleError)}`;
       }
-      return stop(`The combined review of phase ${String(phase)} stopped with an error (${why}), so the build stopped with the merge and every part kept.${settleNote}`, haltCode(ExitCode.RUN_HALTED), partTurns, partWarnings);
+      return stop(`The combined review of phase ${String(phase)} stopped with an error (${why}), so the build stopped with the merge and every part kept.${settleNote}`, haltCode(ExitCode.RUN_HALTED), partTurns, [...partWarnings, ...earlierWarnings]);
     }
     const reviewEndedAt = Date.now();
     await settleReviewAttempt(input, attempt.runId, review.ok ? "passed" : "failed");
@@ -572,6 +594,11 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     if (review.ok && review.review !== null) return { ...review.review, turns, warnings };
     return stop(review.reason ?? "The combined review did not pass.", haltCode(review.review?.exitCode ?? ExitCode.RUN_HALTED), turns, warnings);
   }
+}
+
+/** Two paragraphs for the reviewer as one, or null when there is neither. Pure. */
+function joinedNotes(a: string | null, b: string | null): string | null {
+  return a === null ? b : b === null ? a : `${a}\n\n${b}`;
 }
 
 /** The deterministic seam checks of a phase whose every part had a completed reviewer (see `src/dispatch/seam-check.ts`). Runs no model. */

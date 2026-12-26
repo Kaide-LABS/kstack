@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { execSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { appendFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,6 +22,14 @@ const built = (dir: string): boolean => {
 /** As written, also where git checks text files out with other line ends (Windows). */
 const text = async (path: string): Promise<string> => (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
 
+/** The folders of the builders that were cut off after their commit: KStack never saw their turn end. The kill may also hit the other one before it committed. */
+const cutOff = (home: string): string[] =>
+  ["a", "b"].map((p) => join(home, "parts", `p1-${p}`)).filter((dir) => {
+    const runs = join(dir, ".osa", "runs");
+    const ledger = readdirSync(runs).map((r) => join(runs, r, "build-turns.json")).find((f) => existsSync(f));
+    return ledger !== undefined && (JSON.parse(readFileSync(ledger, "utf8")) as { entries: { state: string }[] }).entries.some((t) => t.state === "started") && git(dir, "log", "-1", "--format=%s").includes("-p1.txt");
+  });
+
 for (const [name, parts] of [["one builder", false], ["several builders", true]] as const) {
   test(`killed just after a builder saved its work: the chat names the step that works, and the person's own changes stay (${name})`, { timeout: TEST_MS }, async () => {
     let h = await startAgent({ parts, hang: "turn-once", commitFirst: true });
@@ -35,6 +43,8 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       const pids = await hangingPids(h.dir);
       if (parts) await until("the other builder is done", () => ["a", "b"].every((p) => existsSync(join(h.dir, "parts", `p1-${p}`, `${p}-p1.txt`))));
       h = await killAndReopen(h, id, dir, { parts }, pids);
+      // In a folder of its own a builder's commit is known by KStack's mark, and the build goes on by itself (the next test). Some AI tools hide the mark: so here.
+      if (parts) for (const p of cutOff(h.dir)) git(p, "commit", "-q", "--amend", "-m", `${git(p, "log", "-1", "--format=%s").trim()} without the mark`);
       await appendFile(join(dir, "mine.md"), "my own edit\n");
       await writeFile(join(dir, "new.md"), "my new file\n");
       const refused = (await say(h, id, "continue")).text;
@@ -67,7 +77,8 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
       // Builders in folders of their own are put together in the project, which must hold no unsaved changes then.
       if (parts) {
         const [aside, back] = [...last.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
-        execSync(aside as string, { stdio: "ignore" });
+        assert.ok(aside !== undefined, last);
+        execSync(aside, { stdio: "ignore" });
         last = (await say(h, id, "continue")).text;
         execSync(back as string, { stdio: "ignore" });
       }
@@ -80,6 +91,25 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
     }
   });
 }
+
+test("several builders, killed just after one saved its work: `continue` goes on by itself, and no builder's work is lost", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ parts: true, hang: "turn-once", commitFirst: true });
+  try {
+    const dir = await repo();
+    const id = await atGate(h, dir);
+    void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
+    const pids = await hangingPids(h.dir);
+    await until("the other builder is done", () => ["a", "b"].every((p) => existsSync(join(h.dir, "parts", `p1-${p}`, `${p}-p1.txt`))));
+    h = await killAndReopen(h, id, dir, { parts: true }, pids);
+    const saved = cutOff(h.dir).map((p) => git(p, "rev-parse", "HEAD").trim());
+    assert.ok(saved.length > 0);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
+    assert.ok(built(dir));
+    for (const oid of saved) assert.equal(git(dir, "merge-base", oid, "HEAD").trim(), oid, "what was saved before the kill is in the project");
+  } finally {
+    await h.stop();
+  }
+});
 
 test("several builders and changes of the person's own, in a project that ignores .osa/: following the shown line once is enough", { timeout: TEST_MS }, async () => {
   const h = await startAgent({ parts: true });

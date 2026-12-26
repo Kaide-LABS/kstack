@@ -262,6 +262,9 @@ export class RunFollower {
       case "parallel_decided":
         if (d["parallel"] === true) await say(`Phase ${phase} is built in parts, by several builders at once.`);
         return;
+      case "part_waits_for_provider":
+        await say(`Phase ${phase}: ${inline(String(d["provider"]))} did not let two builders work at the same time. One of them waits for the other, then goes on.`);
+        return;
       case "combine_done":
         await say(`Phase ${phase}: the parts were combined. An independent reviewer checks the result.`);
         return;

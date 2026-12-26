@@ -145,7 +145,7 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    probing, and name both hosts so an operator can actually diagnose it.
  * 2. **Alive.** The usual case: the holder's pid answers the probe. When that process did not begin when the holder's did, it is a later program with the same
  *    number: then the lock is held only as long as somebody touches it. When the lock is from another start of the computer that pid is another program's: then
- *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's).
+ *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's), whatever its process began.
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
@@ -195,8 +195,9 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     const otherStart = fromAnotherStart(parsed);
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
     if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
-    // Its number is another program's now. The silence is asked for too: a holder in another container has a number that means nothing here.
-    if (liveness === "alive" && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    // The number belongs to a later program now, and nobody touches the lock: its holder is gone. The silence is asked too, because in another container that
+    // shares this folder the number means another process.
+    if (liveness === "alive" && !otherStart && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +

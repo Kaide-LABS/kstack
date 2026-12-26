@@ -8,11 +8,11 @@ What a REAL gate and a REAL comparison would spend, in provider turns and tokens
 
 | What | Provider turns (low / expected / high) | Haiku tokens, OSA estimate (low / expected / high) |
 |---|---|---|
-| Gate: 3 runs + 1 kill/resume run | 13 / 13 / 17 | 0.13 M / 0.43 M / 2.9 M |
+| Gate: 3 runs + 1 meeting run + 1 kill/resume run | 17 / 17 / 22 | 0.18 M / 0.56 M / 3.8 M |
 | Comparison, 2 parts: 5 tasks x (3 seq + 3 par) | 90 / 90 / 120 | 0.93 M / 3.0 M / 20.5 M |
 | Comparison, 3 parts (a full second comparison) | 105 / 105 / 135 | 1.1 M / 3.5 M / 23.1 M |
 | Comparison, 4 parts (a full third comparison) | 120 / 120 / 150 | 1.2 M / 4.0 M / 25.7 M |
-| Gate + 2-part comparison (what is needed first) | 103 / 103 / 137 | 1.1 M / 3.4 M / 23.4 M |
+| Gate + 2-part comparison (what is needed first) | 107 / 107 / 142 | 1.1 M / 3.6 M / 24.3 M |
 
 The 3- and 4-part comparisons are listed as the extra a later decision would cost (`build.parallel.maxParts` allows up to 5).
 
@@ -72,7 +72,7 @@ recorded hand-overs above):
 
 low = expected = these counts. high adds one fix turn per run (a failed suite gets one fix turn).
 
-- Gate: 3 x (2 + 1) + (3 + 1) = 13 turns; high 13 + 4 = 17.
+- Gate: 3 x (2 + 1) + (3 + 1) for the meeting run with its repair turn + (3 + 1) for kill/resume = 17 turns; high 17 + 5 = 22.
 - Comparison at P parts: 5 tasks x (3 x 3 + 3 x (P + 1)); P = 2: 90, P = 3: 105, P = 4: 120; high adds 30.
 
 Tokens = turns x per-turn tokens of the same case.

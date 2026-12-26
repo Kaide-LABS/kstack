@@ -47,6 +47,8 @@ export interface PartLabel {
   /** The part's letter and its declared files, when known: the builder prompt then says this worktree builds that part only. The note ignores them. */
   readonly letter?: string;
   readonly files?: readonly string[];
+  /** The part's `After joining:` test files, for the builder prompt. The note ignores them. */
+  readonly afterJoining?: readonly string[];
   /** `build.parallel.partSpecFocus`: the builder prompt also names the lines of the spec this part does not need (`src/dispatch/spec-focus.ts`). The note ignores it. */
   readonly specFocus?: SpecFocus;
 }

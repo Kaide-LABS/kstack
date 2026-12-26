@@ -79,6 +79,11 @@ export interface ParallelDecisionInput {
   readonly worktreeRoot: { readonly ok: true } | { readonly ok: false; readonly reason: string };
   /** True when the run has a test-suite gate, which the combined review needs. */
   readonly suiteGate: boolean;
+  /**
+   * Why no approved test command would really run once the parts are joined, as the end of "... because"; null when one does. The tests that wait for the
+   * joining (`After joining:`) would otherwise never run, and nothing would test the joined work. Absent = not looked at.
+   */
+  readonly testsWouldNotRun?: string | null;
   /** True when the run has a token cap. The cap counts only the turns of one part run, so parts are not used with it. */
   readonly tokenCap: boolean;
 }
@@ -167,6 +172,14 @@ export function decideParallel(input: ParallelDecisionInput): ParallelDecision {
   if (!input.worktreeRoot.ok) return no(`Parallel parts are not used: ${input.worktreeRoot.reason}`);
   if (split.parts.length > input.maxParts) return no(`The phase has ${String(split.parts.length)} parts, more than build.parallel.maxParts (${String(input.maxParts)}).`);
   if (!input.suiteGate) return no("Parallel parts are not used because the run has no test-suite gate to check the combined work.");
+  const why = input.testsWouldNotRun ?? null;
+  if (why !== null) {
+    return {
+      parallel: false,
+      reason: `Parallel parts are not used because ${why}, so nothing would test the joined work.`,
+      toPerson: `Phase ${String(input.phase)} is built one part after the other, not two parts at the same time, because ${why}, so nothing would test the joined work.`,
+    };
+  }
   if (input.tokenCap) return no("Parallel parts are not used on a run with a token cap, because the cap counts each part's turns only.");
   return { parallel: true, parts: split.parts, ...(queue.warning !== null ? { warning: queue.warning } : {}) };
 }

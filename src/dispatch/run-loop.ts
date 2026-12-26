@@ -24,7 +24,7 @@ import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import type { FileRef, HaltSignal, HandoffRecord } from "../domain/relay.ts";
 import { DEFAULT_REVIEWER_STYLE } from "../domain/run.ts";
 import type { NoProgressStop, ProcessStop, ProviderId, ReviewerStyle, RunConfig, TestScope, TurnRequest } from "../domain/run.ts";
-import { ExitCode, ForeignCommitsError, NotResetError, InternalError, LockHeldError, MissingHandoffError, RelaySchemaError, exitCodeFor } from "../domain/errors.ts";
+import { ExitCode, ForeignCommitsError, NotResetError, InternalError, LockHeldError, MissingHandoffError, RelaySchemaError, RunCancelledError, exitCodeFor } from "../domain/errors.ts";
 import { getRole } from "../domain/roles.ts";
 import type { ContinuityVerdict, ContinuityVerdictLabel } from "../verify/continuity.ts";
 import { verifyContinuation } from "../verify/continuity.ts";
@@ -45,6 +45,8 @@ import type { Lease, ProviderHealth, Scheduler } from "./scheduler.ts";
 import { FALLBACK_KINDS } from "./scheduler.ts";
 import { buildTakeoverNote, takeoverFacts } from "./takeover-note.ts";
 import type { PartLabel } from "./takeover-note.ts";
+import { joinedRepairNote, missingTestsFixNote, repairedTests, repairedTestsNote, repairedTestsWarning } from "./repair-tests.ts";
+import { refusedByProvider } from "./failure-kind.ts";
 import type { PhaseSpecCheck } from "./spec-check-types.ts";
 import type { PhaseRiskCheck } from "./risk-check-types.ts";
 import { runPreflight } from "../verify/preflight.ts";
@@ -120,6 +122,8 @@ export interface RunResult {
    * child processes were the only sign of life for that long. The turn's own ledger entry is `stopped`, so it can be run again.
    */
   readonly noProgress?: NoProgressStop;
+  /** Only for a builder in a part's worktree: its turn ended because the provider limits requests or refuses a second session beside a running one. */
+  readonly providerRefused?: true;
 }
 
 /** The test-suite outcome of the phase as the run ended. `commit` is the commit the outcome belongs to. */
@@ -190,7 +194,7 @@ function notPassedProblem(phase: number, verdict: Extract<SuiteVerdict, { kind: 
   const fresh = verdict.newFailures;
   const detail = fresh !== undefined && fresh !== null && fresh.length > 0 ? `; new failing test(s): ${fresh.slice(0, 5).join(", ")}${fresh.length > 5 ? ` and ${String(fresh.length - 5)} more` : ""}` : "";
   return (
-    `Phase ${String(phase)}: the test command did not pass at ${sha} (${verdict.result}, ${BASELINE_WORDS[verdict.baseline]}${detail}). ` +
+    (verdict.waitedMissing !== undefined ? `Phase ${String(phase)} is not passed at ${sha}. ` : `Phase ${String(phase)}: the test command did not pass at ${sha} (${verdict.result}, ${BASELINE_WORDS[verdict.baseline]}${detail}). `) +
     (verdict.note !== undefined && verdict.note !== null && verdict.note !== "" ? `${verdict.note} ` : "") +
     (reviewed === "parallel" ? "The reviewer reviewed the work while the tests ran; its verdict is recorded. " : reviewed ? "The reviewer still reviewed the work and was told the tests did not pass; its verdict is recorded. " : "") +
     "The run stopped as unverified; all work is kept and it can be carried on."
@@ -198,6 +202,7 @@ function notPassedProblem(phase: number, verdict: Extract<SuiteVerdict, { kind: 
 }
 
 export function buildFixNote(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>, testScope?: TestScope): string {
+  if (verdict.waitedMissing !== undefined) return missingTestsFixNote(verdict.waitedMissing, verdict.testedCommit);
   const sha = verdict.testedCommit ?? "(unknown commit)";
   const log = verdict.logPath ?? "(no output log was written)";
   return (
@@ -260,7 +265,7 @@ export interface RunDispatchDeps {
    * review and the suite runs again. Absent = nothing is reported.
    */
   readonly onReviewDuringSuite?: (
-    event: "review_during_suite_started" | "review_during_suite_rerun" | "combined_review_suite_rerun" | "tail_overlap_started" | "tail_overlap_done",
+    event: "review_during_suite_started" | "review_during_suite_rerun" | "combined_review_suite_rerun" | "tail_overlap_started" | "tail_overlap_done" | "repair_changed_tests",
     data: Readonly<Record<string, unknown>>,
   ) => Promise<void>;
   /**
@@ -294,6 +299,8 @@ export interface RunDispatchDeps {
    * `reviewer_only` is not set. Only `sealCombineSeed` (`combine-record.ts`) makes one.
    */
   readonly combineSeed?: VerifiedCombineRecord;
+  /** SW5 combined review: the paths of the parts' `After joining:` lines. A change of them by the repair turn is marked as expected for the reviewer. Absent = none. */
+  readonly afterJoining?: readonly string[];
   /**
    * SW5 combined review: the providers that wrote parts of this phase in other run ids (their worktrees), which this run's ledger does not show. A
    * reviewer fallback never lands on one of them, and a reviewer on one of them is warned as reviewing its own work. Absent or empty = no change.
@@ -749,7 +756,7 @@ async function specFixRan(config: RunConfig): Promise<boolean> {
 
 /** The part the builder prompt names: only when the label carries both the part's letter and its declared files (SW5 parts). Never set for a sequential run. */
 function builderPartOf(label: PartLabel | undefined): BuilderPart | undefined {
-  return label?.letter !== undefined && label.files !== undefined ? { letter: label.letter, files: label.files, ...(label.specFocus !== undefined ? { specFocus: label.specFocus } : {}) } : undefined;
+  return label?.letter !== undefined && label.files !== undefined ? { letter: label.letter, files: label.files, ...(label.afterJoining !== undefined ? { afterJoining: label.afterJoining } : {}), ...(label.specFocus !== undefined ? { specFocus: label.specFocus } : {}) } : undefined;
 }
 
 function failureKindOf(err: unknown): string | null {
@@ -1303,6 +1310,28 @@ async function runTurnLoop(
   let tailOverlapRun: { readonly turnStartedAt: number } | null = null;
   // `build.parallel.handover: "code"`: set once the code-made turn could not be done, so the model turn runs as it did before.
   let handoverGaveUp = false;
+  // Set once the repair turn on joined work ran: what it did to test files, as git shows it, for the reviewer (`repair-tests.ts`).
+  let repairNote: string | null = null;
+  const joinedWork = deps?.combineSeed !== undefined && combineSeed !== null;
+  const noteRepairedTests = async (from: string, to: string): Promise<void> => {
+    try {
+      const changed = await repairedTests({ repoDir: config.repo_dir, from, to, expected: deps?.afterJoining ?? [] });
+      repairNote = repairedTestsNote(changed);
+      const warning = repairedTestsWarning(config.phase, changed);
+      if (warning !== null) warnings.push(warning);
+      await deps?.onReviewDuringSuite?.("repair_changed_tests", {
+        phase: config.phase,
+        from,
+        to,
+        tests: changed.tests.map(({ path, change, added, removed, skipMarks, expected }) => ({ path, change, added, removed, skip_marks: skipMarks, expected })),
+        other_files: changed.others.length,
+      });
+    } catch (err) {
+      if (err instanceof RunCancelledError) throw err;
+      // The list is never silently missing: the reviewer is told to make it.
+      repairNote = `REPAIR AFTER JOINING: one repair turn ran on the joined work, and KStack could not list the test files it changed (${err instanceof Error ? err.message : String(err)}). List them yourself first (git diff --stat ${from} ${to}) and check that no test was deleted, switched off or made weaker.`;
+    }
+  };
   const handoverFacts = deps?.handover?.facts;
   /** The kind of hand-over turn this slot gets, or null for the turn as it was: only the reviewer of a combined review after a seam check made in code. */
   const handoverModeFor = (slot: TurnPlan): HandoverMode | null =>
@@ -1659,7 +1688,7 @@ async function runTurnLoop(
       const fixIndex = attemptCounter;
       attemptCounter += 1;
       const fixed = await dispatchWithFallback(
-        { index: fixIndex, slotIndex: fixSeat.index, slot: fixSeat.slot, prev: prevRecord, note: buildFixNote(verdict, config.test_scope), purpose: "fix" },
+        { index: fixIndex, slotIndex: fixSeat.index, slot: fixSeat.slot, prev: prevRecord, note: joinNotes(buildFixNote(verdict, config.test_scope), joinedWork ? joinedRepairNote(deps?.afterJoining ?? []) : null), purpose: "fix" },
         "fix",
       );
       const fix = fixed.attempt;
@@ -1713,6 +1742,7 @@ async function runTurnLoop(
         };
       }
       fixRan = true;
+      if (joinedWork) await noteRepairedTests((prevRecord as HandoffRecord).repo.head_after, fixRecord.repo.head_after);
       prevRecord = fixRecord;
       verdict = await (gate as PhaseSuiteGate).verify({ phase: config.phase, phaseRunId: config.run_id, point: "before_review" });
       if (verdict.kind === "not_passed") {
@@ -1890,7 +1920,7 @@ async function runTurnLoop(
         ...(deps?.partReview?.files !== undefined ? { partReviewerFiles: deps.partReview.files } : {}),
         ...(deps?.seamCheck !== undefined && combineSeed !== null ? { seamCheck: deps.seamCheck } : {}),
         ...(handoverMode() !== null && handoverFacts !== undefined ? { handover: { mode: handoverMode() as HandoverMode, facts: handoverFacts, ...(deps?.handoverHooks !== undefined ? { hooks: deps.handoverHooks } : {}) } } : {}),
-        ...(deps?.combinedReviewNote !== undefined && combineSeed !== null ? { combinedReviewNote: deps.combinedReviewNote } : {}),
+        ...(combineSeed !== null && (deps?.combinedReviewNote !== undefined || repairNote !== null) ? { combinedReviewNote: joinNotes(deps?.combinedReviewNote ?? null, repairNote) as string } : {}),
         ...(slotNoSession ? { noSession: true } : {}),
         ...(reopenSession !== undefined ? { reopenSession } : {}),
         ...(reconcileFrom !== undefined ? { reconcileFrom } : {}),
@@ -2081,6 +2111,7 @@ async function runTurnLoop(
         problems: [result.outcome.failure?.message ?? "turn failed with no further detail"],
         warnings: [...warnings],
         ...noProgressField(result.outcome.failure),
+        ...(deps?.partLabel !== undefined && refusedByProvider(result.outcome.failure) ? { providerRefused: true as const } : {}),
       };
     }
 
