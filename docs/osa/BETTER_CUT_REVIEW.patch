@@ -1,0 +1,135 @@
+diff --git a/src/dispatch/part-split.ts b/src/dispatch/part-split.ts
+index 8c9b7d0..9147d13 100644
+--- a/src/dispatch/part-split.ts
++++ b/src/dispatch/part-split.ts
+@@ -263,23 +263,23 @@ export function planPartSplit(specMd: string, options: PartSplitOptions = {}): P
+ const REASON_LINE = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?${NOT_INDEPENDENT_REASON_LABEL.replace(":", "")}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*(\\S.*)$`, "i");
+ 
+ /** Words that look like a file or a function name but are products or abbreviations. Compared in lower case. */
+-const NOT_A_NAME: readonly string[] = ["node.js", "next.js", "vue.js", "nuxt.js", "react.js", "express.js", "three.js", "d3.js", "macos", "ios", "ipados", "iphone", "ipad"];
++const NOT_A_NAME: readonly string[] = ["node.js", "next.js", "vue.js", "nuxt.js", "react.js", "express.js", "three.js", "d3.js", "macos", "ios", "ipados", "iphone", "ipad", "opencode", "github", "gitlab", "javascript", "typescript", "postgresql", "mysql", "graphql", "mongodb", "youtube"];
+ const FILES_WITHOUT_EXTENSION: readonly string[] = ["makefile", "dockerfile"];
+ 
+ /** True for a word such as `src/store.ts` or `README.md`; false for `e.g`, `1.x`, `v2.0`, `Node.js` and a web address. */
+ function isFileWord(word: string): boolean {
+   if (word.startsWith("//") || NOT_A_NAME.includes(word.toLowerCase())) return false;
+   const name = word.split(/[\\/]/).at(-1) ?? "";
+-  if (FILES_WITHOUT_EXTENSION.includes(name.toLowerCase())) return true;
++  if (FILES_WITHOUT_EXTENSION.includes(name.toLowerCase()) || /^\.[a-z][\w-]+$/.test(name)) return true;
+   const m = /^(.*[\w-])\.([a-z][a-z0-9]{0,9})$/.exec(name);
+   if (m === null) return false;
+   const [stem, extension] = [m[1] as string, m[2] as string];
+   return /[A-Za-z_]/.test(stem) && !/^v?[\d.]+$/.test(stem) && !(stem.length === 1 && extension.length === 1);
+ }
+ 
+-/** True for a word only code is written like: `addNote`, `add_note`. */
++/** True for a word only code is written like: `addNote`, `AddNote`, `add_note`. */
+ function isCodeWord(word: string): boolean {
+-  return !NOT_A_NAME.includes(word.toLowerCase()) && (/^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(word) || /^[A-Za-z0-9$]+_[A-Za-z0-9_$]+$/.test(word));
++  return !NOT_A_NAME.includes(word.toLowerCase()) && (/^[A-Za-z][a-z0-9]+[A-Z][A-Za-z0-9]*$/.test(word) || /^[A-Za-z0-9$]+_[A-Za-z0-9_$]+$/.test(word));
+ }
+ 
+ /**
+@@ -333,7 +333,7 @@ export function fixableDeclarationProblem(specMd: string): string | null {
+   if (statement !== null) {
+     if (statement.named !== null) return null;
+     const what = statement.reason === null ? "without a reason" : "with a reason that names no file and no function, so it counts as missing";
+-    return `The spec says "${NOT_INDEPENDENT_LINE}" ${what}. Look once more for one other sound cut into two, by the rules above. If there is one, declare each part's own 'Files:' line and the contract instead. If there is none, keep that line and write '${NOT_INDEPENDENT_REASON_LABEL} <the file or function that prevents every cut, and why>' directly under it.`;
++    return `The spec says "${NOT_INDEPENDENT_LINE}" ${what}. Look once more for one other sound cut into two, by the rules above. If there is one, declare each part's own 'Files:' line and the contract instead. If there is none, keep that line and write '${NOT_INDEPENDENT_REASON_LABEL} <the file or function that prevents a sound cut, its name in backticks, and why>' directly under it.`;
+   }
+   const plan = planPartSplit(specMd);
+   if (!plan.parallel) return plan.reason;
+diff --git a/src/dispatch/phase-shape.ts b/src/dispatch/phase-shape.ts
+index b207214..f996dac 100644
+--- a/src/dispatch/phase-shape.ts
++++ b/src/dispatch/phase-shape.ts
+@@ -71,12 +71,15 @@ const GIVE_UP: readonly string[] = [
+ const SECOND_CUT: readonly string[] = [
+   "  LOOK FOR ANOTHER CUT before you choose (b). When your first cut does not meet (a), try one other cut into two: keep code that calls each other in ONE part, and look for work",
+   "      that stands on its own (a separate module, tool or command with its own tests, fixes in other files, tests of what already exists) instead of 'the core first, the rest after it'.",
+-  "      A name, a data shape or an interface that the contract can describe is NO reason for (b). A small first piece that both parts naturally need (a type or interface declaration, a constant,",
+-  "      a data format) may be written in full in the contract, with one part as its owner; the other part must still pass its own tests without the owner's file in its copy.",
+-  "  HONEST CUTS ONLY: a cut into two very unequal parts (one more than about three times the other), or a cut made only to have two, is worse than one builder. Do not make it: use (b).",
+-  `  (b) no sound cut into two exists: write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line that names the file or function that prevents every cut, and why>'.`,
+-  "      Use (b) ONLY after you looked for another cut and one file or function still stands in the way of every sound one: both parts would have to change it, one part cannot run its own tests without",
+-  "      it, or it holds nearly all the work. A reason that names no file and no function counts as missing. Never use (b) just because the parts belong to one feature.",
++  "      A name, a data shape or an interface that the contract can describe is no reason for (b) by itself. It is one when a part's own tests must RUN the other part's code. A small first",
++  "      piece that both parts need only as a description (a type or interface declaration, a data format) may be written in full in the contract, with one part as its owner. A constant or a",
++  "      function that both must import while they run belongs in the part that uses it most; if both still need the file, use (b).",
++  "  HONEST CUTS ONLY: (b) is a good answer, not a failure. One builder is better than a cut into two very unequal parts (one more than about three times the other), a cut made only to have",
++  "      two, or a cut you are not sure of. In all three cases use (b).",
++  `  (b) no sound cut into two exists: write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line that names the file or function that prevents a sound cut, its name in backticks, and why>'.`,
++  "      Use (b) after you looked for one other cut and found no sound one: both parts would have to change the same file, one part cannot run its own tests without the other's code, or one file",
++  "      holds nearly all the work. When several files stand in the way, or the work is simply too small, name the most important one. Never invent a name. A reason that names no file and no",
++  "      function counts as missing. Never use (b) just because the parts belong to one feature.",
+ ];
+ 
+ const RULES_AFTER: readonly string[] = [
+diff --git a/src/osa/better-cut.test.ts b/src/osa/better-cut.test.ts
+index 3ceca73..fcb3115 100644
+--- a/src/osa/better-cut.test.ts
++++ b/src/osa/better-cut.test.ts
+@@ -30,9 +30,9 @@ test("every prompt that writes a phase spec asks for another cut before giving u
+   for (const [label, text] of [["author", author()], ["architecture rewrite", rewrite], ["next phase", nextPhasePartLines(ON).join("\n")]] as const) {
+     const t = flat(text);
+     assert.match(t, /LOOK FOR ANOTHER CUT before you choose \(b\)\. When your first cut does not meet \(a\), try one other cut into two: keep code that calls each other in ONE part/, label);
+-    assert.match(t, /A name, a data shape or an interface that the contract can describe is NO reason for \(b\)/, label);
+-    assert.match(t, /small first piece that both parts naturally need[^.]*may be written in full in the contract, with one part as its owner/, label);
+-    assert.match(t, /Reason: <one line that names the file or function that prevents every cut, and why>/, label);
++    assert.match(t, /A name, a data shape or an interface that the contract can describe is no reason for \(b\) by itself\. It is one when a part's own tests must RUN the other part's code/, label);
++    assert.match(t, /small first piece that both parts need only as a description[^.]*may be written in full in the contract, with one part as its owner/, label);
++    assert.match(t, /Reason: <one line that names the file or function that prevents a sound cut, its name in backticks, and why>/, label);
+     assert.match(t, /names no file and no function counts as missing/, label);
+     assert.doesNotMatch(t, /ONLY when one part truly needs the other's code/, `${label}: the old line that pulled the other way is gone`);
+   }
+@@ -40,7 +40,7 @@ test("every prompt that writes a phase spec asks for another cut before giving u
+ 
+ test("a very unequal cut, or one made only to have two, is called worse than one builder, and the size rule no longer says the opposite", () => {
+   const t = flat(author());
+-  assert.match(t, /a cut into two very unequal parts \(one more than about three times the other\), or a cut made only to have two, is worse than one builder/);
++  assert.match(t, /\(b\) is a good answer, not a failure\. One builder is better than a cut into two very unequal parts \(one more than about three times the other\), a cut made only to have two, or a cut you are not sure of/);
+   assert.match(t, /for this reason\. The one exception is a cut into two that is as unequal as HONEST CUTS ONLY describes: that one is not made\./);
+ });
+ 
+@@ -98,6 +98,8 @@ test("a reason counts only when it names a file or a function", () => {
+     ["parse_row holds nearly all the work", "parse_row"],
+     ["every target is in the Makefile", "Makefile"],
+     ["both change src\\store\\index.ts", "src\\store\\index.ts"],
++    ["the SessionStore class holds nearly all the work", "SessionStore"],
++    ["both parts change .gitignore", ".gitignore"],
+   ] as const) assert.equal(nameInReason(reason), name, reason);
+   for (const reason of [
+     "Part B depends on Part A",
+@@ -205,6 +207,15 @@ test("a build that is not split gives the person one plain sentence with the nam
+     const d = decide(s);
+     assert.match(d.parallel ? "" : (d.toPerson ?? ""), /^Phase 1 is built one part after the other[^.]*does not name the file or function that prevents a cut\.$/);
+   }
++  for (const [reason, shown] of [
++    ["/home/jane/secret-client/src/a.ts must change in both", "a.ts"],
++    ["both change C:\\Users\\Jane Doe\\p\\a.ts", "a.ts"],
++    ["src/a.ts serves /api/users \u001b[31mfor both", "src/a.ts serves /api/users [31mfor both"],
++  ] as const) {
++    const d = decide(spec(`Parts are not independent.\nReason: ${reason}`));
++    assert.ok((d.parallel ? "" : (d.toPerson ?? "")).endsWith(`: "${shown}".`), reason);
++    assert.equal(d.parallel ? "" : /jane|\u001b/i.test(d.reason), false);
++  }
+   const off = decide(NAMED, { setting: false });
+   assert.equal(off.parallel ? "" : off.toPerson, undefined, "with parallel parts off nothing is said about cuts");
+   const long = decide(spec(`Parts are not independent.\nReason: src/store.ts ${"x".repeat(5000)}`));
+diff --git a/src/osa/parallel-decision.ts b/src/osa/parallel-decision.ts
+index 4423063..9144189 100644
+--- a/src/osa/parallel-decision.ts
++++ b/src/osa/parallel-decision.ts
+@@ -108,7 +108,11 @@ function notSplitByPlan(phase: number, specMd: string, splitReason: string): Par
+       toPerson: `${sequential} the plan says its parts depend on each other, but it does not name the file or function that prevents a cut.`,
+     };
+   }
+-  const shown = safeExcerpt(said.reason, SHOWN_REASON_CHARS).replace(/[.\s]+$/, "");
++  const plain = said.reason.replace(/[\p{Cc}\p{Cf}]+/gu, " ");
++  // A path outside the repository can name a person or a client, and the sentence also goes into the committed summary: then only the file's own name is shown.
++  const shown = /(?:^|[^\w.\\/-])(?:~[\\/]|[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|root|tmp|var|private|mnt|media|opt|srv|Volumes|workspaces?)\/)/.test(plain)
++    ? (said.named.split(/[\\/]/).at(-1) ?? "")
++    : safeExcerpt(plain, SHOWN_REASON_CHARS).replace(/[.\s]+$/, "");
+   return { parallel: false, reason: `Parallel parts are not used: ${splitReason} The plan's reason: "${shown}".`, toPerson: `${sequential} the plan found no sound way to cut the work in two: "${shown}".` };
+ }
+ 
