@@ -139,7 +139,7 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 | `add a --lines option, go` | What is built changes, so a new plan is made. It waits for `go` |
 | `1: my answer` (one line per question), or a change in your own words | A new plan |
 | `ok`, `thanks`, `looks good` and the like, also in other widely spoken languages | Nothing. KStack repeats what to type. Only when the plan has exactly one question, a bare `right`, `fine`, `sure`, `correct`, `agreed` or `yep` is taken as its answer |
-| `yes`, when the plan has exactly one question and it asks for a yes or a no | Nothing starts: KStack asks whether that was the answer (`1: yes`) or the go-ahead (`go`) |
+| `yes` (also `yes please`), when the plan has exactly one question and it asks for a yes or a no | Nothing starts: KStack asks whether that was the answer (`1: yes`) or the go-ahead (`go`) |
 | `approve` (also `yes, approve`, `approve and build`), a few seconds after the spec | The build starts, usually 30 to 60 minutes |
 | `approve with risks`, or `accept 1`, `correct 2: ...` and `approve` on lines of their own | The same, when the spec has risky assumptions |
 | `reject` | Nothing is built. The spec is kept |
@@ -159,8 +159,13 @@ Say it in your request or in a reply: `haiku builds`, `use sonnet 5.5 for the re
 - Names: `opus`, `sonnet`, `haiku`, `fable`, with or without a version; a full `gpt-...`, `o3`, `o4` or `gemini-...` name; or a tool: `claude`, `codex`, `gemini`, `opencode`, `copilot`, `kiro`.
 - **The line "Who does what" is KStack's own**, made from the seats that will run. The plan's writer is told to say nothing about models.
 - The words that name a job are taken out of what is built, and the plan lists what was taken out. To build a feature that speaks of models, put those words in quotes.
+- Only words with a tool's or model's name next to a job word count. "The reviewer is anonymous" stays part of the request. In doubt the words stay too, and the plan says so: a numbered answer is taken
+  whole, and so is `review with gemini` in the middle of "compare outputs, review with gemini, export CSV".
+- One name can take two jobs: `opus for planning and review`, `opus plans and reviews`.
 - A named model is tried with one tiny call before anything else starts. A name KStack does not know, a tool that is not signed in, or a model that does not answer gets one short question, and nothing starts.
-- While a spec waits, `haiku builds` changes the job; then say `approve`. The spec is not written again.
+- **The line is made from the seats the work will use.** While a spec waits, it lists what is left: who builds, who reviews, and who writes the build's summaries. `haiku builds` changes that; then say
+  `approve`. The spec is not written again.
+- Naming a job that is already done changes nothing, and the chat says so. To have it done again, send the request again starting with `new:`, naming every model you want.
 
 ## How approval works, and what it protects against
 
@@ -174,7 +179,7 @@ time asks for the code (plan) or shows the spec again. A clock that was set back
 **What the time rule lets through,** which the codes alone did not:
 
 - a message you typed early that the app delivers more than a few seconds after the turn ended (a slow app, or one that was closed in between);
-- another agent or a scheduled task typing `go` or `approve` into the thread: before, it had to read a code first.
+- another agent or tool typing `go` or `approve` into the thread **without T3 Code's mark** (see below): before, it had to read a code first.
 
 **Codes still work.** `go 4c1e` and `approve 7f3a` count at once. A code is four characters made from the summary, risks and spec files you were shown; an old code does not fit a new spec. The chat no longer
 prints them in the normal case.
@@ -205,8 +210,18 @@ With a button, a build could therefore start with nobody having read the plan. S
 - Every risky assumption needs a decision. A plain `approve` is refused while one is open, and names it.
 - The checks of the spec and its risks are the ones the MCP tools already make; ACP calls the same functions.
 
-**What this cannot protect against:** KStack sees text, not a person. Do not let other agents write in the thread. T3 Code's **Plan** mode also has no effect on KStack: it always plans first, and an approval
-always builds.
+**Messages no person typed.** T3 Code puts a line such as `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]` (or "... the agent in T3 thread ... sent this
+message, not the user.", or "... scheduled task ... sent this prompt, not the user typing in this chat.") and an empty line before a message that no person typed. KStack never takes `go`, `approve`,
+`continue` or `rewrite` from such a message, codes included, however late it comes: it answers that this was not typed by you and asks you to type it yourself. A request from such a message still gets a plan.
+
+**What this cannot protect against:** KStack sees text and that one line, not a person.
+
+- The mark is T3 Code's. Another app, or a tool that writes into the chat without it, looks like you: its `go` and `approve` count.
+- If T3 Code changes the wording of the line, KStack no longer recognises it. It looks for a first line that starts `[T3 Code:` and says "not the user" or "not from the user".
+- A marked message can still do what spends little or nothing: ask for a plan or a change of one, name models, or say `reject` or `new: ...`, which ends a wait. The chat shows all of it before anything you
+  approve.
+
+So do not let other agents or tools write in a thread unless their messages carry the mark. T3 Code's **Plan** mode also has no effect on KStack: it always plans first, and an approval always builds.
 
 The other rules are unchanged: the reviewer's independence (roles you name are used as named, and a weak review is reported), the token limit (`providers.maxRunTokens`), and secrets removed from everything sent to the app.
 
