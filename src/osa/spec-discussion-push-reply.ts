@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { extractJsonObject } from "./intake.ts";
 import { findSpecDirectives } from "./untrusted.ts";
-import { BrainstormSchema, POINTS, checkReply, textLines, type Brainstorm, type IgnoredField, type ParseOptions, type PointId } from "./spec-discussion-schemas.ts";
+import { BrainstormSchema, POINTS, checkReply, textLines, unreadReply, type Brainstorm, type IgnoredField, type ParseOptions, type PointId, type UnreadReply } from "./spec-discussion-schemas.ts";
 
 export const PUSH_AXES = ["binding-time", "representation", "initiative", "remove-seam", "borrowed", "none"] as const;
 export type PushAxis = (typeof PUSH_AXES)[number];
@@ -38,7 +38,7 @@ interface Accepted {
 }
 
 /** Like `ParsedReply`, with what may be used instead when the retry brings nothing better: the plan without its push fields. */
-export type ParsedPush = ({ readonly ok: true } & Accepted) | { readonly ok: false; readonly error: string; readonly fallback?: Accepted };
+export type ParsedPush = ({ readonly ok: true } & Accepted) | (UnreadReply & { readonly fallback?: Accepted });
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
@@ -49,7 +49,7 @@ export function parsePushedBrainstorm(replyText: string, options: ParseOptions =
   try {
     raw = extractJsonObject(replyText);
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return unreadReply(replyText, err);
   }
   const proposals: unknown[] = isRecord(raw) && Array.isArray(raw["proposals"]) ? (raw["proposals"] as unknown[]) : [];
   const taken = proposals.map((p) => {
