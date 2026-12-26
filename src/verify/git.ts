@@ -6,15 +6,16 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
-import { ContinuityError, ForeignCommitsError, InternalError, UsageError } from "../domain/errors.ts";
+import { ContinuityError, ForeignCommitsError, InternalError, NotResetError, UsageError } from "../domain/errors.ts";
 import { approvalGiven, commitsAreWhole, currentRunCancelled, outsideCancelScope, repositorySwitches, runProcess } from "../util/exec.ts";
 import { BUILD_MARK } from "../util/git-switches.ts";
 import { mapOrdered } from "../util/ordered-map.ts";
 import { OSA_DIR_NAME } from "../util/paths.ts";
 import { isRefusal } from "../util/program-path.ts";
+import { shellWord } from "../util/shell-word.ts";
 import { keepBeforeReset, type Kept } from "./kept.ts";
 import { readOwnCommits, recordOwnCommit } from "./own-commits.ts";
 
@@ -525,8 +526,9 @@ export async function commitEmpty(repoDir: string, message: string): Promise<str
  * cause (a bad object, an unwritable index, a locked file) is a genuinely unexpected operator- or
  * environment-level condition, not a modelled outcome this wrapper should report by returning.
  */
-export async function resetHard(repoDir: string, rev: string, options: { readonly own?: boolean; readonly also?: readonly string[]; readonly lineDir?: string } = {}): Promise<Kept | null> {
+export async function resetHard(repoDir: string, rev: string, options: { readonly own?: boolean; readonly also?: readonly string[]; readonly lineDir?: string; readonly branch?: string | null } = {}): Promise<Kept | null> {
   const own = options.own === true;
+  if (options.branch !== undefined) await refuseOnOtherBranch(repoDir, options.branch);
   if (!own) await refuseOverForeignCommits(repoDir, rev);
   const target = await revParse(repoDir, rev);
   const kept = own ? null : await keepBeforeReset(repoDir, target, options.also, options.lineDir);
@@ -557,7 +559,8 @@ export async function resetHard(repoDir: string, rev: string, options: { readonl
  *
  * A non-zero exit throws {@link InternalError}, as {@link resetHard} does.
  */
-export async function resetSoft(repoDir: string, rev: string): Promise<void> {
+export async function resetSoft(repoDir: string, rev: string, options: { readonly branch?: string | null } = {}): Promise<void> {
+  if (options.branch !== undefined) await refuseOnOtherBranch(repoDir, options.branch);
   await refuseOverForeignCommits(repoDir, rev);
   await softReset(repoDir, rev);
 }
@@ -596,6 +599,25 @@ function madeUnderMark(entry: string, subject: string): boolean {
   const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
   const said = /^(?: \([a-z ]+\))?: (.+)$/.exec(entry.slice(BUILD_MARK.GIT_REFLOG_ACTION.length))?.[1];
   return said !== undefined && (flat(subject).startsWith(flat(said)) || said.startsWith("Merge made by "));
+}
+
+/** The branch HEAD is on, or null when it is on none. */
+export async function branchOn(repoDir: string): Promise<string | null> {
+  const r = await git(repoDir, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  return r.exitCode === 0 ? r.stdout.trim() : null;
+}
+
+/** A reset moves the branch HEAD is on, so it is made only on the one the build runs on: the person may have switched while an AI tool worked. */
+async function refuseOnOtherBranch(repoDir: string, expected: string | null): Promise<void> {
+  const now = await branchOn(repoDir);
+  if (now === expected) return;
+  const git = `git -C ${shellWord(repoDir)}`;
+  throw new NotResetError(
+    `The last AI tool's work has to be done again, but the project is on ${now === null ? "no branch" : `branch ${now}`} now, not on ${expected === null ? "the commit (no branch)" : `${expected},`} where the build runs. ` +
+      `KStack moves nothing that you switched to, so it stopped before the reset. ${expected === null ? "Check out where the build ran" : `Go back with \`${git} switch ${shellWord(expected)}\``}, then carry the build on.` +
+      (now === null ? "" : ` If the AI tool committed after the switch, those commits are on ${now}: look with \`${git} log ${shellWord(now)}\`.`),
+    { repoDir },
+  );
 }
 
 /** No reset takes a commit off the branch that KStack did not make: it may be a person's, made while an AI tool worked. */

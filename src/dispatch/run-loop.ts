@@ -29,7 +29,7 @@ import { getRole } from "../domain/roles.ts";
 import type { ContinuityVerdict, ContinuityVerdictLabel } from "../verify/continuity.ts";
 import { verifyContinuation } from "../verify/continuity.ts";
 import { keptNote } from "../verify/kept.ts";
-import { changedPathsNoRenames, commitLeftovers, commitsBetween, diffText, mainFolder, resetHard, resetSoft, revParse, workingTreeChanges, workingTreeFingerprint } from "../verify/git.ts";
+import { branchOn, changedPathsNoRenames, commitLeftovers, commitsBetween, diffText, mainFolder, resetHard, resetSoft, revParse, workingTreeChanges, workingTreeFingerprint } from "../verify/git.ts";
 import type { ResumeSnapshot } from "./resume-snapshot.ts";
 import { discardResumeSnapshot, restoreResumeSnapshot, takeResumeSnapshot } from "./resume-snapshot.ts";
 import { cutOffWorkUsable } from "./cut-off-work.ts";
@@ -1247,6 +1247,8 @@ async function runTurnLoop(
 ): Promise<RunResult> {
   const adapters = deps?.adapters ?? ADAPTER_REGISTRY;
   const runProcessFn = deps?.runProcessFn;
+  // A turn that is done again resets this branch only.
+  const startedOn = await branchOn(config.repo_dir);
 
   const specSha256 = await sha256File(repoRelToAbs(config.repo_dir, config.spec_path));
   const specRef: FileRef = { path: config.spec_path, sha256: specSha256 };
@@ -1415,7 +1417,7 @@ async function runTurnLoop(
     const index = attemptCounter;
     attemptCounter += 1;
     const slot: TurnPlan = { archetype: args.slot.archetype, provider: backup, reviewerReviewedOwnWork: false };
-    await resetSoft(config.repo_dir, first.headBefore);
+    await resetSoft(config.repo_dir, first.headBefore, { branch: startedOn });
     const second = await dispatchAttempt({ ...args, index, slot, note: joinNotes(args.note, takeover) });
     warnings.push(
       `Turn ${String(args.index)} (${args.slot.archetype}/${failedProvider}) failed (${kind ?? "unknown"}), so it was run again on ${backup} as turn ${String(index)}; the failed attempt is kept in the build-turn ledger.`,
@@ -1952,7 +1954,7 @@ async function runTurnLoop(
           `waiting ${String(Math.round(delayMs / 1000))}s, then running it again.`,
       );
       await (deps?.sleepFn ?? cancellableSleep)(delayMs);
-      await resetSoft(config.repo_dir, rewindTarget);
+      await resetSoft(config.repo_dir, rewindTarget, { branch: startedOn });
       turnIndex = attemptCounter;
       attemptCounter += 1;
       liveEmit("turn_retried", { turn_index: turnIndex, slot_index: slotIndex, role: slot.archetype, provider: slot.provider, attempt: turnIndex - firstTurnIndex + 1, reason: "network" });
@@ -1975,7 +1977,7 @@ async function runTurnLoop(
       // commit): the failed attempt's work is kept, staged, so the retry's own commit covers it and
       // its `head_before` is the baseline the continuity checks expect. A retry that only finishes
       // what was already committed would otherwise report no commits and fail reconciliation.
-      await resetSoft(config.repo_dir, rewindTarget);
+      await resetSoft(config.repo_dir, rewindTarget, { branch: startedOn });
       turnIndex = attemptCounter;
       attemptCounter += 1;
       retriedForMissingHandoff = true;
@@ -2012,7 +2014,7 @@ async function runTurnLoop(
       slotNoSession = false;
       turnIndex = attemptCounter;
       attemptCounter += 1;
-      await resetSoft(config.repo_dir, rewindTarget);
+      await resetSoft(config.repo_dir, rewindTarget, { branch: startedOn });
       liveEmit("turn_retried", { turn_index: turnIndex, slot_index: slotIndex, role: slot.archetype, provider: backup, attempt: turnIndex - firstTurnIndex + 1, reason: `fallback from ${failedProvider} (${failedKind ?? "unknown"})` });
       ({ result } = await attempt(turnIndex, joinNotes(slotNote, takeover)));
       warnings.push(...result.chatLogWarnings);
@@ -2181,6 +2183,7 @@ async function runTurnLoop(
     continuityRetried.add(slotIndex);
     // A part's folder is gone when the build is done, so its line names the project.
     const kept = await resetHard(config.repo_dir, resumeBaseline ?? prevRecord.repo.head_after, {
+      branch: startedOn,
       also: resumeSnapshot?.paths.filter((p) => !p.gitlink).map((p) => p.path) ?? [],
       ...(deps?.partLabel !== undefined ? { lineDir: await mainFolder(config.repo_dir) } : {}),
     });
