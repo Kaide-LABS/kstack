@@ -1,40 +1,37 @@
-# Two builders on every project: the short version (2026-12-26)
+# Two builders on every project: the short version (corrected 2026-12-26)
 
-This is a plan. Nothing has been built or tried yet.
-
-**Can it be done?** Mostly. Two builders can start on nearly every job. But not every job gets faster, and on some it is not worth it.
+This is still a plan; nothing has been built. A second reader checked it. The idea is good. The promise was too big and the first version too large.
 
 **What changes for you**
 
-- KStack already uses two builders, one after the other. In future they work at the same time wherever the job allows it.
-- When their work meets, KStack puts it together, tries it, and lets one builder repair what does not fit.
-- One reviewer still checks the whole result, exactly as today.
-- Small jobs, and jobs that cannot be divided, run as they do now. KStack tells you why in one sentence.
-- It will also work with a single AI provider and in the normal download. Today it does not work in the download at all.
+- On larger jobs KStack already uses two builders, one after the other. In future they work at the same time where the job allows it. Small jobs keep one builder.
+- KStack then joins the two halves, runs all tests and lets one builder repair what does not fit. One reviewer still checks everything, as today.
+- It will work with one AI provider. Where two builders cannot work at once, KStack says why in one sentence.
 
-**How much faster?** I worked through your 17 real plans, using times recorded in the project where they existed. The savings are estimates.
+**How much faster?** Your 17 real plans took about 22 hours. The savings are estimates, not measurements.
 
-| | Of 17 |
-|---|---|
-| Faster, even if things go badly | 11 |
-| Faster only if things go well | 4 |
-| Not worth it | 2 |
+| | First step | After the second step |
+|---|---|---|
+| Clearly faster, of 17 | **5** | **11** |
+| About the same / slower | 12 stay as today | 4 / 2 |
+| Time saved, expected | about 2 hours (9%) | about 3 hours (15%) |
+| Time saved, bad case | about 1 hour (5%) | about 1 hour (4%), and 8 of the 17 get slower |
 
-- All 17 together took about 22 hours. Two builders would save about **5 hours, roughly a quarter**. If things go badly, it is a bit over 1 hour.
-- A typical job becomes about 17% shorter. The best one saves about 40%. The worst one takes 7 minutes longer.
-- In these jobs, building took about 70% of the time and checking about 30%. The small trial had suggested the opposite.
+- The earlier page said 5 hours. That assumed that two builders never slow each other down, and half of it came from plans whose times had been filled in by guess.
+- If one half must be built again, that job loses about half an hour, sometimes more than an hour. Two of those wipe out the bad-case gain.
+- "All projects" is not true at first. A brand-new project mostly has to wait for the second step.
 
-**What it costs extra:** about a fifth more AI use per job. If you have a subscription, you reach its limit sooner.
+**Extra cost:** about 13% more AI use on the jobs of the first step, about 20% later (guesses). You reach a subscription limit sooner.
 
 **The risks**
 
-- The two halves may not fit together. That is why they are tried together, and one reviewer sees everything.
-- If one half has to be redone, that job can take over an hour longer.
-- All 17 plans are for KStack itself. Other projects may turn out differently.
+- The halves may not fit together. All tests run on the joined work, and one reviewer sees all of it.
+- The repair could "fix" a test instead of the fault. It will be forbidden, and the reviewer gets a list of every changed test.
+- Two builders on one computer or one account may slow each other down. Nobody has measured this on a real job.
 
-**What you need to decide**
+**What to decide**
 
-1. **Build the first version?** It covers 12 of the 17 plans. The other 5 follow in a second step. *I suggest yes.*
-2. **Pay for one small trial afterwards?** About $2, never more than $5. It passes only if two builders need at most 85% of today's time and make no extra mistakes. *I suggest yes.*
-3. **Is a fifth more AI use worth about a quarter less time?** Only you can say.
-4. **Switch it on for everyone, or let people choose?** *I suggest letting people choose until the trial has passed and a few real projects have gone well.*
+1. **Build the smaller first step?** It reuses the joining, testing and repairing that KStack already has. *I suggest yes.*
+2. **Pay for the $2 trial?** *I suggest no.* With three tries it could pass or fail by luck. Instead, repeat KStack's own safety check (it cost $0.14 last time; allow up to $1) and use two builders on your next five larger jobs. KStack records the times.
+3. **When to stop?** *I suggest:* go on to the second step only if at least 3 of those 5 jobs save 15% or more and no fault from the joining slips past the review.
+4. **Switch it on for everyone?** *I suggest no, not yet.* Let people choose it.
