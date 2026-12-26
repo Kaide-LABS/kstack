@@ -44,5 +44,5 @@ if (args.includes("--list")) {
 }
 if (files.length === 0) process.exit(0);
 const conc = val("--concurrency", "4");
-const child = spawn(process.execPath, ["--test", `--test-concurrency=${conc}`, "--test-reporter=tap", "--test-reporter-destination=stdout", "--test-reporter=./scripts/annotate-reporter.mjs", "--test-reporter-destination=stdout", ...files], { cwd: root, stdio: "inherit" });
+const child = spawn(process.execPath, ["--test", `--test-concurrency=${conc}`, ...files], { cwd: root, stdio: "inherit" });
 child.on("close", (code) => process.exit(code ?? 1));
