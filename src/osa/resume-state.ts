@@ -30,6 +30,8 @@ export const ResumeState = z.strictObject({
     crossChecked: z.boolean(),
     degradedCheck: z.boolean(),
     flaggedClaims: z.array(z.string()),
+    /** What research.maxItems left out of the approved plan when the research ran, in words. Absent when nothing was. */
+    limited: z.string().optional(),
     failedItems: z.array(z.strictObject({ slug: z.string(), problem: z.string() })),
   }),
   architecture: z.strictObject({ chosen: z.string(), why: z.string(), provider: z.string() }).nullable(),
@@ -54,7 +56,7 @@ export async function writeResumeState(repoDir: string, state: ResumeState): Pro
   const safe: ResumeState = {
     ...state,
     spec: { ...state.spec, specAssumptions: redactJson(state.spec.specAssumptions) },
-    research: { ...state.research, flaggedClaims: redactJson(state.research.flaggedClaims), failedItems: state.research.failedItems.map((f) => ({ slug: f.slug, problem: redactText(f.problem) })) },
+    research: { ...state.research, ...(state.research.limited !== undefined ? { limited: redactText(state.research.limited) } : {}), flaggedClaims: redactJson(state.research.flaggedClaims), failedItems: state.research.failedItems.map((f) => ({ slug: f.slug, problem: redactText(f.problem) })) },
     architecture: state.architecture === null ? null : redactJson(state.architecture),
     tldr: redactJson(state.tldr),
   };

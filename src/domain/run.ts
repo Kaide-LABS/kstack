@@ -164,6 +164,8 @@ const RunConfigShape = z.strictObject({
   /** `providers.turnChildChurnMs`: 0 = off, absent = DEFAULT_TURN_CHURN_CHILD_MS (`src/domain/turn-limits.ts`). */
   turn_churn_child_ms: NoProgressWindow.optional(),
   model_overrides: z.partialRecord(ProviderIdSchema, z.string().min(1)).optional(),
+  /** With `providers.fallback` "auto": the model each tool takes a failed turn over with. Absent for a tool: `model_overrides`, else its default. */
+  backup_models: z.partialRecord(ProviderIdSchema, z.string().min(1)).optional(),
   /** Which loopr phase this run dispatches (PHASE_3_SPEC.md §1.3). */
   phase: z.number().int().min(1),
   /** Repo-relative path to the `PHASE_N_SPEC.md` this run's turns work from (PHASE_3_SPEC.md §1.3). */

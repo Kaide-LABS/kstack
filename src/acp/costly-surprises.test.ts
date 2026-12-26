@@ -1,0 +1,138 @@
+// Two surprises that cost money, played through the real `acp` command with fake AI tools: research beyond the limit that was set, and a build that goes on
+// with another model than the approved one after a stop or a crash.
+
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { TEST_MS, approve, atGate, cancel, hangingPids, killAndReopen, repo, runOf, say, go, startAgent } from "./client-kit.test.ts";
+import type { Harness } from "./client-kit.test.ts";
+
+const CHEAP = "claude-sonnet-5-6";
+const DEAR = "claude-opus-5-6";
+const DOCS = Array.from({ length: 12 }, (_, i) => `Library${String(i)}`);
+
+const lines = async (h: { readonly dir: string }, file: string): Promise<string[]> => (existsSync(join(h.dir, file)) ? (await readFile(join(h.dir, file), "utf8")).split("\n").filter((l) => l !== "") : []);
+const turns = async (h: { readonly dir: string }): Promise<string[]> => (await lines(h, "models.txt")).filter((l) => l.startsWith("turn-"));
+
+/** The person's own settings: Opus plans and reviews, Sonnet builds, all with one tool. */
+async function ownConfig(over: Record<string, unknown> = {}, suite = "process.exit(0);\n"): Promise<Record<string, unknown>> {
+  const file = join(await mkdtemp(join(tmpdir(), "kstack-costly-")), "suite.cjs");
+  await writeFile(file, suite);
+  const claude = (model: string) => ({ provider: "claude-code", model });
+  return {
+    roles: { planner: claude(DEAR), builder: claude(CHEAP), reviewer: claude(DEAR), researcher: claude(CHEAP), crossChecker: claude(DEAR) },
+    agents: { application: false }, premortem: { mode: "off" }, memory: { global: { capture: false, reuse: { enabled: false } } }, tests: { command: [process.execPath, file] },
+    ...over,
+  };
+}
+
+test("research.maxItems covers documentation too: the chat says what is read and what is not before anything is paid for, only that is read, and the summary says it", { timeout: TEST_MS }, async () => {
+  const dir = await repo();
+  const h = await startAgent({ docs: DOCS, ownConfig: await ownConfig({ research: { maxItems: 2 } }) });
+  try {
+    const id = await h.open(dir);
+    const plan = (await say(h, id, "make me a word counter")).text;
+    assert.match(plan, /Looked up before the spec is written:[\s\S]*Research reads 2 topics, and each one costs money\.[^\n]*Documentation: Library0\./);
+    assert.match(plan, /Research is limited to 2 of 1[34] planned topics \(research\.maxItems is 2\)\. Not read: [^\n]*Library1 \(documentation\); [^\n]*Library11 \(documentation\)/);
+    assert.equal(plan.split("Research is limited to").length, 2, "said once");
+    assert.deepEqual((await lines(h, "calls.txt")).filter((c) => c.startsWith("research:")), [], "nothing was read yet");
+    await go(h, id);
+    const read = (await lines(h, "calls.txt")).filter((c) => c.startsWith("research:"));
+    assert.equal(read.length, 2, read.join());
+    assert.ok(read.includes("research:docs-library0"), "documentation has a place");
+    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.match(await readFile(join(dir, "runs", await runOf(dir), "summary.md"), "utf8"), /How it was checked[\s\S]*Research is limited to 2 of 1[34] planned topics/);
+  } finally {
+    await h.stop();
+  }
+});
+
+for (const older of [false, true]) {
+  test(`a build stopped in its first turn goes on with the approved models: first turn, second turn, fix turn and review${older ? " (a run from before its settings were kept)" : ""}`, { timeout: TEST_MS }, async () => {
+    const dir = await repo();
+    // The tests fail once, after a builder wrote its file, so a fix turn runs.
+    const suite = 'const fs = require("node:fs"); const m = __filename + ".failed";\nif (fs.existsSync("b-p1.txt") && !fs.existsSync(m)) { fs.writeFileSync(m, "x"); console.error("not ok 1 - counts words"); process.exit(1); }\nprocess.exit(0);\n';
+    const h = await startAgent({ hang: "turn-once", ownConfig: await ownConfig({}, suite) });
+    try {
+      const id = await atGate(h, dir);
+      const build = approve(h, id);
+      await hangingPids(h.dir);
+      await cancel(h, id);
+      assert.equal((await build).stop, "cancelled");
+      if (older) await rm(join(dir, ".osa", "runs", await runOf(dir), "role-settings.json"), { force: true });
+      assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+      const ran = await turns(h);
+      assert.deepEqual(ran, [`turn-executor claude-code ${CHEAP}`, `turn-executor claude-code ${CHEAP}`, `turn-executor claude-code ${CHEAP}`, `turn-reviewer claude-code ${DEAR}`]);
+      const events = await readFile(join(dir, ".osa", "runs", await runOf(dir), "events.jsonl"), "utf8");
+      assert.match(events, /"event":"build_turn_resumed"[^\n]*"reopened":true/, "its conversation goes on as well");
+    } finally {
+      await h.stop();
+    }
+  });
+}
+
+test("after a crash, a build whose model is gone stops and says so, on no other model; once the model is back it goes on", { timeout: TEST_MS }, async () => {
+  const dir = await repo();
+  const config = await ownConfig();
+  let h: Harness = await startAgent({ hang: "turn-once", hangAt: 2, ownConfig: config });
+  try {
+    const id = await atGate(h, dir);
+    void approve(h, id).catch(() => undefined);
+    const pids = await hangingPids(h.dir);
+    h = await killAndReopen(h, id, dir, { ownConfig: config, noSuchModels: [CHEAP] }, pids);
+    const stopped = (await say(h, id, "continue")).text;
+    assert.match(stopped, /The AI model this work was approved with is not available to your account/);
+    assert.match(stopped, /no other model took over the work/);
+    assert.deepEqual(await turns(h), [`turn-executor claude-code ${CHEAP}`], "only the turn before the crash ran");
+    h = await killAndReopen(h, id, dir, { ownConfig: config });
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.deepEqual((await turns(h)).slice(1), [`turn-executor claude-code ${CHEAP}`, `turn-reviewer claude-code ${DEAR}`]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a stopped part of a phase built in parts goes on with the approved model", { timeout: TEST_MS }, async () => {
+  const dir = await repo();
+  const work = await mkdtemp(join(tmpdir(), "kstack-acp-"));
+  // The seats name no model here: the person gave one for each tool.
+  const { roles: _roles, ...config } = await ownConfig({ providers: { pair: ["codex-cli", "claude-code"], modelOverrides: { "codex-cli": "gpt-cheap", "claude-code": CHEAP } }, build: { parallel: { enabled: true, partReviewers: false, worktreeRoot: join(work, "parts") } } });
+  const h = await startAgent({ hang: "turn-once", parts: true, ownConfig: config }, { dir: work });
+  try {
+    const id = await atGate(h, dir);
+    const build = approve(h, id);
+    await hangingPids(h.dir);
+    await cancel(h, id);
+    await build;
+    assert.ok((await readdir(join(work, "parts"))).length > 0, "it was built in parts");
+    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    const ran = await turns(h);
+    assert.ok(ran.filter((t) => t.startsWith("turn-executor")).length >= 2, ran.join());
+    assert.deepEqual([...new Set(ran)].sort(), [`turn-executor claude-code ${CHEAP}`, "turn-executor codex-cli gpt-cheap", "turn-reviewer codex-cli gpt-cheap"]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("AI tools KStack picked itself stay the ones the plan was shown with: when one is gone after a crash, the run stops and says so, and nothing is built by the other", { timeout: TEST_MS }, async () => {
+  const dir = await repo();
+  const { roles: _roles, ...config } = await ownConfig();
+  let h: Harness = await startAgent({ ownConfig: config });
+  try {
+    const id = await atGate(h, dir);
+    h = await killAndReopen(h, id, dir, { ownConfig: config, signedOut: ["codex-cli"] });
+    const stopped = (await approve(h, id)).text;
+    assert.match(stopped, /planned with claude-code and codex-cli, and now this does not answer: codex-cli \(not signed in\)/);
+    assert.deepEqual(await turns(h), []);
+    h = await killAndReopen(h, id, dir, { ownConfig: config });
+    await say(h, id, "continue");
+    assert.match((await approve(h, id)).text, /FINISHED OK/, "the research and the spec were not lost");
+    assert.equal((await lines(h, "calls.txt")).filter((c) => c === "spec").length, 1);
+    assert.deepEqual([...new Set((await turns(h)).map((t) => t.split(" ")[1]))].sort(), ["claude-code", "codex-cli"]);
+  } finally {
+    await h.stop();
+  }
+});

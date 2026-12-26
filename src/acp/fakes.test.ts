@@ -70,6 +70,8 @@ export interface FakeScenario {
   readonly oneQuestion?: boolean;
   readonly signedOut?: readonly string[];
   readonly noSuchModels?: readonly string[];
+  /** The documentation targets of the plan. */
+  readonly docs?: readonly string[];
 }
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
@@ -143,6 +145,7 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
+    if ((this.s.noSuchModels ?? []).includes(req.modelOverride ?? "")) return { ...done, exitCode: 1, stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` };
     appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
     return this.turn(req, turn, o.env ?? {});
   };
@@ -235,7 +238,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   }
   const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  const prd = { ...sample, ...(s.docs !== undefined ? { researchPlan: { ...sample.researchPlan, docsTargets: [...s.docs] } } : {}), ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {

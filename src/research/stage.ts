@@ -2,7 +2,7 @@
 // and prior-art lookups -> one web-search agent per item (batched, resumable, validated) -> mandatory
 // documentation check -> compiled report -> cross-provider check. Runs unattended after the lock.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { StageError } from "../domain/errors.ts";
 import type { BabyPrd } from "../domain/intake.ts";
 import { resolvePool } from "../domain/osa-config.ts";
@@ -28,7 +28,9 @@ import type { DocsReport } from "./docs.ts";
 import { runGithubLookup } from "./github-lookup.ts";
 import type { PriorArtResult } from "./github-lookup.ts";
 import type { HttpDeps, MinIntervalLimiter } from "./net/http.ts";
-import { buildFields, buildOutline, docsTargetOf, writeOutlineFiles } from "./outline.ts";
+import { limitNote, limitResearch } from "./limit.ts";
+import type { AlreadyRead } from "./limit.ts";
+import { buildFields, buildOutline, docsItemTitle, docsTargetOf, writeOutlineFiles } from "./outline.ts";
 import { flagsOf, screenUntrusted } from "../osa/untrusted.ts";
 import { compileReport } from "./report.ts";
 import { chooseResearchProviders, joinProviderNames, pickResearchSwarm, swarmFileAccessWarnings } from "./routing.ts";
@@ -77,6 +79,17 @@ export interface ResearchStageResult {
   readonly routing: ResearchRouting | null;
   readonly crosscheck: CrosscheckResult | null;
   readonly warnings: readonly string[];
+  /** What `research.maxItems` left out of an approved plan here, in words; null when nothing was. */
+  readonly limited: string | null;
+}
+
+/** What an interrupted run left in `resultsDir`: a result per item, named after the item as the whole plan names it. */
+async function alreadyRead(prd: BabyPrd, config: OsaConfig, resultsDir: string): Promise<AlreadyRead> {
+  const files = new Set(await readdir(resultsDir));
+  const found = buildOutline(prd, config).items.filter((it) => files.has(`${it.slug}.json`));
+  const free = new Set(found.filter((it) => it.kind === "research").map((it) => it.title));
+  const docs = new Set(found.flatMap((it) => (it.kind === "docs" ? [it.title] : [])));
+  return { item: (i) => free.has(i.title), target: (t) => docs.has(docsItemTitle(t)) };
 }
 
 /** A short plain brief of the locked PRD for research prompts. Pure. */
@@ -124,7 +137,7 @@ function defaultNoFileAccess(p: ProviderId): boolean {
 
 /** Runs the research stage. Throws {@link StageError} for the loud failures the directive names. */
 export async function runResearchStage(input: ResearchStageInput): Promise<ResearchStageResult> {
-  const { repoDir, runId, prd, config, events } = input;
+  const { repoDir, runId, config, events } = input;
   const researchDirRel = `runs/${runId}/research`;
   const reportRel = `${researchDirRel}/report.md`;
   const nowIso = input.nowIso ?? ((): string => new Date().toISOString());
@@ -144,6 +157,7 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
       routing: null,
       crosscheck: null,
       warnings: ["Research is disabled: the spec was written without researched documentation sources."],
+      limited: null,
     };
   }
 
@@ -162,7 +176,15 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
   const resultsDir = `${researchDir}/results`;
   await mkdir(resultsDir, { recursive: true });
 
-  // ---- 1. outline + fields: a pure function of the locked PRD ----
+  // ---- 1. outline + fields: a pure function of the locked PRD, within research.maxItems ----
+  // The plan was cut to the limit when it was made. This cut is for a limit that is stricter now, or a plan made before the limit covered documentation.
+  const overLimit = limitResearch(input.prd, config.research.maxItems, await alreadyRead(input.prd, config, resultsDir));
+  const prd = overLimit.prd;
+  const limited = overLimit.skipped.length === 0 ? null : limitNote(overLimit, config.research.maxItems);
+  if (limited !== null) {
+    warnings.push(limited);
+    await events.emit("research_limited", { max: config.research.maxItems, planned: overLimit.planned, skipped: overLimit.skipped });
+  }
   const outline = buildOutline(prd, config, input.maxSourcesPerTarget);
   const fields = buildFields(outline);
   await writeOutlineFiles(researchDir, outline, fields);
@@ -392,5 +414,5 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
     await commitPaths(repoDir, `chore: research artifacts for OSA run ${runId}`, [researchDirRel]);
   }
 
-  return { skipped: false, researchDirRel, reportRel, reportMd, outline, outcomes, docs, academic, priorArt, routing, crosscheck, warnings };
+  return { skipped: false, researchDirRel, reportRel, reportMd, outline, outcomes, docs, academic, priorArt, routing, crosscheck, warnings, limited };
 }

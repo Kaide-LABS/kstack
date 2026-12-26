@@ -12,6 +12,7 @@ import { ACCEPTANCE_CRITERIA_MAX, BabyPrdSchema, ProcessAssessmentSchema, REQUES
 import type { BabyPrd, PlanClamp, ProcessAssessment } from "../domain/intake.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
+import { limitNote, limitResearch } from "../research/limit.ts";
 import { applyRiskBackstop } from "./baby-prd.ts";
 import type { EventSink } from "./events.ts";
 
@@ -29,7 +30,7 @@ export interface IntakeInput {
   readonly files: readonly IntakeFile[];
   /** Project memory block (WS8), or `null`. */
   readonly memory: string | null;
-  /** Cap on research items (`research.maxItems`). */
+  /** The most research runs, free items and documentation targets together (`research.maxItems`). */
   readonly maxItems: number;
   /** `intake.quoteStatedRules` (default false): ask for, verify and append the person's stated rules as acceptance criteria. */
   readonly quoteStatedRules?: boolean;
@@ -85,7 +86,7 @@ const SCHEMA_DESCRIPTION = `{
     "topic": "string",
     "timeRange": "e.g. last 3 years",
     "items": [{ "slug": "kebab-case", "title": "string", "question": "what must be learned for the build", "modules": [${RESEARCH_MODULES.map((m) => `"${m}"`).join(" | ")}] }],
-    "docsTargets": ["every library, framework, API or service named or clearly implied -- NAMES ONLY, no URLs; each gets its official docs read"],
+    "docsTargets": ["every library, framework, API or service named or clearly implied -- NAMES ONLY, no URLs; each gets its official docs read; the ones the build depends on most FIRST"],
     "academicQueries": ["search strings for papers; [] if academic literature is not relevant"],
     "priorArtQueries": ["search strings for public repositories with reference implementations; [] if none"]
   },
@@ -119,8 +120,9 @@ export function buildIntakePrompt(input: IntakeInput, retryNote: string | null =
     "- Scope: classify as 'narrow' when the prompt is specific enough to build from, or 'broad' when it is vague/open-ended.",
     "  When broad, provide up to 3 recommended questions -- questions whose answers would most change the build -- each with a best-guess default.",
     "  These are nudges, not blockers: the build proceeds on the defaults unless answered.",
-    `- Research plan: at most ${String(input.maxItems)} items. This plan is settled NOW; nothing will be asked later, so choose the outline,`,
+    `- Research plan: at most ${String(freeItemsFor(input.maxItems))} "items". This plan is settled NOW; nothing will be asked later, so choose the outline,`,
     "  the time range and the modules yourself. Always list the official-docs targets for every named technology.",
+    `  Each item and each docs target is one paid look-up, and at most ${String(input.maxItems)} are done in all: put those the build depends on most first in both lists.`,
     "- Links in the prompt that you cannot open are NOT to be guessed at: record an assumption saying so.",
     ...(input.noModelTalk === true ? ["- Say nothing about which AI model or tool plans, builds or reviews this work: that is chosen and told to the person elsewhere."] : []),
     '- processAssessment: say "light" only when the work is clearly small (a few files), easy to reverse, and touches none of these risky areas:',
@@ -455,6 +457,9 @@ export function explainFailedRules(error: z.ZodError, reply: unknown): string {
   return `The rules that failed:\n${lines.join("\n")}`;
 }
 
+/** How many free items the planner is asked for: 8 at the default limit, leaving room for documentation (real plans named up to 12 targets). */
+const freeItemsFor = (maxItems: number): number => Math.min(maxItems, Math.max(8, maxItems - 12));
+
 /** The limits of the baby PRD, stated in the first prompt so the model does not learn them from a rejection. Pure. */
 export function limitsForPrompt(maxItems: number): string[] {
   return [
@@ -464,7 +469,7 @@ export function limitsForPrompt(maxItems: number): string[] {
     "  criterion (one criterion may list several checks). Never leave out a requirement the person stated to fit.",
     '- "inScope": 1 to 30 items; "outOfScope" and "constraints": at most 30 items each, every item at most 400 characters.',
     '- "assumptions": at most 60, each text at most 500 characters. "recommendedQuestions": at most 10.',
-    `- "researchPlan.items": 1 to 64 items (the research uses at most ${String(maxItems)}). Use only the keys of the JSON shape: no extra keys.`,
+    `- "researchPlan.items": 1 to 64 items (the research looks up at most ${String(maxItems)} items and docsTargets together). Use only the keys of the JSON shape: no extra keys.`,
     "- Reply with ONE JSON object and nothing after it: no second JSON value, no notes.",
   ];
 }
@@ -563,8 +568,8 @@ export function stripListMarker(s: string): string {
   return s.replace(LEADING_MARKER, "").trim();
 }
 
-/** Makes slugs unique, strips stray list markers, enforces the research-item cap (truncation becomes a safe assumption), and normalises scope/recommendedQuestions. */
-function normalisePlan(raw: BabyPrd, maxItems: number): BabyPrd {
+/** Makes slugs unique, strips stray list markers, and normalises scope/recommendedQuestions. */
+function normalisePlan(raw: BabyPrd): BabyPrd {
   const prd: BabyPrd = {
     ...raw,
     tldr: raw.tldr.map(stripListMarker),
@@ -583,15 +588,14 @@ function normalisePlan(raw: BabyPrd, maxItems: number): BabyPrd {
     seen.add(slug);
     return { ...it, slug };
   });
-  if (items.length <= maxItems) return { ...prd, researchPlan: { ...prd.researchPlan, items } };
-  return {
-    ...prd,
-    researchPlan: { ...prd.researchPlan, items: items.slice(0, maxItems) },
-    assumptions: [
-      ...prd.assumptions,
-      { text: `Research was limited to the first ${String(maxItems)} of ${String(items.length)} planned items (research.maxItems).`, risk: "safe" },
-    ],
-  };
+  return { ...prd, researchPlan: { ...prd.researchPlan, items } };
+}
+
+/** The plan with at most `maxItems` research runs (src/research/limit.ts). What is left out is said in a safe assumption, which the person approves with the plan. */
+function withResearchLimit(prd: BabyPrd, maxItems: number): BabyPrd {
+  const cut = limitResearch(prd, maxItems);
+  // A plan holds at least one free item. With a single place, which documentation has, the research makes the cut, and the approval message says so.
+  return cut.skipped.length === 0 || cut.prd.researchPlan.items.length === 0 ? prd : { ...cut.prd, assumptions: [...cut.prd.assumptions, { text: limitNote(cut, maxItems), risk: "safe" }] };
 }
 
 /**
@@ -625,8 +629,8 @@ export async function runIntake(input: IntakeInput, deps: IntakeDeps): Promise<I
       if (clamps.length > 0) {
         await deps.events.emit("plan_truncated", { count: clamps.length, fields: clamps.map((c) => c.field), clamps });
       }
-      const { prd: backstopped, upgraded } = applyRiskBackstop(normalisePlan(parsed, input.maxItems));
-      const withReq = withRequest(backstopped, input.prompt);
+      const { prd: backstopped, upgraded } = applyRiskBackstop(normalisePlan(parsed));
+      const withReq = withResearchLimit(withRequest(backstopped, input.prompt), input.maxItems);
       const cut = requestCutOf(input.prompt);
       if (cut > 0 && input.announceCut !== false) {
         // The person is told at intake, not only inside the PRD's request section: an event here, and the notice in the run report's warnings (the caller).

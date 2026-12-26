@@ -190,7 +190,8 @@ All rules: [docs/osa/STRICTER_LIMIT_WINS.md](docs/osa/STRICTER_LIMIT_WINS.md).
   "intake":   { "autoLockWhenNoRisky": true, "quoteStatedRules": false },
   "research": { "enabled": true, "docsRequired": true, "academic": true, "openalexMailto": "",
                 "semanticScholar": false, "githubLookup": true, "crossProviderCheck": true,
-                "maxItems": 8, "batchSize": 4 },
+                "maxItems": 20,   // questions and documentation together; the plan says what is read and what is left out
+                "batchSize": 4 },
   "trim":     { "enabled": false, "engine": "trim1", "binaryPath": "", "point": "balanced", "budgetTokens": 6000 },
   "agents":   { "implication": true, "lateralArchitecture": true, "application": true,
                 "reviewer": { "style": "adversarial" } },   // "adversarial" | "standard"; see "Adversarial review"

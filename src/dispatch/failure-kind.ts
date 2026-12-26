@@ -7,7 +7,7 @@
 import type { OsaError } from "../domain/errors.ts";
 import type { ActivityKind, NoProgressStop, ProcessStop, ProviderId, RawInvocationResult } from "../domain/run.ts";
 
-export type FailureKind = "timeout" | "stalled" | "ceiling" | "cli_missing" | "auth" | "network" | "rate_limit" | "malformed_output" | "nonzero_exit";
+export type FailureKind = "timeout" | "stalled" | "ceiling" | "cli_missing" | "auth" | "network" | "rate_limit" | "model_missing" | "malformed_output" | "nonzero_exit";
 
 /** `999 ms`, `42s`, `10m 0s`, `2h 0m 0s`: leading zero units are left out. */
 export function formatDuration(ms: number): string {
@@ -99,6 +99,16 @@ const NETWORK_TEXT = [
   /\bstream (?:disconnected|closed|ended) before\b/i,
   /\bworkspace routing discovery failed\b|\bFalling back from WebSockets\b/i,
 ];
+// The tool says that the model it was told to use is not there for this account: Claude Code ("There's an issue with the selected model (x). It may not
+// exist or you may not have access to it."), an API's not_found_error for a model, Codex ("The model `x` does not exist", "is not supported when using
+// Codex with a ChatGPT account"). Read like a limit message: stderr, and the end of stdout of a run that did not succeed.
+const MODEL_TEXT = [
+  /\bissue with the selected model\b/i,
+  /\bnot_found_error\b[^\n]{0,80}\bmodel: /i,
+  /\bmodel_not_found\b/i,
+  /[`'"][\w./:-]{1,80}[`'"] model is not supported\b/i,
+  /\bmodel [`'"][\w./:-]{1,80}[`'"] (?:does not exist|is not supported|is not available|not found)\b/i,
+];
 const RATE_TEXT = [
   /\b429\b[^\n]{0,60}\b(?:too many|rate|limit|requests|quota)\b/i,
   /\btoo many requests\b/i,
@@ -138,6 +148,9 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
       return { kind: "nonzero_exit", plain: `The AI provider could not be started: ${raw.stderr.trim().slice(0, 160)}` };
     }
     return { kind: "cli_missing", plain: "The AI tool isn't installed on this computer, or it could not be started." };
+  }
+  if ((raw.exitCode !== 0 || opts.failedRun === true) && MODEL_TEXT.some((re) => re.test(`${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`))) {
+    return { kind: "model_missing", plain: "The AI model this work was approved with is not available to your account (any more). The run stopped, and no other model took over the work. When the model is available again, carry the run on; to use another model, start a new run and name it." };
   }
   const failedRunTail = opts.failedRun === true ? `\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}` : "";
   if (AUTH_TEXT.some((re) => re.test(text + failedRunTail))) {

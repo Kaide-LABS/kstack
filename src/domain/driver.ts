@@ -79,6 +79,8 @@ const DriveConfigShape = z.strictObject({
   /** The OSA run id whose `.osa/runs/<id>/build-turns.json` holds this build's turn ledger; absent = this phase's own `run_id`. */
   ledger_run_id: z.uuid().optional(),
   model_overrides: z.partialRecord(ProviderIdSchema, z.string().min(1)).optional(),
+  /** With `providers.fallback` "auto": the model each tool takes a failed turn over with. Absent for a tool: `model_overrides`, else its default. */
+  backup_models: z.partialRecord(ProviderIdSchema, z.string().min(1)).optional(),
   executor_prompt_path: RepoRelPath.optional(),
   reviewer_prompt_path: RepoRelPath.optional(),
   /** Same treatment as {@link RunConfig.chat_log_gitignored} -- threaded unchanged into every
