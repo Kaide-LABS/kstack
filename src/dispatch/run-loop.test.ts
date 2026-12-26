@@ -3113,3 +3113,50 @@ test("runDispatch, item 5c: builder_only and reviewer_only together return a ref
     await cleanup(dir);
   }
 });
+
+for (const [what, missing] of [["a turn is done again", false], ["a turn without its hand-over record is run again", true]] as const) {
+  test(`runDispatch moves no branch that the person switched to while a turn ran (${what})`, async () => {
+    const dir = await freshRepoWithSpec();
+    try {
+      await git(dir, ["branch", "older"]);
+      const before = (await git(dir, ["rev-parse", "older"])).trim();
+      const build = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+      const claude = new RecordingFakeAdapter("claude-code");
+      const codex = new RecordingFakeAdapter("codex-cli");
+      const adapters: Partial<AdapterRegistry> = { "claude-code": claude, "codex-cli": codex };
+      const artifacts = await looprArtifactRefs(dir);
+      let call = 0;
+      const runProcessFn: typeof runProcess = async () => {
+        const step = call;
+        call += 1;
+        if (step === 0) {
+          await commitFile(dir, "foo.txt", "v1\n", "turn0");
+          await writeHandoffRecord(
+            handoffPath(dir, RUN_ID, 1, 0, "executor", "claude-code"),
+            draft({ artifactsRead: [artifacts.babyPrd, artifacts.context, artifacts.spec], artifactsWritten: [{ path: "foo.txt", sha256: "a".repeat(64) }] }),
+          );
+        } else if (step === 1) {
+          if (!missing) {
+            await commitFile(dir, "foo.txt", "v0\n", "turn1 (bad, reverts turn0)");
+            await writeHandoffRecord(
+              handoffPath(dir, RUN_ID, 1, 1, "executor", "codex-cli"),
+              draft({ artifactsRead: [artifacts.babyPrd, artifacts.context, artifacts.spec, { path: "foo.txt", sha256: "a".repeat(64) }] }),
+            );
+          }
+          await git(dir, ["checkout", "--quiet", "older"]);
+        }
+        return { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
+      };
+
+      const result = await runDispatch(baseConfig(dir), { adapters, runProcessFn, preflightFn: fakeHealthyPreflight });
+
+      assert.equal((await git(dir, ["rev-parse", "older"])).trim(), before, result.problems.join("\n"));
+      assert.equal(result.ok, false);
+      const said = result.problems.join("\n");
+      assert.match(said, /branch older/);
+      assert.ok(said.includes(build) && /git -C [^`]* switch /.test(said), said);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+}

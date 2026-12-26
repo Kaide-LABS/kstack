@@ -221,3 +221,132 @@ test("many redos leave one ref each and nothing in the stash list", async (t) =>
   assert.equal(keptRefs(dir).length, 30);
   assert.equal(person(dir, "stash", "list"), "");
 });
+
+/** A file git was told not to look at, which the turn did not touch, and a commit of the tool elsewhere. */
+async function hidden(sub: boolean, flag: string, t: Parameters<typeof project>[1]): Promise<Project & { head: string }> {
+  const p = await project(sub, t);
+  await put(p.dir, "tool.txt", "the tool's\n");
+  tool(p.dir, "commit", "-qm", "the tool's commit", "--", "tool.txt");
+  person(p.dir, "update-index", `--${flag}`, "edited.txt");
+  return { ...p, head: person(p.dir, "rev-parse", "HEAD") };
+}
+
+for (const sub of [false, true]) {
+  const where = sub ? "a folder of a larger repository" : "a whole repository";
+
+  test(`a redo does nothing over an edit hidden with --assume-unchanged in a file the turn did not touch (${where})`, async (t) => {
+    const { dir, base, head } = await hidden(sub, "assume-unchanged", t);
+    await put(dir, "edited.txt", "a local setting\n");
+    await assert.rejects(redo(dir, base), /not to look at/);
+    assert.equal(person(dir, "rev-parse", "HEAD"), head);
+    assert.equal(await read(join(dir, "edited.txt")), "a local setting\n");
+    assert.match(person(dir, "ls-files", "-v", "edited.txt"), /^h /, "the flag stays");
+  });
+
+  test(`a redo does not bring back a file hidden with --assume-unchanged that the person deleted (${where})`, async (t) => {
+    const { dir, base } = await hidden(sub, "assume-unchanged", t);
+    await rm(join(dir, "edited.txt"));
+    await assert.rejects(redo(dir, base), /not to look at/);
+    assert.ok(!existsSync(join(dir, "edited.txt")));
+  });
+
+  test(`a redo does nothing over an edit hidden with --skip-worktree in a file that is written back afterwards (${where})`, async (t) => {
+    const { dir, base, head } = await hidden(sub, "skip-worktree", t);
+    await put(dir, "edited.txt", "a local setting\n");
+    await assert.rejects(redo(dir, base, { also: ["edited.txt"] }), /not to look at/);
+    assert.equal(person(dir, "rev-parse", "HEAD"), head);
+    // A file that nothing writes over is left alone, as before.
+    assert.ok((await redo(dir, base)) !== null);
+    assert.equal(await read(join(dir, "edited.txt")), "a local setting\n");
+  });
+
+  test(`a redo keeps an edit of the same size saved in the second in which git wrote its index (${where})`, async (t) => {
+    const { top, dir, base } = await project(sub, t);
+    person(top, "config", "core.trustctime", "false");
+    person(top, "config", "core.checkStat", "minimal");
+    const second = new Date(2001, 0, 1);
+    await utimes(join(dir, "edited.txt"), second, second);
+    person(dir, "update-index", "--refresh");
+    person(dir, "add", "edited.txt");
+    await put(dir, "tool.txt", "the tool's\n");
+    tool(dir, "commit", "-qm", "the tool's commit", "--", "tool.txt");
+    // Same size, same time as git noted, and the index is of that second.
+    await put(dir, "edited.txt", "mine\n");
+    await utimes(join(dir, "edited.txt"), second, second);
+    await utimes(join(top, ".git", "index"), second, second);
+    const kept = await redo(dir, base);
+    assert.ok(kept !== null);
+    assert.equal(person(dir, "show", `${kept.ref}:./edited.txt`), "mine");
+  });
+
+  for (const [what, inner, commits] of [["with history", "a.txt/mine", true], ["without a commit, deeper down", "a.txt/deep/mine", false]] as const) {
+    test(`a redo does nothing when a repository of the person's own stands inside a folder that is in the way, ${what} (${where})`, async (t) => {
+      const { dir } = await project(sub, t);
+      await put(dir, "a.txt", "a\n");
+      person(dir, "add", "a.txt");
+      person(dir, "commit", "-qm", "with a");
+      const base = person(dir, "rev-parse", "HEAD");
+      tool(dir, "rm", "-q", "a.txt");
+      tool(dir, "commit", "-qm", "the tool removes a");
+      const own = join(dir, ...inner.split("/"));
+      await mkdir(own, { recursive: true });
+      person(own, "init", "-q");
+      await put(own, "work.txt", "work\n");
+      if (commits) {
+        person(own, "add", "work.txt");
+        person(own, "commit", "-qm", "work");
+      }
+      await assert.rejects(redo(dir, base), /repository of its own/);
+      assert.ok(existsSync(join(own, ".git", "HEAD")) && existsSync(join(own, "work.txt")));
+    });
+  }
+
+  test(`the note says that conflicts are likely and how to see a kept file as it was (${where})`, async (t) => {
+    const { dir, base } = await project(sub, t);
+    await put(dir, "edited.txt", "the person's edit\n");
+    tool(dir, "commit", "-qam", "the tool's commit");
+    const kept = await redo(dir, base);
+    assert.ok(kept !== null);
+    await put(dir, "edited.txt", "the turn, done again\n");
+    tool(dir, "commit", "-qam", "again");
+    const note = await keptNote(kept);
+    assert.match(note, /conflicts are likely/);
+    const line = /`(git -C [^`]* show [^`]*<file>[^`]*)`/.exec(note)?.[1];
+    assert.ok(line !== undefined, note);
+    const file = sub ? "pkg/edited.txt" : "edited.txt";
+    assert.ok(note.includes(file), note);
+    assert.equal(execSync(line.replace("<file>", file), { encoding: "utf8", env: ENV }), "the person's edit\n");
+  });
+
+  for (const [setting, attributes] of [["* text=auto", "* text=auto\n"], ["core.autocrlf", ""]] as const) {
+    test(`a kept file comes back byte for byte, or the note says that line ends may differ and how to get the bytes (${setting}, ${where})`, async (t) => {
+      const { top, dir } = await project(sub, t);
+      if (attributes !== "") await put(dir, ".gitattributes", attributes);
+      for (const f of ["crlf.txt", "mixed.txt", "lf.txt", "ends.txt"]) await put(dir, f, "one\ntwo\n");
+      person(top, "add", "-A");
+      person(top, "commit", "-qm", "text files");
+      const base = person(top, "rev-parse", "HEAD");
+      if (attributes === "") person(top, "config", "core.autocrlf", "true");
+      await put(dir, "tool.txt", "the tool's\n");
+      await put(dir, "new file.txt", "a\r\nb\n");
+      tool(dir, "add", "tool.txt", "new file.txt");
+      tool(dir, "commit", "-qm", "the tool's commit");
+      // `ends.txt` differs in its line ends only.
+      const mine = { "crlf.txt": "one\r\nmine\r\n", "mixed.txt": "one\r\nmine\nthree\r\n", "lf.txt": "one\nmine\n", "ends.txt": "one\r\ntwo\n" };
+      for (const [f, bytes] of Object.entries(mine)) await put(dir, f, bytes);
+      const kept = await redo(dir, base);
+      assert.ok(kept !== null);
+      const note = await keptNote(kept);
+      bringBack(note);
+      const exact = /`(git -C [^`]* cat-file blob [^`]*<file>[^`]*)`/.exec(note)?.[1];
+      for (const [f, bytes] of Object.entries({ ...mine, "new file.txt": "a\r\nb\n" })) {
+        if ((await readFile(join(dir, f)).then((b) => b.toString(), () => null)) === bytes) continue;
+        assert.match(note, /line ends/, f);
+        assert.ok(exact !== undefined, note);
+        const path = sub ? `pkg/${f}` : f;
+        assert.ok(note.includes(path), `${path} is named: ${note}`);
+        assert.equal(execSync(exact.replace("<file>", path), { encoding: "utf8", env: ENV }), bytes, f);
+      }
+    });
+  }
+}
