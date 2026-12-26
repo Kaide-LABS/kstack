@@ -24,8 +24,8 @@ import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-stor
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
-import { readChosenRoles } from "../../osa/chosen-roles.ts";
-import { sameBuildSeats } from "../../osa/seats.ts";
+import { hasChoice, readChosenRoles } from "../../osa/chosen-roles.ts";
+import { sameBuildSeats, seatKey } from "../../osa/seats.ts";
 import type { BuildSeats } from "../../osa/seats.ts";
 import type { OsaConfig } from "../../domain/osa-config.ts";
 import type { Seat } from "../../domain/independence.ts";
@@ -468,6 +468,54 @@ async function nowSeats(repoDir: string, runId: string, deps: OsaToolDeps): Prom
   } catch (err) {
     return { kind: "invalid", reason: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** The seat a role named in a chat runs as, written as the run records its roles: a tool named without a model uses the config's model for it, if it gives one. */
+const chosenKey = (c: { readonly provider: Seat["provider"]; readonly model: string | null }, config: OsaConfig | null): string => seatKey({ provider: c.provider, model: c.model ?? config?.providers.modelOverrides?.[c.provider] ?? null });
+
+/** Who does the jobs that have not been done yet, and the two seats of the build's review. */
+export interface RolesAhead {
+  readonly roles: Readonly<Record<string, string | null>>;
+  readonly review: { readonly author: Seat; readonly reviewer: Seat } | null;
+}
+
+const asSeat = (s: { readonly provider: string; readonly model: string | null }): Seat => ({ provider: s.provider as Seat["provider"], model: s.model });
+
+/**
+ * Who does what from here on, made from what a job started now would use: the config, planned as a build plans it, with the roles named in the chat. Where
+ * that cannot be worked out without asking the AI tools (they are picked automatically), it is what the run recorded, with the named roles put in, which is
+ * how a job applies them. Null when neither gives it. Never throws.
+ */
+export async function rolesAhead(repoDir: string, runId: string, deps: OsaToolDeps): Promise<RolesAhead | null> {
+  try {
+    const now = await nowSeats(repoDir, runId, deps);
+    if (now.kind === "exact" && now.seats.roles !== null) {
+      const { build_author: author, build_reviewer: reviewer } = now.seats;
+      return { roles: now.seats.roles, review: author === null || reviewer === null ? null : { author: asSeat(author), reviewer: asSeat(reviewer) } };
+    }
+    const recorded = await readResolvedSeats(repoDir, runId);
+    if (recorded?.roles == null) return null;
+    const chosen = await readChosenRoles(repoDir, runId);
+    const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
+    const roles = { ...recorded.roles };
+    for (const [role, c] of Object.entries(chosen)) if (c !== undefined) roles[role] = chosenKey(c, config);
+    const seat = (named: (typeof chosen)["builder"], saved: { readonly provider: string; readonly model: string | null } | null): Seat | null =>
+      named !== undefined ? { provider: named.provider, model: named.model ?? config?.providers.modelOverrides?.[named.provider] ?? null } : saved === null ? null : asSeat(saved);
+    const [author, reviewer] = [seat(chosen.builder, recorded.build_author), seat(chosen.reviewer, recorded.build_reviewer)];
+    return { roles, review: author === null || reviewer === null ? null : { author, reviewer } };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a run waiting at the gate holds another seat than the one named in the chat for a job the build still has to do. */
+async function namedSeatNotHeld(repoDir: string, runId: string, fixed: ResolvedSeats, deps: OsaToolDeps): Promise<boolean> {
+  const chosen = await readChosenRoles(repoDir, runId);
+  const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
+  return (["planner", "builder", "reviewer"] as const).some((role) => {
+    const c = chosen[role];
+    return c !== undefined && fixed.roles !== null && fixed.roles[role] !== chosenKey(c, config);
+  });
 }
 
 const seatLabel = (s: { readonly provider: string; readonly model: string | null }): string => (s.model === null ? s.provider : `${s.provider} (${s.model})`);
@@ -1332,6 +1380,8 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
     const now = await nowSeats(input.repo_dir, input.run_id, deps);
     const fixed = await readResolvedSeats(input.repo_dir, input.run_id);
     if ((now.kind === "exact" || now.kind === "pending") && fixed !== null && !sameBuildSeats(buildOf(fixed), now.build)) return { refusal: SEATS_CHANGED_AT_GATE };
+    // A role named in a chat since the spec was written: the planner is no seat of the build's two, and with tools picked automatically nothing is planned above.
+    if (fixed !== null && (await namedSeatNotHeld(input.repo_dir, input.run_id, fixed, deps))) return { refusal: SEATS_CHANGED_AT_GATE };
   }
   // A correction holds for the whole build, so what an earlier call gave is kept and merged with this call's (a correction of the same assumption replaces
   // the earlier text). It is written only once the call is going ahead, so a refused call leaves nothing behind.
@@ -1540,6 +1590,8 @@ export async function osaRunStatus(input: StatusInput, deps: OsaToolDeps = {}): 
  */
 async function gateSeatsStatus(repoDir: string, status: Omit<StatusOutput, "seats">, saved: ResolvedSeats | null, deps: OsaToolDeps): Promise<StatusOutput> {
   const now = await nowSeats(repoDir, status.run_id, deps);
+  // With roles named in a chat, the chat says who does what (rolesAhead): the sentences below would give the config, or the automatic pick, as the reason.
+  if (now.kind !== "invalid" && hasChoice(await readChosenRoles(repoDir, status.run_id).catch(() => ({})))) return { ...status, seats: now.kind === "auto" ? saved : now.seats };
   if (now.kind === "auto") return { ...status, message: `${status.message}\n\n${autoSeatsLine(saved)}`, seats: null };
   if (now.kind === "invalid") return { ...status, message: `${status.message}\n\nThe seats in osa.config.json could not be used (${now.reason}), so the seats shown are the ones the spec was written with.`, seats: saved };
   const listing = now.kind === "pending" ? `\n\n${pendingSeatsLine(now.providers)}` : "";
