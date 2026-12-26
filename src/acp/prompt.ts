@@ -125,9 +125,9 @@ const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
  */
 const DEBATE = "(?:the |a |any )?debate(?: (?:it|the plan))?";
 const DEBATE_ON = `(?:(?:with|hold|have|do|start) ${DEBATE}|${DEBATE}(?: on)?|turn on ${DEBATE}|turn ${DEBATE} on)`;
-const DEBATE_OFF = `(?:(?:no|without|skip|drop|don't hold|do not hold) ${DEBATE}|${DEBATE} off|turn off ${DEBATE}|turn ${DEBATE} off)`;
+const DEBATE_OFF = `(?:(?:no|without|skip|drop|don't hold|do not hold) ${DEBATE}|(?:don't|dont|do not) debate(?: (?:it|this|the plan))?|${DEBATE} off|turn off ${DEBATE}|turn ${DEBATE} off)`;
 const GO_WORDS = "(?:go|go ahead|start)";
-const debateReply = (words: string): RegExp => new RegExp(`^${LEAD}(?:(${GO_WORDS}) (?:and |but )?)?${words}(?: (?:and |then )?(${GO_WORDS}))?(?: please)?$`);
+const debateReply = (words: string): RegExp => new RegExp(`^${LEAD}(?:(${GO_WORDS}) (?:and |but )?)?${words}(?: (?:and |then )?(${GO_WORDS}))?(?: (?:please|thanks|thank you|this time))*$`);
 const DEBATES = [["on", debateReply(DEBATE_ON)], ["off", debateReply(DEBATE_OFF)]] as const;
 
 /**

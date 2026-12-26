@@ -3,8 +3,10 @@
 // Every file goes through the redactor before it is written. Nothing here calls a model.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
-import { repoRelToAbs } from "../util/paths.ts";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { DocsReport } from "../research/docs.ts";
+import { osaDir, repoRelToAbs } from "../util/paths.ts";
 import { redactJson } from "../util/redact.ts";
 import type { IgnoredField } from "./spec-discussion-schemas.ts";
 
@@ -19,12 +21,48 @@ export async function finishedDebateCalls(repoDir: string, runId: string): Promi
   return names.filter((n) => /^step-[123]-\w+\.d\d\.json$/.test(n)).length;
 }
 
-/** Moves the writer's saved replies of a run into `asideDir` (absolute), so that its spec is written again and not replayed. The debaters' calls stay. */
+/** What the debaters and the writer are told about the research. */
+export interface DebateResearch {
+  readonly reportMarkdown: string;
+  readonly flaggedClaims: readonly string[];
+  readonly docs: DocsReport;
+}
+
+/** Where a run keeps the research its debate began with. Beside the run's own records, not with the committed notes: it is a copy of the research report. */
+export function debateResearchPath(repoDir: string, runId: string): string {
+  return `${osaDir(repoDir)}/runs/${runId}/debate-research.json`;
+}
+
+/**
+ * The research as this run's debate was first given it. A run that is carried on has its research summed up and checked again by AIs, in other words each time;
+ * with those words in its prompts no finished call of the debate would ever be used again. `key` stands for the findings themselves: when they changed, the
+ * research as it is now counts, and is kept. Never throws: a file that cannot be read or written only means that the calls may be asked again.
+ */
+export async function researchOfDebate(repoDir: string, runId: string, key: string, now: DebateResearch): Promise<DebateResearch> {
+  const path = debateResearchPath(repoDir, runId);
+  try {
+    const kept = JSON.parse(await readFile(path, "utf8")) as { key?: unknown; research?: Partial<DebateResearch> } | null;
+    const r = kept?.research;
+    if (kept?.key === key && typeof r?.reportMarkdown === "string" && Array.isArray(r.flaggedClaims) && Array.isArray(r.docs?.sources)) return r as DebateResearch;
+  } catch {
+    // Not there, or damaged: kept anew below.
+  }
+  const text = JSON.stringify({ key, research: now });
+  // What the redactor would change is not kept: the prompts would differ from the ones that were sent.
+  if (JSON.stringify(redactJson({ key, research: now })) !== text) return now;
+  await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, `${text}\n`, "utf8")).catch(() => undefined);
+  return now;
+}
+
+/** Moves the writer's saved replies of a run into `asideDir` (absolute), so that its spec is written again and not replayed, from the research as it is checked then. The debaters' calls stay. */
 export async function setAsideWrittenSpec(repoDir: string, runId: string, asideDir: string): Promise<void> {
   const dir = repoRelToAbs(repoDir, specDiscussionDirRel(runId));
   const names = (await readdir(dir).catch(() => [])).filter((n) => /^step-4-write\.[0-9a-f]+\.json$/.test(n));
-  if (names.length === 0) return;
+  const research = debateResearchPath(repoDir, runId);
+  const kept = await stat(research).then(() => true, () => false);
+  if (names.length === 0 && !kept) return;
   await mkdir(asideDir, { recursive: true });
+  if (kept) await rename(research, `${asideDir}/debate-research.json`);
   for (const n of names) await rename(`${dir}/${n}`, `${asideDir}/${n}`);
 }
 

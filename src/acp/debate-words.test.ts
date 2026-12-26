@@ -22,6 +22,7 @@ test("the words: only a whole message switches the debate, alone or with the go-
   for (const [text, choice, go] of [
     ["debate", "on", false], ["Debate it, please", "on", false], ["with debate", "on", false], ["hold the debate", "on", false], ["debate on", "on", false], ["go with debate", "on", true], ["yes, go with the debate", "on", true],
     ["no debate", "off", false], ["No debate.", "off", false], ["skip the debate", "off", false], ["debate off", "off", false], ["ok, no debate", "off", false], ["go without debate", "off", true], ["go, no debate", "off", true], ["no debate, go!", "off", true], ["turn the debate off", "off", false],
+    ["don't debate", "off", false], ["Do not debate it.", "off", false], ["no debate, thanks", "off", false], ["no debate this time", "off", false], ["don't debate it, go", "off", true],
   ] as const) assert.deepEqual(parsePlanReply(text, []), { kind: "debate", choice, go }, text);
   for (const text of ["add a debate page", "no debate club members in the list", "debate timer", "the debate should be off the page"]) assert.equal(parsePlanReply(text, []).kind, "change", text);
   assert.equal(parsePlanReply("go", []).kind, "go");
@@ -121,6 +122,50 @@ test("a stop in the debate and `continue`: no plan of an AI is paid for twice", 
     h = await killAndReopen(h, id, dir, ONE, pids);
     assert.match(await at(h, id, T0 + 60_000, "continue"), /The AIs debated the plan[\s\S]*Ready to build\?|Ready to build\?[\s\S]*The AIs debated the plan/);
     assert.equal((await calls(h)).filter((c) => c === "spec-debate:brainstorm").length, 2);
+  } finally {
+    await h.stop();
+  }
+});
+
+const debateCalls = async (h: Harness): Promise<string[]> => (await calls(h)).filter((c) => c.startsWith("spec-debate:"));
+
+test("a kill in the debate and `continue`, with a real model's research check, which is worded differently every time: no finished call is paid for twice", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ ...ONE, checkVaries: true, hang: "spec-debate:attack" });
+  try {
+    const dir = await repo();
+    const id = await h.open(dir);
+    await at(h, id, T0, "make me a word counter");
+    setClock(h, T0 + 20_000);
+    say(h, id, "go").catch(() => undefined);
+    const pids = await hangingPids(h.dir);
+    h = await killAndReopen(h, id, dir, { ...ONE, checkVaries: true }, pids);
+    assert.match(await at(h, id, T0 + 60_000, "continue"), /The AIs debated the plan/);
+    assert.equal((await calls(h)).filter((c) => c === "research-crosscheck").length, 2, "the check was made again, in other words");
+    assert.equal((await debateCalls(h)).filter((c) => c === "spec-debate:brainstorm").length, 2);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("after a stop the debate can still be refused, and other models named for the work show who would debate", { timeout: TEST_MS }, async () => {
+  let h = await startAgent({ ...ONE, hang: "spec-debate:attack" });
+  try {
+    const dir = await repo();
+    const id = await h.open(dir);
+    await at(h, id, T0, "make me a word counter");
+    setClock(h, T0 + 20_000);
+    const reply = say(h, id, "go");
+    const pids = await hangingPids(h.dir);
+    await cancel(h, id);
+    assert.match((await reply).text, /without the debate of the AIs, reply `continue without debate`/);
+    h = await killAndReopen(h, id, dir, ONE, pids);
+    const before = (await debateCalls(h)).length;
+    assert.match(await at(h, id, T0 + 60_000, "what now"), /2 AIs will debate the plan .* Say `no debate` to skip it\.[\s\S]*This chat has an unfinished run/);
+    assert.match(await at(h, id, T0 + 65_000, "fable builds"), /claude-code \(opus\) and claude-code \(fable\)\. The debate costs more/);
+    assert.match(await at(h, id, T0 + 70_000, "no debate"), /you turned that off for this run\.[\s\S]*Nothing was started yet\. Say `continue`/);
+    assert.match(await at(h, id, T0 + 75_000, "debate"), /will debate the plan[\s\S]*Nothing was started yet/);
+    assert.match(await at(h, id, T0 + 80_000, "continue without debate"), /turned that off[\s\S]*Ready to build\?/);
+    assert.equal((await debateCalls(h)).length, before, "no further call of the debate");
   } finally {
     await h.stop();
   }

@@ -104,9 +104,15 @@ export function heldDiscussionConfig(config: OsaConfig): OsaConfig {
   return { ...config, spec: { ...config.spec, discussion: { ...cfg, enabled: true, push: cfg.push ?? true } } };
 }
 
+/** The reason in one line of at most 300 characters. It can hold the words of an AI tool, such as those about a used-up limit. Pure. */
+function shortReason(reason: string): string {
+  const line = reason.replace(/\s+/g, " ").trim();
+  return line.length > 300 ? `${line.slice(0, 300)}...` : `${line.replace(/[.]+$/, "")}.`;
+}
+
 /** The line of the approval summary: the grade, and what became of the debate. Null when nothing is said. Pure. */
-export function discussionOutcomeLine(plan: DiscussionPlan, record: Pick<ProcessLevelRecord, "task_grade"> | null, outcome: "written" | "fallback" | null): string | null {
+export function discussionOutcomeLine(plan: DiscussionPlan, record: Pick<ProcessLevelRecord, "task_grade"> | null, outcome: "written" | "fallback" | null, reason = ""): string | null {
   if (outcome === null || plan.answer !== "held") return plan.line;
-  const what = outcome === "written" ? "The AIs debated the plan before the spec was written." : "A debate about the plan was started but gave no spec, so one AI wrote it (see the warnings).";
+  const what = outcome === "written" ? "The AIs debated the plan before the spec was written." : `A debate about the plan was started but gave no spec, so one AI wrote it.${reason === "" ? "" : ` The reason: ${shortReason(reason)}`}`;
   return `${record?.task_grade === undefined ? "" : `**Task size:** ${describeGrade(record.task_grade)}. `}${what}`;
 }

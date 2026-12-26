@@ -28,6 +28,7 @@ import { cpus } from "node:os";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { NO_EXPLICIT_KEYS, applyFeatureFlags, describeFeatures } from "../features/features.ts";
 import type { FeatureFlags } from "../features/features.ts";
+import { sha256String } from "../util/hash.ts";
 import { agentTestReportPath, combinePath, repoRelToAbs } from "../util/paths.ts";
 import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
@@ -1374,11 +1375,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const hint = ask || discussionPlan.change === null ? "" : ` (--discussion ${discussionPlan.change} changes that for a run.)`;
     (deps.say ?? ((text: string) => terminal?.show(text)))(`${discussionPlan.line}${hint}`);
     if (ask) {
-      const answer = (await terminal.ask("Hold this debate? (Y/n)", "y")).trim().toLowerCase();
-      if (["n", "no", "off", "no debate"].includes(answer)) {
+      // Only a plain yes, or Enter, pays for it: "no thanks" must not, and neither must an answer that KStack does not understand.
+      const answer = (await terminal.ask("Hold this debate? (Y/n)", "y")).trim().toLowerCase().replace(/[.!]+$/, "");
+      if (!["", "y", "yes", "yes please", "yes, please", "ok", "okay", "sure", "on", "debate"].includes(answer)) {
         processRecord = { ...record, discussion_choice: "off" };
         await writeDiscussionChoice(opts.repoDir, runId, "off");
         discussionPlan = planDiscussion(config, processRecord);
+        (deps.say ?? ((text: string) => terminal.show(text)))("The AIs will not debate the plan. One AI writes the spec.");
       }
     }
   }
@@ -1542,7 +1545,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     // through the same spec stage. When it cannot give a spec, the one-agent spec is written below, exactly as with the setting off.
     const discussion =
       discussionPlan.answer === "held" || (discussionPlan.answer === "no_seats" && processRecord?.discussion_choice === undefined && config.spec?.discussion.enabled === true)
-        ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
+        ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), researchKey: sha256String(JSON.stringify(research.outcomes.map((o) => [o.slug, o.result]))), scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
         : null;
     // With no second model nothing was tried, and the line about the task's size has said why: once is enough.
     if (discussion !== null && discussionPlan.answer === "held") warnings.push(...discussion.warnings);
@@ -1696,7 +1699,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     };
 
     // Build the deterministic approval TL;DR from existing artifacts.
-    const sizeLine = discussionOutcomeLine(discussionPlan, processRecord, discussion?.kind ?? null);
+    const sizeLine = discussionOutcomeLine(discussionPlan, processRecord, discussion?.kind ?? null, discussion?.kind === "fallback" ? discussion.reason : "");
     const tldrResult = buildApprovalTldr({
       prd: outcome.prd,
       specAssumptions,

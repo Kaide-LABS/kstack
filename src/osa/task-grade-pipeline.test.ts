@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import type { ProcessAssessment } from "../domain/intake.ts";
+import { StageError } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { MinIntervalLimiter } from "../research/net/http.ts";
@@ -20,7 +21,7 @@ const RUN_ID = "77777777-7777-4777-8777-777777777777";
 const LARGE = { grade: "large", separateParts: 5, unknowns: 4, outsideServices: 1, code: "new", reason: "MODEL WORDS" };
 const LIGHT: ProcessAssessment = { level: "light", smallSize: true, easyToReverse: true, riskyAreas: [], declaredPaths: ["src/word-count.ts"], reason: "one small file" };
 
-interface World { readonly providers?: Record<string, unknown>; readonly discussion?: Record<string, unknown>; readonly pair?: readonly string[]; readonly grade?: unknown; readonly light?: boolean; readonly over?: Partial<OsaCommandOptions>; readonly answer?: string }
+interface World { readonly providers?: Record<string, unknown>; readonly discussion?: Record<string, unknown>; readonly pair?: readonly string[]; readonly grade?: unknown; readonly light?: boolean; readonly over?: Partial<OsaCommandOptions>; readonly answer?: string; readonly limitAt?: string }
 async function world(w: World) {
   const repoDir = await tempGitRepo();
   const base = fakeModel({ prd: { ...samplePrd(), ...(w.light === true ? { assumptions: [], processAssessment: LIGHT } : {}), ...(w.grade !== undefined ? { taskGrade: w.grade } : {}) } as never });
@@ -28,6 +29,7 @@ async function world(w: World) {
   const calls: { purpose: string; prompt: string; seat: string }[] = [];
   const textCall: TextCall = (provider, req, purpose) => {
     calls.push({ purpose, prompt: req.prompt, seat: `${provider} (${req.modelOverride ?? "its default model"})` });
+    if (purpose === w.limitAt) return Promise.resolve({ provider, durationMs: 1, outcome: { ok: false as const, text: null, failure: new StageError("You've hit your usage limit.") } });
     return purpose.startsWith("spec-debate:") || (purpose === "spec" && req.prompt.includes("=== SETTLED POINTS ===")) ? debate.call(provider, req, purpose) : base.call(provider, req, purpose);
   };
   const events = new MemoryEventSink(RUN_ID);
@@ -148,6 +150,13 @@ test("in a terminal the person is asked once, after the plan and before anything
   assert.equal(no.record.discussion_choice, "off");
   const enter = await world({ grade: LARGE, answer: "" });
   assert.equal(enter.debates.length, 2);
+  // An answer that is not a plain yes never pays: "no thanks" is a no.
+  for (const answer of ["No, thanks.", "nope", "don't", "?"]) {
+    const r = await world({ grade: LARGE, answer });
+    assert.equal(r.debates.length, 0, answer);
+    assert.equal(r.said.at(-1), "The AIs will not debate the plan. One AI writes the spec.");
+  }
+  assert.equal((await world({ grade: LARGE, answer: "Yes!" })).debates.length, 2);
   const medium = await world({ grade: { ...LARGE, grade: "medium" }, answer: "n" });
   assert.deepEqual(medium.asked, [], "nothing to pay for, nothing to ask");
 });
@@ -157,4 +166,10 @@ test("a run that stops at its plan returns the grade and the line, and pays for 
   assert.deepEqual([plan.report.task_size?.grade, plan.report.task_size?.discussion, plan.report.task_size?.change], ["large", true, "off"]);
   assert.deepEqual(plan.said, [], "a plan returns its line in the report");
   await assert.rejects(stat(`${plan.repoDir}/runs/${RUN_ID}/spec-discussion`));
+});
+
+test("a usage limit in the middle of the debate: one AI writes the spec, and the summary the person approves says why", async () => {
+  const r = await world({ grade: LARGE, limitAt: "spec-debate:attack" });
+  assert.match(r.tldr, /gave no spec, so one AI wrote it\. The reason: .*You've hit your usage limit/);
+  assert.doesNotMatch(r.tldr, /see the warnings/, "the summary is shown without them");
 });

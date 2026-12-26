@@ -135,8 +135,11 @@ function decides(text: string): boolean {
   const rest = readRoleWords(text).rest.trim();
   if (rest === "") return false;
   const gate = parseGateReply(rest).kind;
-  return gate === "approve" || gate === "example" || ["go", "too_early", "debate"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null;
+  return gate === "approve" || gate === "example" || ["go", "too_early", "debate"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null || readCarryOn(rest).kind === "debate";
 }
+
+/** A reply about a run that can be carried on before its spec is written: `continue without debate` is there what `go without debate` is at the plan. */
+const readCarryOn = (text: string): PlanReply => parsePlanReply(text.trim().replace(/^continue\b/i, "go"), []);
 
 /**
  * "**Who does what:** ...", from the roles the work will use (rolesAhead, or the plan's own). `specDone`: the plan, the research and the spec are written, so only
@@ -284,7 +287,10 @@ export class AcpSession {
       const problem = await this.modelProblem(turn, w);
       if (problem !== null) return this.note(problem);
       const specDone = status.spec_sha256 !== null;
-      const told = await this.choose(w.roles, specDone, false);
+      const debateBefore = specDone ? null : await this.debateLine(runId);
+      const rolesTold = await this.choose(w.roles, specDone, false);
+      const debateNow = specDone ? null : await this.debateLine(runId);
+      const told = [rolesTold, ...(debateNow !== null && debateNow !== debateBefore ? [debateNow] : [])].filter((t) => t !== "").join("\n\n");
       carryOn = parseContinue(w.rest);
       if (carryOn === null) return this.note(`${await this.whoNow(specDone)}${between(told)}Say \`continue\` to carry the run on.`);
       await this.say(`${await this.whoNow(specDone)}${between(told)}`.trim());
@@ -292,6 +298,11 @@ export class AcpSession {
     const hadBuild = built || this.record.approved_spec_sha256 !== null;
     const code = parseNewCode(p.text);
     if (code !== null) return this.newByCode(turn, code, p.files);
+    // Before the spec is written `continue` pays for the rest of the debate, so the debate can be switched here as it can at the plan.
+    const debatable = canCarryOn(status) && !built && status.spec_sha256 === null;
+    const word = debatable ? await this.debateReply(readCarryOn(p.text)) : null;
+    if (typeof word === "string") return this.note(`${word} Say \`continue\` to carry the run on.`);
+    if (word?.kind === "go" && carryOn === null && /debate/i.test(p.text)) carryOn = { acceptRisks: false };
     if (canCarryOn(status)) {
       if (carryOn !== null) {
         if (p.files.length > 0) return this.unusedFile(p.files, "`continue`");
@@ -303,7 +314,8 @@ export class AcpSession {
       // After a rejection the next message is a new request. After a stop it may be a remark typed while the run worked, so it starts nothing by itself.
       if (!NEW.test(p.text) && (!this.record.rejected || isReplyWord(p.text))) {
         const leave = hadBuild && !isReplyWord(p.text) ? `reply \`new ${this.offer(p)}\` to leave it and have a plan made from the message you just sent` : "start your message with `new:` to leave it and ask for something else";
-        return this.note(`This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
+        const debate = debatable ? await this.debateLine(runId) : null;
+        return this.note(`${debate === null ? "" : `${debate}\n\n`}This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
       }
     }
     return this.newRequest(turn, { ...p, text: p.text.replace(NEW, "") }, hadBuild);
@@ -882,7 +894,8 @@ export class AcpSession {
     }
     const canContinue = !("refusal" in status) && canCarryOn(status);
     const how = !stopped ? "The run had already ended." : `Cancelled. ${stopsInDoubt() > turn.doubt ? NOT_SURE : "The AI tools were stopped."} Work already committed stays in the folder.`;
-    const told = await this.say(`${how} ${canContinue ? NEXT_AFTER_STOP : "This run cannot be carried on; send a new request to start again."}`);
+    const debate = canContinue && !turn.run?.building && status.spec_sha256 === null && (await discussionOfRun(this.cwd, f.runId, this.deps))?.answer === "held";
+    const told = await this.say(`${how} ${canContinue ? `${NEXT_AFTER_STOP}${debate ? " To carry it on without the debate of the AIs, reply `continue without debate`." : ""}` : "This run cannot be carried on; send a new request to start again."}`);
     if (told) await this.save({ end_told: true });
     return cancelled;
   }

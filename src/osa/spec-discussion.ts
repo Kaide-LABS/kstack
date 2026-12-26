@@ -65,7 +65,8 @@ import {
   type PointSettlement,
 } from "./spec-discussion-rules.ts";
 import { buildAttackPrompt, buildBrainstormPrompt, buildDebatePrefix, buildDefendPrompt, buildWriterSections, retryNote, type DebateContext } from "./spec-discussion-prompts.ts";
-import { DiscussionStore, promptHash, specDiscussionDirRel } from "./spec-discussion-store.ts";
+import { DiscussionStore, promptHash, specDiscussionDirRel, researchOfDebate } from "./spec-discussion-store.ts";
+import type { DebateResearch } from "./spec-discussion-store.ts";
 import { compareMoves, parsePushedBrainstorm, storedPushedBrainstorm, type PushedBrainstorm } from "./spec-discussion-push-reply.ts";
 
 /** Paper figure for what the ambition push's fields add to one brainstorm reply, in tokens. Not measured. */
@@ -82,6 +83,8 @@ export interface SpecDiscussionInput extends SpecStageInput {
   readonly usageTotal: () => number;
   /** The slot limit of each provider, as the scheduler was built with it (`schedulerLimitsFor`). Only used to report how many calls can overlap. Absent = one per provider. */
   readonly limits?: Partial<Record<ProviderId, number>>;
+  /** Stands for the research findings (see researchOfDebate): a debate that is carried on keeps the research it began with while this is the same. Absent = always the research given here. */
+  readonly researchKey?: string;
   /** Test seam: the clock. Default `Date.now`. */
   readonly now?: () => number;
   /** Test seam: how long after a call's own timeout the discussion stops waiting for it. Default 5000 ms. */
@@ -241,13 +244,13 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   pickedKey = picked === null ? null : seatKey(picked);
   // Kept back when KStack chose a model: if the provider refuses that model there was no discussion, and the fallback's one line says all of it.
   if (picked === null) warnings.push(...chosen.warnings);
+  const given: DebateResearch = { reportMarkdown: i.reportMarkdown, flaggedClaims: i.flaggedClaims, docs: i.docs };
+  const researched = i.researchKey === undefined ? given : await researchOfDebate(i.repoDir, i.runId, i.researchKey, given);
   const ctx: DebateContext = {
     runId: i.runId,
     prdMarkdown: i.prdMarkdown,
     acceptanceCriteria: i.acceptanceCriteria,
-    reportMarkdown: i.reportMarkdown,
-    docs: i.docs,
-    flaggedClaims: i.flaggedClaims,
+    ...researched,
     extraSections: i.extraSections ?? [],
     shape: i.shape ?? { builderTurns: 2, parts: 2, requireFiles: false },
   };
@@ -593,7 +596,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   const tokensBeforeWriter = i.usageTotal();
   let spec: SpecStageResult;
   try {
-    spec = await runSpecStage({ ...i, seat: writerSeatFull, extraSections: [...(i.extraSections ?? []), ...sections], textCall: writerCall });
+    spec = await runSpecStage({ ...i, ...researched, seat: writerSeatFull, extraSections: [...(i.extraSections ?? []), ...sections], textCall: writerCall });
   } catch (err) {
     if (err instanceof RunCancelledError) throw err;
     if (!(err instanceof StageError)) throw err;

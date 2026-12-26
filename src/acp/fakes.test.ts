@@ -7,6 +7,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -76,6 +77,10 @@ export interface FakeScenario {
   /** With `broad`: only the first question waits. */
   readonly oneQuestion?: boolean;
   readonly signedOut?: readonly string[];
+  /** The independent check of the research words its answer differently every time, as a real model does. */
+  readonly checkVaries?: boolean;
+  /** Calls that fail as a used-up subscription or an unknown model does: by the start of their purpose, or by model. */
+  readonly fails?: { readonly purpose?: string; readonly model?: string; readonly text: string };
   readonly noSuchModels?: readonly string[];
 }
 
@@ -255,6 +260,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
+    if (s.fails !== undefined && purpose.startsWith(s.fails.purpose ?? "") && (s.fails.model ?? req.modelOverride) === req.modelOverride) return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: new InternalError(s.fails.text) } };
+    if (s.checkVaries === true && purpose === "research-crosscheck") return { provider, durationMs: 1, outcome: { ok: true, text: JSON.stringify({ verdict: "issues", summary: `Checked, wording ${randomUUID()}.`, claims: [{ claim: `a finding, said as ${randomUUID()}`, status: "unverifiable", note: "" }] }), failure: null } };
     if (purpose === s.hang) await world.hang({ ownGroup: true });
     if (s.grade !== undefined && (purpose.startsWith("spec-debate:") || (purpose === "spec" && req.prompt.includes("=== SETTLED POINTS ===")))) return debaters.call(provider, req, purpose);
     return model(provider, req, purpose);

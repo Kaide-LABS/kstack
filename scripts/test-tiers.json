@@ -1048,6 +1048,11 @@
       "seconds": 0.17,
       "reason": "measured"
     },
+    "src/osa/debate-research.test.ts": {
+      "tier": "fast",
+      "seconds": 0.19,
+      "reason": "measured"
+    },
     "src/osa/errored-build.test.ts": {
       "tier": "fast",
       "seconds": 0.15,

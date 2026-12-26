@@ -19,10 +19,15 @@
 - `rewrite` could replay the unusable spec of a debate, and said "about six calls". It now writes a new one and says 12.
 - The README still said that two providers are needed. A debate asked for over `enabled: false` warned that its push does nothing. With one model and `true`, the reason came twice. A debate that cannot be held was offered.
 
+**Added by the review**
+- After a stop, the research is summed up and checked again in other words, and every finished debate call was then paid for again. A run now keeps the research its debate began with (`.osa/runs/<id>/debate-research.json`) while the findings are the same; `rewrite` takes the new one.
+- In a chat, `no debate`, `debate` and `continue without debate` also work after a stop, before the spec is written.
+- In a terminal only Enter or a plain yes holds the debate. "No thanks" held it before.
+- When a debate gives no spec, the summary says why. It pointed to warnings that are not shown there.
+
 **Not solved**
 - Codex, OpenCode, Copilot and Antigravity: KStack knows no model names there, so without `providers.models` one AI writes the spec.
 - With one model in use, the older warning about the *review* still says "install a second provider". It is part of the run's record, which had to stay the same with the debate off.
-- After a stop, real research checks may word the report differently; then the debate is asked again.
 - `no debate` is not understood at `rewrite`. A token cap that is too low for the debate shows only in the warnings afterwards.
 - No real model was called: whether debates help, and whether real grades are right, is unknown.
 
