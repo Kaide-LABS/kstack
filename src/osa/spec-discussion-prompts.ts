@@ -9,6 +9,7 @@ import type { DocsReport } from "../research/docs.ts";
 import type { SpecExtraSection } from "./spec.ts";
 import { UNTRUSTED_RULES, wrapUntrusted } from "./untrusted.ts";
 import { LIMITS, POINTS, POINT_TITLES, RISK_CLASSES, type PointId, type Proposal } from "./spec-discussion-schemas.ts";
+import { PUSH_BLOCK } from "./spec-discussion-push-text.ts";
 import { debaterLabel, type AttackRecord, type DebaterBoard, type PointSettlement, type MergedAssumption } from "./spec-discussion-rules.ts";
 
 /** What every debater call starts from. */
@@ -196,8 +197,8 @@ export const BRAINSTORM_FORMAT: readonly string[] = [
   BRAINSTORM_EXAMPLE,
 ];
 
-/** The step 1 prompt: the debater alone, with its lens. Pure. */
-export function buildBrainstormPrompt(prefix: string, debater: number): string {
+/** The step 1 prompt: the debater alone, with its lens. With `push` the ambition text follows, and this is the only prompt that ever carries it. Pure. */
+export function buildBrainstormPrompt(prefix: string, debater: number, push = false): string {
   return [
     prefix,
     "",
@@ -208,6 +209,7 @@ export function buildBrainstormPrompt(prefix: string, debater: number): string {
     "Backtick every name that both parts mention (`like_this`) in `parts`, `tests` and the contract, so the code can see which shared names the contract lists.",
     "",
     ...BRAINSTORM_FORMAT,
+    ...(push ? ["", ...PUSH_BLOCK] : []),
   ].join("\n");
 }
 

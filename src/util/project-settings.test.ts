@@ -205,7 +205,7 @@ test("the strict side of the settings where it is easy to get wrong", () => {
   assert.deepEqual(strict, {
     "intake.autoLockWhenNoRisky": false, "agents.reviewer.style": "adversarial", "memory.global.capture": false, "memory.global.reuse.enabled": false, "providers.independence": "auto", "providers.fallback": "off",
     "premortem.mode": "on", "tests.runner": "local", "process.level": "full", "level.lightRisk": "refuse", "build.testScope": "full", "build.reviewDuringSuite": false, "build.parallel.enabled": false,
-    "build.parallel.secondPass": "never", "build.parallel.seamCheck": "model", "spec.discussion.enabled": false, "spec.discussion.allowSingleProvider": false,
+    "build.parallel.secondPass": "never", "build.parallel.seamCheck": "model", "spec.discussion.enabled": false, "spec.discussion.push": false, "spec.discussion.allowSingleProvider": false,
   });
   assert.deepEqual(Object.keys(SETTING_RULES).filter((k) => SETTING_RULES[k]?.kind === "higher"), ["tests.remote.pollSeconds"]);
   assert.deepEqual(Object.keys(HOME_ONLY_SETTINGS), ["trim.binaryPath", "index.semantic.baseUrl", "index.semantic.apiKeyEnv", "index.cbm.binaryPath", "index.cbm.workDir", "build.parallel.worktreeRoot", "allowProjectSettings"]);
