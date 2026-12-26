@@ -934,7 +934,7 @@ With the setting off, every prompt, record and call is byte for byte as before (
 
 ### Tests that wait for the joining
 
-- **New behaviour**: a part may have one line `After joining: <test files>`, each path also in its own `Files:` line. The planner is told the line and the rule that neither half loads what the other makes; the builder writes those tests and does not run them. About 370 tokens more per spec prompt.
+- **New behaviour**: a part may have one line `After joining: <test files>`, each path also in its own `Files:` line. The planner is told the line and the rule that neither half loads what the other makes; the builder writes those tests and does not run them. About 420 tokens more per spec prompt.
 - **New refusal**: without a known and approved test command, or with one that could not be started in the test run before the build, a phase is built one part after the other, with the reason. Before, it was built in parts and nothing tested the joined work.
 - With `partReviewers`, a phase that has waiting tests runs its suite before the turn that follows, not beside it (`tailOverlap`).
 

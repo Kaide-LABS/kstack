@@ -75,7 +75,7 @@ test("the planner is told what the halves may not load and how a waiting test is
   const on = declarationRules(phaseShape({ level: "full", parallelEnabled: true, secondCut: true })).join("\n").replace(/\s+/g, " ");
   assert.match(on, /NEITHER PART LOADS WHAT THE OTHER MAKES: no code or test of one part may import, load or start a file that the other part creates/);
   assert.match(on, /'After joining: <comma-separated test files>'\. Each path must also be in that same part's 'Files:' line/);
-  assert.match(on, /when most tests of a part would have to wait, the cut is not sound/);
+  assert.match(on, /when most tests of a part would have to wait, the cut is not sound\. So one or a few such tests are no reason for \(b\)/);
   assert.doesNotMatch(FILES_DECLARATION_RULES.join("\n"), /After joining|NEITHER PART LOADS/);
   assert.deepEqual(declarationRules(phaseShape({ level: "full", parallelEnabled: false, secondCut: true })), []);
   assert.deepEqual(declarationRules(phaseShape({ level: "light", parallelEnabled: true, secondCut: true })), []);

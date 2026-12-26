@@ -10,7 +10,8 @@ import { approve, atGate, codeOf, git, killAndReopen, repo, repoInFolder, say, s
 
 const TEST_MS = 480_000;
 const PERSON = "the person's commit";
-const OWN = { build: { parallel: { enabled: true, partReviewers: false } }, providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" } };
+// With a test command that runs: without one a phase is not built in parts, and no install command is run.
+const OWN = { build: { parallel: { enabled: true, partReviewers: false } }, providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" }, tests: { command: [process.execPath, "-e", "process.exit(0)"] } };
 const subjects = (dir: string): string[] => git(dir, "log", "--format=%s").trim().split("\n");
 /** As written, also where git checks text files out with other line ends (Windows). */
 const text = async (path: string): Promise<string> => (await readFile(path, "utf8")).replaceAll("\r\n", "\n");

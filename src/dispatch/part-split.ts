@@ -305,27 +305,27 @@ export function planPartSplit(specMd: string, options: PartSplitOptions = {}): P
 const REASON_LINE = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?${NOT_INDEPENDENT_REASON_LABEL.replace(":", "")}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*(\\S.*)$`, "i");
 
 /** Words that look like a file or a function name but are products or abbreviations. Compared in lower case. */
-const NOT_A_NAME: readonly string[] = ["node.js", "next.js", "vue.js", "nuxt.js", "react.js", "express.js", "three.js", "d3.js", "macos", "ios", "ipados", "iphone", "ipad"];
-const FILES_WITHOUT_EXTENSION: readonly string[] = ["makefile", "dockerfile"];
+const NOT_A_NAME: readonly string[] = ["node.js", "next.js", "vue.js", "nuxt.js", "react.js", "express.js", "three.js", "d3.js", "macos", "ios", "ipados", "iphone", "ipad", "opencode", "github", "gitlab", "javascript", "typescript", "postgresql", "mysql", "graphql", "mongodb", "youtube", "nodejs", "websocket", "webassembly", "powershell", "openai", "devops", "numpy", "pytorch", "wordpress", "linkedin", "vscode", ".net", ".js", ".ts", ".py"];
+const FILES_WITHOUT_EXTENSION: readonly string[] = ["makefile", "dockerfile", "gemfile", "rakefile", "procfile", "podfile", "brewfile", "vagrantfile", "jenkinsfile", "justfile"];
 
 /** True for a word such as `src/store.ts` or `README.md`; false for `e.g`, `1.x`, `v2.0`, `Node.js` and a web address. */
 function isFileWord(word: string): boolean {
   if (word.startsWith("//") || NOT_A_NAME.includes(word.toLowerCase())) return false;
   const name = word.split(/[\\/]/).at(-1) ?? "";
-  if (FILES_WITHOUT_EXTENSION.includes(name.toLowerCase())) return true;
+  if (FILES_WITHOUT_EXTENSION.includes(name.toLowerCase()) || /^\.[a-z][\w-]+$/.test(name)) return true;
   const m = /^(.*[\w-])\.([a-z][a-z0-9]{0,9})$/.exec(name);
   if (m === null) return false;
   const [stem, extension] = [m[1] as string, m[2] as string];
   return /[A-Za-z_]/.test(stem) && !/^v?[\d.]+$/.test(stem) && !(stem.length === 1 && extension.length === 1);
 }
 
-/** True for a word only code is written like: `addNote`, `add_note`. */
+/** True for a word only code is written like: `addNote`, `SessionStore`, `add_note`. */
 function isCodeWord(word: string): boolean {
-  return !NOT_A_NAME.includes(word.toLowerCase()) && (/^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(word) || /^[A-Za-z0-9$]+_[A-Za-z0-9_$]+$/.test(word));
+  return !NOT_A_NAME.includes(word.toLowerCase()) && (/^(?:[a-z][a-z0-9]*|[A-Z][a-z0-9]+)[A-Z][A-Za-z0-9]*$/.test(word) || /^[A-Za-z0-9$]+_[A-Za-z0-9_$]+$/.test(word));
 }
 
 /**
- * The first file or function that a reason names, or null when it names neither. A file is a word with a file extension (or Makefile, Dockerfile); a function is a call
+ * The first file or function that a reason names, or null when it names neither. A file is a word with a file extension (or Makefile, Gemfile and the like, or a name such as .gitignore); a function is a call
  * such as `save()`, a camelCase or snake_case word, or one word or path in backticks. It reads the wording only: it does not know whether the file exists, nor whether it
  * really prevents a cut. Pure.
  */
@@ -350,13 +350,20 @@ export interface NotIndependentStatement {
   readonly named: string | null;
 }
 
+/** Terminal control sequences: colours and the like, and window titles and links. */
+const ANSI = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/g;
+
+/** A reason without control characters and invisible ones: they are not part of what it says, and they must not reach a terminal. */
+const plainText = (reason: string): string => reason.replace(ANSI, "").replace(/\p{Cf}+/gu, "").replace(/\p{Cc}+/gu, " ").trim();
+
 /** The not-independent statement of a spec, or null when it makes none. Of several statements, the first whose reason names a file or a function counts. Pure. */
 export function notIndependentStatement(specMd: string): NotIndependentStatement | null {
   const lines = specMd.split(/\r?\n/);
   let found: NotIndependentStatement | null = null;
   for (let at = 0; at < lines.length; at++) {
     if (!saysNotIndependent(lines[at] ?? "")) continue;
-    const reason = lines.slice(at, at + 4).map((line) => REASON_LINE.exec(line)?.[1]?.trim()).find((r) => r !== undefined) ?? null;
+    const written = lines.slice(at, at + 4).map((line) => REASON_LINE.exec(line)?.[1]).find((r) => r !== undefined);
+    const reason = written === undefined ? null : plainText(written);
     const named = reason === null ? null : nameInReason(reason);
     if (named !== null) return { reason, named };
     if (found === null || (found.reason === null && reason !== null)) found = { reason, named };
@@ -375,7 +382,7 @@ export function fixableDeclarationProblem(specMd: string): string | null {
   if (statement !== null) {
     if (statement.named !== null) return null;
     const what = statement.reason === null ? "without a reason" : "with a reason that names no file and no function, so it counts as missing";
-    return `The spec says "${NOT_INDEPENDENT_LINE}" ${what}. Look once more for one other sound cut into two, by the rules above. If there is one, declare each part's own 'Files:' line and the contract instead. If there is none, keep that line and write '${NOT_INDEPENDENT_REASON_LABEL} <the file or function that prevents every cut, and why>' directly under it.`;
+    return `The spec says "${NOT_INDEPENDENT_LINE}" ${what}. Look once more for one other sound cut into two, by the rules above. If there is one, declare each part's own 'Files:' line and the contract instead. If there is none, keep that line and write '${NOT_INDEPENDENT_REASON_LABEL} <the file or function that prevents a sound cut, its name in backticks, and why>' directly under it.`;
   }
   const plan = planPartSplit(specMd);
   if (!plan.parallel) return plan.reason;
