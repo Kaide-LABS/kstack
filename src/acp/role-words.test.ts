@@ -47,6 +47,11 @@ test("a name KStack does not know, two names for one job, and a clause it cannot
     const w = readRoleWords(t);
     assert.deepEqual([w.roles, w.unknown, w.rest, w.unclear], [{}, [], t, [t]], t);
   }
+  // In the middle of a list of what is built, with or without a comma before "and".
+  for (const t of ["compare outputs, review with gemini, export CSV", "compare outputs, review with gemini, and export CSV", "compare outputs, review with gemini and export CSV"]) {
+    const w = readRoleWords(t);
+    assert.deepEqual([w.roles, w.rest, w.kept], [{}, t, ["review with gemini"]], t);
+  }
   for (const t of ["the reviewer is anonymous", "the builder is drag-and-drop", "the planner is optional"]) assert.deepEqual([readRoleWords(t).unknown, readRoleWords(t).unclear], [[], []], t);
   for (const t of ["don't use haiku for the builder", "maybe haiku is good for review?"]) {
     const w = readRoleWords(t);

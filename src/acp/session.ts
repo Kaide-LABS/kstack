@@ -123,6 +123,9 @@ const YES_OR_NO = /^\s*(?:is|are|am|was|were|do|does|did|may|might|can|could|sho
 /** A go-ahead at the end of a change or an answer. */
 const AND_GO = /(?:\s*[,.;!]|\s+and|\s+then)\s*(?:(?:ok|okay|yes)[, ]+)?(?:go|go ahead|start|let'?s go)[.!\s]*$/i;
 
+/** What stands between the line on who does what and the sentence after it: a space, or what must be told, in a paragraph of its own. */
+const between = (told: string): string => (told === "" ? " " : `\n\n${told}\n\n`);
+
 /** Whether a message says go, approve, continue or rewrite, alone or with who does what: what only a person may say. */
 function decides(text: string): boolean {
   const rest = readRoleWords(text).rest.trim();
@@ -274,8 +277,8 @@ export class AcpSession {
       const specDone = status.spec_sha256 !== null;
       const told = await this.choose(w.roles, specDone, false);
       carryOn = parseContinue(w.rest);
-      if (carryOn === null) return this.note(`${await this.whoNow(specDone)}${told} Say \`continue\` to carry the run on.`);
-      await this.say(`${await this.whoNow(specDone)}${told}`);
+      if (carryOn === null) return this.note(`${await this.whoNow(specDone)}${between(told)}Say \`continue\` to carry the run on.`);
+      await this.say(`${await this.whoNow(specDone)}${between(told)}`.trim());
     }
     const hadBuild = built || this.record.approved_spec_sha256 !== null;
     const code = parseNewCode(p.text);
@@ -388,7 +391,7 @@ export class AcpSession {
       const idle = named.filter((r) => (r === "researcher" || r === "crossChecker") && ((ahead !== null && ahead.roles[r] === null) || (r === "crossChecker" && !config.research.crossProviderCheck)));
       if (idle.length > 0) told.push(`This setup has no such job, so naming ${idle.map((r) => ROLE_NOUNS[r]).join(" and ")} has no effect.`);
     }
-    return told.length === 0 ? "" : `\n\n${told.join(" ")}\n\n`;
+    return told.join(" ");
   }
 
   private ahead(): Promise<RolesAhead | null> {
@@ -434,10 +437,10 @@ export class AcpSession {
     const named = w.taken.length > 0;
     const told = named ? await this.choose(w.roles, false, false) : "";
     const text = w.rest;
-    if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${told} Nothing was started yet. ${howPlan(startable)}`);
+    if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${between(told)}Nothing was started yet. ${howPlan(startable)}`);
     const reply = parsePlanReply(text, this.record.questions);
     const files = [...new Set([...this.record.files, ...p.files])];
-    const who = named ? `${await this.whoNow(false)}${told.trimEnd()}\n\n` : "";
+    const who = named ? `${await this.whoNow(false)}${between(told).trimEnd()}\n\n` : "";
     switch (reply.kind) {
       case "go": {
         if (this.record.plan_code === null) return this.note(`Nothing was started: this plan was not shown whole. ${howPlan(false)}`);
@@ -626,7 +629,7 @@ export class AcpSession {
       const told = await this.choose(w.roles, true, this.gateHides(status));
       await this.save({ roles_changed: true });
       const rest = w.rest === "" || isRemark(w.rest) ? "" : parseGateReply(w.rest).kind === "approve" ? " A message that changes something does not approve at the same time." : " The rest of your message was not acted on; to change what is built, reply `reject` and send your request again with the change.";
-      return this.note(`${await this.whoNow(true)}${told === "" ? " " : told}Nothing was started.${rest} ${how}`);
+      return this.note(`${await this.whoNow(true)}${between(told)}Nothing was started.${rest} ${how}`);
     }
     if (reply.kind === "example") return this.note(`Nothing was started: that is the example as KStack wrote it. Put your own words in place of \`<...>\`, and leave out the lines you do not need. ${how}`);
     if (reply.kind === "unclear" && speaksOfApproval(p.text)) return this.note(`Nothing was started: that message approves and also says something else. To build the spec as it is, say \`approve${risky ? " with risks" : ""}\` alone. To change what is built, reply \`reject\` and then send your request again with the change.`);

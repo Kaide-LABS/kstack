@@ -118,6 +118,12 @@ export function readRoleWords(text: string): RoleWords {
   };
   /** Whether clause `i` says something about what is built. */
   const content = (i: number): boolean => i >= 0 && i < parts.length && !EMPTY_TALK.test(clauseAt(i)) && !DECIDES.test(clauseAt(i)) && foundAt(i) === null;
+  /** The next clause after `i` that has words: ", and" leaves an empty one between. */
+  const nextWords = (i: number): number => {
+    let k = i + 2;
+    while (k < parts.length && clauseAt(k) === "") k += 2;
+    return k;
+  };
   const roles: ChatRoles = {};
   const taken: string[] = [];
   const unknown: string[] = [];
@@ -133,7 +139,7 @@ export function readRoleWords(text: string): RoleWords {
     // After "and" or "with" a clause stands for itself only when it says so: "compare haiku and sonnet reviews" names no role.
     if (found !== null && /^\s+(?:and|with)\s+$/i.test(before) && !previousTaken && !/^(?:(?:please|also) )*(?:use|let|have) /.test(clause) && !(/ (?:for|as) /.test(clause) && namedModel(found.name) !== null)) found = null;
     // "Compare outputs, review with gemini, export CSV": between two things to build, in one sentence, it may be a third. Doubt keeps it, and the plan says so.
-    if (found !== null && found.loose && before === "," && after === "," && content(i - 2) && content(i + 2)) {
+    if (found !== null && found.loose && before === "," && /^(?:,|\s+(?:and|then)\s+)$/i.test(after) && content(i - 2) && content(nextWords(i))) {
       hidden.push(unjoin(written.trim()));
       found = null;
       previousTaken = false;
