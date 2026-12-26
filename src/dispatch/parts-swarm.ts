@@ -32,6 +32,8 @@ export interface PartsRunPart {
   readonly phaseRunId: string;
   /** The files (or folders) the spec declares for this part: passed to the part's builder turns (see `PartRunInput.files`). Absent = not passed. */
   readonly files?: readonly string[];
+  /** The part's `After joining:` test files (see `PartRunInput.afterJoining`). Absent = none. */
+  readonly afterJoining?: readonly string[];
 }
 
 export interface PartsRunInput {
@@ -277,6 +279,25 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
   const firstDispatch = new Map<string, number>();
   // The note a part's retry turn gets after a no-progress stop (see `no-progress.ts`); removed once that retry has run.
   const retryNote = new Map<string, string>();
+  // Which parts hold a slot of a provider now, and which parts had a turn that shared its provider with another part's turn.
+  const holding = new Map<ProviderId, Set<string>>();
+  const shared = new Set<string>();
+  const schedulerFor = (name: string): Scheduler => ({
+    ...scheduler,
+    acquire: async (provider, opts) => {
+      const lease = await scheduler.acquire(provider, opts);
+      const others = holding.get(provider) ?? new Set<string>();
+      holding.set(provider, others);
+      for (const other of others) if (other !== name) [other, name].forEach((n) => shared.add(n));
+      others.add(name);
+      return {
+        release: (notRun?: boolean) => {
+          others.delete(name);
+          lease.release(notRun);
+        },
+      };
+    },
+  });
 
   const dispatchPart = async (config: RunConfig, name: string, extra: RunDispatchDeps | undefined): Promise<RunResult> => {
     if (!firstDispatch.has(name)) firstDispatch.set(name, Date.now());
@@ -284,7 +305,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
       ...(deps.dispatchDeps ?? {}),
       ...(extra ?? {}),
       ...(retryNote.has(name) ? { turnNote: retryNote.get(name) as string } : {}),
-      scheduler,
+      scheduler: schedulerFor(name),
       ...(deps.maxRunTokens !== undefined ? { maxRunTokens: deps.maxRunTokens } : {}),
       ...(deps.fallback !== undefined ? { fallback: deps.fallback } : {}),
       partLabel: { ...(extra?.partLabel ?? {}), name, worktree: config.repo_dir },
@@ -311,6 +332,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     ...(input.installCommand !== undefined ? { installCommand: input.installCommand } : {}),
     ...(input.installTimeoutMs !== undefined ? { installTimeoutMs: input.installTimeoutMs } : {}),
     ...(part.files !== undefined ? { files: part.files } : {}),
+    ...(part.afterJoining !== undefined ? { afterJoining: part.afterJoining } : {}),
     ...(input.secondPass !== undefined ? { secondPass: input.secondPass } : {}),
     ...(input.concurrentWorktrees === true ? { concurrentWorktrees: true } : {}),
     ...(installShare !== null ? { installShare } : {}),
@@ -337,12 +359,45 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     }
   };
 
+  /** Records a failed part as stopped, so that it goes on from its own ledger. False when it could not be recorded. */
+  const reopen = async (name: string): Promise<boolean> => {
+    try {
+      const recorded = (await readPartsIndex(input.repoDir, input.osaRunId))?.entries.find((e) => e.name === name);
+      if (recorded === undefined) return false;
+      await upsertPart(input.repoDir, input.osaRunId, { ...recorded, state: "stopped", updated_at: new Date().toISOString() });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * {@link runOnce}, for a provider that does not let two sessions run at once. A turn that was refused while another part's turn ran on the same provider goes
+   * back in line: from then on the provider gets one turn at a time, so the part starts again when the other builder has ended, and the person is told. This is
+   * no retry of failed work. A part the provider still refuses has met a limit of its own: it is stopped, not failed, so the build can be carried on later.
+   */
+  const runInTurn = async (part: PartsRunPart, name: string): Promise<PartOutcome> => {
+    shared.delete(name);
+    let outcome = await runOnce(part, name);
+    const refused = (o: PartOutcome): boolean => o.state === "failed" && o.worktreePath !== null && o.runResult?.providerRefused === true && !signal.aborted;
+    if (!refused(outcome)) return outcome;
+    const provider = outcome.runResult?.turns.at(-1)?.provider;
+    if (shared.has(name) && provider !== undefined && !inner.capReached() && (await reopen(name))) {
+      created.oneAtATime(provider);
+      const told = `${provider} did not let two builders work at the same time, so ${name} waited until the other builder had ended and then went on. Nothing was lost.`;
+      await deps.events?.emit("part_waits_for_provider", { phase: input.phase, part: name, provider, reason: clause(outcome.reason ?? "no reason was recorded") });
+      const again = await runOnce(part, name);
+      outcome = again.runResult === null ? again : { ...again, runResult: { ...again.runResult, warnings: [told, ...again.runResult.warnings] } };
+    }
+    return refused(outcome) && (await reopen(name)) ? { ...outcome, state: "stopped" } : outcome;
+  };
+
   /** One part, with at most ONE retry of a failed part in its kept worktree (it resumes from its own ledger, the machinery a stopped part uses). */
   const runOne = async (part: PartsRunPart): Promise<PartOutcome> => {
     const name = partName(input.phase, part.letter);
     const startedAt = Date.now();
     const timed = (outcome: PartOutcome): PartOutcome => ({ ...outcome, startedAt, endedAt: Date.now(), builderStartedAt: firstDispatch.get(name) ?? null });
-    const first = await runOnce(part, name);
+    const first = await runInTurn(part, name);
     const cause = retryableCause(first);
     if (cause === null || signal.aborted || inner.capReached()) return timed(first);
     const firstFailure = clause(first.reason ?? "no reason was recorded");
@@ -356,7 +411,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     } catch {
       return timed(first);
     }
-    const second = await runOnce(part, name);
+    const second = await runInTurn(part, name);
     retryNote.delete(name);
     const retry = { cause, firstFailure, recovered: second.state === "built" };
     if (second.state === "built") return timed({ ...second, retry });
@@ -394,6 +449,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
         baseSha: input.baseSha,
         baseConfig: input.baseConfig,
         otherParts: others.map((l) => partName(input.phase, l)),
+        ...(own.afterJoining !== undefined ? { afterJoining: own.afterJoining } : {}),
       },
       { dispatch: (config, extra) => dispatchPart(config, outcome.name, extra), ...(deps.events !== undefined ? { events: deps.events } : {}) },
     );
@@ -433,6 +489,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
         baseSha: input.baseSha,
         baseConfig: input.baseConfig,
         files: own.files,
+        ...(own.afterJoining !== undefined ? { afterJoining: own.afterJoining } : {}),
         reviewer: choice.provider,
       },
       { dispatch: (config, extra) => dispatchPart(config, outcome.name, extra), ...(deps.events !== undefined ? { events: deps.events } : {}) },

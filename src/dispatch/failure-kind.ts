@@ -157,6 +157,27 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
   return { kind: "nonzero_exit", plain: `The AI provider stopped with an error (it ${how}).` };
 }
 
+/** How a provider says that it does not let a second session run beside the first. */
+const SECOND_SESSION_TEXT = [
+  /\b(?:too many|max(?:imum)?(?: number of)?) (?:concurrent|parallel|simultaneous|active|open) (?:sessions?|connections?|requests?|tasks?|agents?|runs?)\b/i,
+  /\bconcurren(?:cy|t (?:sessions?|connections?|requests?|tasks?|agents?|runs?)) (?:limit|quota|(?:is|are) not (?:allowed|supported|permitted))/i,
+  /\banother (?:session|instance|task|agent|run) is (?:already |currently )?(?:active|running|open|in progress)\b/i,
+  /\bonly (?:one|1|a single) (?:concurrent |active )?(?:session|instance|task|agent|run) (?:at a time|is allowed|can run|may run)\b/i,
+];
+
+/**
+ * True when a labelled failure ({@link labelFailure}) says that the provider limits requests, or that it does not let a second session run beside the first.
+ * Only asked about a builder of a part (`parts-swarm.ts`): the kind of the failure, and what every other caller sees, stay as they are. Pure.
+ */
+export function refusedByProvider(failure: unknown): boolean {
+  const details = (failure as { readonly details?: Readonly<Record<string, unknown>> } | null | undefined)?.details;
+  if (details === undefined) return false;
+  if (details["failureKind"] === "rate_limit") return true;
+  if (details["stop"] !== undefined) return false;
+  const text = [details["original"], details["stderrExcerpt"], details["stdoutExcerpt"]].filter((t): t is string => typeof t === "string").join("\n");
+  return SECOND_SESSION_TEXT.some((re) => re.test(text));
+}
+
 /**
  * Returns `original` re-created with the plain explanation and `failureKind` in `details` (same error class, so exit codes and
  * `instanceof` checks are unchanged). The message names the provider.

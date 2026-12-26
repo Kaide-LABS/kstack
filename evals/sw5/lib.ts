@@ -30,7 +30,7 @@ import type { BabyPrd } from "../../src/domain/intake.ts";
 import { OsaConfig } from "../../src/domain/osa-config.ts";
 import { writeHandoffRecord, type FileRef, type HandoffRecord } from "../../src/domain/relay.ts";
 import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../../src/domain/run.ts";
-import { MemoryEventSink } from "../../src/osa/events.ts";
+import { MemoryEventSink, type OsaEventName } from "../../src/osa/events.ts";
 import type { GateIO } from "../../src/osa/lock.ts";
 import { USER_CONFIG_ENV } from "../../src/util/config-file.ts";
 import { PARALLEL_GATE_ENV, runningBuildStamp, usableBuildHash, writeParallelGate } from "../../src/osa/parallel-gate.ts";
@@ -42,6 +42,7 @@ import { NoopTrimmer } from "../../src/trim/trimmer.ts";
 import { runCancelScope, type runProcess } from "../../src/util/exec.ts";
 import { sha256File, sha256String } from "../../src/util/hash.ts";
 import { combinePath, handoffPath } from "../../src/util/paths.ts";
+import { BUILD_MARK } from "../../src/util/git-switches.ts";
 import type { BuildStamp } from "../../src/verify/build-stamp.ts";
 import { blobContentAt } from "../../src/verify/git.ts";
 import type { PreflightSummary } from "../../src/verify/preflight.ts";
@@ -50,6 +51,8 @@ export const SW5_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(SW5_DIR, "..", "..");
 export const TASKS_DIR = join(SW5_DIR, "tasks");
 export const GATE_FIXTURE_DIR = join(SW5_DIR, "fixtures", "gate");
+/** The case in which a test must wait and the first test run after joining is red (docs/osa/TWO_BUILDERS_PLAN.md, step 1, item 5). */
+export const MEETING_FIXTURE_DIR = join(SW5_DIR, "fixtures", "meeting");
 export const OUT_DIR = join(SW5_DIR, "out");
 const RUN_SUITE = join(SW5_DIR, "run-suite.mjs");
 
@@ -79,6 +82,8 @@ export interface PartDef {
   readonly description: string;
   readonly criterion: string;
   readonly files: readonly string[];
+  /** The part's `After joining:` line. Absent = no such line. */
+  readonly afterJoining?: readonly string[];
 }
 
 export interface DefectDef {
@@ -99,6 +104,10 @@ export interface TaskDef {
   /** The reference files the fake builder writes. A planted defect's file is not here: the fake builder leaves the seeded (defective) version. */
   readonly solution: Readonly<Record<string, string>>;
   readonly defect: DefectDef | null;
+  /** The lines of the contract between the parts. Absent = the parts share nothing, and the spec says so. */
+  readonly contract?: readonly string[];
+  /** What the fake repair turn after joining writes (null = it deletes the file). Absent = the task has no repair. */
+  readonly repair?: Readonly<Record<string, string | null>>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -126,6 +135,9 @@ interface TaskJson {
   readonly seed?: Record<string, string>;
   readonly solution?: Record<string, string>;
   readonly defect?: Omit<DefectDef, "checker"> & { readonly checker: string };
+  readonly contract?: readonly string[];
+  /** Files of `solution/` that no builder writes and the fake repair turn does. */
+  readonly repair?: readonly string[];
 }
 
 /** Loads a task: a directory (`task.json`, `repo/`, `solution/`) or a `.json` file with inline files. */
@@ -144,11 +156,15 @@ export async function loadTask(path: string): Promise<TaskDef> {
   json.parts.forEach((p, i) => {
     if (p.letter !== PART_LETTERS[i]) throw new Error(`task ${json.id}: part ${String(i + 1)} must be lettered ${String(PART_LETTERS[i])}`);
   });
-  return { id: json.id, title: json.title, prompt: json.prompt, parts: json.parts, seed, solution, defect };
+  return { id: json.id, title: json.title, prompt: json.prompt, parts: json.parts, seed, solution, defect, ...(json.contract !== undefined ? { contract: json.contract } : {}), ...(json.repair !== undefined ? { repair: Object.fromEntries(json.repair.map((f) => [f, solution[f] ?? null])) } : {}) };
 }
 
 export function loadGateTask(): Promise<TaskDef> {
   return loadTask(GATE_FIXTURE_DIR);
+}
+
+export function loadMeetingTask(): Promise<TaskDef> {
+  return loadTask(MEETING_FIXTURE_DIR);
 }
 
 /** The comparison tasks, in id order. */
@@ -177,12 +193,12 @@ export function defectIn(task: TaskDef, n: number): DefectDef | null {
 export function renderPhaseSpec(task: TaskDef, n: number): string {
   const parts = partsOf(task, n);
   const lines = ["# Phase 1", `${task.title}. ${task.prompt}`, "", "Node runs the .ts files directly (type stripping); there are no dependencies and no build step.", ""];
-  // True of every task here: each part is one helper in its own file, and no helper calls another.
-  lines.push(CONTRACT_HEADING, "The parts share no code: no part imports, calls or tests anything another part provides.");
+  // True of every task without a contract of its own: each part is one helper in its own file, and no helper calls another.
+  lines.push(CONTRACT_HEADING, ...(task.contract ?? ["The parts share no code: no part imports, calls or tests anything another part provides."]));
   for (const p of parts) lines.push(`- Part ${p.letter} owns ${p.files.join(" and ")} (${p.title}). No other part uses or changes them.`);
   lines.push("");
   parts.forEach((p, i) => {
-    lines.push(`## Part ${p.letter} (${ORDINAL[i] ?? "next"} agent)`, `Files: ${p.files.join(", ")}`, p.description, "");
+    lines.push(`## Part ${p.letter} (${ORDINAL[i] ?? "next"} agent)`, `Files: ${p.files.join(", ")}`, ...(p.afterJoining !== undefined ? [`After joining: ${p.afterJoining.join(", ")}`] : []), p.description, "");
   });
   lines.push("## Acceptance-criteria mapping");
   parts.forEach((p, i) => lines.push(`- AC${String(i + 1)}: ${p.criterion} (Part ${p.letter} test)`));
@@ -295,6 +311,11 @@ export function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, ...GIT_ENV } }).trim();
 }
 
+/** `git` as an AI tool that KStack started runs it: with the mark that tells its commits from a person's. */
+export function markedGit(repo: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, ...GIT_ENV, ...BUILD_MARK } }).trim();
+}
+
 /** A fresh git repository in a temporary folder holding the task's seed files, committed once. */
 export async function materializeRepo(task: TaskDef): Promise<string> {
   const repo = await mkdtemp(join(tmpdir(), `osa-sw5-${task.id}-`));
@@ -337,12 +358,21 @@ export interface FakeOptions {
    * setting the identity fields from the turn itself lets this build pass.
    */
   readonly mainRunIdInPart?: string;
+  /** The provider refuses a builder's session while another builder's runs, with these words on stderr. */
+  readonly refuseSecondSession?: string;
+  /** Called at the named point of the build, with the work of the turn so far in git: what a test does to kill the run there. */
+  readonly at?: (point: FakePoint) => void | Promise<void>;
 }
+
+/** `part-a`, `part-b`: that builder has committed and not handed over. `repair`: the same for the repair turn. `review`: the reviewer has started and committed nothing; `reviewed`: it has committed. */
+export type FakePoint = "part-a" | "part-b" | "repair" | "review" | "reviewed";
 
 export interface FakeCall {
   readonly session: number;
   /** Lower-case part letter for a turn in a part's worktree, null for the main folder. */
   readonly part: string | null;
+  /** True for the repair turn after joining. */
+  readonly repair?: boolean;
   readonly turnIndex: number;
   readonly archetype: string;
   readonly provider: ProviderId;
@@ -363,6 +393,9 @@ function healthyPreflight(): Promise<PreflightSummary> {
     problems: [],
   });
 }
+
+/** How a turn knows that it is the repair after joining (`joinedRepairNote`). */
+const REPAIR_WORDS = "THE WORK OF TWO BUILDERS WAS JUST JOINED";
 
 /** An adapter whose turns are recorded by their prompt, so concurrent turns (the parts) each find their own request. Starts nothing. */
 class RecordingAdapter implements ProviderAdapter {
@@ -404,6 +437,8 @@ export class FakeWorld {
   readonly task: TaskDef;
   readonly parts: readonly PartDef[];
   readonly calls: FakeCall[] = [];
+  /** The prompt of every turn, in the order of `calls`. */
+  readonly prompts: string[] = [];
   options: FakeOptions;
   session = 1;
   /** Called when the kill fires: the harness aborts the run's cancel signal. */
@@ -411,6 +446,8 @@ export class FakeWorld {
   private killed = false;
   /** True once the kill fired on a turn that had already committed (fake mode). */
   killedAfterCommit = false;
+  /** What the last repair turn wrote, for the reviewer to read. */
+  private repaired: FileRef[] = [];
   private readonly byPrompt = new Map<string, TurnRequest>();
   private ids = 0;
 
@@ -438,8 +475,13 @@ export class FakeWorld {
     const dir = req.repoDir;
     const partMatch = /^p\d+-([a-d])$/i.exec(basename(dir));
     const part = dir !== this.repo && partMatch !== null ? (partMatch[1] ?? "").toLowerCase() : null;
-    const call: FakeCall = { session: this.session, part, turnIndex: req.turnIndex, archetype: req.archetype, provider: req.provider, outcome: "running" };
+    const call: FakeCall = { session: this.session, part, turnIndex: req.turnIndex, archetype: req.archetype, provider: req.provider, outcome: "running", ...(part === null && String(opts.stdin ?? "").includes(REPAIR_WORDS) ? { repair: true } : {}) };
     this.calls.push(call);
+    this.prompts.push(String(opts.stdin ?? ""));
+    if (part !== null && this.options.refuseSecondSession !== undefined && this.calls.some((c) => c !== call && c.part !== null && c.outcome === "running")) {
+      call.outcome = "failed";
+      return { exitCode: 1, signal: null, stdout: "", stderr: this.options.refuseSecondSession, durationMs: 1, timedOut: false };
+    }
     if ((this.options.turnLatencyMs ?? 0) > 0) await sleep(this.options.turnLatencyMs ?? 0);
     const head = git(dir, "rev-parse", "HEAD");
     const base: FileRef[] = [];
@@ -455,10 +497,39 @@ export class FakeWorld {
         call.outcome = "failed";
         return { exitCode: 1, signal: null, stdout: "", stderr: `the fake reviewer refused the phase: ${defect.description}`, durationMs: 1, timedOut: false };
       }
+      await this.options.at?.("review");
+      if (part !== null) {
+        // The reviewer of one part changes nothing and says so with an empty commit, as it is told to.
+        const own = this.parts.find((p) => p.letter.toLowerCase() === part)?.files ?? [];
+        const read = await Promise.all(own.filter((rel) => existsSync(join(dir, rel))).map(async (rel) => ({ path: rel, sha256: await sha256File(join(dir, rel)) })));
+        markedGit(dir, "commit", "-q", "--allow-empty", "-m", `review of part ${part}`);
+        await this.record(req, [...base, ...read], [], head);
+        call.outcome = "ok";
+        return okRaw();
+      }
       const expected = req.expectedArtifactPath as string;
       await this.commit(dir, [[expected, `done ${String(req.phase)} turn ${String(req.turnIndex)}\n`]], `review turn ${String(req.turnIndex)}`);
+      await this.options.at?.("reviewed");
       const next = { path: expected, sha256: await sha256File(join(dir, expected)) };
-      await this.record(req, [...base, ...(await this.phaseWrites())], [next], head);
+      await this.record(req, [...base, ...(await this.phaseWrites()), ...this.repaired], [next], head);
+      call.outcome = "ok";
+      return okRaw();
+    }
+
+    if (call.repair === true) {
+      const read = await this.phaseWrites();
+      const writes = Object.entries(this.task.repair ?? {});
+      for (const [rel, content] of writes) {
+        if (content === null) await rm(join(dir, rel), { force: true });
+        else await writeFile(join(dir, rel), content, "utf8");
+      }
+      if (writes.length > 0) {
+        git(dir, "add", "-A", "--", ...writes.map(([rel]) => rel));
+        markedGit(dir, "commit", "-q", "-m", "repair after joining");
+      }
+      await this.options.at?.("repair");
+      this.repaired = await Promise.all(writes.filter(([, c]) => c !== null).map(async ([rel]) => ({ path: rel, sha256: await sha256File(join(dir, rel)) })));
+      await this.record(req, [...base, ...read], this.repaired, head);
       call.outcome = "ok";
       return okRaw();
     }
@@ -497,6 +568,7 @@ export class FakeWorld {
       for (const rel of p.files) if (existsSync(join(dir, rel))) read.push({ path: rel, sha256: await sha256File(join(dir, rel)) });
     }
     const written = await this.commit(dir, files.map((rel) => [rel, this.task.solution[rel] ?? ""] as const), `turn ${String(req.turnIndex)}`);
+    if (part === "a" || part === "b") await this.options.at?.(`part-${part}`);
     await this.record(req, [...base, ...read], written, head, part !== null && this.options.mainRunIdInPart?.toLowerCase() === part ? this.runId : undefined);
     call.outcome = "ok";
     return okRaw();
@@ -532,7 +604,7 @@ export class FakeWorld {
       git(dir, "add", "--", rel);
       refs.push({ path: rel, sha256: await sha256File(abs) });
     }
-    if (refs.length > 0) git(dir, "commit", "-q", "-m", message);
+    if (refs.length > 0) markedGit(dir, "commit", "-q", "-m", message);
     return refs;
   }
 
@@ -599,6 +671,16 @@ export interface BuildSpec {
   readonly mode: Mode;
   readonly seats: Seats;
   readonly fake?: FakeOptions;
+  /** One provider on every seat and no `providers.pool`, as a person with one AI tool has it. A real build of two parts always runs so. */
+  readonly oneProvider?: boolean;
+  /** With `oneProvider`: a `providers.pool` the person set, with this many places for the provider. Absent = no pool. */
+  readonly poolPlaces?: number;
+  /** The project's test command. Absent = `run-suite.mjs`; null = none is known. */
+  readonly testCommand?: readonly string[] | null;
+  /** Extra settings of `build.parallel`. */
+  readonly parallelSettings?: Readonly<Record<string, unknown>>;
+  /** Told of every event as it happens. */
+  readonly onEvent?: (event: string, data: Readonly<Record<string, unknown>>) => void;
 }
 
 export interface BuildChecks {
@@ -631,9 +713,27 @@ export interface BuildOutcome {
   readonly partsDecision?: { readonly parallel: boolean; readonly reason: string | null } | null;
   /** What the reviewer's hand-over records say, one line per review turn; [] when no review left a record. */
   readonly reviewSaid?: readonly string[];
+  /** The result of every test run on the joined work, in order. */
+  readonly suiteResults?: readonly string[];
+  /** The repair turns that ran after joining. */
+  readonly repairTurns?: number;
+  /** The test files the repair changed, as KStack listed them for the reviewer. */
+  readonly repairedTests?: readonly { readonly path: string; readonly change: string; readonly skip_marks: number; readonly expected: boolean }[];
+  /** When each builder really ran, by KStack's own clock (`parts_balance`), one entry per builder turn. */
+  readonly builderTimes?: readonly { readonly part: string; readonly from: string | null; readonly to: string | null }[];
+  readonly warnings?: readonly string[];
+  /** What `inspect` found wrong in the finished repository. */
+  readonly found?: readonly string[];
   readonly defect: { readonly present: boolean; readonly caught: boolean; readonly detail: string } | null;
   /** The run report's problems, then at least one line for every check that is false (see {@link explainFailedChecks}); [] when everything passed. */
   readonly problems: readonly string[];
+}
+
+/** Where a build lies, so that another process can carry it on. */
+export interface BuildPlace {
+  readonly runId: string;
+  readonly repo: string;
+  readonly worktreeRoot: string;
 }
 
 /** The facts behind the checks of one build. */
@@ -748,13 +848,34 @@ export async function continuityVerdicts(repo: string, runId: string): Promise<s
   return [...section.matchAll(/^- turn \d+ [^\n]*?continuity ([A-Z_]+)/gm)].map((m) => m[1] as string);
 }
 
+/** A memory sink that also tells a listener of each event as it happens. */
+class ToldEventSink extends MemoryEventSink {
+  private readonly tell: BuildSpec["onEvent"];
+  constructor(runId: string, tell: BuildSpec["onEvent"]) {
+    super(runId);
+    this.tell = tell;
+  }
+  override async emit(event: OsaEventName, data: Readonly<Record<string, unknown>> = {}): Promise<void> {
+    await super.emit(event, data);
+    this.tell?.(event, data);
+  }
+}
+
+/** The builder turns of a `parts_balance` event, with the clock times KStack took. Pure. */
+export function builderTimesOf(balance: Readonly<Record<string, unknown>> | undefined): { part: string; from: string | null; to: string | null }[] {
+  const rows = (balance?.["parts"] ?? []) as readonly { readonly part: string; readonly builder_turns?: readonly { readonly slot_granted_at: string | null; readonly process_ended_at: string | null }[] | null }[];
+  return rows.flatMap((r) => (r.builder_turns ?? []).map((t) => ({ part: r.part, from: t.slot_granted_at, to: t.process_ended_at })));
+}
+
 /** One build session of a task: a fresh repository, then one or more invocations of the pipeline (a carry-on after a stop). */
 export class BuildSession {
   readonly spec: BuildSpec;
-  readonly runId = randomUUID();
+  readonly runId: string;
   repo = "";
   world: FakeWorld | null = null;
   private worktreeRoot = "";
+  /** The build was begun by another process, which is gone: the first invocation here carries it on. */
+  private readonly begun: boolean;
   private readonly invocations: Invocation_[] = [];
   private gateHash: string | null = null;
   /** Real mode: the build turns OSA asked the real adapters for (fake mode records them in the world). */
@@ -840,13 +961,24 @@ export class BuildSession {
     });
   }
 
-  constructor(spec: BuildSpec) {
+  constructor(spec: BuildSpec, begun?: BuildPlace) {
     this.spec = spec;
+    this.runId = begun?.runId ?? randomUUID();
+    this.repo = begun?.repo ?? "";
+    this.worktreeRoot = begun?.worktreeRoot ?? "";
+    this.begun = begun !== undefined;
+  }
+
+  /** Where this build is, for another process to carry it on. */
+  place(): BuildPlace {
+    return { runId: this.runId, repo: this.repo, worktreeRoot: this.worktreeRoot };
   }
 
   async prepare(): Promise<void> {
-    this.repo = await materializeRepo(this.spec.task);
-    this.worktreeRoot = join(await mkdtemp(join(tmpdir(), "osa-sw5-wt-")), "parts");
+    if (!this.begun) {
+      this.repo = await materializeRepo(this.spec.task);
+      this.worktreeRoot = join(await mkdtemp(join(tmpdir(), "osa-sw5-wt-")), "parts");
+    }
     if (this.spec.mode === "fake") {
       this.world = new FakeWorld(this.repo, this.runId, this.spec.task, this.spec.parts, this.spec.fake ?? {});
       this.gateHash = FAKE_BUILD_HASH;
@@ -860,8 +992,10 @@ export class BuildSession {
   config(): OsaConfig {
     const { parts, parallel, mode, seats } = this.spec;
     const slots = Math.min(4, Math.max(2, parts));
+    // Two builders on one provider need no pool: that default is part of what a real run has to show.
+    const alone = this.spec.oneProvider === true || (mode === "real" && parts === 2);
     const providers =
-      mode === "fake"
+      mode === "fake" && !alone
         ? { pair: ["codex-cli", "claude-code"], pool: [{ provider: "codex-cli", maxConcurrent: slots }, { provider: "claude-code", maxConcurrent: slots }] }
         : {
             pair: [seats.provider, seats.provider],
@@ -869,15 +1003,15 @@ export class BuildSession {
             independence: "off",
             builderModel: seats.model,
             reviewerModel: seats.reviewerModel,
-            pool: [{ provider: seats.provider, model: seats.model, maxConcurrent: slots }],
+            ...(alone && this.spec.poolPlaces === undefined ? {} : { pool: [{ provider: seats.provider, model: seats.model, maxConcurrent: this.spec.poolPlaces ?? slots }] }),
           };
     return OsaConfig.parse({
       providers,
       agents: { application: false },
       memory: { global: { capture: false, reuse: { enabled: false } } },
       // Explicit for the sequential runs too (`enabled: false`), whatever any user-level default says.
-      build: { parallel: { enabled: parallel, maxParts: parts, worktreeRoot: this.worktreeRoot } },
-      tests: { command: [process.execPath, RUN_SUITE] },
+      build: { parallel: { enabled: parallel, maxParts: parts, worktreeRoot: this.worktreeRoot, ...(this.spec.parallelSettings ?? {}) } },
+      tests: this.spec.testCommand === null ? { detect: false } : { command: [...(this.spec.testCommand ?? [process.execPath, RUN_SUITE])] },
     });
   }
 
@@ -912,9 +1046,9 @@ export class BuildSession {
 
   /** Runs the pipeline once: the first time from the prompt, afterwards as a carry-on of the stopped build. */
   async invoke(signal?: AbortSignal): Promise<Invocation_> {
-    const carryOn = this.invocations.length > 0;
+    const carryOn = this.begun || this.invocations.length > 0;
     if (this.world !== null) this.world.session = this.invocations.length + 1;
-    const events = new MemoryEventSink(this.runId);
+    const events = new ToldEventSink(this.runId, this.spec.onEvent);
     let stepIns = 0;
     const deps = this.deps(events, () => (stepIns += 1));
     const options: OsaCommandOptions = carryOn
@@ -955,7 +1089,7 @@ export class BuildSession {
     const parallelUsed = this.spec.parallel ? decided.some((e) => e.data["parallel"] === true) : true;
     const states = (lastOf("parts_finished")?.["states"] ?? {}) as Record<string, string>;
     const partsBuilt = this.spec.parallel ? Object.values(states).filter((s) => s === "built").length === n && Object.keys(states).length === n : true;
-    const combined = this.spec.parallel ? all("combine_done").length > 0 && all("combine_stopped").length === 0 : true;
+    const combined = this.spec.parallel ? (all("combine_done").length > 0 || ((this.begun || this.invocations.length > 1) && existsSync(combinePath(this.repo, this.runId, 1)))) && all("combine_stopped").length === 0 : true;
     const suite = last.events.events.filter((e) => e.event === "test_suite_run" && e.data["kind"] === "phase").at(-1)?.data;
     const suiteGreen = suite?.["result"] === "passed";
     const reviewPassed = this.spec.parallel ? lastOf("combined_review_done")?.["ok"] === true && last.report?.build?.ok === true : last.report?.build?.ok === true;
@@ -1002,6 +1136,11 @@ export class BuildSession {
       stepIns,
       partsDecision,
       reviewSaid,
+      suiteResults: last.events.events.filter((e) => e.event === "test_suite_run" && e.data["kind"] === "phase").map((e) => String(e.data["result"])),
+      repairTurns: ((await readTurnLedger(this.repo, this.runId).catch(() => null))?.entries ?? []).filter((e) => e.purpose === "fix").length,
+      repairedTests: (lastOf("repair_changed_tests")?.["tests"] ?? []) as NonNullable<BuildOutcome["repairedTests"]>,
+      builderTimes: builderTimesOf(lastOf("parts_balance")),
+      warnings: last.report?.warnings ?? [],
       defect,
       problems,
     };
@@ -1014,12 +1153,13 @@ export class BuildSession {
 }
 
 /** One build from start to finish. The seam tests and runners replace to observe or forbid builds. */
-export async function runBuild(spec: BuildSpec, opts: { readonly keep?: boolean } = {}): Promise<BuildOutcome> {
+export async function runBuild(spec: BuildSpec, opts: { readonly keep?: boolean; /** Looks at the finished repository before it is removed; what it finds goes to `BuildOutcome.found`. */ readonly inspect?: (repo: string) => Promise<readonly string[]> } = {}): Promise<BuildOutcome> {
   const session = new BuildSession(spec);
   await session.prepare();
   try {
     await session.invoke();
-    return await session.outcome();
+    const outcome = await session.outcome();
+    return opts.inspect === undefined ? outcome : { ...outcome, found: await opts.inspect(session.repo) };
   } finally {
     if (opts.keep !== true) await session.cleanup();
   }

@@ -19,6 +19,11 @@ export interface PartDeclaration {
   readonly letter: PartLetter;
   /** Normalised repo-relative paths: no `./`, no trailing slash. A folder is a path that other paths may sit under. */
   readonly files: readonly string[];
+  /**
+   * The part's `After joining:` line: test files (or recorded output that has to be made anew) that need the work of both parts. The part's builder writes
+   * them and does not run them; they run in the test run after the parts are joined. Each is one of `files` or inside one. Absent = no such line.
+   */
+  readonly afterJoining?: readonly string[];
 }
 
 export type DeclaredFilesReading = { readonly ok: true; readonly parts: readonly PartDeclaration[] } | { readonly ok: false; readonly reason: string };
@@ -66,6 +71,8 @@ export const SHARED_FILE_NAMES: readonly string[] = [
 export const PART_HEADING = /^(#{1,6})\s*Part\s+([A-Za-z])\b/i;
 const HEADING = /^(#{1,6})\s/;
 const FILES_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?Files(?:\*\*)?\s*:(?:\*\*)?(.*)$/i;
+const AFTER_JOINING_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?After\s+joining(?:\*\*)?\s*:(?:\*\*)?(.*)$/i;
+const NOTHING_WAITS = /^(?:none|nothing)\.?$/i;
 const GLOB_CHARS = /[*?[\]{}]/;
 /** A Windows 8.3 short name such as `SLUG~1.TS`: a ~ followed by a digit. */
 const SHORT_NAME = /~\d/;
@@ -102,7 +109,7 @@ export function sectionBody(lines: readonly string[], start: number, level: numb
 /** Reads the declared file set of every part in a spec. Refuses the whole reading on any part it cannot read. Pure. */
 export function parseDeclaredFiles(specMd: string): DeclaredFilesReading {
   const lines = specMd.split(/\r?\n/);
-  const seen = new Map<PartLetter, readonly string[]>();
+  const seen = new Map<PartLetter, Omit<PartDeclaration, "letter">>();
   for (let i = 0; i < lines.length; i++) {
     const heading = PART_HEADING.exec(lines[i] ?? "");
     if (heading === null) continue;
@@ -110,21 +117,56 @@ export function parseDeclaredFiles(specMd: string): DeclaredFilesReading {
     if (!(PART_LETTERS as readonly string[]).includes(letter)) return refuse(`Part ${letter} is beyond Part ${PART_LETTERS[PART_LETTERS.length - 1] ?? ""}: a phase has at most ${String(PART_LETTERS.length)} parts.`);
     const part = letter as PartLetter;
     if (seen.has(part)) return refuse(`Part ${part} appears twice in the spec.`);
-    const files = sectionFiles(sectionBody(lines, i, (heading[1] ?? "").length), part);
+    const body = sectionBody(lines, i, (heading[1] ?? "").length);
+    const files = sectionFiles(body, part);
     if (!files.ok) return files;
-    seen.set(part, files.files);
+    const waiting = sectionAfterJoining(body, part, files.files);
+    if (!waiting.ok) return waiting;
+    seen.set(part, { files: files.files, ...(waiting.files.length > 0 ? { afterJoining: waiting.files } : {}) });
   }
   const letters = [...seen.keys()].sort();
   if (letters.length === 0) return refuse("The spec has no '## Part X' sections.");
   if (letters.some((letter, i) => letter !== PART_LETTERS[i])) return refuse(`The parts must be lettered in order from A with no gaps; found ${letters.join(", ")}.`);
-  return { ok: true, parts: letters.map((letter) => ({ letter, files: seen.get(letter) ?? [] })) };
+  return { ok: true, parts: letters.map((letter) => ({ letter, ...(seen.get(letter) ?? { files: [] }) })) };
+}
+
+/** The entries of a comma or semicolon separated line. */
+function listed(value: string | undefined): string[] {
+  return (value ?? "").split(/[,;]/).map((t) => t.trim()).filter((t) => t !== "");
+}
+
+/**
+ * The part's `After joining:` line: at most one, read by the rules of the `Files:` line, and only with paths of the part itself, because the part's builder
+ * writes them. "none" is the same as no line.
+ */
+function sectionAfterJoining(body: readonly string[], part: PartLetter, own: readonly string[]): { ok: true; files: string[] } | { ok: false; reason: string } {
+  const values = body.map((line) => AFTER_JOINING_LINE.exec(line)?.[1]).filter((v): v is string => v !== undefined);
+  if (values.length === 0) return { ok: true, files: [] };
+  if (values.length > 1) return refuse(`Part ${part} has ${String(values.length)} 'After joining:' lines; it may have at most one.`);
+  const tokens = listed(values[0]);
+  if (tokens.length === 1 && NOTHING_WAITS.test(tokens[0] as string)) return { ok: true, files: [] };
+  if (tokens.length === 0) return refuse(`Part ${part}'s 'After joining:' line lists no files.`);
+  const files: string[] = [];
+  for (const token of tokens) {
+    const normalised = normaliseDeclaredPath(token);
+    if (normalised === null) return refuse(`Part ${part}'s 'After joining:' line names a path KStack cannot read: "${token}".`);
+    if (!own.some((f) => isInside(normalised, f))) return refuse(`Part ${part}'s 'After joining:' line names ${normalised}, which is not in that part's own 'Files:' line.`);
+    files.push(normalised);
+  }
+  return { ok: true, files: [...new Set(files)] };
+}
+
+/** True when `path` is `declared` or lies in it. Letter case is ignored, as everywhere declarations are compared. Both are normalised paths. */
+function isInside(path: string, declared: string): boolean {
+  const [p, d] = [path.toLowerCase(), declared.toLowerCase()];
+  return p === d || p.startsWith(`${d}/`);
 }
 
 function sectionFiles(body: readonly string[], part: PartLetter): { ok: true; files: string[] } | { ok: false; reason: string } {
   const values = body.map((line) => FILES_LINE.exec(line)?.[1]).filter((v): v is string => v !== undefined);
   if (values.length === 0) return refuse(`Part ${part} has no 'Files:' line, so its files are not declared.`);
   if (values.length > 1) return refuse(`Part ${part} has ${String(values.length)} 'Files:' lines; it needs exactly one.`);
-  const tokens = (values[0] ?? "").split(/[,;]/).map((t) => t.trim()).filter((t) => t !== "");
+  const tokens = listed(values[0]);
   if (tokens.length === 0) return refuse(`Part ${part}'s 'Files:' line lists no files.`);
   const files: string[] = [];
   for (const token of tokens) {
@@ -324,7 +366,7 @@ export function notIndependentStatement(specMd: string): NotIndependentStatement
 
 /**
  * Why a parallel spec's declaration was refused for a reason the author can fix by rewriting it, or null. Fixable: a missing, empty, repeated or unreadable
- * 'Files:' line, an overlap between parts, a shared file named by a part, a split spec with no '## Contract between parts' section, or 'Parts are not independent.' with no reason under it that names a file or a function. Not fixable (null):
+ * 'Files:' line, an 'After joining:' line that names a path KStack cannot read or that is not the part's own, an overlap between parts, a shared file named by a part, a split spec with no '## Contract between parts' section, or 'Parts are not independent.' with no reason under it that names a file or a function. Not fixable (null):
  * a spec whose reason for not being independent names one (it is respected), or a spec that is split and passes. Pure; it asks nothing new of
  * `planPartSplit`, whose rules are unchanged (the contract section is checked beside it, by `decideParallel`).
  */

@@ -29,13 +29,19 @@ export interface Scheduler {
   pickBackup(failed: ProviderId, kind: string | null, health: ProviderHealth): ProviderId | null;
 }
 
+/** What {@link createScheduler} makes: a scheduler whose places for one provider can be cut to one while it runs. */
+export interface NarrowableScheduler extends Scheduler {
+  /** From now on one lease at a time for `provider`. Leases already given are not taken back; the next one is given when fewer than one is held. */
+  oneAtATime(provider: ProviderId): void;
+}
+
 interface Waiter {
   readonly grant: () => void;
   readonly fail: (error: Error) => void;
 }
 
 interface Gate {
-  readonly limit: number;
+  limit: number;
   active: number;
   readonly queue: Waiter[];
 }
@@ -99,7 +105,7 @@ function lease(gate: Gate): Lease {
   };
 }
 
-export function createScheduler({ limits, tokenCap, signal }: SchedulerOptions): Scheduler {
+export function createScheduler({ limits, tokenCap, signal }: SchedulerOptions): NarrowableScheduler {
   for (const limit of Object.values(limits)) {
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new RangeError(`scheduler limits must be positive integers, got ${String(limit)}`);
   }
@@ -120,6 +126,9 @@ export function createScheduler({ limits, tokenCap, signal }: SchedulerOptions):
     acquire(provider, opts) {
       const gate = gateFor(provider);
       return take(gate, [signal, opts?.signal]).then(() => lease(gate));
+    },
+    oneAtATime(provider) {
+      gateFor(provider).limit = 1;
     },
     async runTests<T>(fn: () => Promise<T>, waitMs: number, opts?: { signal?: AbortSignal }): Promise<T> {
       if (!Number.isFinite(waitMs) || waitMs < 0) throw new RangeError(`runTests waitMs must be a finite number >= 0, got ${String(waitMs)}`);

@@ -79,6 +79,18 @@ const SECOND_CUT: readonly string[] = [
   "      it, or it holds nearly all the work. A reason that names no file and no function counts as missing. Never use (b) just because the parts belong to one feature.",
 ];
 
+/** With {@link PhaseShape.secondCut}: what the halves may not load, and the one line for tests that need both (docs/osa/TWO_BUILDERS_PLAN.md, section 2). */
+const MEETING: readonly string[] = [
+  "- NEITHER PART LOADS WHAT THE OTHER MAKES: no code or test of one part may import, load or start a file that the other part creates, nor count on a change the other part makes to an existing",
+  "  file, also not by way of a third file. In its own copy that file is missing, and then not even the tests that exist today start. The parts meet only at names, shapes and formats that the",
+  "  contract describes. Where one part must load the other's code, that work belongs in ONE part; if no sound cut is left, use (b). The one exception is a test file named in an 'After joining:' line.",
+  "- TESTS THAT NEED BOTH PARTS: when a few tests can only run with the work of both parts, give them files of their own, and give the part that writes them ONE more line under its 'Files:' line:",
+  "      'After joining: <comma-separated test files>'. Each path must also be in that same part's 'Files:' line. Its builder writes these tests but does not run them; they run with the whole test",
+  "      suite once the parts are joined. Give them to Part B unless there is a reason not to. A recorded-output file that has to be made anew once both parts are there is named in that line too.",
+  "      Every other test of a part must pass in that part's own copy. Leave the line out when no test waits, and never use it to put off a test that could run in its own part: when most tests",
+  "      of a part would have to wait, the cut is not sound.",
+];
+
 const RULES_AFTER: readonly string[] = [
   "      A shared setup change is NOT a reason for (b). Keep the module style, test runner and settings the repository already has, so neither part has to edit a manifest",
   "      or config: for example, when package.json has no 'type' of 'module' and the new files need ES modules, name them .mjs instead of changing package.json.",
@@ -95,8 +107,8 @@ const RULES_AFTER: readonly string[] = [
 /** The `Files:` or not-independent requirement, for every prompt that writes or rewrites a spec whose parts may be built at once. */
 export const FILES_DECLARATION_RULES: readonly string[] = [...RULES_BEFORE, ...GIVE_UP, ...RULES_AFTER];
 
-/** {@link FILES_DECLARATION_RULES} with the look for a second cut, which every real run with parallel parts gets (docs/osa/BETTER_CUT.md). */
-export const SECOND_CUT_DECLARATION_RULES: readonly string[] = [...RULES_BEFORE, ...SECOND_CUT, ...RULES_AFTER];
+/** {@link FILES_DECLARATION_RULES} with the look for a second cut and the rules for tests that need both parts, which every real run with parallel parts gets (docs/osa/BETTER_CUT.md). */
+export const SECOND_CUT_DECLARATION_RULES: readonly string[] = [...RULES_BEFORE, ...SECOND_CUT, ...MEETING, ...RULES_AFTER];
 
 /** The letters of the parts a spec of up to `maxParts` parts may use, as a phrase: "Part A, Part B and Part C". */
 function partsPhrase(maxParts: number): string {

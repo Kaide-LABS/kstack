@@ -1,0 +1,28 @@
+{
+  "id": "meeting",
+  "title": "A list line, written and read back",
+  "prompt": "Add toLine, which writes one line of a shopping list, and fromLine, which reads such a line back, to this TypeScript project. Both are exported by src/index.ts. Each has node:test tests, and one more test writes a line and reads it back. The test command is `node --test`.",
+  "contract": [
+    "- The line format is `<name>;<amount>`, for example `tea;3`: the name, one semicolon, the amount as a plain number, no spaces around the semicolon.",
+    "- Part A owns `toLine(name: string, amount: number): string` in src/to-line.ts. Part B owns `fromLine(line: string): { name: string; amount: number }` in src/from-line.ts. Neither imports the other.",
+    "- src/index.ts is the package's entry. In the finished phase it exports `VERSION`, `toLine` and `fromLine`. It is in neither part's files, so no builder of a part changes it."
+  ],
+  "parts": [
+    {
+      "letter": "A",
+      "title": "toLine",
+      "description": "Add `export function toLine(name: string, amount: number): string` in src/to-line.ts. It returns the name, a semicolon and the amount: toLine(\"tea\", 3) returns \"tea;3\". Add src/to-line.test.ts with node:test tests for it.",
+      "criterion": "toLine(\"tea\", 3) returns \"tea;3\".",
+      "files": ["src/to-line.ts", "src/to-line.test.ts"]
+    },
+    {
+      "letter": "B",
+      "title": "fromLine and the round trip",
+      "description": "Add `export function fromLine(line: string): { name: string; amount: number }` in src/from-line.ts. It splits the line at its last semicolon: fromLine(\"tea;3\") returns { name: \"tea\", amount: 3 }. It throws a RangeError when the line has no semicolon. Add src/from-line.test.ts with node:test tests for it, which import only src/from-line.ts. Add src/round-trip.test.ts: one node:test test that imports both functions from \"./index.ts\", and only from there, and checks that fromLine(toLine(\"tea\", 3)) deep-equals { name: \"tea\", amount: 3 }.",
+      "criterion": "src/index.ts exports both functions, and with them fromLine(toLine(\"tea\", 3)) gives { name: \"tea\", amount: 3 }.",
+      "files": ["src/from-line.ts", "src/from-line.test.ts", "src/round-trip.test.ts"],
+      "afterJoining": ["src/round-trip.test.ts"]
+    }
+  ],
+  "repair": ["src/index.ts"]
+}
