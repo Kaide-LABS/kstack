@@ -21,6 +21,7 @@ import { findSecret } from "../memory/secrets.ts";
 import { runProcess } from "../util/exec.ts";
 import { projectIn, repositoryTop } from "../verify/git.ts";
 import { filteredProcessEnv, withoutCredentials } from "../util/safe-env.ts";
+import { activated, pythonEnvironment } from "../util/python-env.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { redactJson, redactText } from "../util/redact.ts";
 
@@ -357,7 +358,7 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
     if (!hasTestScript(pkg) || (declaresDependencies(pkg) && !existsSync(`${project}/node_modules`))) return "could_not_run";
     const cli = npmCliScript();
     if (cli === null) return "could_not_run";
-    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: project, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
+    const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: project, env: activated(withoutCredentials(filteredProcessEnv()), await pythonEnvironment(repoDir)), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
     if (run.timedOut || run.exitCode === null) return "could_not_run";
     const shown = readTestOutput(`${run.stdout}\n${run.stderr}`, run.exitCode);
     return shown === "no_tests" || shown === "could_not_start" ? "could_not_run" : shown;

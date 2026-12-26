@@ -10,12 +10,14 @@ import type { RawInvocationResult } from "../domain/run.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { buildWindowsCmdRelaunch, currentRunCancelled, runProcess } from "../util/exec.ts";
 import { testCommandEnv } from "../util/safe-env.ts";
+import { activated, pythonEnvironment } from "../util/python-env.ts";
+import { listedLibraries } from "./listed-libraries.ts";
 import { suiteOutputPath, suiteRunsPath } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { revParse, uncommittedPaths } from "../verify/git.ts";
 import { SUITE_RESULTS, type SuiteRunResult } from "./suite-results.ts";
 import type { TestCommandPin } from "./test-command.ts";
-import { readTestRun, type TestOutput } from "./tests-passed.ts";
+import { readTestRun, type MissingLibrary, type TestOutput } from "./tests-passed.ts";
 import { parseFailedTests, readTestScript, rerunCommand } from "./failed-tests.ts";
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
@@ -48,7 +50,7 @@ export const SuiteRunEntry = z.strictObject({
   rerun: z.strictObject({ status: z.enum(["passed", "failed", "skipped", "could_not_start"]), note: z.string() }).optional(),
   /** Tests the runner skipped, read from its output. Present only when there were some. */
   skipped_tests: z.number().int().positive().optional(),
-  /** A plain-language note about the run: for a GitHub Actions run, the failed jobs, or why the tests are unverified; for a local one, only which test program is missing. */
+  /** A plain-language note about the run: for a GitHub Actions run, the failed jobs, or why the tests are unverified; for a local one, only which test program or library is missing. */
   note: z.string().optional(),
 });
 export type SuiteRunEntry = z.infer<typeof SuiteRunEntry>;
@@ -211,10 +213,12 @@ export async function npmLaunch(program: string, args: readonly string[], env: R
 
 const notInstalled = (program: string): string => `\`${program.replace(/[^\w./@ -]/g, "").slice(0, 100)}\`, which the test command needs, is not installed on this computer`;
 
-function classify(raw: RawInvocationResult | null, cancelled: boolean): { readonly result: SuiteRunResult; readonly read: TestOutput | null } {
+const libraryMissing = (name: string): string => `the library \`${name}\`, which the project lists as a dependency, is not installed where the tests ran`;
+
+function classify(raw: RawInvocationResult | null, cancelled: boolean, isListed: MissingLibrary): { readonly result: SuiteRunResult; readonly read: TestOutput | null } {
   const result = withoutOutput(raw, cancelled);
   if (result !== null || raw === null || raw.exitCode === null) return { result: result ?? "failed", read: null };
-  const read = readTestRun(`${raw.stdout}\n${raw.stderr}`, raw.exitCode);
+  const read = readTestRun(`${raw.stdout}\n${raw.stderr}`, raw.exitCode, isListed);
   return { result: read.result, read };
 }
 
@@ -274,7 +278,9 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const { NODE_TEST_CONTEXT: _outer, ...own } = testCommandEnv(input.env ?? processEnv());
   // Python would leave __pycache__ folders in the person's project, and go would repeat a result it kept from somebody else's run,
   // and without -v not say whether a test ran or was skipped.
-  const env = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1 -v`.trim() };
+  const base = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1 -v`.trim() };
+  // A project keeps its libraries in its own .venv or venv: the tests need that Python, not the computer's.
+  const env = activated(base, await pythonEnvironment(repoDir));
   if (!(await isResolvable(program, env))) return unspawned("could_not_start", notInstalled(program));
 
   const tested = await headOrNull(repoDir);
@@ -311,7 +317,8 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   if (first === "unspawnable") return unspawned("could_not_start");
   const raw: RawInvocationResult | null = first;
   const endedAt = now().toISOString();
-  const { result: firstResult, read } = classify(raw, currentRunCancelled());
+  const isListed = await listedLibraries(repoDir);
+  const { result: firstResult, read } = classify(raw, currentRunCancelled(), isListed);
   let result = firstResult;
 
   const changedPaths = [...((await uncommittedSet(repoDir)) ?? [])].filter((p) => before?.has(p) !== true).length;
@@ -341,7 +348,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
         rerun = { status: "skipped", note: `The failed tests were not run again: ${plan.note}.` };
       } else {
         const second = await execute(plan.argv);
-        const secondResult = second === "unspawnable" ? "could_not_start" : classify(second, currentRunCancelled()).result;
+        const secondResult = second === "unspawnable" ? "could_not_start" : classify(second, currentRunCancelled(), isListed).result;
         if (secondResult === "passed") {
           result = "flaky";
           flakyTests = failedTests ?? [];
@@ -372,7 +379,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     ...(flakyTests !== undefined ? { flaky_tests: flakyTests } : {}),
     ...(rerun !== undefined ? { rerun } : {}),
     ...(read !== null && read.skipped > 0 ? { skipped_tests: read.skipped } : {}),
-    ...(read !== null && read.missing !== null ? { note: notInstalled(read.missing) } : {}),
+    ...(read !== null && read.missing !== null ? { note: read.library ? libraryMissing(read.missing) : notInstalled(read.missing) } : {}),
   };
   await appendEntry(repoDir, osaRunId, entry);
   return { entry, changedPaths, clean: before?.size === 0 };

@@ -240,6 +240,8 @@ export interface RunDispatchDeps {
    * stopped). Absent = that turn's note is exactly what it was.
    */
   readonly turnNote?: string;
+  /** A note added to the prompt of every turn: what a builder in a copy of the project must know (see parts-swarm.ts). */
+  readonly projectNote?: string;
   /** Tests only: overrides the build-turn stall window, poll interval and hard ceiling resolved from the config. */
   readonly monitorOverride?: { readonly stallMs?: number; readonly pollMs?: number; readonly ceilingMs?: number; readonly busyChildMs?: number; readonly churnChildMs?: number };
   /** Tests only: generates build-turn session ids instead of {@link newSessionId}. Used only for providers whose support is caller-chosen. */
@@ -585,6 +587,7 @@ interface DispatchOneAttemptInput {
   /** The reviewer's expected next-artifact path, computed once per run (PHASE_4_SPEC.md §6.4, new). */
   readonly nextArtifactPath: string;
   readonly retryNote: string | null;
+  readonly projectNote?: string;
   /**
    * This build's own customized loopr Step 11/12 prompt content, sanitized and selected for
    * `slot.archetype` by the caller (`runTurnLoop` reads and sanitizes both paths at most once per
@@ -839,7 +842,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
             retryNote: input.retryNote,
           })
         : null;
-  const prompt =
+  const slotPrompt =
     handoverPrompt ??
     buildPromptForSlot({
     slot,
@@ -876,6 +879,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
     nextPhaseShape,
     reviewerStyle: reviewerStyleOf(config),
     });
+  const prompt = input.projectNote === undefined ? slotPrompt : `${slotPrompt}\n\n${input.projectNote}`;
   const req: TurnRequest = {
     runId: config.run_id,
     phase: config.phase,
@@ -1355,6 +1359,7 @@ async function runTurnLoop(
       ...(deps?.monitorOverride !== undefined ? { monitorOverride: deps.monitorOverride } : {}),
       ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
       ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
+      ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
       ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(args.index) } : {}),
       ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
       ...(builderPart !== undefined ? { part: builderPart } : {}),
@@ -1866,6 +1871,7 @@ async function runTurnLoop(
         ...(deps?.monitorOverride !== undefined ? { monitorOverride: deps.monitorOverride } : {}),
         ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
         ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
+        ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
         ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(index) } : {}),
         ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
         ...(builderPart !== undefined ? { part: builderPart } : {}),

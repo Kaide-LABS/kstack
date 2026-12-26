@@ -67,6 +67,10 @@ export interface FakeScenario {
   readonly ownConfig?: unknown;
   /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. `no pytest`: the spec names a test program that is not installed. The others: what its test file is like. */
   readonly fresh?: true | "failing" | "no tests" | "skipped" | "expected failure" | "no pytest";
+  /** With `fresh`: what is built imports the library `kstack_fixture_lib`, which only the project's own .venv holds. */
+  readonly library?: boolean;
+  /** With `fresh`: the spec names pytest. */
+  readonly runner?: "pytest";
   /** With `broad`: only the first question waits. */
   readonly oneQuestion?: boolean;
   /** AI tools that are not signed in, and model names that the tools do not know. */
@@ -84,7 +88,8 @@ const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
   },
 };
 
-function freshContent(kind: NonNullable<FakeScenario["fresh"]>, content: string): string {
+function freshContent(kind: NonNullable<FakeScenario["fresh"]>, content: string, library = false): string {
+  if (library && content.startsWith("import pathlib")) content = `import kstack_fixture_lib\n${content}`;
   if (kind === "failing") return content.replace("(p), 3)", "(p), 4)");
   if (kind === "no tests") return content.replace("def test_counts", "def counts");
   if (!content.includes("class CountTest")) return content;
@@ -217,6 +222,7 @@ class FakeWorld {
 
   private async turn(req: TurnRequest, turn: number, env: Readonly<Record<string, string | undefined>>): Promise<RawInvocationResult> {
     const dir = req.repoDir;
+    appendFileSync(join(this.s.dir, "prompts.txt"), `${JSON.stringify({ dir, archetype: req.archetype, prompt: req.prompt })}\n`);
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
@@ -244,7 +250,7 @@ class FakeWorld {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
       if (this.s.fresh !== undefined) {
         const files: FileRef[] = [];
-        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, freshContent(this.s.fresh, content), env));
+        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, freshContent(this.s.fresh, content, this.s.library), env));
         extra.push(...files.slice(1));
         written = files[0] as FileRef;
       } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
@@ -282,7 +288,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     writeFileSync(join(dir, "sitecustomize.py"), WITHOUT_PYTEST);
     process.env["PYTHONPATH"] = dir;
   }
-  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m ${s.fresh === "no pytest" ? "pytest" : "unittest"}\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m ${s.fresh === "no pytest" || s.runner === "pytest" ? "pytest" : "unittest"}\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;

@@ -61,15 +61,49 @@ const PROGRAM_MISSING: readonly RegExp[] = [
 export interface TestOutput {
   readonly result: Extract<SuiteRunResult, "passed" | "failed" | "no_tests" | "could_not_start">;
   readonly skipped: number;
-  /** The program that is not installed, for `could_not_start`. */
+  /** The program or library that is not installed, for `could_not_start`. */
   readonly missing: string | null;
+  /** Set when `missing` is a library the project lists. */
+  readonly library?: true;
+}
+
+/** Whether a module that was not found is a library the project lists, and not one of its own (see listed-libraries.ts). */
+export type MissingLibrary = (module: string, language: "python" | "node") => boolean;
+
+const PYTHON_NOT_FOUND = /^(?:E[ \t]+)?ModuleNotFoundError: No module named '([^'.\n]+)'/;
+const NODE_NOT_FOUND = /(?:Cannot find (?:module|package)|Failed to (?:resolve import|load url)) ['"]?([^'"\s]+)/;
+/** The last line of a report that names an error decides what that report is about. */
+const ERROR_LINE = /^(?:E[ \t]+|[ \t]+error: ['"]|#?[ \t]*)(?:[\w.]*(?:Error|Exception)\b|Failed: |assert\b|Cannot find |Failed to (?:resolve|load))/;
+/** Where one failure's report begins: unittest, pytest, jest, TAP, node's and mocha's lists. */
+const REPORT_START = /^(?:={30,}|_{2,} .+ _{2,}|={3,} .+ ={3,}|[ \t]*● .*|[ \t]*(?:not )?ok \d+.*|[ \t]*[✖✔] .*|[ \t]*\d+\) .*)$/m;
+
+/** The listed library a line says is not there, or null. */
+function libraryOf(line: string, isListed: MissingLibrary): string | null {
+  const python = PYTHON_NOT_FOUND.exec(line)?.[1];
+  if (python !== undefined) return isListed(python, "python") ? python : null;
+  const name = NODE_NOT_FOUND.exec(line)?.[1];
+  return name !== undefined && !/^[./]|^[A-Za-z]:|^node:/.test(name) && isListed(name, "node") ? name : null;
+}
+
+/** The reports that are about nothing but a listed library that is not installed. */
+function librariesMissing(text: string, isListed: MissingLibrary): { readonly name: string | null; readonly reports: number } {
+  let name: string | null = null;
+  let reports = 0;
+  for (const report of text.split(REPORT_START)) {
+    const last = report.split("\n").findLast((l) => ERROR_LINE.test(l) || PYTHON_NOT_FOUND.test(l));
+    const found = last === undefined ? null : libraryOf(last, isListed);
+    if (found === null) continue;
+    name ??= found;
+    reports++;
+  }
+  return { name, reports };
 }
 
 /**
  * What a run that ended by itself shows. Only `passed` is a pass, and it needs a test that ran: an exit code alone says nothing about tests. A test program
  * that is not there says nothing about them either, so it is never a failure.
  */
-export function readTestRun(output: string, exitCode: number): TestOutput {
+export function readTestRun(output: string, exitCode: number, isListed: MissingLibrary = () => false): TestOutput {
   // Blank lines say nothing, and hundreds of thousands of them would keep the patterns below busy for minutes.
   // eslint-disable-next-line no-control-regex
   const text = output.replace(/\u001b\[[\d;]*m/g, "").replaceAll("\r", "").split("\n").filter((l) => l.trim() !== "").join("\n");
@@ -82,7 +116,12 @@ export function readTestRun(output: string, exitCode: number): TestOutput {
     failed += f;
     skipped += s;
   }
-  const is = (result: TestOutput["result"], missing: string | null = null): TestOutput => ({ result, skipped, missing });
+  const is = (result: TestOutput["result"], missing: string | null = null, library?: true): TestOutput => ({ result, skipped, missing, ...(library === true ? { library } : {}) });
+  // A library that is nowhere says nothing about the tests. One failure that is about something else, and they have failed.
+  if (exitCode !== 0) {
+    const absent = librariesMissing(text, isListed);
+    if (absent.name !== null && absent.reports >= failed) return is("could_not_start", absent.name, true);
+  }
   if (failed > 0) return is("failed");
   if (exitCode === 0) return is(ran > 0 ? "passed" : "no_tests");
   if (ran > 0) return is("failed");

@@ -103,6 +103,11 @@
       "seconds": 118,
       "reason": "measured"
     },
+    "src/acp/project-python-acp.test.ts": {
+      "tier": "slow",
+      "seconds": 32.44,
+      "reason": "measured"
+    },
     "src/acp/prompt.test.ts": {
       "tier": "fast",
       "seconds": 0.74,
@@ -1266,6 +1271,11 @@
     "src/osa/progress.test.ts": {
       "tier": "fast",
       "seconds": 0.53,
+      "reason": "measured"
+    },
+    "src/osa/project-python.test.ts": {
+      "tier": "slow",
+      "seconds": 7.85,
       "reason": "measured"
     },
     "src/osa/providers-rules.test.ts": {

@@ -15,6 +15,7 @@ import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { hostname, uptime } from "node:os";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import { osaDir, runLockPath } from "./paths.ts";
+import { beganAt, ownStart } from "./process-tree.ts";
 
 /** The contents of a held run lock. */
 export interface LockInfo {
@@ -25,6 +26,8 @@ export interface LockInfo {
   /** Which start of the computer the lock is from: Linux's own name for it, and how many seconds the computer had been running. Absent in older locks. */
   readonly bootId?: string;
   readonly uptime?: number;
+  /** When the holder's process began ({@link ownStart}), to tell it from a later program with its number. Absent in older locks. */
+  readonly born?: string;
 }
 
 /** Linux names every start of the computer; null elsewhere. */
@@ -94,7 +97,7 @@ function parseLockInfo(raw: string): LockInfo | null {
       typeof d["host"] === "string" &&
       typeof d["acquiredAt"] === "string"
     ) {
-      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}) };
+      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}), ...(typeof d["born"] === "string" ? { born: d["born"] } : {}) };
     }
     return null;
   } catch {
@@ -140,7 +143,8 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    network filesystem -- there is nothing local to probe, and probing anyway would almost always
  *    report "not found" and steal a lock held by a live process on the other host. Refuse without
  *    probing, and name both hosts so an operator can actually diagnose it.
- * 2. **Alive.** The usual case: the holder's pid answers the probe. When the lock is from another start of the computer that pid is another program's: then
+ * 2. **Alive.** The usual case: the holder's pid answers the probe. When that process did not begin when the holder's did, it is a later program with the same
+ *    number: then the lock is held only as long as somebody touches it. When the lock is from another start of the computer that pid is another program's: then
  *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's).
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
@@ -191,6 +195,8 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     const otherStart = fromAnotherStart(parsed);
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
     if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    // Its number is another program's now. The silence is asked for too: a holder in another container has a number that means nothing here.
+    if (liveness === "alive" && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
@@ -266,6 +272,7 @@ export async function acquireRunLock(repoDir: string, runId: string): Promise<Lo
  */
 export async function acquireLockAt(lockPath: string, runId: string): Promise<LockInfo> {
   const boot = currentBootId();
+  const born = await ownStart();
   const info: LockInfo = {
     pid: process.pid,
     runId,
@@ -273,6 +280,7 @@ export async function acquireLockAt(lockPath: string, runId: string): Promise<Lo
     acquiredAt: new Date().toISOString(),
     ...(boot !== null ? { bootId: boot } : {}),
     uptime: uptime(),
+    ...(born !== null ? { born } : {}),
   };
 
   if ((await tryCreateLockFile(lockPath, info)) === "created") {
