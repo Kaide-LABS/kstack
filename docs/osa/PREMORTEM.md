@@ -73,6 +73,8 @@ The seats do not change. The implementers fix, the pre-mortem only proves.
 - **After the last phase:** if findings are open, Harnessify writes a fix phase spec (Part A fixes, Part B adds the regression
   tests), removes `BUILD_COMPLETE.md`, and runs one more phase with the same two executors and the reviewer. This
   happens at most `premortem.fixPhases` times. Findings still open after that are warnings in the run summary.
+  A proven problem that is unlikely or harmless in normal use, or that the plan accepts, is one line in the summary and starts no stage (`weigh` in
+  `src/premortem/premortem.ts`); loss of data and security always do.
 - **Finding text is untrusted.** A finding's claim, command, output and regression test are the agent's account of code
   it read. They are quoted to the coding agents as untrusted data, and any line that reads as an instruction is removed
   first.
