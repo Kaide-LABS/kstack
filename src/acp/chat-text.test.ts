@@ -64,11 +64,11 @@ async function takeOff(dir: string, first: string): Promise<string[]> {
 }
 /**
  * A text of an AI tool cannot choose the commit, and nothing is forced. The names of the temporary folder and of the real commits are random and may
- * spell anything, so they are not searched for letters: the folder is taken out, and every hash in what is left must be the start of a real commit's.
+ * spell anything, so they are not searched for letters: the folder is taken out, and every hash in what is left (git takes 4 characters for one) must be the start of a real commit's.
  */
 function assertNothingPlanted(out: string, dir: string, commits: readonly string[]): void {
   const rest = out.replaceAll(shellWord(dir), "<dir>").replaceAll(dir, "<dir>");
-  for (const hash of rest.match(/\b[0-9a-f]{7,}\b/g) ?? []) assert.ok(commits.some((c) => c.startsWith(hash)), `not a commit of this repository: ${hash}\n${out}`);
+  for (const hash of rest.match(/\b[0-9a-f]{4,}\b/g) ?? []) assert.ok(commits.some((c) => c.startsWith(hash)), `not a commit of this repository: ${hash}\n${out}`);
   assert.doesNotMatch(rest, /--hard|--force(?!-with-lease=)| -f | -B /, "nothing is forced");
 }
 
@@ -77,7 +77,7 @@ test("the check of the lines: a planted commit or option fails it, what chance p
   const real = `0ffffff1${"a".repeat(32)}`;
   const shown = `git -C "${dir}" log --stat ${real}~1..HEAD\ngit -C "${dir}" checkout -b kept-${real.slice(0, 8)}-main\ngit -C "${dir}" push --force-with-lease=refs/heads/main:${real.slice(0, 12)}`;
   assertNothingPlanted(shown, dir, [real]);
-  for (const planted of [`log --stat ${PLANTED}~1..HEAD`, `checkout -b kept-${PLANTED.slice(0, 8)}-main`, `checkout ${PLANTED.slice(0, 12)}`]) assert.throws(() => assertNothingPlanted(`${shown}\n${planted}`, dir, [real]), /not a commit/, planted);
+  for (const planted of ["log ffff", "checkout ffffff", `log --stat ${PLANTED}~1..HEAD`, `checkout -b kept-${PLANTED.slice(0, 8)}-main`, `checkout ${PLANTED.slice(0, 12)}`]) assert.throws(() => assertNothingPlanted(`${shown}\n${planted}`, dir, [real]), /not a commit/, planted);
   for (const option of ["reset --hard", "push --force .", "checkout -f main", "checkout -B main"]) assert.throws(() => assertNothingPlanted(`${shown}\ngit -C "${dir}" ${option}`, dir, [real]), /nothing is forced/, option);
 });
 
