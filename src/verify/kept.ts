@@ -67,10 +67,12 @@ export async function keepBeforeReset(repoDir: string, target: string, also: rea
     if (r.exitCode !== 0) throw stop(repoDir, `KStack could not keep what is in your project now (git ${args.find((a) => !a.startsWith("-")) ?? ""}: ${r.stderr.trim().slice(0, 300)})`);
     return r.stdout;
   };
-  const list = async (args: readonly string[]): Promise<string[]> => (await git(args)).split("\0").filter((p) => p !== "");
+  const list = async (args: readonly string[], as?: Readonly<Record<string, string>>): Promise<string[]> => (await git(args, undefined, as)).split("\0").filter((p) => p !== "");
   const tree = async (): Promise<string> => (await git(["write-tree"])).trim();
   try {
     await copyIndex(repoDir, env["GIT_INDEX_FILE"] as string);
+    // Without links: a reset leaves the folder of one where it is, unless the target has files there, and those are looked at as such.
+    const trackedBefore = (await list(["ls-files", "-s", "-z", "--", "."])).filter((e) => !e.startsWith("160000 ")).map((e) => e.slice(e.indexOf("\t") + 1));
     // Files git would write anew although their content, as git stores it, may be the same.
     const touched = await list(["diff-files", "--name-only", "--relative", "-z", "--", "."]);
     // An edit of a file git was told not to look at: the reset, `git restore` in a folder and the copy written afterwards write over it, also where the
@@ -105,8 +107,13 @@ export async function keepBeforeReset(repoDir: string, target: string, also: rea
     if ((await projectPrefix(repoDir)) !== "") await git(["reset", "--quiet", target, "--", ":(top)", ":(exclude)."]);
     const staged = await tree();
     await git(["add", "-u", "--", "."]);
+    // The files of the target, without its links.
+    const targetFiles = (await list(["ls-tree", "-r", "-z", target, "--", "."])).filter((e) => !e.startsWith("160000 ")).map((e) => e.slice(e.indexOf("\t") + 1));
     const inTheWay = await untrackedInTheWay(repoDir, await list(["ls-tree", "-r", "-z", "--name-only", target, "--", "."]), new Set(await list(["ls-files", "-z", "--", "."])));
-    const repositories = await repositoriesUnder(repoDir, inTheWay);
+    // Also a folder git has noted as a link, which is not unknown to it.
+    const folders: string[] = [];
+    for (const path of targetFiles) if (await lstat(join(repoDir, path)).then((s) => s.isDirectory(), () => false)) folders.push(path);
+    const repositories = await repositoriesUnder(repoDir, new Set([...inTheWay, ...folders]));
     if (repositories.length > 0) throw stop(repoDir, `a git repository of its own stands where a file has to go (${repositories.join(", ")}). Move it away`);
     for (const path of also) if (await lstat(join(repoDir, path)).then((s) => !s.isDirectory(), () => false)) inTheWay.add(path);
     if (inTheWay.size > 0) {
@@ -140,6 +147,21 @@ export async function keepBeforeReset(repoDir: string, target: string, also: rea
       exact = await tree();
     }
     const otherEnds = differing.map(([p]) => prefix + p).sort();
+    // Asked of the disk and the kept files afresh, whatever was looked for above: only then may the note say that nothing is lost.
+    const skipped = new Set((await list(["ls-files", "-v", "-z", "--", "."])).filter((e) => /^s/i.test(e)).map((e) => e.slice(2)));
+    const lost = await notHeld(repoDir, {
+      written: [...new Set([...targetFiles, ...also])].filter((p) => !skipped.has(p)),
+      removed: trackedBefore.filter((p) => !skipped.has(p)),
+      kept: new Set(await list(["ls-tree", "-r", "-z", "--name-only", files, "--", "."])),
+      changed: async () => {
+        const fresh = { ...env, GIT_INDEX_FILE: join(scratch, "check") };
+        await git(["read-tree", files], undefined, fresh);
+        await git(["update-index", "-q", "--refresh"], undefined, fresh);
+        return list(["diff-files", "--name-only", "--relative", "--ignore-submodules=all", "-z", "--", "."], fresh);
+      },
+      anyCase: (await git(["config", "--type=bool", "--default=false", "--get", "core.ignorecase"])).trim() === "true",
+    });
+    if (lost.length > 0) throw stop(repoDir, `KStack cannot show that it kept everything it would take away (${lost.slice(0, 10).join(", ")}${lost.length > 10 ? ` and ${String(lost.length - 10)} more` : ""}). Move it away`);
     const head = await revParse(repoDir, "HEAD");
     const treeOf = async (rev: string): Promise<string> => (await git(["rev-parse", "--verify", `${rev}^{tree}`])).trim();
     const [before, last] = [await treeOf(target), await treeOf(head)];
@@ -191,6 +213,49 @@ async function repositoriesUnder(repoDir: string, paths: Iterable<string>): Prom
   };
   for (const path of paths) if ((await lstat(join(repoDir, path))).isDirectory()) await look(path);
   return found;
+}
+
+/**
+ * What the reset, and the writing of files after it, would take away from the disk and the kept files do not hold as it is there now. Whatever stands at
+ * one of the `written` paths, or where one of its folders has to be, goes. Of the `removed` ones only a file goes: a folder put there stays.
+ */
+async function notHeld(
+  repoDir: string,
+  { written, removed, kept, changed, anyCase }: { readonly written: readonly string[]; readonly removed: readonly string[]; readonly kept: ReadonlySet<string>; readonly changed: () => Promise<readonly string[]>; readonly anyCase: boolean },
+): Promise<string[]> {
+  const fold = (p: string): string => (anyCase ? p.toLowerCase() : p);
+  const held = new Set([...kept].map(fold));
+  const other = new Set((await changed()).map(fold));
+  const lost = new Set<string>();
+  const look = async (path: string): Promise<void> => {
+    if (!held.has(fold(path)) || other.has(fold(path))) lost.add(path);
+  };
+  const under = async (path: string): Promise<void> => {
+    for (const e of await readdir(join(repoDir, path), { withFileTypes: true })) {
+      // A repository's history is in no commit of this one.
+      if (e.name === ".git") lost.add(`${path}/.git`);
+      else if (e.isDirectory()) await under(`${path}/${e.name}`);
+      else await look(`${path}/${e.name}`);
+    }
+  };
+  const seen = new Set<string>();
+  const target = new Set(written);
+  for (const path of new Set([...written, ...removed])) {
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const at = parts.slice(0, i).join("/");
+      const stats = await lstat(join(repoDir, at)).catch(() => null);
+      if (stats === null) break;
+      if (stats.isDirectory() && i < parts.length) continue;
+      const goes = target.has(path) || (i === parts.length && !stats.isDirectory());
+      if (goes && !seen.has(at)) {
+        seen.add(at);
+        await (stats.isDirectory() ? under(at) : look(at));
+      }
+      break;
+    }
+  }
+  return [...lost].sort();
 }
 
 /** What the person reads: what was taken away, where it is, and the line that brings it back. */

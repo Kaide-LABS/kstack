@@ -351,6 +351,18 @@ for (const sub of [false, true]) {
     assert.equal(await read(join(dir, "a.txt", "mine.txt")), "mine\n");
   });
 
+  test(`a redo goes on, and leaves it, where the person put a folder in place of a file the turn added (${where})`, async (t) => {
+    const { dir, base } = await project(sub, t);
+    await put(dir, "new.txt", "new\n");
+    tool(dir, "add", "new.txt");
+    tool(dir, "commit", "-qm", "the tool adds a file");
+    await rm(join(dir, "new.txt"));
+    await mkdir(join(dir, "new.txt"));
+    await put(dir, "new.txt/mine.txt", "mine\n");
+    assert.ok((await redo(dir, base)) !== null);
+    assert.equal(await read(join(dir, "new.txt", "mine.txt")), "mine\n");
+  });
+
   // On Windows and a Mac both names are one file.
   test(`a redo goes back over a rename that changes only the case of a name (${where})`, async (t) => {
     const { dir, base } = await project(sub, t);
