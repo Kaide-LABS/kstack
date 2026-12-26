@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { extractJsonObject } from "./intake.ts";
+import { findSurplusBrace, surplusBraceReason, type SurplusBrace } from "./surplus-brace.ts";
 import { findSpecDirectives } from "./untrusted.ts";
 
 /** The three points the debaters settle. Fixed ids, so the debaters and the code use the same names. Phase 1 only. */
@@ -212,9 +213,22 @@ export interface IgnoredField {
 
 /**
  * A reply parsed, or the plain reason it was not (sent back to the debater on the one retry). Never throws. `ignored` lists what {@link parseReply} removed
- * from an accepted reply; none of it is in `value`.
+ * from an accepted reply; none of it is in `value`. `surplus` is the place of a surplus closing brace, for the retry note only: the error may be logged,
+ * and the model's own words do not belong there.
  */
-export type ParsedReply<T> = { readonly ok: true; readonly value: T; readonly ignored: readonly IgnoredField[] } | { readonly ok: false; readonly error: string };
+export type ParsedReply<T> = { readonly ok: true; readonly value: T; readonly ignored: readonly IgnoredField[] } | UnreadReply;
+export interface UnreadReply {
+  readonly ok: false;
+  readonly error: string;
+  readonly surplus?: SurplusBrace;
+}
+
+/** What the reader refused, with the cause in plain words when it is a surplus closing brace. */
+export function unreadReply(replyText: string, err: unknown): UnreadReply {
+  const error = err instanceof Error ? err.message : String(err);
+  const surplus = findSurplusBrace(replyText);
+  return surplus === null ? { ok: false, error } : { ok: false, error: `${surplusBraceReason(surplus)} ${error}`, surplus };
+}
 
 /** The extra field each point carries, and no other. P1 carries `parts` and one of `files` or `notIndependent`. */
 const POINT_FIELDS: Readonly<Record<PointId, readonly string[]>> = { P1: ["parts", "files", "notIndependent"], P2: ["contract"], P3: ["tests"] };
@@ -345,7 +359,7 @@ export function parseReply<S extends z.ZodType>(replyText: string, schema: S, op
   try {
     raw = extractJsonObject(replyText);
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return unreadReply(replyText, err);
   }
   return checkReply(raw, schema, options);
 }

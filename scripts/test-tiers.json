@@ -1493,6 +1493,11 @@
       "seconds": 0.24,
       "reason": "measured"
     },
+    "src/osa/surplus-brace.test.ts": {
+      "tier": "fast",
+      "seconds": 0.8,
+      "reason": "measured"
+    },
     "src/osa/tail-overlap-resume.test.ts": {
       "tier": "slow",
       "seconds": 38.3,

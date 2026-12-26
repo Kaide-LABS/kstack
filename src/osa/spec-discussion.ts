@@ -23,6 +23,7 @@ import { redactJson, redactText } from "../util/redact.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { plannerSeatOf, seatKey } from "./seats.ts";
 import { findSpecDirectives } from "./untrusted.ts";
+import type { SurplusBrace } from "./surplus-brace.ts";
 import { MARKERS, TEST_COMMAND_MARKER, appendSpecAssumptions, runSpecStage } from "./spec.ts";
 import type { SpecStageInput, SpecStageResult } from "./spec.ts";
 import type { SwarmScheduler } from "./spec-swarm.ts";
@@ -312,6 +313,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     }
     const seat = seats[job.debater] as Seat;
     let note: string | null = null;
+    let surplus: SurplusBrace | undefined;
     let last = "no attempt was made";
     const keep = async (value: T, ignored: readonly IgnoredField[], sent: string, got: string, durationMs: number): Promise<Called<T>> => {
       const clean = redactJson(value);
@@ -322,12 +324,13 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     // A refused reply that is still usable without what it got wrong (the ambition push only), kept in case the retry brings nothing better.
     let salvage: (() => Promise<Called<T>>) | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const prompt = note === null ? job.prompt : `${job.prompt}\n\n${retryNote(note)}`;
+      const prompt = note === null ? job.prompt : `${job.prompt}\n\n${retryNote(note, surplus === undefined ? undefined : { runId: i.runId, surplus })}`;
       const r = await modelCall(seat, prompt, DEBATE_PURPOSES[job.step]);
       if (!r.ok) return salvage !== null ? salvage() : { ok: false, reason: r.reason };
       const parsed = job.parse(r.text);
       if (!parsed.ok) {
         note = parsed.error;
+        surplus = parsed.surplus;
         last = parsed.error;
         refusalLog.push({ debater: debaterLabel(job.debater), step: job.step, attempt, reasons: refusalReasons(parsed.error) });
         const usable = parsed.fallback;
