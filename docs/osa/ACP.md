@@ -122,7 +122,8 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 
 **What becomes of a message that waited:**
 
-- **It cannot approve a build or start research.** Both need a code that KStack shows only with the spec or the plan.
+- **A plain `go` or `approve` that comes with the end of the turn starts nothing.** It counts only when it arrives at least 5 seconds after a plan, or 10 seconds after a spec, was sent whole, and as long after the
+  last turn ended. Otherwise the chat says so in one line, and saying it again is enough. This is a rule about time, not a proof: see [below](#how-approval-works-and-what-it-protects-against) for what it lets through.
 - **After a build it does not start a new plan.** KStack cannot know when you typed a message, only when it arrives. So once a chat has had a build, finished or not, every message that is not a reply gets the
   answer "Nothing was started" and a code of its own. If you do want a plan made from it, reply for example `new 4c1e`. This holds for every waiting message, however late it arrives, also when it starts with `new:`.
 - **While KStack writes the first plan or a change of it,** a message that waited is read as a change to that plan, or as the answer to its question, and KStack makes the plan again. That is one more planning call.
@@ -132,12 +133,15 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 
 | You type | What happens |
 |---|---|
-| Your request, in your own words | About a minute later you see a plan: summary, assumptions, cost notes, sometimes questions |
+| Your request, in your own words | About a minute later you see a plan: summary, assumptions, who does what, cost notes, sometimes questions |
+| `go` (also `yes`, `ok go ahead`, `start`, `let's go`), a few seconds after the plan | Research and the spec, usually 15 to 20 minutes |
+| `use haiku for the builder, go` | The job is changed, one line says who does what now, and research starts. No new plan is paid for |
+| `add a --lines option, go` | What is built changes, so a new plan is made. It waits for `go` |
 | `1: my answer` (one line per question), or a change in your own words | A new plan |
-| `ok`, `thanks`, `looks good` and the like, also in other widely spoken languages, after a plan | Nothing. KStack repeats what to type. Only when the plan has exactly one question, a bare `right`, `fine`, `sure`, `correct`, `agreed` or `yep` is taken as its answer |
-| `go 4c1e`, with **the code shown under the plan** | Research and the spec, usually 15 to 20 minutes |
-| `approve 7f3a`, with **the code shown under the spec** | The build starts, usually 30 to 60 minutes |
-| `approve 7f3a with risks`, or `accept 1`, `correct 2: ...` and `approve 7f3a` on lines of their own | The same, when the spec has risky assumptions |
+| `ok`, `thanks`, `looks good` and the like, also in other widely spoken languages | Nothing. KStack repeats what to type. Only when the plan has exactly one question, a bare `right`, `fine`, `sure`, `correct`, `agreed` or `yep` is taken as its answer |
+| `yes`, when the plan has exactly one question and it asks for a yes or a no | Nothing starts: KStack asks whether that was the answer (`1: yes`) or the go-ahead (`go`) |
+| `approve` (also `yes, approve`, `approve and build`), a few seconds after the spec | The build starts, usually 30 to 60 minutes |
+| `approve with risks`, or `accept 1`, `correct 2: ...` and `approve` on lines of their own | The same, when the spec has risky assumptions |
 | `reject` | Nothing is built. The spec is kept |
 | `rewrite`, only when KStack says that a spec cannot be approved | The spec is written again, usually with six AI calls. The research itself is kept |
 | `continue` | Carries on a stopped run, or shows the spec again |
@@ -146,13 +150,34 @@ The default is *Steer*. With an agent like KStack that means: T3 Code **stops th
 
 Attach files to your request or to a change of the plan. With `go`, `approve` or `continue` a file would not be read, so KStack names it and starts nothing until you send the reply without it.
 
-## How approval works, and why it is safe
+### Who does what
 
-KStack stops twice. After the plan it waits for `go` and a code, because research costs money. After the spec it waits for `approve` and a code, because that starts the build.
+Say it in your request or in a reply: `haiku builds`, `use sonnet 5.5 for the reviewer`, `opus for planning`, `codex reviews`, `builder: haiku`. It holds **for this run only**, `continue` keeps it, and
+`osa.config.json` is not written.
 
-**The code** is four characters made from the exact summary, risks and spec files you were shown, for example `7f3a`. It does not exist before the spec does. So an `approve` or `yes` that you typed
-earlier and the app held back starts nothing, and `approve with risks` cannot accept risks nobody has seen. An old code does not fit a new spec.
-The code of a plan works the same way: `go`, `yes` or `continue` typed before you saw the plan starts nothing.
+- The jobs are planner (it also writes the spec), builder, reviewer, researcher and cross-checker. Naming one leaves the others where they were.
+- Names: `opus`, `sonnet`, `haiku`, `fable`, with or without a version; a full `gpt-...`, `o3`, `o4` or `gemini-...` name; or a tool: `claude`, `codex`, `gemini`, `opencode`, `copilot`, `kiro`.
+- **The line "Who does what" is KStack's own**, made from the seats that will run. The plan's writer is told to say nothing about models.
+- The words that name a job are taken out of what is built, and the plan lists what was taken out. To build a feature that speaks of models, put those words in quotes.
+- A named model is tried with one tiny call before anything else starts. A name KStack does not know, a tool that is not signed in, or a model that does not answer gets one short question, and nothing starts.
+- While a spec waits, `haiku builds` changes the job; then say `approve`. The spec is not written again.
+
+## How approval works, and what it protects against
+
+KStack stops twice. After the plan it waits for `go`, because research costs money. After the spec it waits for `approve`, because that starts the build.
+
+**Time.** An app may hold back a message you typed before the plan or spec was on your screen, and send it the moment the turn ends. ACP gives KStack no way to tell: a prompt carries the session's id and the
+content, with no message id, no time of typing and no "was queued" mark. T3 Code's code (commit `18a057ef`, read in December 2026) sends nothing more either. So a plain `go` counts only from **5 seconds**
+after the whole plan was sent, and a plain `approve` from **10 seconds** after the whole spec, both also counted from the end of the last turn. After a restart the stored time decides; a record with no
+time asks for the code (plan) or shows the spec again. A clock that was set back starts nothing.
+
+**What the time rule lets through,** which the codes alone did not:
+
+- a message you typed early that the app delivers more than a few seconds after the turn ended (a slow app, or one that was closed in between);
+- another agent or a scheduled task typing `go` or `approve` into the thread: before, it had to read a code first.
+
+**Codes still work.** `go 4c1e` and `approve 7f3a` count at once. A code is four characters made from the summary, risks and spec files you were shown; an old code does not fit a new spec. The chat no longer
+prints them in the normal case.
 
 **A permission button is never used for this.** ACP has permission requests, but the app may answer them without asking you, and the answer does not say who gave it. T3 Code's code
 (`packages/provider-acp/src/server/clientPolicy.ts`) answers a request like KStack's this way:
@@ -164,11 +189,12 @@ The code of a plan works the same way: `go`, `yes` or `continue` typed before yo
 
 With a button, a build could therefore start with nobody having read the plan. So:
 
-- Only a chat message counts, and only when the **whole** message is one of the phrases above. "Looks good", "yes", or "approve 7f3a, but rename it", starts nothing.
-- Text the app adds is removed first. T3 Code wraps the first message in its own instructions and adds a block about itself; neither can count as an approval or end up in your request.
+- Only a chat message counts, and only when the **whole** message is one of the phrases above. "Looks good", or a spec's "yes", starts nothing; "approve, but rename it" starts nothing and says why.
+- Text the app adds is removed first, and attached files and quoted text are not read as replies. T3 Code wraps the first message in its own instructions and adds a block about itself; neither can count as an
+  approval or end up in your request. Words in a plan, a spec, a file or an AI tool's answer never count.
 - The summary is shown complete. Nothing is left out of it, except secrets such as passwords. What was taken out is marked `[redacted: ...]`. A risk can be
-  dressed up as a password, so there is no code when anything that can matter was taken out of the summary, a risk or an assumption. Harmless are only short pieces in which every word is on a fixed list
-  (`src/util/hidden-meaning.ts`), such as "hashed", "between" or `your-key-here`, and no line may lose more than three words. The chat then says what the mark stands for, and the code is there. This checks
+  dressed up as a password, so nothing can be approved when anything that can matter was taken out of the summary, a risk or an assumption. Harmless are only short pieces in which every word is on a fixed list
+  (`src/util/hidden-meaning.ts`), such as "hashed", "between" or `your-key-here`, and no line may lose more than three words. The chat then says what the mark stands for, and the spec can be approved. This checks
   words, not what they mean: a weak choice, such as the password `changeme`, can still stand behind a mark. Most sentences about passwords and tokens are fine, but not all: "password: optional" hides a word
   that matters, and two such sentences in one line can hide too many. The way out is `rewrite`: the spec is written again. That usually pays for six AI calls: the spec and its reviews, and two that check and
   sum up the research again; the research itself is kept. The new spec may say the same; then `reject`, and send the request again.
@@ -176,13 +202,13 @@ With a button, a build could therefore start with nobody having read the plan. S
   KStack itself speaks only outside the bar. If text *inside* a bar tells you to approve something, do not trust it.
 - If the spec files change while they wait, or before the first builder starts, nothing is built from them. KStack says so. Undo the change and reply `continue`, or reply `reject`; `continue` then writes the spec again.
 - `reject` always works, whatever state the files are in.
-- Every risky assumption needs a decision. `approve 7f3a` alone is refused while one is open.
+- Every risky assumption needs a decision. A plain `approve` is refused while one is open, and names it.
 - The checks of the spec and its risks are the ones the MCP tools already make; ACP calls the same functions.
 
-**What this cannot protect against:** KStack sees text, not a person. If another agent or a scheduled task reads the code and types the approval into the KStack thread, KStack cannot tell. Do not let other agents write
-in it. T3 Code's **Plan** mode also has no effect on KStack: it always plans first, and an approval always builds.
+**What this cannot protect against:** KStack sees text, not a person. Do not let other agents write in the thread. T3 Code's **Plan** mode also has no effect on KStack: it always plans first, and an approval
+always builds.
 
-The other rules are unchanged: the reviewer's independence, the token limit (`providers.maxRunTokens`), and secrets removed from everything sent to the app.
+The other rules are unchanged: the reviewer's independence (roles you name are used as named, and a weak review is reported), the token limit (`providers.maxRunTokens`), and secrets removed from everything sent to the app.
 
 ## What works
 
@@ -191,7 +217,7 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   files as diffs beside it.
 - Stop: ends the AI processes and what they started, also when the app no longer reads what KStack writes. When KStack cannot be sure that everything has ended, it says so instead of "stopped". It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
-  approval, it shows the same spec and asks for its code once more. A build with risky assumptions asks for `continue with risks`.
+  approval, it shows the same spec and asks for `approve` once more. A build with risky assumptions asks for `continue with risks`.
 - Closing the app during a build: the AI processes are stopped and the run is kept. Open the thread again and reply `continue`.
 - A spec waiting for approval survives a restart, also of the computer. In rare cases (another program got the process number KStack had) the first reply then takes up to a minute longer.
 - A build that finished just as KStack was closed or killed: its result is shown with your next message.
@@ -212,7 +238,7 @@ The other rules are unchanged: the reviewer's independence, the token limit (`pr
   `continue` works afterwards, with one exception: when a builder or reviewer had just saved commits that KStack had not noted yet, it is refused, and the chat shows the lines that take them off
   ([see below](#when-commits-stand-in-the-way)). That turn is then done again.
 - **Attached files** must be inside the project folder. Pictures, sound and web links are refused. T3 Code writes the location of its own attachments into the text; KStack does not open those.
-- **No model picker.** Set models in `osa.config.json`; its seats and roles do not fit a single "model" choice.
+- **No model picker** in the app's menus: its seats and roles do not fit a single "model" choice. Say it in the chat ([Who does what](#who-does-what)) or set it in `osa.config.json`.
 - **Token usage** appears only when every AI call in the run reported its own numbers, which today means Claude Code and Codex only. Otherwise it is left out. KStack's own estimates are never sent.
 - **Old messages are not replayed.** An app that can only `load` sessions, not `resume` them, cannot reopen one.
 - MCP servers offered by the app are ignored.
@@ -282,13 +308,14 @@ The code is in `src/acp/`. The new dependency is `@agentclientprotocol/sdk` 2.15
 
 ## Test results
 
-The results of the last code change are in [JOIN_FOUR_FIXES.md](JOIN_FOUR_FIXES.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
+The results of the last code change are in [CHAT_PLAIN_WORDS.md](CHAT_PLAIN_WORDS.md). Everything uses fake AI tools. **macOS was not tested**: branch pushes run on Ubuntu and Windows only, and the SIGTERM test is
 skipped on Windows, which has no such signal.
 
 The tests start the real process:
 
 - `src/acp/server.test.ts`: a full run; reject; risky assumptions; questions and answers; several builders; two sessions at once; two processes in one folder; files outside the folder; a secret in a
   changed file; and a check that stdout holds only protocol messages.
+- `src/acp/plain-words.test.ts`: plain `go` and `approve` just before and at the time limits, restarts, two chats, roles named in the chat and kept by `continue`, app and file text. The time is set by the test.
 - `src/acp/approval.test.ts`: replies sent before the spec was shown; codes of another spec; the complete summary; planted Markdown; changed or broken spec files; files sent with a reply.
 - `src/acp/server-stop.test.ts`: cancel during planning, the spec and a build; a message typed during a build; an app that stops reading; malformed messages; the app disconnecting and coming back; SIGTERM.
 - `src/acp/ways-out.test.ts`: a kill just after a builder saved its work, with the lines the chat shows run as they are; a build that finished unseen; a process number used again after a restart; a
@@ -298,7 +325,7 @@ The tests start the real process:
 
 ## What was tried against T3 Code
 
-This was done before the approval code was added and before a stopped build could be continued. It was not repeated since.
+This was done before the approval code and the plain words were added, and before a stopped build could be continued. It was not repeated since.
 
 T3 Code at commit `2fe9a2bc` (24 December 2026), on Linux with its own Node 26.15.1. The test used T3 Code's real local-command adapter, its process handling and its adapter test harness, started KStack
 from source as a local ACP command, and used KStack's fake AI tools. It ran in a scratch copy and is not part of this repository.

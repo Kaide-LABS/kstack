@@ -113,7 +113,7 @@ The run lives inside the MCP server process, so keep the client open until it fi
 
 ## Use Harnessify inside an ACP app (T3 Code and others)
 
-`harnessify acp` runs Harnessify as an agent for apps that speak the [Agent Client Protocol](https://agentclientprotocol.com). In T3 Code, add it under **Settings → Providers → Add provider → Show more → Local ACP command** with the executable `harnessify` and the argument `acp` (on Windows: the path of `node.exe` as the executable, and the path of `dist\cli\main.js` and `acp` as two arguments). You type your request in the chat, reply `go` to the plan and `approve` to the spec, each with the code shown there, and watch the build there. Use only one of terminal, MCP or ACP in a folder at a time. Step-by-step setup, what works and how approval works: [docs/osa/ACP.md](docs/osa/ACP.md).
+`harnessify acp` runs Harnessify as an agent for apps that speak the [Agent Client Protocol](https://agentclientprotocol.com). In T3 Code, add it under **Settings → Providers → Add provider → Show more → Local ACP command** with the executable `harnessify` and the argument `acp` (on Windows: the path of `node.exe` as the executable, and the path of `dist\cli\main.js` and `acp` as two arguments). You type your request in the chat, reply `go` to the plan and `approve` to the spec (a few seconds after each appears), and watch the build there. You can say there which model does which job, such as `haiku builds, opus reviews`. Use only one of terminal, MCP or ACP in a folder at a time. Step-by-step setup, what works and how approval works: [docs/osa/ACP.md](docs/osa/ACP.md).
 
 ## What happens, in order
 
