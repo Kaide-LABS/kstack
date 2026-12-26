@@ -5,14 +5,14 @@
 // out of every entry point's static import graph.
 //
 // Safety invariants carried here: a fact is rejected if empty or over 2,000 characters; instruction-like text is
-// rejected (`detectInjection`); secret-shaped spans are redacted before anything reaches disk, a husk (> half redacted)
+// rejected (`looksLike`); secret-shaped spans are redacted before anything reaches disk, a husk (> half redacted)
 // is refused rather than stored, and -- as the authoritative gate -- text on which `findSecret` still fires after
 // redaction is refused, so nothing secret-shaped reaches the table or the FTS index. User query text is escaped so it
 // cannot inject FTS5 syntax. Errors never include stored fact text.
 
 import { randomUUID } from "node:crypto";
 import { UsageError } from "../../domain/errors.ts";
-import { detectInjection, scrubUntrusted } from "../../osa/untrusted.ts";
+import { looksLike, scrubUntrusted } from "../../osa/untrusted.ts";
 import { findSecret } from "../secrets.ts";
 import { factKey, openMemoryDb, purgeResearch, toMemoryDbError } from "./db.ts";
 import type { MemoryDb } from "./db.ts";
@@ -91,7 +91,8 @@ function cleanLabel(value: string, what: string, max: number): string {
   const label = cleanStored(value, what).replace(/\s+/g, " ").trim();
   if (label.length > max) throw new UsageError(`memory save: the ${what} is ${String(label.length)} characters; the limit is ${String(max)}.`);
   if (findSecret(maskCommitHashes(label)) !== null || redactSecrets(label).redactions.length > 0) throw new UsageError(`memory save: the ${what} looks like it contains a secret; nothing was stored.`);
-  if (detectInjection(label).length > 0) throw new UsageError(`memory save: the ${what} looks like an instruction aimed at an AI; nothing was stored.`);
+  const injected = looksLike(label);
+  if (injected !== null) throw new UsageError(`memory save: the ${what} looks like ${injected}; nothing was stored.`);
   return label;
 }
 
@@ -177,8 +178,8 @@ function prepareFact(input: SaveFactInput): PreparedFact {
   const text = cleanStored(input.text, "text").trim();
   if (text === "") throw new UsageError("memory save: the text is empty.");
   if (text.length > MAX_FACT_CHARS) throw new UsageError(`memory save: the text is ${String(text.length)} characters; the limit is ${String(MAX_FACT_CHARS)}.`);
-  const injected = detectInjection(text)[0];
-  if (injected !== undefined) throw new UsageError(`memory save: the text looks like an instruction aimed at an AI (${injected.rule}); memory stores facts, not instructions.`);
+  const injected = looksLike(text);
+  if (injected !== null) throw new UsageError(`memory save: the text looks like ${injected}; memory stores facts, not instructions.`);
 
   const redacted = redactSecrets(text);
   if (redacted.fraction > 0.5) throw new UsageError("memory save: more than half of the text was secret-shaped; refusing to store a redacted husk.");

@@ -16,7 +16,7 @@ import { runOsaCommand } from "./pipeline.ts";
 import type { OsaDeps } from "./pipeline.ts";
 import { fakeModel, researchFetch, tempGitRepo } from "./fixtures.test.ts";
 import { runSpecDiscussion } from "./spec-discussion.ts";
-import { PUSH_BLOCK } from "./spec-discussion-push-text.ts";
+import { PUSH_BLOCK, PUSH_FIELD_FORMAT } from "./spec-discussion-push-text.ts";
 import { NOT_GIVEN, PUSH_AXES, compareMoves, type PushFields } from "./spec-discussion-push-reply.ts";
 import { estimateDiscussionTokens } from "./spec-discussion-rules.ts";
 import { buildBrainstormPrompt } from "./spec-discussion-prompts.ts";
@@ -50,7 +50,7 @@ const brainstorms = (log: CallLogEntry[], debater?: number): CallLogEntry[] => l
 const notes = (repoDir: string): string => `${repoDir}/runs/${RUN_ID}/spec-discussion`;
 const moves = async (repoDir: string): Promise<{ debaters: Json[]; compare: Json }> => JSON.parse(await readFile(`${notes(repoDir)}/moves.json`, "utf8")) as { debaters: Json[]; compare: Json };
 /** Every line of the push text that is long enough to be recognisable. */
-const PUSH_LINES = PUSH_BLOCK.filter((l) => l.length > 30);
+const PUSH_LINES = [...PUSH_BLOCK, ...PUSH_FIELD_FORMAT].filter((l) => l.length > 30);
 const carriesPush = (prompt: string): boolean => PUSH_LINES.some((l) => prompt.includes(l)) || prompt.includes("=== AMBITION");
 
 async function everything(dir: string): Promise<string> {
@@ -99,9 +99,24 @@ test("guard: only the brainstorm prompt builder imports the push text, and uses 
   assert.ok(PUSH_LINES.length >= 10);
 });
 
-test("the pushed brainstorm prompt is the usual one with the push after it; 2, 3 and 4 debaters are all pushed and no later prompt carries a line of it", async () => {
+test("with the push on, the reply format itself names the 6 extra fields, and counts them", () => {
+  const prompt = buildBrainstormPrompt("P", 0, true);
+  const format = prompt.slice(prompt.indexOf("=== REPLY FORMAT (exact) ==="), prompt.indexOf("=== AMBITION"));
+  assert.match(format, /Every proposal is an object with these 12 fields, all required, all strings:/);
+  for (const key of ["default", "banned", "axis", "move", "floor", "firstCheck"]) assert.ok(format.includes(`\n  "${key}": `), key);
+  assert.match(format, /leaves out the 6 fields/);
+  assert.doesNotMatch(prompt, /these 6 fields|A valid reply/);
+});
+
+test("the pushed brainstorm prompt differs from the usual one only in its format and the push after it; 2, 3 and 4 debaters are all pushed and no later prompt carries a line of it", async () => {
   assert.equal(buildBrainstormPrompt("P", 0, false), buildBrainstormPrompt("P", 0));
-  assert.equal(buildBrainstormPrompt("P", 0, true), `${buildBrainstormPrompt("P", 0)}\n\n${PUSH_BLOCK.join("\n")}`);
+  const plain = buildBrainstormPrompt("P", 0).split("\n");
+  const withPush = buildBrainstormPrompt("P", 0, true);
+  assert.ok(withPush.endsWith(`\n\n${PUSH_BLOCK.join("\n")}`));
+  // Two lines of the usual prompt are reworded (the field count and the example's lead) and the 6 fields are added; nothing else changes.
+  const changed = plain.filter((l) => !withPush.split("\n").includes(l));
+  assert.deepEqual(changed, ["Every proposal is an object with these 6 fields, all required, all strings:", "A valid reply (short; yours must be specific to this project):"]);
+  assert.equal(withPush.split("\n").length, plain.length + PUSH_FIELD_FORMAT.length + 1 + PUSH_BLOCK.length);
   for (const debaters of [2, 3, 4]) {
     const h = await run(good, pushed({ debaters }));
     const first = brainstorms(h.model.log);
@@ -332,7 +347,7 @@ test("the paper estimate counts the longer text, per debater, and the token cap 
   const estimateOf = async (config: OsaConfig, options: ModelOptions): Promise<number> => Number((await run(options, config)).events.events.find((e) => e.event === "spec_discussion_started")?.data["estimate_tokens"]);
   const plain = await estimateOf(discussionConfig(), {});
   const extra = (await estimateOf(pushed(), good)) - plain;
-  const block = Math.ceil(PUSH_BLOCK.join("\n").length / 4);
+  const block = Math.ceil((buildBrainstormPrompt("P", 0, true).length - buildBrainstormPrompt("P", 0).length) / 4);
   assert.ok(extra >= 2 * (block + 800) && extra <= 2 * (block + 810), String(extra));
   // A cap between the two estimates: the discussion without the push fits, with it it does not.
   const h = await harness({ config: discussionConfig({ push: true }, { providers: { pair: ["claude-code", "codex-cli"], maxRunTokens: plain + 100 } }), modelOptions: good });
