@@ -60,7 +60,7 @@ test("the first real use: the wish is applied, no new plan is paid for, and KSta
   await withAgent({}, async (h) => {
     const { dir, id, plan } = await atPlan(h);
     assert.doesNotMatch(plan, /go [0-9a-f]{4}/, "no code is asked for");
-    assert.match(plan, /\*\*Who does what:\*\* codex-cli \(its default model\) plans and writes the spec · claude-code \(its default model\) builds · codex-cli \(its default model\) reviews\./);
+    assert.match(plan, /\*\*Who does what:\*\* codex-cli \(its default model\) plans and writes the spec · codex-cli \(its default model\) and then claude-code \(its default model\) build · codex-cli \(its default model\) reviews\./);
 
     const started = await at(h, id, T0 + 6_000, FIRST_REAL_USE);
     assert.match(started, /\*\*Who does what:\*\* codex-cli \(its default model\) plans and writes the spec · claude-code \(haiku\) builds · claude-code \(claude-sonnet-5-5\) reviews\./);
@@ -210,7 +210,7 @@ test("two chats keep their own times and their own models", { timeout: TEST_MS }
     const dir = await repo();
     const b = await h.open(dir);
     const plan = (await say(h, b, "make me a line counter")).text;
-    assert.match(plan, /claude-code \(its default model\) builds/);
+    assert.match(plan, /and then claude-code \(its default model\) build/);
     assert.match(await at(h, b, T0 + 100_001, "go"), PLAN_AT_ONCE);
     assert.match(await at(h, a.id, T0 + 100_001, "go"), RESEARCH);
     assert.deepEqual(recordOf(h, b).chosen_roles, {});

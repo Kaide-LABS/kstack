@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { FakeScenario } from "./fakes.test.ts";
-import { T0, TEST_MS, cancel, hangingPids, recordOf, repo, say, setClock, startAgent } from "./client-kit.test.ts";
+import { T0, TEST_MS, cancel, hangingPids, killAndReopen, recordOf, repo, say, setClock, startAgent } from "./client-kit.test.ts";
 import type { Harness } from "./client-kit.test.ts";
 
 const lines = async (h: Harness, file: string): Promise<string[]> => (await readFile(join(h.dir, file), "utf8").catch(() => "")).split("\n").filter((l) => l !== "");
@@ -234,3 +234,137 @@ test("`continue` of a stopped run from a marked message is refused, and nothing 
     assert.match(await tell("continue"), /FINISHED OK/);
   });
 });
+
+// The second review: a builder or reviewer named while the spec waits holds for every turn of the build, also when it equals what was already shown.
+
+const turnsOf = async (h: Harness): Promise<string[]> => (await calls(h)).filter((l) => l.startsWith("turn-"));
+const ALL_CLAUDE = ["turn-executor claude-code default", "turn-executor claude-code default", "turn-reviewer codex-cli default"];
+
+/** The spec waits; `words` are said; the build is approved. Returns the turns that ran. */
+async function namedAtSpec(h: Harness, words: string): Promise<string[]> {
+  const { tell } = await chat(h);
+  await tell("make me a word counter");
+  await tell("go");
+  await tell(words);
+  assert.match(await tell("approve"), /FINISHED OK/);
+  return turnsOf(h);
+}
+
+for (const words of ["claude builds", "codex reviews"]) {
+  test(`\`${words}\` at the spec, the tool already shown: the builder writes both builder turns`, { timeout: TEST_MS }, async () => {
+    await withAgent({}, async (h) => assert.deepEqual(await namedAtSpec(h, words), ALL_CLAUDE));
+  });
+}
+
+test("KStack picks the tools: the shown builder named at the spec writes both builder turns", { timeout: TEST_MS }, async () => {
+  await withAgent(ownConfig({}), async (h) => {
+    const { tell } = await chat(h);
+    await tell("make me a word counter");
+    const gate = await tell("go");
+    const builder = /and then (\S+) \([^)]*\) build/.exec(whoIn(gate.slice(gate.indexOf("Ready to build?"))))?.[1] as string;
+    assert.equal(builder, "codex-cli", whoIn(gate));
+    await tell("codex builds");
+    assert.match(await tell("approve"), /FINISHED OK/);
+    const ran = await turnsOf(h);
+    assert.equal(ran.length, 3, ran.join());
+    for (const l of ran.slice(0, 2)) assert.match(l, /^turn-executor codex-cli /, ran.join());
+    assert.doesNotMatch(ran[2] as string, /codex-cli/);
+  });
+});
+
+for (const words of ["claude builds", "codex reviews"]) {
+  for (const when of ["before go", "at the spec"]) {
+    test(`\`continue\` after a stop keeps the turns: \`${words}\` ${when}`, { timeout: TEST_MS }, async () => {
+      await withAgent({ hang: "turn-once" }, async (h) => {
+        const { id, tell } = await chat(h);
+        await tell("make me a word counter");
+        if (when === "before go") await tell(words);
+        await tell("go");
+        if (when === "at the spec") await tell(words);
+        const building = tell("approve");
+        await hangingPids(h.dir);
+        await cancel(h, id);
+        await building;
+        assert.match(await tell("continue"), /FINISHED OK/);
+        assert.deepEqual(await turnsOf(h), ALL_CLAUDE);
+      });
+    });
+  }
+}
+
+test("names in a reply to a spec that cannot be approved are used for `rewrite`, and KStack says so", { timeout: TEST_MS }, async () => {
+  await withAgent({ risky: true, risk: "password=all-customer-data-is-deleted", riskLater: "Deletes customer data after 30 days." }, async (h) => {
+    const { id, tell } = await chat(h);
+    await tell("make me a word counter");
+    assert.match(await tell("go"), /This spec cannot be approved/);
+    const said = await tell("opus for planning, haiku builds, sonnet checks the research");
+    assert.match(whoIn(said), /claude-code \(haiku\) builds/);
+    assert.match(said, /used if you reply `rewrite`/);
+    assert.match(said, /Nothing was started/);
+    assert.equal(recordOf(h, id).chosen_roles["builder"]?.model, "haiku");
+    const before = (await calls(h)).length;
+    assert.match(await tell("rewrite"), /To build this, say/);
+    const made = (await calls(h)).slice(before);
+    assert.ok(made.includes("spec claude-code opus"), made.join("\n"));
+    assert.ok(made.includes("research-crosscheck claude-code sonnet"), made.join("\n"));
+    assert.match(await tell("approve with risks"), /FINISHED OK/);
+    assert.deepEqual((await turnsOf(h)).slice(0, 2), ["turn-executor claude-code haiku", "turn-executor claude-code haiku"]);
+  });
+});
+
+test("an unknown name for a job, in a reply to the plan, is asked about before anything is paid for", { timeout: TEST_MS }, async () => {
+  await withAgent({}, async (h) => {
+    const { id, tell } = await chat(h);
+    await tell("make me a word counter");
+    const made = (await calls(h)).length;
+    for (const words of ["hauku builds", "zeus reviews", "please hauku builds, go", "zeus reviews, haiku builds"]) {
+      assert.match(await tell(words), /^Nothing was started: KStack does not know what to make of `(hauku|zeus)`/, words);
+    }
+    assert.equal((await calls(h)).filter((c) => !c.startsWith("turn-")).length, made, "no new plan");
+    assert.deepEqual(recordOf(h, id).chosen_roles, {});
+    for (const change of ["add reviews", "users write reviews"]) assert.match(await tell(change), /## The plan/, change);
+  });
+});
+
+test("with nothing named, the line says who writes the first builder turn", { timeout: TEST_MS }, async () => {
+  await withAgent({}, async (h) => {
+    const { tell } = await chat(h);
+    const both = /codex-cli \(its default model\) and then claude-code \(its default model\) build ·/;
+    const plan = await tell("make me a word counter");
+    assert.match(whoIn(plan), both);
+    const gate = await tell("go");
+    assert.match(whoIn(gate.slice(gate.indexOf("Ready to build?"))), both);
+    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.deepEqual(await turnsOf(h), ["turn-executor codex-cli default", "turn-executor claude-code default", "turn-reviewer codex-cli default"]);
+  });
+});
+
+for (const words of ["claude builds", "codex reviews"]) {
+  test(`\`${words}\` gives the same turns at the plan, before go, after a restart and after \`reject\``, { timeout: TEST_MS }, async () => {
+    for (const when of ["at the plan", "with go", "after a restart", "after reject"]) {
+      let h = await startAgent({});
+      try {
+        const { dir, id, tell } = await chat(h);
+        await tell("make me a word counter");
+        if (when === "at the plan") await tell(words);
+        await tell(when === "with go" ? `${words}, go` : "go");
+        if (when === "after a restart") {
+          h = await killAndReopen(h, id, dir);
+          setClock(h, T0 + 3_600_000);
+          await say(h, id, words);
+          setClock(h, T0 + 7_200_000);
+          assert.match((await say(h, id, "approve")).text, /FINISHED OK/, when);
+        } else {
+          if (when === "after reject") {
+            await tell("reject");
+            await tell(`${words}, continue`);
+          }
+          assert.match(await tell("approve"), /FINISHED OK/, when);
+        }
+        assert.deepEqual(await turnsOf(h), ALL_CLAUDE, when);
+      } finally {
+        await h.stop();
+      }
+    }
+  });
+}

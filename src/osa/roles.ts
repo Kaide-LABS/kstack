@@ -47,12 +47,15 @@ export interface ResolvedRoles {
   readonly seats: Readonly<Record<RoleName, Seat | null>>;
   /** The build's author (the seat whose diff is reviewed) and reviewer, and how independent that review is. */
   readonly review: { readonly author: Seat; readonly reviewer: Seat; readonly level: Independence };
+  /** Who writes the first builder turn of a full phase, when that is not the builder (the author): by default the two seats take one turn each. */
+  readonly firstBuilder?: Seat;
 }
 
-/** The roles as plain text (`provider (model)`), for the run log and the plan summary. */
-export function describeRoleSeats(r: ResolvedRoles): Readonly<Record<RoleName, string | null>> {
-  const out = {} as Record<RoleName, string | null>;
+/** The roles as plain text (`provider (model)`), for the run log and the plan summary. `withFirst`: with `firstBuilder` where there is one, which only a chat asks for. */
+export function describeRoleSeats(r: ResolvedRoles, withFirst = false): Readonly<Record<RoleName, string | null> & { firstBuilder?: string }> {
+  const out = {} as Record<RoleName, string | null> & { firstBuilder?: string };
   for (const name of ROLE_NAMES) out[name] = r.seats[name] === null ? null : seatKey(r.seats[name] as Seat);
+  if (withFirst && r.firstBuilder !== undefined) out.firstBuilder = seatKey(r.firstBuilder);
   return out;
 }
 
@@ -72,6 +75,7 @@ export function resolveRoles(config: OsaConfig, candidates: readonly Seat[], pro
   });
   const author = seatOf((turns[1] as TurnPlan).provider, (turns[1] as TurnPlan).model ?? null);
   const reviewer = seatOf((turns[2] as TurnPlan).provider, (turns[2] as TurnPlan).model ?? null);
+  const first = seatOf((turns[0] as TurnPlan).provider, (turns[0] as TurnPlan).model ?? null);
 
   const own = plannerSeatOf(config);
   const planner = seatOf(own.provider, own.model);
@@ -120,5 +124,6 @@ export function resolveRoles(config: OsaConfig, candidates: readonly Seat[], pro
   return {
     seats: { planner, researcher, crossChecker, builder: author, reviewer, lateralArchitecture: lateral, implication, redTeam, application },
     review: { author, reviewer, level: independenceOf(author, reviewer, classifyModel) },
+    ...(seatKey(first) !== seatKey(author) ? { firstBuilder: first } : {}),
   };
 }

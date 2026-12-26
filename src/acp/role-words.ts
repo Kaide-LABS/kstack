@@ -96,6 +96,21 @@ const NUMBERED = /^[ \t]*(?:correct\s+)?\d+\s*[:.)-][ \t]*\S.*$/gim;
 /** Quoted words and code are the text of somebody or something else, or part of what is built. */
 const QUOTED = /```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|^[ \t]*>.*$/gm;
 
+/** `hauku builds`: a word that does one of the jobs. */
+const SOMEBODY = new RegExp(`^${LEAD}([a-z][\\w.-]*) (?:builds|reviews|plans|researches|codes)${TAIL}$`);
+/** Words that stand before such a word in a change of what is built: "add reviews". */
+const CHANGE_WORD = /^(?:add|remove|drop|show|hide|keep|allow|support|include|enable|disable|list|sort|export|import|send|save|make|write|fix|no|with|without|more|fewer|all)$/;
+
+/**
+ * The names in a reply that is nothing but "<name> builds" (or reviews, plans ...) with a name KStack does not know, so that a typo is asked about before a
+ * new plan is paid for. None when the reply says anything else as well: a longer sentence is a change. Pure.
+ */
+export function namesNotKnown(rest: string): string[] {
+  const clauses = rest.split(BREAK).filter((_c, i) => i % 2 === 0).map(normalise).filter((c) => !EMPTY_TALK.test(c) && !DECIDES.test(c));
+  const names = clauses.map((c) => SOMEBODY.exec(c)?.[1]);
+  return names.every((n): n is string => n !== undefined && namedModel(n) === null && !NOT_A_NAME.test(n) && !CHANGE_WORD.test(n)) ? names : [];
+}
+
 export function readRoleWords(text: string): RoleWords {
   const quoted: string[] = [];
   const hidden: string[] = [];

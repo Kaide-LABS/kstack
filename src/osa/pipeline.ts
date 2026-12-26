@@ -236,6 +236,8 @@ export interface OsaDeps {
   readonly buildStamp?: BuildStamp | null;
   /** The roles chosen for this run in a chat. Absent = those recorded with the run, if any. */
   readonly chosenRoles?: ChosenRoles;
+  /** A chat says who writes the first builder turn, so its runs record it among the roles (`firstBuilder`). */
+  readonly firstBuilderInRoles?: boolean;
   /** Test seam: which providers are usable (default: a real preflight of every provider). Only consulted when the config file sets no `providers.pair`. */
   readonly preflightFn?: () => Promise<Pick<PreflightSummary, "providers">>;
   /**
@@ -960,9 +962,11 @@ const sameSeat = (a: Seat, b: Seat): boolean => a.provider === b.provider && a.m
  * The role pins, and the builder model if one is needed, under which the turn planner gives the saved builder (the turn that writes the diff under
  * review) and reviewer; null when none does. The planner's own function decides, so the build's turns are reproduced by the code that planned them.
  */
-function pinsGiving(saved: SavedSeats, builder: Seat, reviewer: Seat): { readonly pins: Partial<Record<ProviderId, RolePin>>; readonly builderModel: string | undefined } | null {
+function pinsGiving(saved: SavedSeats, builder: Seat, reviewer: Seat, rolesChosen: boolean): { readonly pins: Partial<Record<ProviderId, RolePin>>; readonly builderModel: string | undefined } | null {
   const [p0, p1] = saved.pair;
-  const options: readonly (RolePin | undefined)[] = p0 === p1 ? [undefined] : PIN_CHOICES;
+  // A builder chosen in a chat wrote every builder turn, so for such a build the pins that say so are tried first: without pins the builder and reviewer can
+  // come out the same while the reviewer's tool writes the first builder turn.
+  const options: readonly (RolePin | undefined)[] = p0 === p1 ? [undefined] : rolesChosen ? ["reviewer", "executor", undefined] : PIN_CHOICES;
   // builder_model applies to BOTH executor turns, so it is set only when the seats alone do not give the saved builder's model.
   const builderModels: readonly (string | undefined)[] = builder.model !== null ? [undefined, builder.model] : [undefined];
   for (const a of options) {
@@ -998,7 +1002,7 @@ function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps, r
   const builder = roles.builder;
   const reviewer = roles.reviewer;
   if (builder === null || reviewer === null) throw new UsageError(SAVED_SEATS_UNREADABLE);
-  const reproduced = pinsGiving(saved, builder, reviewer);
+  const reproduced = pinsGiving(saved, builder, reviewer, rolesChosen);
   if (reproduced === null) throw new UsageError("This build's saved seats cannot be carried on safely: osa.config.json can no longer give its builder and reviewer, so start a new run.");
   const { pins } = reproduced;
   // A builder chosen in a chat wrote every builder turn (src/osa/chosen-roles.ts); the saved builder and reviewer alone do not show the first one.
@@ -1038,7 +1042,7 @@ function pinnedSeatChoice(config: OsaConfig, saved: SavedSeats, deps: OsaDeps, r
   const flagged = candidates.flatMap((s) => (s.provider === "kiro-cli" && s.model !== null && KIRO_EXCLUDED_MODELS.includes(s.model) ? [s.model] : []));
   const review = { author: builder, reviewer, level: independenceOf(builder, reviewer, classifyModel) };
   const seatPlan: SeatPlan = { pair: saved.pair, seatModels: saved.seatModels, candidates, review, auto: saved.auto, notes: saved.notes, warnings: [...new Set(flagged)].map((model) => kiroExcludedWarning(model)) };
-  return { seatPlan, config: pinned, resolvedRoles: { seats: roles, review }, kiroWarnings: [] };
+  return { seatPlan, config: pinned, resolvedRoles: { seats: roles, review, ...(derived?.firstBuilder !== undefined ? { firstBuilder: derived.firstBuilder } : {}) }, kiroWarnings: [] };
 }
 
 /** Per-provider model overrides that give the same model to every seat and role that uses that provider; a provider with any other model gets none. */
@@ -1181,7 +1185,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     seatModels: seatPlan.seatModels,
     auto: seatPlan.auto,
     notes: seatPlan.notes,
-    ...(resolvedRoles !== null ? { roles: describeRoleSeats(resolvedRoles) } : {}),
+    ...(resolvedRoles !== null ? { roles: describeRoleSeats(resolvedRoles, deps.firstBuilderInRoles) } : {}),
+    // The roles named in a chat that this job was made with: a choice it was not made with is not held by it (src/mcp/tools/osa.ts).
+    ...(hasChoice(chosen) ? { chosen } : {}),
     ...(reseated && before !== null ? { reseated: true, previous: seatsRecord(before.pair, before.seatModels, before.author, before.reviewer), now: seatsRecord(seatPlan.pair, seatPlan.seatModels, buildReview.author, buildReview.reviewer) } : {}),
   });
   // Start-of-run summary of the seats (stderr only), before the first stage call. No prompt, no waiting.

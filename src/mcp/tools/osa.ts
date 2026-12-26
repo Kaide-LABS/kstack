@@ -24,7 +24,7 @@ import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-stor
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
-import { hasChoice, readChosenRoles } from "../../osa/chosen-roles.ts";
+import { ChosenRoles, hasChoice, readChosenRoles } from "../../osa/chosen-roles.ts";
 import { sameBuildSeats, seatKey } from "../../osa/seats.ts";
 import type { BuildSeats } from "../../osa/seats.ts";
 import type { OsaConfig } from "../../domain/osa-config.ts";
@@ -460,7 +460,7 @@ async function nowSeats(repoDir: string, runId: string, deps: OsaToolDeps): Prom
         reviewIndependence: review.level,
         chosenAutomatically: plan.auto,
         configSource: source,
-        roles: choice.resolvedRoles === null ? null : describeRoleSeats(choice.resolvedRoles),
+        roles: choice.resolvedRoles === null ? null : describeRoleSeats(choice.resolvedRoles, pipeline.firstBuilderInRoles),
         notes: plan.notes,
       }),
       build,
@@ -499,6 +499,8 @@ export async function rolesAhead(repoDir: string, runId: string, deps: OsaToolDe
     const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
     const roles = { ...recorded.roles };
     for (const [role, c] of Object.entries(chosen)) if (c !== undefined) roles[role] = chosenKey(c, config);
+    // With any role named, the builder writes every builder turn (src/osa/chosen-roles.ts).
+    if (hasChoice(chosen)) delete roles["firstBuilder"];
     const seat = (named: (typeof chosen)["builder"], saved: { readonly provider: string; readonly model: string | null } | null): Seat | null =>
       named !== undefined ? { provider: named.provider, model: named.model ?? config?.providers.modelOverrides?.[named.provider] ?? null } : saved === null ? null : asSeat(saved);
     const [author, reviewer] = [seat(chosen.builder, recorded.build_author), seat(chosen.reviewer, recorded.build_reviewer)];
@@ -508,13 +510,33 @@ export async function rolesAhead(repoDir: string, runId: string, deps: OsaToolDe
   }
 }
 
-/** Whether a run waiting at the gate holds another seat than the one named in the chat for a job the build still has to do. */
-async function namedSeatNotHeld(repoDir: string, runId: string, fixed: ResolvedSeats, deps: OsaToolDeps): Promise<boolean> {
+/** The roles named in a chat that the run's last job was made with, as it recorded them; none when it recorded none. */
+async function chosenWhenMade(repoDir: string, runId: string): Promise<ChosenRoles> {
+  let made: ChosenRoles = {};
+  for (const l of (await readFile(`${runDir(repoDir, runId)}/events.jsonl`, "utf8").catch(() => "")).split("\n")) {
+    try {
+      const e = JSON.parse(l) as { event?: unknown; data?: { chosen?: unknown } };
+      if (e.event !== "seats_resolved") continue;
+      const read = ChosenRoles.safeParse(e.data?.chosen ?? {});
+      made = read.success ? read.data : {};
+    } catch {
+      // a damaged or empty line is skipped
+    }
+  }
+  return made;
+}
+
+/**
+ * Whether a role named in the chat, for a job the build still has to do, is one the run waiting at the gate was not made with. The seats it shows do not
+ * tell: a builder named there also writes the first builder turn, and a tool named only to review writes none, although both may equal what was shown.
+ */
+async function namedRoleNotHeld(repoDir: string, runId: string, deps: OsaToolDeps): Promise<boolean> {
   const chosen = await readChosenRoles(repoDir, runId);
+  const made = await chosenWhenMade(repoDir, runId);
   const config = deps.pipeline?.config ?? (await loadOsaConfig(repoDir).then((l) => l.config, () => null));
   return (["planner", "builder", "reviewer"] as const).some((role) => {
-    const c = chosen[role];
-    return c !== undefined && fixed.roles !== null && fixed.roles[role] !== chosenKey(c, config);
+    const [now, then] = [chosen[role], made[role]];
+    return now !== undefined && (then === undefined || chosenKey(then, config) !== chosenKey(now, config));
   });
 }
 
@@ -1381,7 +1403,7 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
     const fixed = await readResolvedSeats(input.repo_dir, input.run_id);
     if ((now.kind === "exact" || now.kind === "pending") && fixed !== null && !sameBuildSeats(buildOf(fixed), now.build)) return { refusal: SEATS_CHANGED_AT_GATE };
     // A role named in a chat since the spec was written: the planner is no seat of the build's two, and with tools picked automatically nothing is planned above.
-    if (fixed !== null && (await namedSeatNotHeld(input.repo_dir, input.run_id, fixed, deps))) return { refusal: SEATS_CHANGED_AT_GATE };
+    if (await namedRoleNotHeld(input.repo_dir, input.run_id, deps)) return { refusal: SEATS_CHANGED_AT_GATE };
   }
   // A correction holds for the whole build, so what an earlier call gave is kept and merged with this call's (a correction of the same assumption replaces
   // the earlier text). It is written only once the call is going ahead, so a refused call leaves nothing behind.
