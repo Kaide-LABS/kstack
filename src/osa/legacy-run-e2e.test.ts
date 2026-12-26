@@ -17,7 +17,7 @@ import { FAKE_LIGHT_SPEC_REPLY, FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRe
 
 const RUN_ID = "7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a";
 const E2E_TEST_MS = 360_000;
-const TESTS_UNVERIFIED = /Tests unverified: this run started before Harnessify ran test commands\./;
+const TESTS_UNVERIFIED = /Tests unverified: this run started before KStack ran test commands\./;
 
 const LIGHT: ProcessAssessment = { level: "light", smallSize: true, easyToReverse: true, riskyAreas: [], declaredPaths: ["**/*.txt"], reason: "small text change" };
 

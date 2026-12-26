@@ -47,7 +47,7 @@ function killProbeFailingWith(code: string): KillProbeFn {
 /** Writes a lock file directly, bypassing acquireRunLock, so its `host`/`pid` can be chosen freely. */
 async function writeLockFile(
   dir: string,
-  info: { pid: number; runId: string; host: string; acquiredAt: string; bootId?: string; uptime?: number },
+  info: { pid: number; runId: string; host: string; acquiredAt: string; bootId?: string; uptime?: number; born?: string },
 ): Promise<void> {
   await mkdir(osaDir(dir), { recursive: true });
   await writeFile(runLockPath(dir), JSON.stringify(info, null, 2) + "\n", "utf8");
@@ -414,6 +414,7 @@ test("the lock file on disk matches the LockInfo shape", async () => {
     assert.deepStrictEqual(Object.keys(parsed as Record<string, unknown>).sort(), [
       "acquiredAt",
       ...(process.platform === "linux" ? ["bootId"] : []),
+      "born",
       "host",
       "pid",
       "runId",
@@ -422,4 +423,24 @@ test("the lock file on disk matches the LockInfo shape", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+test("a lock whose number another program has now is taken over once nobody touches it; one of the holder itself, or without its start time, is not", async () => {
+  const dir = await freshRepoDir();
+  const holder = { pid: process.ppid, runId: randomUUID(), host: hostname(), acquiredAt: new Date().toISOString(), uptime: uptime() };
+  // Alive, and it did not begin then: the number of a build that is gone.
+  await writeLockFile(dir, { ...holder, born: "1" });
+  await reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100);
+  assert.equal(await readRunLock(dir), null);
+
+  // The holder's own start: held.
+  const own = await acquireRunLock(dir, "mine");
+  assert.equal(typeof own.born, "string");
+  assert.equal((await readRunLock(dir))?.born, own.born);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100), LockHeldError);
+  await releaseRunLock(dir, "mine");
+
+  // An old lock does not say when its holder began: the process number decides, as before.
+  await writeLockFile(dir, holder);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100), LockHeldError);
 });

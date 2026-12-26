@@ -16,7 +16,7 @@ const FIRST_REAL_USE = "use sonnet 5.5 for reviewer and haiku for builder, go!";
 const PLAN_AT_ONCE = /^Nothing was started: that came at the same moment as the plan\. Saying `go` again in a few seconds is enough\.$/;
 const SPEC_AT_ONCE = /^Nothing was started: that came at the same moment as the spec\. Saying `approve` again in a few seconds is enough\.$/;
 const RESEARCH = /Research has started[\s\S]*Ready to build\?/;
-const BUILT = /Approved\.[\s\S]*FINISHED OK/;
+const BUILT = /Approved\.[\s\S]*## Finished[\s\S]*Its tests passed/;
 
 const lines = async (h: Harness, file: string): Promise<string[]> => (await readFile(join(h.dir, file), "utf8").catch(() => "")).split("\n").filter((l) => l !== "");
 const plans = async (h: Harness): Promise<number> => (await lines(h, "intake.txt")).filter((l) => l === "=====").length;
@@ -321,7 +321,7 @@ test("`continue` after a stop, also after a restart, keeps the models", { timeou
     await cancel(h, id);
     assert.equal((await build).stopReason, "cancelled");
     h = await killAndReopen(h, id, dir, { hang: "turn-once" });
-    assert.match(await at(h, id, T0 + 200_000, "continue"), /FINISHED OK/);
+    assert.match(await at(h, id, T0 + 200_000, "continue"), /## Finished[\s\S]*Its tests passed/);
     const ran = await turns(h);
     assert.deepEqual(ran, ["turn-executor claude-code haiku", "turn-executor claude-code haiku", "turn-reviewer claude-code opus"]);
   } finally {
@@ -341,7 +341,7 @@ test("only the reviewer named: the builder stays on its tool's default in every 
     await cancel(h, id);
     await build;
     h = await killAndReopen(h, id, dir, { hang: "turn-once" });
-    assert.match(await at(h, id, T0 + 200_000, "continue"), /FINISHED OK/);
+    assert.match(await at(h, id, T0 + 200_000, "continue"), /## Finished[\s\S]*Its tests passed/);
     assert.deepEqual(await turns(h), ["turn-executor claude-code default", "turn-executor claude-code default", "turn-reviewer claude-code opus"]);
   } finally {
     await h.stop();

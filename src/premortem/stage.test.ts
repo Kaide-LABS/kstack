@@ -235,7 +235,7 @@ test("the final phase: when the fix stage cannot be committed and a fix spec alr
 
 async function repoWithDeclaredDependencies(): Promise<string> {
   const dir = await repoWithBuildComplete();
-  await writeFile(`${dir}/package.json`, JSON.stringify({ name: "fixture", version: "1.0.0", scripts: { test: 'node -e "process.exit(0)"' }, devDependencies: { typescript: "7.0.2" } }), "utf8");
+  await writeFile(`${dir}/package.json`, JSON.stringify({ name: "fixture", version: "1.0.0", scripts: { test: 'node -e "console.log(\'# pass 1\')"' }, devDependencies: { typescript: "7.0.2" } }), "utf8");
   git(dir, "add", "--", "package.json");
   git(dir, "commit", "-q", "-m", "declare dependencies");
   return dir;
@@ -255,7 +255,7 @@ test("when the suite could not run, a finding reported fixed gets no extra fix s
   assert.equal(result.outcome, undefined);
   await stat(`${repoDir}/BUILD_COMPLETE.md`);
   await assert.rejects(stat(`${repoDir}/specs/PHASE_3_SPEC.md`));
-  assert.ok(stage.warnings().includes("The pre-mortem could not run this project's tests, so it cannot confirm 1 finding(s) as fixed. They stay open and no extra fix stage is added for them."));
+  assert.ok(stage.warnings().includes("The pre-mortem could not run this project's tests, so 1 repair(s) are checked only by the second AI. No extra fix stage is added for them."));
   assert.deepEqual(stage.open().map((f) => f.id), ["PM1-1"]);
   const md = await readFile(`${repoDir}/runs/${RUN_ID}/premortem/phase-2.md`, "utf8");
   assert.match(md, /could_not_run/);

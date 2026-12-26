@@ -99,7 +99,7 @@ test("a run open somewhere else: every answer says where, and what to do there, 
   await appendFile(`${folder}/events.jsonl`, `${JSON.stringify({ schema_version: 1, at: new Date().toISOString(), run_id: plan.run_id, event: "build_started", data: {} })}\n`, "utf8");
   const closeTool = await openIn(t, "mcp", folder);
   for (const said of await everyAnswer()) {
-    assert.match(said, /open in an AI tool that uses Harnessify.*is being worked on there/s);
+    assert.match(said, /open in an AI tool that uses KStack.*is being worked on there/s);
     assert.doesNotMatch(said, /waits there for your answer/);
     assert.doesNotMatch(said, noCall);
   }
@@ -144,7 +144,7 @@ test("a terminal run whose window was closed at the approval: `status` names a c
   assert.match(await harnessify(repo, "status", plan.run_id), new RegExp(`Its build had not begun\\. Carry it on with \`harnessify resume ${plan.run_id}\`.*asked before anything is built`));
   const paid = model.log.map((c) => c.purpose);
   const said = await harnessify(repo, "resume", plan.run_id, terminal);
-  assert.match(said, /FINISHED OK/);
+  assert.match(said, /FINISHED/);
   assert.match(shown.join("\n"), /Ready to build\?/);
   assert.deepEqual(model.log.slice(paid.length).map((c) => c.purpose).filter((p) => paid.includes(p)), [], "nothing is paid for twice");
   assert.match(await harnessify(repo, "status", plan.run_id), /status: completed/);

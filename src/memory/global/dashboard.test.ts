@@ -34,7 +34,7 @@ test("reading a store that does not exist yet returns empty data and creates no 
   const data = readDashboardData({ dbPath });
   assert.deepEqual([data.projects, data.facts, data.total], [[], [], 0]);
   assert.equal(existsSync(dbPath), false);
-  assert.match(renderDashboard(data), /Harnessify memory/);
+  assert.match(renderDashboard(data), /KStack memory/);
 });
 
 test("the dashboard lists projects and facts newest first, and the project filter limits it", async () => {

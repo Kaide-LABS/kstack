@@ -142,7 +142,7 @@ export function partTurnPlan(baseConfig: RunConfig, letter: PartLetter, secondPa
 export function turnPlanProblem(entry: PartsIndexEntry, baseConfig: RunConfig): string | null {
   const recorded = entry.turn_plan;
   if (recorded === undefined) {
-    return `Part ${entry.name} is recorded ${entry.state} with no turn plan (it may be from an older Harnessify version), so it cannot be carried on. Nothing was changed.`;
+    return `Part ${entry.name} is recorded ${entry.state} with no turn plan (it may be from an older KStack version), so it cannot be carried on. Nothing was changed.`;
   }
   const now = partTurnPlan(baseConfig, entry.part, recorded.second_pass).map((slot) => slot.provider);
   if (now.join() === recorded.providers.join()) return null;

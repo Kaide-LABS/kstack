@@ -206,7 +206,7 @@ test("STOP: no sign of life at all names the turn's start; probe errors are appe
 test("STOP: a ceiling reached while the process check could not run says so, and no stall is claimed", () => {
   const msg = describeStop(stopOf({ reason: "ceiling", stallHeldBack: true, probeErrors: ["ps: exited 1"], stoppedAt: STARTED + 7_200_000 }));
   assert.match(msg, /^The build turn hit the hard ceiling of 2h 0m 0s/);
-  assert.match(msg, /The check for running processes could not run, so Harnessify could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it\./);
+  assert.match(msg, /The check for running processes could not run, so KStack could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it\./);
   assert.match(msg, /Some activity checks could not run: ps: exited 1\.$/);
   assert.doesNotMatch(describeStop(stopOf({ reason: "ceiling" })), /could not run/);
 });
@@ -314,6 +314,19 @@ test("KIRO: a clean exit with a non-success run status reads a limit or sign-in 
   assert.equal(labelFailure("kiro-cli", kiroRun, raw({ exitCode: 0, stdout: `You've hit your limit · resets 3pm\n${LONG_WORK}` })).details["failureKind"], "malformed_output", "beyond the last 600 characters");
 });
 
+test("a model that is not there for the account is its own kind, in words that say no other model took over; prose of a clean run is not", () => {
+  for (const r of [
+    { stdout: `${LONG_WORK}There's an issue with the selected model (claude-x). It may not exist or you may not have access to it.` },
+    { stderr: 'API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}' },
+    { stderr: "The model `gpt-x` does not exist or you do not have access to it." },
+    { stderr: "The 'gpt-x' model is not supported when using Codex with a ChatGPT account." },
+  ]) {
+    assert.equal(classifyFailure(raw({ exitCode: 1, ...r })).kind, "model_missing", JSON.stringify(r).slice(-120));
+  }
+  assert.match(classifyFailure(raw({ exitCode: 1, stderr: "model_not_found" })).plain, /no other model took over the work/);
+  assert.equal(classifyFailure(raw({ exitCode: 0, stdout: "There's an issue with the selected model" })).kind, "malformed_output");
+});
+
 test("KIRO: the tail rule applies only to a Kiro run with a finished status; other providers and runs with no status are unchanged", () => {
   const tail = raw({ exitCode: 0, stdout: `${LONG_WORK}You've hit your limit · resets 3pm` });
   assert.equal(labelFailure("claude-code", new InternalError("claude-code exited 0"), tail).details["failureKind"], "malformed_output");
@@ -322,4 +335,11 @@ test("KIRO: the tail rule applies only to a Kiro run with a finished status; oth
 
 test("KIRO: 'Too many requests have been sent recently' is a rate_limit", () => {
   assert.equal(classifyFailure(raw({ exitCode: 1, stderr: "Too many requests have been sent recently, please wait and try again later" })).kind, "rate_limit");
+});
+
+test("a project's own \"model 'User' not found\" is not a missing AI model when a usage limit or a missing sign-in is the cause", () => {
+  const stdout = "not ok 3 - loads a user\n  Error: model 'User' not found\n";
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout, stderr: "You've hit your usage limit." })).kind, "rate_limit");
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout, stderr: "Not logged in. Please run /login" })).kind, "auth");
+  assert.equal(classifyFailure(raw({ exitCode: 1, stdout })).kind, "model_missing", "with no other cause it reads as before");
 });

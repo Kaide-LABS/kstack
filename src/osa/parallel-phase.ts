@@ -250,7 +250,7 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
   const reported = last?.run_id ?? record.run_id;
   if (last?.state === "passed") {
     return {
-      refused: `The combined review of phase ${String(phase)} passed in an earlier attempt, but the run stopped before the phase was recorded as done. Harnessify does not run a second review on its own, so nothing was run. The merge ${record.repo.head_after} is kept; check it with git show and decide whether it stands.`,
+      refused: `The combined review of phase ${String(phase)} passed in an earlier attempt, but the run stopped before the phase was recorded as done. KStack does not run a second review on its own, so nothing was run. The merge ${record.repo.head_after} is kept; check it with git show and decide whether it stands.`,
       runId: reported,
     };
   }
@@ -264,13 +264,13 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
   }
   if (settled !== record.repo.head_after) {
     return {
-      refused: `An earlier combined-review attempt of phase ${String(phase)} committed: main is at ${head}, not the merge ${record.repo.head_after}. Harnessify does not run a second review over a changed main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
+      refused: `An earlier combined-review attempt of phase ${String(phase)} committed: main is at ${head}, not the merge ${record.repo.head_after}. KStack does not run a second review over a changed main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
       runId: reported,
     };
   }
   if (head !== record.repo.head_after) {
     return {
-      refused: `The main repository is at ${head}: only step 14's handoff commit(s) sit on top of the merge ${record.repo.head_after}, and no reviewer or fix turn committed. Harnessify reviews the merge itself and does not run a review over a moved main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
+      refused: `The main repository is at ${head}: only step 14's handoff commit(s) sit on top of the merge ${record.repo.head_after}, and no reviewer or fix turn committed. KStack reviews the merge itself and does not run a review over a moved main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
       runId: reported,
     };
   }
@@ -732,7 +732,7 @@ async function committedMergeProblem(input: ParallelPhaseInput, parts: readonly 
     if (tip !== first) tips.add(tip);
   }
   if (new Set(others).size !== others.length || [...others].sort().join(" ") !== [...tips].sort().join(" ")) {
-    return `The merge at HEAD ${head} was not made by Harnessify from this phase: its parents are not the base and the parts' tips, so nothing was changed. Every part is kept.`;
+    return `The merge at HEAD ${head} was not made by KStack from this phase: its parents are not the base and the parts' tips, so nothing was changed. Every part is kept.`;
   }
   for (const tip of tips) {
     if (!(await isAncestor(input.repoDir, first, tip))) return `The part tip ${tip} does not contain the base ${first}, so nothing was changed. Every part is kept.`;
@@ -760,7 +760,7 @@ async function combineAndRecord(input: ParallelPhaseInput, built: PartsRunResult
     const head = await revParse(repoDir, "HEAD");
     const settled = head === baseSha ? head : await skipHandoffCommits(repoDir, input.osaRunId, head);
     if (head !== baseSha && settled === baseSha) {
-      return { stop: `The main repository is at ${head}: only step 14's handoff commit(s) sit on top of the base ${baseSha} the parts were made from, so Harnessify does not merge them over it. Nothing was merged. Every part is kept.` };
+      return { stop: `The main repository is at ${head}: only step 14's handoff commit(s) sit on top of the base ${baseSha} the parts were made from, so KStack does not merge them over it. Nothing was merged. Every part is kept.` };
     }
     const parents = head === baseSha ? [] : await parentsOf(repoDir, settled);
     if (parents === null) return { stop: "The main repository's HEAD could not be read, so nothing was merged." };

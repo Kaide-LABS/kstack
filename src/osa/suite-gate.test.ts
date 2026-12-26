@@ -49,7 +49,7 @@ function pinFor(scriptPath: string): TestCommandPin {
 // Passes once a file named gate.flag exists in the repository, fails before that.
 async function flagScript(dir: string): Promise<string> {
   const path = join(dir, "..", `flag-${String(Math.random()).slice(2)}.mjs`);
-  await writeFile(path, 'import { existsSync } from "node:fs";\nprocess.exit(existsSync("gate.flag") ? 0 : 1);\n', "utf8");
+  await writeFile(path, 'import { existsSync } from "node:fs";\nconst ok = existsSync("gate.flag");\nconsole.log(ok ? "# pass 1" : "# fail 1");\nprocess.exitCode = ok ? 0 : 1;\n', "utf8");
   return path;
 }
 

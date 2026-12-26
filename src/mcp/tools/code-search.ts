@@ -105,7 +105,7 @@ export async function runCodeSearch(rawInput: z.input<typeof CodeSearchToolInput
     engine: "lexical",
     confidence: "unassessed",
     abstained: false,
-    reason: "Harnessify's local index; no independent check",
+    reason: "KStack's local index; no independent check",
     index: upd === null ? null : { files: upd.files, chunks: upd.chunks, added: upd.added, changed: upd.changed, removed: upd.removed },
   };
 }

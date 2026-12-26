@@ -42,7 +42,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
     id: "B3",
     description:
       "Any import of node:http/https/net/tls, undici, axios, got, or node-fetch, or a call to " +
-      "global fetch()/XMLHttpRequest, in src/**. Harnessify makes zero network calls -- with exactly ONE exemption " +
+      "global fetch()/XMLHttpRequest, in src/**. KStack makes zero network calls -- with exactly ONE exemption " +
       "(OSA WS3, docs/osa/CONFLICTS.md C-01): src/research/net/**, the free public research APIs (arXiv, " +
       "OpenAlex, GitHub) and the optional embeddings client (src/research/net/embeddings.ts, which talks only to the one host the " +
       "operator configured under index.semantic and only when index.engine is \"hybrid\"), held to B9 instead.",
@@ -73,7 +73,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
     id: "B6",
     description:
       "Any invocation of the two providers' own credential-setup commands from src/**. " +
-      "Harnessify never performs or triggers credential setup; it only observes credential state.",
+      "KStack never performs or triggers credential setup; it only observes credential state.",
     kind: "source-pattern",
     pattern: /claude["'\s,\]]+auth["'\s,\]]+login|claude["'\s,\]]+setup-token|codex["'\s,\]]+login(?!["'\s,\]]+status)|codex["'\s,\]]+auth/,
     exitCode: 7,

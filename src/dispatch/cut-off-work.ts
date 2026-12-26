@@ -70,7 +70,7 @@ export async function assessCutOffWork(input: {
   // unseen was committed after it). `why` is the reason the chain is broken at its current end, or null when it is not.
   let cursor = base;
   let exact = true;
-  let why: string | null = attempts.length === 0 ? "Harnessify has no record of an attempt of this turn (the run was recorded before Harnessify kept turn records)" : null;
+  let why: string | null = attempts.length === 0 ? "KStack has no record of an attempt of this turn (the run was recorded before KStack kept turn records)" : null;
   for (const attempt of attempts) {
     const label = `attempt ${String(attempt.turn_index)} of this turn`;
     if (exact && attempt.head_before === cursor) {
@@ -81,7 +81,7 @@ export async function assessCutOffWork(input: {
       cursor = attempt.head_before; // the resume that started it proved or had accepted everything up to here
     } else {
       exact = false;
-      why = `${label} started at ${short(attempt.head_before)}, which is not where the attempt before it stopped (${short(cursor)}), so commits were made in between that Harnessify did not see`;
+      why = `${label} started at ${short(attempt.head_before)}, which is not where the attempt before it stopped (${short(cursor)}), so commits were made in between that KStack did not see`;
       continue;
     }
     cursor = attempt.head_before;
@@ -89,7 +89,7 @@ export async function assessCutOffWork(input: {
     why = null;
     if (attempt.head_after === undefined) {
       exact = false;
-      why = `Harnessify never saw ${label} stop (a crash or a restart), so it did not record where HEAD was then`;
+      why = `KStack never saw ${label} stop (a crash or a restart), so it did not record where HEAD was then`;
     } else if (!(await safeIsAncestor(repoDir, attempt.head_before, attempt.head_after))) {
       exact = false;
       why = `${label} recorded a stop at ${short(attempt.head_after)}, which does not follow its start at ${short(attempt.head_before)}`;
@@ -98,7 +98,7 @@ export async function assessCutOffWork(input: {
     }
   }
   if (why === null && cursor !== head) {
-    why = `HEAD moved after Harnessify recorded where the last attempt of this turn stopped (${short(cursor)}; HEAD is now ${short(head)})`;
+    why = `HEAD moved after KStack recorded where the last attempt of this turn stopped (${short(cursor)}; HEAD is now ${short(head)})`;
   }
   if (why === null && cursor === head) return { base, head, commits, unproven: [], why: null, acceptedByPerson: false };
 

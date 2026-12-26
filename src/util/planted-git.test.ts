@@ -275,7 +275,7 @@ test("over ACP: nothing planted starts before the approval", { timeout: TEST_MS 
     await say(h, id, "make me a word counter");
     await go(h, id);
     assert.deepEqual(await p.ran(), [], "at the question");
-    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.match((await approve(h, id)).text, /## Finished/);
     assert.ok((await p.ran()).includes("pre-commit"), "hooks run after the approval");
   } finally {
     await h.stop();

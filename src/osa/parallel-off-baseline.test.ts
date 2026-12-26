@@ -206,7 +206,7 @@ async function fakeSuite(): Promise<{ argv: string[]; dir: string }> {
   const dir = await mkdtemp(join(tmpdir(), "osa-baseline-"));
   const script = join(dir, "suite.cjs");
   const marker = join(dir, "runs.txt");
-  const lines = ['const fs = require("node:fs");', "const marker = process.argv[2];", 'fs.appendFileSync(marker, "run\\n");', "process.exit(0);", ""];
+  const lines = ['const fs = require("node:fs");', "const marker = process.argv[2];", 'fs.appendFileSync(marker, "run\\n");', 'console.log("# pass 1");', ""];
   await writeFile(script, lines.join("\n"), "utf8");
   return { argv: [process.execPath, script, marker], dir };
 }

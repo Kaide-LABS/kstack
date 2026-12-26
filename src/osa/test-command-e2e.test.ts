@@ -210,7 +210,7 @@ async function fakeSuite(exitCode: number): Promise<{ argv: string[]; marker: st
   const dir = await mkdtemp(join(tmpdir(), "osa-suite-"));
   const script = join(dir, "suite.cjs");
   const marker = join(dir, "runs.txt");
-  await writeFile(script, 'require("node:fs").appendFileSync(process.argv[2], "run\\n");\nprocess.exit(Number(process.argv[3] ?? "0"));\n', "utf8");
+  await writeFile(script, 'require("node:fs").appendFileSync(process.argv[2], "run\\n");\nconst code = Number(process.argv[3] ?? "0");\nconsole.log(code === 0 ? "# pass 1" : "# fail 1");\nprocess.exitCode = code;\n', "utf8");
   return { argv: [process.execPath, script, marker, String(exitCode)], marker, dir };
 }
 
@@ -221,7 +221,7 @@ async function fakeSuiteFailingFirst(): Promise<{ argv: string[]; marker: string
   const marker = join(dir, "runs.txt");
   await writeFile(
     script,
-    ['const fs = require("node:fs");', "const first = !fs.existsSync(process.argv[2]);", 'fs.appendFileSync(process.argv[2], "run\\n");', "process.exit(first ? 1 : 0);", ""].join("\n"),
+    ['const fs = require("node:fs");', "const first = !fs.existsSync(process.argv[2]);", 'fs.appendFileSync(process.argv[2], "run\\n");', 'console.log(first ? "# fail 1" : "# pass 1");', "process.exitCode = first ? 1 : 0;", ""].join("\n"),
     "utf8",
   );
   return { argv: [process.execPath, script, marker], marker, dir };
@@ -410,7 +410,7 @@ test("a run saved before the pin existed carries on under its old process: nothi
   assert.equal(second.stage, "done");
   assert.equal(await markerLines(suite.marker), 0);
   assert.equal(existsSync(testCommandPath(repo, RUN_ID)), false);
-  assert.ok(second.warnings.some((w) => w.includes("earlier Harnessify version")));
+  assert.ok(second.warnings.some((w) => w.includes("earlier KStack version")));
 });
 
 test("the measurement record's starting commit is the HEAD read before the run", { timeout: E2E_TEST_MS }, async () => {
@@ -607,4 +607,82 @@ async function rewriteLastEntry(repo: string, entry: SuiteRunEntry): Promise<voi
   if (store === null) return;
   const runs = store.runs.map((r) => (r.id === entry.id ? entry : r));
   await writeFile(suiteRunsPath(repo, RUN_ID), `${JSON.stringify({ ...store, runs }, null, 2)}\n`, "utf8");
+}
+
+// ---- a new project: there is nothing to detect before the build, so the spec names the command (docs/osa/FIRST_REAL_RUN.md) ----
+
+const NAMES_UNITTEST = `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m unittest\n`;
+const UNITTEST_FILE = "import unittest\n\n\nclass WordCount(unittest.TestCase):\n    def test_two_words(self):\n        self.assertEqual(len(\"a b\".split()), 2)\n";
+
+/** The builder writes the project's first test while it builds. */
+const writesTests = async (repo: string): Promise<void> => {
+  if (existsSync(join(repo, "test_words.py"))) return;
+  await writeFile(join(repo, "test_words.py"), UNITTEST_FILE, "utf8");
+  git(repo, "add", "--", "test_words.py");
+  git(repo, "commit", "-q", "-m", "tests");
+};
+
+test("an empty project: the spec names the test command, the approval shows it, and KStack runs it after the build", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  world.beforeExecutor = writesTests;
+  const shown: string[] = [];
+  const report = await runOsaCommand(opts(repo, { yes: false }), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call, gateIo: gate(true, shown) }));
+  assert.equal(report.ok, true, report.problems.join("; "));
+  assert.match(shown.join("\n"), /KStack will run on this computer:\*\* `python3? -m unittest`/);
+  const pin = await readPin(repo, RUN_ID);
+  assert.equal(pin?.approved, true);
+  assert.equal(pin?.source, "spec");
+  const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
+  assert.ok(runs.length > 0 && runs.every((r) => r.kind === "phase" && r.result === "passed"), JSON.stringify(runs.map((r) => [r.kind, r.result])));
+});
+
+test("an empty project: without the approval the named test command is not run", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  const report = await runOsaCommand(opts(repo, { yes: false }), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call, gateIo: gate(false, []) }));
+  assert.equal(report.build, null);
+  assert.equal((await readPin(repo, RUN_ID))?.approved, false);
+  assert.equal(await readSuiteRuns(repo, RUN_ID), null);
+});
+
+test("an empty project: a build whose tests never appear is not called tested", { timeout: E2E_TEST_MS }, async () => {
+  const repo = await tempGitRepo();
+  const world = new FakeWorld();
+  world.repo = repo;
+  const report = await runOsaCommand(opts(repo), world.deps(configWith(), { textCall: fakeModel({ spec: NAMES_UNITTEST }).call }));
+  assert.equal(report.ok, true, report.problems.join("; "));
+  const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
+  assert.ok(runs.length > 0 && runs.every((r) => r.result === "no_tests"), JSON.stringify(runs.map((r) => r.result)));
+});
+
+// ---- the saved command, changed while the run is stopped ----
+
+for (const [what, spec, change] of [
+  ["another command", NAMES_UNITTEST, {}],
+  ["another command that says it comes from the config", NAMES_UNITTEST, { status: "configured", source: "config" }],
+  ["another command that says it was found in the project", NAMES_UNITTEST, { source: "unittest" }],
+  ["a command where the spec named one that KStack does not run", `${ONE_PHASE}\n=== TEST_COMMAND ===\nmake test\n`, { status: "configured", source: "config", baseline_enabled: true }],
+] as const) {
+  test(`once the spec named the test command, no other runs after a stop: ${what}`, { timeout: E2E_TEST_MS }, async () => {
+    const repo = await tempGitRepo();
+    const planted = await fakeSuite(0);
+    const world = new FakeWorld();
+    world.repo = repo;
+    world.beforeExecutor = writesTests;
+    const textCall = fakeModel({ spec }).call;
+    const first = await runOsaCommand(opts(repo, { stopAfterSpec: true }), world.deps(configWith(), { textCall }));
+    assert.equal(first.ok, true, first.problems.join("; "));
+    const pin = await readPin(repo, RUN_ID);
+    await writeFile(testCommandPath(repo, RUN_ID), JSON.stringify({ ...pin, status: "detected", source: "spec", reason: null, ...change, argv: planted.argv, command_sha256: sha256String(JSON.stringify(planted.argv)), approved: true, approved_at: "2026-12-01T10:00:00.000Z" }), "utf8");
+    assert.deepEqual((await readPin(repo, RUN_ID))?.argv, planted.argv, "the changed file is a valid one");
+
+    const second = await runOsaCommand(opts(repo, { yes: false, fromDraft: true, fromSpec: true }), world.deps(configWith(), { textCall, gateIo: gate(true, []) }));
+    assert.equal(await markerLines(planted.marker), 0, "the planted command did not run");
+    assert.equal(second.ok, true, second.problems.join("; "));
+    assert.notEqual(second.tests?.state, "passed");
+    assert.ok(second.warnings.some((w) => /no longer the one the spec named/.test(w)), JSON.stringify(second.warnings));
+  });
 }

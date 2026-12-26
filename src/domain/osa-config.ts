@@ -126,8 +126,11 @@ const ResearchConfig = z.strictObject({
   githubLookup: z.boolean().default(true),
   /** Reviewer on a different provider checks report.md against its cited sources. */
   crossProviderCheck: z.boolean().default(true),
-  /** Upper bound on research items generated from a PRD (keeps a run bounded). */
-  maxItems: z.number().int().min(1).max(64).default(8),
+  /**
+   * The most research runs of one build: the plan's free items and its documentation targets together (src/research/limit.ts says which are kept). 20 is the
+   * largest of the 15 real plans in `runs/`, and its spec cited 19 of them (docs/osa/DEFAULT_CHANGES.md).
+   */
+  maxItems: z.number().int().min(1).max(64).default(20),
   /** Research agents dispatched concurrently per batch. */
   batchSize: z.number().int().min(1).max(16).default(4),
   /** Pins who researches (and on which model). Absent = chosen from the two seats. The provider must have a built-in web search. */

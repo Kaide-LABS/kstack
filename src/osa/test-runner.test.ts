@@ -93,7 +93,7 @@ test("AC14 (unit): an unapproved pin and a pin without argv never call the proce
 test("result mapping: exit 0 passes, exit 3 fails with its code, a missing program could not start; each keeps HEAD and a distinct id", async (t) => {
   const dir = await repo(t);
   const head = await revParse(dir, "HEAD");
-  const ok = await writeScript(dir, "ok.mjs", "process.exit(0);\n");
+  const ok = await writeScript(dir, "ok.mjs", 'console.log("# pass 1");\n');
   const bad = await writeScript(dir, "bad.mjs", "process.exit(3);\n");
 
   const passed = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, ok]), kind: "baseline", phase: 0, phaseRunId: null });
@@ -125,7 +125,7 @@ test("a corrupt store is never rewritten and the attempt throws", async (t) => {
 test("AC16: the test process gets no OSA or provider credential, and keeps unrelated project variables", async (t) => {
   const dir = await repo(t);
   const dump = join(dir, "env.json");
-  const script = await writeScript(dir, "env.mjs", `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));\n`);
+  const script = await writeScript(dir, "env.mjs", `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));\nconsole.log('# pass 1');\n`);
   const marker = "osa-test-marker-7f3a";
   const keys = ["OSA_GITHUB_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "PROJECT_VAR"];
   const before = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
@@ -178,7 +178,7 @@ test("AC17: a cancel kills the whole process tree and the attempt is recorded as
 
 test("AC18: a silent test run longer than a stall window but shorter than its timeout is not killed, and no activity option is passed", { timeout: 30_000 }, async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "quiet.mjs", "setTimeout(() => process.exit(0), 2000);\n");
+  const script = await writeScript(dir, "quiet.mjs", 'setTimeout(() => console.log("# pass 1"), 2000);\n');
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
@@ -193,7 +193,7 @@ test("AC18: a silent test run longer than a stall window but shorter than its ti
 
 test("output: only the last 16 KiB is kept in a local log and no output reaches the store", async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "noisy.mjs", "process.stdout.write('START-MARKER' + 'x'.repeat(102400));\n");
+  const script = await writeScript(dir, "noisy.mjs", "process.stdout.write('START-MARKER' + 'x'.repeat(102400) + '\\n# pass 1\\n');\n");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(outcome.entry.result, "passed");
   assert.ok(outcome.entry.output_log !== null);
@@ -207,7 +207,7 @@ test("output: only the last 16 KiB is kept in a local log and no output reaches 
 
 test("a passing run that writes files reports how many paths outside .osa/ changed", async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "touch.mjs", "import { writeFileSync } from 'node:fs';\nwriteFileSync('made-by-tests.txt', 'x');\n");
+  const script = await writeScript(dir, "touch.mjs", "import { writeFileSync } from 'node:fs';\nwriteFileSync('made-by-tests.txt', 'x');\nconsole.log('# pass 1');\n");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(outcome.entry.result, "passed");
   assert.equal(outcome.changedPaths, 1);
@@ -216,7 +216,7 @@ test("a passing run that writes files reports how many paths outside .osa/ chang
 test("runTestSuite writes suite-output/.gitignore before the first log, and git status lists no suite-output path", async (t) => {
   const dir = await repo(t);
   const outside = await scratch(t);
-  const script = await writeScript(outside, "pass.mjs", "process.exit(0);\n");
+  const script = await writeScript(outside, "pass.mjs", 'console.log("# pass 1");\n');
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(await readFile(join(dir, ".osa", "runs", RUN_ID, "suite-output", ".gitignore"), "utf8"), "*\n");
   const status = await runProcess({ command: "git", args: ["status", "--porcelain"], cwd: dir, timeoutMs: 60_000 });
@@ -225,7 +225,7 @@ test("runTestSuite writes suite-output/.gitignore before the first log, and git 
 
 async function npmProject(dir: string, testScript: string): Promise<void> {
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fake-project", version: "1.0.0", scripts: { test: testScript, "check:ok": testScript } }), "utf8");
-  await writeFile(join(dir, "marker-ok.mjs"), "console.log('OSA-NPM-MARKER-OK');\n", "utf8");
+  await writeFile(join(dir, "marker-ok.mjs"), "console.log('OSA-NPM-MARKER-OK\\n# pass 1');\n", "utf8");
   await writeFile(join(dir, "marker-bad.mjs"), "console.log('OSA-NPM-MARKER-BAD');\nprocess.exit(4);\n", "utf8");
 }
 
@@ -264,7 +264,7 @@ test("a non-npm program keeps its command line unchanged", async (t) => {
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
-    return runProcess({ ...o, command: process.execPath, args: ["-e", "0"] });
+    return runProcess({ ...o, command: process.execPath, args: ["-e", "console.log('# pass 1')"] });
   };
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, "x.js", "--flag"]), kind: "baseline", phase: 0, phaseRunId: null, runProcessFn: spy });
   assert.equal(seen[0]?.command, process.execPath);
@@ -276,7 +276,7 @@ test("npm: Windows runs npm-cli through node with the pinned arguments; elsewher
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
-    return runProcess({ ...o, command: process.execPath, args: ["-e", "0"] });
+    return runProcess({ ...o, command: process.execPath, args: ["-e", "console.log('# pass 1')"] });
   };
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor(["npm", "run", "check:ok"]), kind: "baseline", phase: 0, phaseRunId: null, runProcessFn: spy });
   const call = seen[0];
@@ -290,18 +290,19 @@ test("npm: Windows runs npm-cli through node with the pinned arguments; elsewher
   }
 });
 
-test("Windows: a real npm test whose script is node --version passes", { timeout: 90_000, skip: process.platform !== "win32" }, async (t) => {
+test("Windows: a real npm test whose script is node --version runs, and is not a pass because it runs no test", { timeout: 90_000, skip: process.platform !== "win32" }, async (t) => {
   const dir = await repo(t);
   await npmProject(dir, "node --version");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor(["npm", "test"], 80_000), kind: "baseline", phase: 0, phaseRunId: null });
   const log = await readFile(join(dir, outcome.entry.output_log ?? "missing.log"), "utf8");
-  assert.equal(outcome.entry.result, "passed", log);
+  assert.equal(outcome.entry.exit_code, 0, log);
+  assert.equal(outcome.entry.result, "no_tests", log);
 });
 
 test("Windows: a bare program name that resolves to a .cmd shim runs the shim, which finds its sibling script through %~dp0", { timeout: 60_000, skip: process.platform !== "win32" }, async (t) => {
   const dir = await repo(t);
   const bin = await scratch(t);
-  await writeFile(join(bin, "tool-script.js"), 'console.log("OSA-SHIM-MARKER-OK");\n', "utf8");
+  await writeFile(join(bin, "tool-script.js"), 'console.log("OSA-SHIM-MARKER-OK\\n# pass 1");\n', "utf8");
   await writeFile(join(bin, "tool.cmd"), '@echo off\r\nnode "%~dp0tool-script.js"\r\n', "utf8");
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
   const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";

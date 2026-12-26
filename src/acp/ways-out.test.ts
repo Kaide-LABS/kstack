@@ -14,7 +14,11 @@ import { approve, atGate, cancel, codeOf, git, hangingPids, killAndReopen, repo,
 const TEST_MS = 480_000;
 const NOT_IN_A_CHAT = /\bosa_(?:plan|spec|build|cancel|status)\b|harnessify (?:resume|run)|accept_cut_off_head/;
 
-const built = (dir: string): boolean => ["a-p1.txt", "b-p1.txt", "BUILD_COMPLETE.md"].every((f) => git(dir, "ls-files").split("\n").includes(f));
+const built = (dir: string): boolean => {
+  const files = git(dir, "ls-files").split("\n");
+  // A finished run keeps its marker with its own files.
+  return ["a-p1.txt", "b-p1.txt"].every((f) => files.includes(f)) && files.some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f));
+};
 /** As written, also where git checks text files out with other line ends (Windows). */
 const text = async (path: string): Promise<string> => (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
 
@@ -67,7 +71,7 @@ for (const [name, parts] of [["one builder", false], ["several builders", true]]
         last = (await say(h, id, "continue")).text;
         execSync(back as string, { stdio: "ignore" });
       }
-      assert.match(last, /FINISHED OK/);
+      assert.match(last, /## Finished/);
       assert.ok(built(dir));
       assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
       assert.equal(await text(join(dir, "new.md")), "my new file\n");
@@ -93,7 +97,7 @@ test("several builders and changes of the person's own, in a project that ignore
     assert.ok(aside !== undefined && back !== undefined, refused);
     execSync(aside, { stdio: "ignore" });
     const last = (await say(h, id, "continue")).text;
-    assert.match(last, /FINISHED OK/);
+    assert.match(last, /## Finished/);
     execSync(back, { stdio: "ignore" });
     assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
     assert.equal(await text(join(dir, "new.md")), "my new file\n");
@@ -121,7 +125,7 @@ test("several builders in a folder of a larger repository: a builder that had st
     assert.ok(aside !== undefined && back !== undefined, refused);
     execSync(aside, { stdio: "ignore" });
     assert.equal(await text(join(top, "beside.txt")), "my edit beside\n");
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
     execSync(back, { stdio: "ignore" });
     assert.ok(built(dir));
     assert.equal(await text(join(dir, "README.md")), "a package\nmy own edit\n");
@@ -149,7 +153,7 @@ for (const sub of [false, true]) test(`killed between the merge of the builders'
     assert.match(refused, /its merge is still open in your project/);
     const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
     execSync(aside as string, { stdio: "ignore" });
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
     execSync(back as string, { stdio: "ignore" });
     assert.ok(built(dir));
     assert.equal(await text(join(dir, "mine.md")), "first\nmy own edit\n");
@@ -168,12 +172,12 @@ test("a build that finished as KStack was killed is announced, once, whatever is
       const result = join(dir, ".osa", "runs", await runOf(dir), "mcp-result.json");
       void h.send(id, `approve ${codeOf(h, id)}`).catch(() => undefined);
       while (!existsSync(result) || (await readFile(result, "utf8")) === "") await new Promise((r) => setTimeout(r, 2));
-      const shown = /FINISHED/.test(h.seen(id).text());
+      const shown = /## Finished/.test(h.seen(id).text());
       h = await killAndReopen(h, id, dir);
       const text = (await say(h, id, first)).text;
-      if (!shown) assert.match(text, /## Finished[\s\S]*FINISHED OK/, first);
+      if (!shown) assert.match(text, /## Finished/, first);
       assert.equal(/`new [0-9a-f]{4}`/.test(text), more, "a message that is not a reply is answered as well");
-      assert.doesNotMatch((await say(h, id, "continue")).text, /FINISHED OK/, "told once");
+      assert.doesNotMatch((await say(h, id, "continue")).text, /## Finished/, "told once");
     } finally {
       await h.stop();
     }
@@ -188,7 +192,7 @@ test("a light build that stopped at a file in a risky area: `continue` goes on w
     const stopped = (await approve(h, id)).text;
     assert.match(stopped, /risky area[\s\S]*Reply `continue` to accept that phase and build the rest with KStack's full process/);
     assert.doesNotMatch(stopped, NOT_IN_A_CHAT);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
   } finally {
     await h.stop();
   }
@@ -209,7 +213,7 @@ test("a spec changed after the build was recorded as started, but before the fir
     assert.match((await say(h, id, "continue")).text, /Undo the change in the spec files and reply `continue`/);
     assert.ok(!git(dir, "ls-files").includes("-p1.txt"), "no builder worked");
     await writeFile(spec, approved);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
   } finally {
     await h.stop();
   }

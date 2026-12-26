@@ -15,7 +15,11 @@ import type { OsaDeps, OsaRunReport } from "../../osa/pipeline.ts";
 import { planRequestPath } from "../../osa/plan-request.ts";
 import { osaRunStatus, waitForJobs } from "../../mcp/tools/osa.ts";
 import type { OsaToolDeps } from "../../mcp/tools/osa.ts";
-import { defaultResume } from "./control.ts";
+import { labelFailure } from "../../dispatch/failure-kind.ts";
+import { InternalError } from "../../domain/errors.ts";
+import type { RawInvocationResult } from "../../domain/run.ts";
+import type { TextCall } from "../../ports/text-provider.ts";
+import { defaultResume, runForegroundCommand } from "./control.ts";
 
 const RUN_ID = "5e5e5e5e-5e5e-4e5e-8e5e-5e5e5e5e5e5e";
 
@@ -130,3 +134,47 @@ test("resume keeps the carry-on's checks: a spec file changed after the failure 
   assert.match(err.out.join(""), /spec_sha256 does not match|not.*spec the person was shown/);
   assert.deepEqual(t.dispatched, []);
 });
+
+test("the planner's model is gone when the spec is written: `resume` carries the run on once it is back, and no research topic is read again", async () => {
+  const repoDir = await tempGitRepo();
+  const runsDir = `${repoDir}/.osa/runs`;
+  const model = fakeModel({ prd: samplePrd({ risky: false }) }).call;
+  const gone = { value: true };
+  const purposes: string[] = [];
+  const textCall: TextCall = async (provider, req, purpose) => {
+    purposes.push(purpose);
+    if (!gone.value || purpose !== "spec") return model(provider, req, purpose);
+    const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: "There's an issue with the selected model (x). It may not exist or you may not have access to it." } as unknown as RawInvocationResult;
+    return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } };
+  };
+  const pipeline: Partial<OsaDeps> = {
+    config: OsaConfig.parse({}),
+    textCall,
+    research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
+    trimmer: { trimmer: new NoopTrimmer("noop"), note: null },
+    interactive: true,
+    io: { show: () => undefined, choose: () => Promise.resolve("cancel"), edit: () => Promise.resolve() },
+  };
+  const err = sink();
+  const first = runForegroundCommand({
+    repoDir, runId: RUN_ID, indexDir: `${repoDir}/.osa/index`, pid: process.pid, host: "h", pollIntervalMs: 50, err, now: () => new Date(),
+    notifyEnabled: () => Promise.resolve(false), notifier: () => Promise.resolve(), print: () => Promise.resolve(),
+    run: () => runOsaCommand({ prompt: "make a word counter", files: [], repoDir, yes: true, json: false, build: true }, { ...pipeline, runId: RUN_ID }),
+  });
+  await assert.rejects(first, /AI model this work was approved with is not available[\s\S]*carry the run on/);
+  const read = (): number => purposes.filter((p) => p.startsWith("research:")).length;
+  const before = read();
+  assert.ok(before > 0, "the research was paid for");
+
+  assert.equal(await defaultResume(repoDir, runsDir, RUN_ID, { acceptRisky: false }, err, { pipeline }), 1, "still gone");
+  assert.match(err.out.join(""), /carry the run on/);
+  gone.value = false;
+  const specs = purposes.filter((p) => p === "spec").length;
+  err.out.length = 0;
+  await defaultResume(repoDir, runsDir, RUN_ID, { acceptRisky: false }, err, { pipeline });
+  await waitForJobs();
+  assert.ok(purposes.filter((p) => p === "spec").length > specs, `the spec is written: ${err.out.join("")}`);
+  assert.match(await readFile(`${repoDir}/runs/${RUN_ID}/spec/PHASE_1_SPEC.md`, "utf8"), /Part A/);
+  assert.equal(read(), before, "no topic was read again");
+});
+

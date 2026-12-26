@@ -87,7 +87,7 @@ test("the run summary is written in plain language, committed, and mentions the 
   const repoDir = await tempGitRepo();
   const report = await runOsaCommand(opts(repoDir), deps(repoDir, []));
   const md = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
-  assert.match(md, /^# What Harnessify built/);
+  assert.match(md, /^# What KStack built/);
   assert.match(md, /### Stage 1[\s\S]*### Stage 2/);
   assert.match(md, /## How it was checked/);
   assert.equal(execFileSync("git", ["ls-files", report.summary_path as string], { cwd: repoDir }).toString().trim(), report.summary_path);
@@ -111,7 +111,7 @@ test("a phase that fails stops the build (non-zero exit), is reported plainly, a
   assert.equal(report.build?.ok, false);
   assert.notEqual(report.exit_code, ExitCode.OK);
   const md = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
-  assert.match(md, /^# What Harnessify got done before it stopped/);
+  assert.match(md, /^# What KStack got done before it stopped/);
   assert.match(md, /It did not finish/);
   assert.match(md, /### Stage 1 \(did not complete\)/);
 });

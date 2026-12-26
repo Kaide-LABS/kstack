@@ -44,6 +44,16 @@ export function inline(text: string): string {
   return lines(text).filter((l) => l !== "").join(" ");
 }
 
+/**
+ * A text of KStack's own that holds commands between backticks, with file names or commit subjects of others in it: the commands stay as they are, to be copied,
+ * and nothing else is alive. A backtick that belongs to a name can leave the pairs uneven; the whole text is a code block then.
+ */
+export function withCommands(text: string): string {
+  const parts = showHidden(withoutSecrets(text)).replace(/\s+/g, " ").trim().split("`");
+  if (parts.length % 2 === 0) return `\n${codeBlock(parts.join("`"))}`;
+  return parts.map((p, i) => (i % 2 === 1 ? `\`${p}\`` : `${/^\s/.test(p) ? " " : ""}${inline(p)}${/\s$/.test(p) && p.trim() !== "" ? " " : ""}`)).join("");
+}
+
 const bar = (rows: readonly string[]): string => rows.map((r) => (r === "" ? ">" : `> ${r}`)).join("\n");
 /** Two spaces keep a line break a line break. */
 const BREAK = "  ";
@@ -82,8 +92,9 @@ const SUMMARY_LABELS: readonly RegExp[] = [
   /^\*\*(Process level:)\*\*(.*)$/,
   /^\*\*(Light was not started:|Risk to confirm \(a light run, so approving this plan accepts it\):)\*\*(.*)$/,
   /^\*\*(Acknowledgement:)\*\*(.*)$/,
-  /^\*\*(Test command:)\*\*(.*)$/,
+  /^\*\*(Test command(?: KStack will run on this computer)?:)\*\*(.*)$/,
   /^\*\*(Test runner:)\*\*(.*)$/,
+  /^\*\*(Install command:)\*\*(.*)$/,
   /^\*\*(Risky assumptions \(\d+\):)\*\*()$/,
   /^\*\*(Assumed defaults \(\d+\):)\*\*()$/,
   /^\*\*(Research could not fully confirm:)\*\*()$/,

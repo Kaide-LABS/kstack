@@ -135,6 +135,28 @@ test("research.docsRequired=false lets a docs-less run proceed (explicit opt-out
   assert.equal(events.events.find((e) => e.event === "research_docs_checked")?.data["required"], false);
 });
 
+test("research.maxItems holds for a plan made before it covered documentation, and a stricter limit after a stop does not read again what is there", async () => {
+  const repoDir = await tempGitRepo();
+  const prd = { ...samplePrd(), researchPlan: { ...samplePrd().researchPlan, docsTargets: Array.from({ length: 12 }, (_, i) => `Library${String(i)}`) } };
+  const stage = async (maxItems: number) => {
+    const model = fakeModel();
+    const events = new MemoryEventSink();
+    const result = await runResearchStage({
+      repoDir, runId: "66666666-6666-4666-8666-666666666666", prd, config: OsaConfig.parse({ research: { maxItems } }), textCall: model.call, events,
+      http: { fetchFn, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {},
+    });
+    return { result, events, read: model.log.map((l) => l.purpose).filter((p) => p.startsWith("research:")) };
+  };
+  const first = await stage(3);
+  assert.deepEqual(first.read, ["research:docs-library0", "research:docs-library1", `research:${prd.researchPlan.items[0]?.slug as string}`]);
+  assert.match(first.result.limited ?? "", /^Research is limited to 3 of 14 planned topics/);
+  assert.ok(first.result.warnings.includes(first.result.limited as string), "the summary's warnings name it");
+  assert.equal(first.events.events.find((e) => e.event === "research_limited")?.data["planned"], 14);
+  const again = await stage(2);
+  assert.deepEqual(again.read, [], "nothing is read twice, and nothing new");
+  assert.equal(again.result.outcomes.filter((o) => o.status === "resumed").length, 3, "what was paid for is used");
+});
+
 test("resume: a second run skips every item whose JSON already validates (WS3.5)", async () => {
   const repoDir = await tempGitRepo();
   const first = fakeModel();

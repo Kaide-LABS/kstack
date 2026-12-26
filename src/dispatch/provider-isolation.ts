@@ -58,7 +58,7 @@ export function codexGlobalInstructionFiles(env: Readonly<Record<string, string 
 /** The one-sentence run warning for global instruction files (paths only, never contents), or null when there are none. Pure. */
 export function codexInstructionWarning(paths: readonly string[]): string | null {
   if (paths.length === 0) return null;
-  return `Codex will load a global instruction file from ${paths.join(" and ")} into its runs, so personal instructions may reach its agents. Harnessify has not changed this.`;
+  return `Codex will load a global instruction file from ${paths.join(" and ")} into its runs, so personal instructions may reach its agents. KStack has not changed this.`;
 }
 
 /** The run-start warnings about Codex's global instruction files, when codex-cli is one of the run's providers; otherwise none. */
@@ -120,7 +120,7 @@ async function writeSettingsFile(dir: string, json: string): Promise<string> {
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => undefined);
     if (!(await holdsJson())) {
-      throw new InternalError(`Harnessify could not write its Claude Code settings file ${file}: ${err instanceof Error ? err.message : String(err)}. Nothing was run.`, { file });
+      throw new InternalError(`KStack could not write its Claude Code settings file ${file}: ${err instanceof Error ? err.message : String(err)}. Nothing was run.`, { file });
     }
   }
   return file;
@@ -129,7 +129,7 @@ async function writeSettingsFile(dir: string, json: string): Promise<string> {
 /** Adds the `claudeMdExcludes` setting and switches auto-memory off. Refuses (rather than replaces) an invocation that already has `--settings`. */
 async function isolateClaude(inv: Invocation, env: Readonly<Record<string, string | undefined>>, where: IsolationLocations): Promise<Invocation> {
   if (inv.args.some((a) => a === "--settings" || a.startsWith("--settings="))) {
-    throw new InternalError("The claude-code invocation already carries --settings, so Harnessify cannot add its exclusion of the operator's personal memory files without replacing it. Nothing was run.", { args: inv.args });
+    throw new InternalError("The claude-code invocation already carries --settings, so KStack cannot add its exclusion of the operator's personal memory files without replacing it. Nothing was run.", { args: inv.args });
   }
   // `claude -p` runs the hooks of a project's .claude/settings.json without asking (code.claude.com/docs/en/headless). A text call, which `--tools` limits,
   // is made before the person approved the build too, so it runs none. Settings given here win over the project's; CLAUDE.md and skills still load.
@@ -185,7 +185,7 @@ export async function kiroPersonalConfigFiles(home: string): Promise<string[]> {
 /** The run warning for personal Kiro files (names only), or null when there are none. Pure. */
 export function kiroPersonalConfigWarning(names: readonly string[]): string | null {
   if (names.length === 0) return null;
-  return `Kiro CLI may load your personal files from ~/.kiro (${names.map((n) => `~/.kiro/${n}`).join(", ")}) into its runs, so personal instructions may reach its agents. Harnessify has not changed this; whether the steering folder is loaded is not verified.`;
+  return `Kiro CLI may load your personal files from ~/.kiro (${names.map((n) => `~/.kiro/${n}`).join(", ")}) into its runs, so personal instructions may reach its agents. KStack has not changed this; whether the steering folder is loaded is not verified.`;
 }
 
 /** The project's Kiro MCP config path when the folder has one, else null. Checks existence only. */
@@ -197,7 +197,7 @@ export function kiroProjectMcpFile(folder: string, exists: (path: string) => boo
 /** The run warning for a project's Kiro MCP config (its servers start automatically in headless mode), or null. Pure. */
 export function kiroMcpWarning(path: string | null): string | null {
   if (path === null) return null;
-  return `The project has ${path}. Kiro CLI starts the MCP servers listed there automatically, even without trusting the workspace; those servers are programs, and they run for every Kiro build turn in this folder. Harnessify has not changed this.`;
+  return `The project has ${path}. Kiro CLI starts the MCP servers listed there automatically, even without trusting the workspace; those servers are programs, and they run for every Kiro build turn in this folder. KStack has not changed this.`;
 }
 
 /** The Kiro warnings for a run, when kiro-cli is one of its providers; otherwise none. */

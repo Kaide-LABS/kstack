@@ -335,7 +335,7 @@ export class CbmEngine implements CodeSearchEngine {
   private async fallback(query: string, k: number, t0: number, why: string, problems: readonly string[], stale: readonly string[] = [], signals: EngineAnswer["signals"] = null): Promise<EngineAnswer> {
     const lex = await this.o.lexical.search(query, { k });
     const extra = problems.length > 0 ? ` (${problems.join("; ")})` : "";
-    return { engine: "lexical-fallback", hits: lex.hits, confidence: "low", abstained: true, reason: `${why} -- answered by Harnessify's local index instead; verify with grep.${extra}`, signals, stale, ms: Date.now() - t0 };
+    return { engine: "lexical-fallback", hits: lex.hits, confidence: "low", abstained: true, reason: `${why} -- answered by KStack's local index instead; verify with grep.${extra}`, signals, stale, ms: Date.now() - t0 };
   }
 
   async close(): Promise<void> {

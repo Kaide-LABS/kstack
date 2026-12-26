@@ -7,7 +7,7 @@
 import type { OsaError } from "../domain/errors.ts";
 import type { ActivityKind, NoProgressStop, ProcessStop, ProviderId, RawInvocationResult } from "../domain/run.ts";
 
-export type FailureKind = "timeout" | "stalled" | "ceiling" | "cli_missing" | "auth" | "network" | "rate_limit" | "malformed_output" | "nonzero_exit";
+export type FailureKind = "timeout" | "stalled" | "ceiling" | "cli_missing" | "auth" | "network" | "rate_limit" | "model_missing" | "malformed_output" | "nonzero_exit";
 
 /** `999 ms`, `42s`, `10m 0s`, `2h 0m 0s`: leading zero units are left out. */
 export function formatDuration(ms: number): string {
@@ -58,7 +58,7 @@ export function describeStop(stop: ProcessStop): string {
     stop.reason === "stall"
       ? `The build turn stalled: no sign of life for ${formatDuration(stop.stoppedAt - lastAt)} (stall window ${formatDuration(stop.stallMs)}${stop.idleChildMs !== undefined ? `; ${formatDuration(stop.idleChildMs)} while child processes were running but idle` : ""}), so it was stopped. `
       : `The build turn hit the hard ceiling of ${formatDuration(stop.ceilingMs)} (providers.turnTimeoutMs) and was stopped. `;
-  const held = stop.stallHeldBack === true ? " The check for running processes could not run, so Harnessify could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it." : "";
+  const held = stop.stallHeldBack === true ? " The check for running processes could not run, so KStack could not tell whether the turn was still working and did not declare a stall; only the hard ceiling stopped it." : "";
   const errors = stop.probeErrors.length > 0 ? ` Some activity checks could not run: ${stop.probeErrors.join("; ")}.` : "";
   const notes = stop.notes !== undefined && stop.notes.length > 0 ? ` Notes: ${stop.notes.join("; ")}.` : "";
   return `${head}${clause}${held}${errors}${notes}`;
@@ -99,6 +99,16 @@ const NETWORK_TEXT = [
   /\bstream (?:disconnected|closed|ended) before\b/i,
   /\bworkspace routing discovery failed\b|\bFalling back from WebSockets\b/i,
 ];
+// The tool says that the model it was told to use is not there for this account: Claude Code ("There's an issue with the selected model (x). It may not
+// exist or you may not have access to it."), an API's not_found_error for a model, Codex ("The model `x` does not exist", "is not supported when using
+// Codex with a ChatGPT account"). Read in stderr and the end of stdout of a run that did not succeed, after the other causes are ruled out.
+const MODEL_TEXT = [
+  /\bissue with the selected model\b/i,
+  /\bnot_found_error\b[^\n]{0,80}\bmodel: /i,
+  /\bmodel_not_found\b/i,
+  /[`'"][\w./:-]{1,80}[`'"] model is not supported\b/i,
+  /\bmodel [`'"][\w./:-]{1,80}[`'"] (?:does not exist|is not supported|is not available|not found)\b/i,
+];
 const RATE_TEXT = [
   /\b429\b[^\n]{0,60}\b(?:too many|rate|limit|requests|quota)\b/i,
   /\btoo many requests\b/i,
@@ -124,6 +134,27 @@ const LIMIT_MESSAGE_TEXT = [
   /\bmonthly usage limit has been reached\b/i,
 ];
 
+/** What the person can do something about, in fixed words, so that a stop can be told by them again ({@link toolTrouble}). */
+const FOR_THE_PERSON = {
+  cli_missing: "The AI tool isn't installed on this computer, or it could not be started.",
+  auth: "The AI provider isn't signed in on this computer, or its sign-in expired. Sign in with the provider's own app, then run again.",
+  network: "The AI provider could not be reached (a network drop or a provider-side outage). It usually clears within minutes.",
+  rate_limit: "The AI provider is limiting requests right now (a usage limit, or it is busy). Wait a while, then run again.",
+  model_missing: "The AI model this work was approved with is not available to your account (any more). The run stopped, and no other model took over the work. When the model is available again, carry the run on; to use another model, start a new run and name it.",
+} as const;
+
+/** Why an AI tool failed, with the tool's name, when a problem of the run holds one of these sentences; null for any other failure. Pure. */
+export function toolTrouble(problems: readonly string[]): string | null {
+  for (const problem of problems) {
+    for (const sentence of Object.values(FOR_THE_PERSON)) {
+      // A problem that quotes the sentence inside another one leaves its full stop out.
+      const at = problem.indexOf(sentence.slice(0, -1));
+      if (at !== -1) return `${/[a-z-]+: $/.exec(problem.slice(0, at))?.[0] ?? ""}${sentence}`;
+    }
+  }
+  return null;
+}
+
 /**
  * Classifies a failed provider process. Pure. `malformed` = the adapter judged an exit-0 reply unusable. `failedRun` = the adapter read a
  * finished run that did not succeed, though the process exited 0: its limit and sign-in words are then read as on a non-zero exit (stderr, and
@@ -137,18 +168,22 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
     if (raw.exitCode === null && raw.signal === null && !CLI_MISSING_TEXT.test(raw.stderr) && raw.stderr.trim() !== "") {
       return { kind: "nonzero_exit", plain: `The AI provider could not be started: ${raw.stderr.trim().slice(0, 160)}` };
     }
-    return { kind: "cli_missing", plain: "The AI tool isn't installed on this computer, or it could not be started." };
+    return { kind: "cli_missing", plain: FOR_THE_PERSON.cli_missing };
   }
   const failedRunTail = opts.failedRun === true ? `\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}` : "";
   if (AUTH_TEXT.some((re) => re.test(text + failedRunTail))) {
-    return { kind: "auth", plain: "The AI provider isn't signed in on this computer, or its sign-in expired. Sign in with the provider's own app, then run again." };
+    return { kind: "auth", plain: FOR_THE_PERSON.auth };
   }
   if (raw.exitCode !== 0 && NETWORK_TEXT.some((re) => re.test(text))) {
-    return { kind: "network", plain: "The AI provider could not be reached (a network drop or a provider-side outage). It usually clears within minutes." };
+    return { kind: "network", plain: FOR_THE_PERSON.network };
   }
   const limitText = raw.exitCode === 0 && opts.failedRun !== true ? raw.stderr : `${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`;
   if (RATE_TEXT.some((re) => re.test(text)) || LIMIT_MESSAGE_TEXT.some((re) => re.test(limitText))) {
-    return { kind: "rate_limit", plain: "The AI provider is limiting requests right now (a usage limit, or it is busy). Wait a while, then run again." };
+    return { kind: "rate_limit", plain: FOR_THE_PERSON.rate_limit };
+  }
+  // After sign-in, network and limits: a project's own output can say "model 'User' not found" when one of those is why the tool failed.
+  if ((raw.exitCode !== 0 || opts.failedRun === true) && MODEL_TEXT.some((re) => re.test(`${raw.stderr}\n${raw.stdout.slice(-LIMIT_STDOUT_TAIL)}`))) {
+    return { kind: "model_missing", plain: FOR_THE_PERSON.model_missing };
   }
   if (opts.malformed === true || (raw.exitCode === 0 && text.trim() !== "")) {
     return { kind: "malformed_output", plain: "The AI provider's reply wasn't in the expected form." };
