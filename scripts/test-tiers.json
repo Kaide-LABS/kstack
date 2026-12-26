@@ -1078,6 +1078,11 @@
       "seconds": 14.33,
       "reason": "measured"
     },
+    "src/osa/how-to-try.test.ts": {
+      "tier": "fast",
+      "seconds": 0.23,
+      "reason": "measured"
+    },
     "src/osa/injection-fixtures.test.ts": {
       "tier": "fast",
       "seconds": 0.13,

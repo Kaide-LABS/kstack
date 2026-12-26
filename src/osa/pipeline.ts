@@ -5,9 +5,10 @@
 // Every collaborator that touches the outside world (model calls, terminal, clock) is injected, so the
 // whole pipeline is testable with fakes and no provider CLI.
 
-import { aboutOwnWork, exampleOf } from "./for-a-person.ts";
+import { aboutOwnWork } from "./for-a-person.ts";
+import { howToTry } from "./how-to-try.ts";
 import { finalTests, type FinalTests } from "./tests-passed.ts";
-import { isRecordedTestCommand, recordNamedTestCommand } from "./spec-test-command.ts";
+import { isRecordedTestCommand, recordNamedTestCommand, specNamedTestCommand } from "./spec-test-command.ts";
 import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -501,7 +502,7 @@ async function reportTestCommandDrift(repoDir: string, pin: TestCommandPin, conf
 
 async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig, events: EventSink, named: string[] | null = null): Promise<TestCommandPin> {
   let resolution = await resolveTestCommand(repoDir, config);
-  if (resolution.status === "none" && named !== null) resolution = { status: "detected", argv: named, source: "spec", script: null };
+  if (named !== null) resolution = { status: "detected", argv: named, source: "spec", script: null };
   const pin = createPin(runId, resolution, config, new Date());
   await writePin(repoDir, pin);
   await events.emit("test_command_pinned", { status: pin.status, source: pin.source });
@@ -512,7 +513,8 @@ async function pinTestCommand(repoDir: string, runId: string, config: OsaConfig,
 async function loadSavedTestPin(repoDir: string, runId: string, warnings: string[], unreadable: { value: boolean }): Promise<TestCommandPin | null> {
   try {
     const pin = await readPin(repoDir, runId);
-    if (pin !== null && pin.source === "spec" && !(await isRecordedTestCommand(repoDir, runId, pin.argv))) {
+    // Whatever the saved file says about where its command comes from: once the spec named one, no other runs.
+    if (pin !== null && pin.argv !== null && (pin.source === "spec" || (await specNamedTestCommand(repoDir, runId))) && !(await isRecordedTestCommand(repoDir, runId, pin.argv))) {
       unreadable.value = true;
       warnings.push("The saved test command is no longer the one the spec named and you were shown, so it is not run and the tests are unverified.");
       return null;
@@ -2630,7 +2632,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     testLines,
     ...(tests !== undefined ? { tests } : {}),
     reviewLines,
-    howToTry: exampleOf(await readFile(repoRelToAbs(opts.repoDir, "README.md"), "utf8").catch(() => "")),
+    howToTry: completed ? await howToTry(opts.repoDir) : null,
     tokens: { total: runTokens.total, sessions: runTokens.sessions, thisSession: runTokens.thisSession, cap: config.providers.maxRunTokens ?? null },
     ...(testsMode === "legacy" ? { testsLegacy: true } : {}),
     lockedRiskyAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "risky").map((a) => a.text),
@@ -2817,6 +2819,7 @@ export function renderOsaRunReport(report: OsaRunReport): string {
   lines.push(head);
   if (end === "failed" || end === "gate") lines.push(`First problem: ${first ?? "none was recorded; see the summary"}`);
   if (end === "unverified") lines.push(`Tests: ${report.tests?.state === "failed" ? "did NOT pass" : "NOT verified"} (${report.tests?.reason ?? (report.tests?.state === "failed" ? "at least one test fails on the finished files" : "no test result was recorded for this run")}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
+  if (end === "finished" && report.tests?.skipped !== undefined) lines.push(`Tests: passed, but ${String(report.tests.skipped)} test(s) were skipped, so what they check is not tested.`);
   const next = nextCommandFor(report, end);
   if (next !== null && end !== "finished" && end !== "unverified") lines.push(`Next: ${next}`);
   if (end === "cancelled" && next !== null) lines.splice(1, 0, "Nothing further was started; work done so far is kept.");

@@ -65,8 +65,8 @@ export interface FakeScenario {
   readonly ownGit?: { readonly subject?: string; readonly dropsMark?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
-  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. `failing` and `no tests`: what its test file is like. */
-  readonly fresh?: true | "failing" | "no tests";
+  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. `no pytest`: the spec names a test program that is not installed. The others: what its test file is like. */
+  readonly fresh?: true | "failing" | "no tests" | "skipped" | "expected failure" | "no pytest";
   /** With `broad`: only the first question waits. */
   readonly oneQuestion?: boolean;
   /** AI tools that are not signed in, and model names that the tools do not know. */
@@ -83,6 +83,18 @@ const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
     "test_wordcount.py": "import pathlib\nimport tempfile\nimport unittest\n\nimport wordcount\n\n\nclass CountTest(unittest.TestCase):\n    def test_counts(self):\n        with tempfile.TemporaryDirectory() as d:\n            p = pathlib.Path(d, 'a.txt')\n            p.write_text('one two three', encoding='utf-8')\n            self.assertEqual(wordcount.count(p), 3)\n",
   },
 };
+
+function freshContent(kind: NonNullable<FakeScenario["fresh"]>, content: string): string {
+  if (kind === "failing") return content.replace("(p), 3)", "(p), 4)");
+  if (kind === "no tests") return content.replace("def test_counts", "def counts");
+  if (!content.includes("class CountTest")) return content;
+  if (kind === "skipped") return `${content}\n    @unittest.skip("later")\n    def test_dashes(self):\n        self.fail("later")\n\n    @unittest.skip("later")\n    def test_empty(self):\n        self.fail("later")\n`;
+  if (kind === "expected failure") return `${content}\n    @unittest.expectedFailure\n    def test_known_limit(self):\n        self.assertEqual(1, 2)\n`;
+  return content;
+}
+
+/** Python looks for a file of this name wherever it starts; this one takes pytest away, also where it is installed, so that Python itself says that it is missing. */
+const WITHOUT_PYTEST = "import os, sys\nsys.path[:] = [p for p in sys.path if not os.path.exists(os.path.join(p, 'pytest'))]\n";
 
 /** A pre-mortem reply with the finding of the first real build. */
 const FRESH_FINDINGS = JSON.stringify({ hypotheses: [{ claim: "when a script closes standard error the tool exits 120 instead of 1", severity: "medium", status: "confirmed", location: "wordcount.py:10", evidence: { command: "python3 wordcount.py missing.txt 2>&-", output: "exit 120" }, regression_test: null }], rechecks: [] });
@@ -232,7 +244,7 @@ class FakeWorld {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
       if (this.s.fresh !== undefined) {
         const files: FileRef[] = [];
-        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, this.s.fresh === "failing" ? content.replace("(p), 3)", "(p), 4)") : this.s.fresh === "no tests" ? content.replace("def test_counts", "def counts") : content, env));
+        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, freshContent(this.s.fresh, content), env));
         extra.push(...files.slice(1));
         written = files[0] as FileRef;
       } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
@@ -265,7 +277,12 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
   const fresh = s.fresh !== undefined;
-  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m unittest\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  if (s.fresh === "no pytest") {
+    const dir = mkdtempSync(join(tmpdir(), "kstack-acp-python-"));
+    writeFileSync(join(dir, "sitecustomize.py"), WITHOUT_PYTEST);
+    process.env["PYTHONPATH"] = dir;
+  }
+  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m ${s.fresh === "no pytest" ? "pytest" : "unittest"}\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;

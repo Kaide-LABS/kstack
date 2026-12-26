@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
+import type { HowToTry } from "./how-to-try.ts";
 import type { FinalTests } from "./tests-passed.ts";
 import { redactText } from "../util/redact.ts";
 
@@ -50,8 +51,8 @@ export interface RunSummaryInput {
   readonly testsLegacy?: boolean;
   /** Raw technical problems (paths, error text). Rendered ONLY in a clearly labelled section at the very end. */
   readonly technicalDetail?: readonly string[];
-  /** The command of the README's example that runs the project; null or absent when it shows none. */
-  readonly howToTry?: string | null;
+  /** How the person can try the project (how-to-try.ts); null or absent when it has no README. */
+  readonly howToTry?: HowToTry | null;
 }
 
 /** Renders the summary. Pure. */
@@ -68,7 +69,7 @@ export function renderRunSummary(i: RunSummaryInput): string {
     ...i.prd.tldr.map((l) => `- ${l}`),
     "",
     `${i.outcome === "finished" ? "It is in the project folder." : "What was built so far is in the project folder."}${
-      i.howToTry == null ? "" : ` To try it, run \`${i.howToTry.replaceAll("`", "'")}\` there.`
+      i.howToTry == null ? "" : i.howToTry.command === null ? " For how to try it, see its `README.md`." : ` To try it, run \`${i.howToTry.command}\` there${i.howToTry.yourFile === null ? "" : `, with a file of your own in place of \`${i.howToTry.yourFile}\``}.`
     }${i.tests === undefined ? "" : ` ${testsSentence(i.tests)}`}`,
   ];
   if (i.outcome === "stopped") {

@@ -47,3 +47,14 @@ test("a stop that protects the person's commits names them and says what to do, 
   assert.ok(text.includes(why), text);
   assert.doesNotMatch(text, /runDispatch|on purpose/);
 });
+
+test("the command to try it is one that works as it stands; else the README is named", async () => {
+  const webApp = "# To-do app\n\n## Start\n\n```sh\nnpm install\nnpm start\n```\n\n## Files\n\n```\nmy-app/\n  server.js\n```\n";
+  const text = await (await project(webApp)).finished();
+  assert.match(text, /see its `README\.md`/);
+  assert.doesNotMatch(text, /my-app|npm|open a terminal/);
+  const counter = await project("# Word counter\n\n```sh\npython3 wordcount.py notes.txt\n```\n");
+  await writeFile(join(counter.dir, "wordcount.py"), "");
+  assert.match(await counter.finished(), /```\npython3 wordcount\.py notes\.txt\n```\n\nPut the name of a file of your own in place of `notes\.txt`/);
+  assert.doesNotMatch(await (await project()).finished(), /README|open a terminal/);
+});

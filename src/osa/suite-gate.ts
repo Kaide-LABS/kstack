@@ -83,7 +83,7 @@ function notPassedVerdict(run: SuiteRunEntry, allRuns: readonly SuiteRunEntry[],
   return {
     kind: "not_passed",
     testedCommit: run.tested_commit,
-    result: run.result as "failed" | "timed_out" | "cancelled" | "could_not_start",
+    result: run.result as "failed" | "timed_out" | "cancelled",
     entryId: run.id,
     logPath: run.output_log,
     baseline: compared.label,
@@ -94,6 +94,8 @@ function notPassedVerdict(run: SuiteRunEntry, allRuns: readonly SuiteRunEntry[],
     note: run.note ?? null,
   };
 }
+
+const skippedIn = (run: SuiteRunEntry): { readonly skipped?: number } => (run.skipped_tests !== undefined ? { skipped: run.skipped_tests } : {});
 
 async function headOrNull(repoDir: string): Promise<string | null> {
   try {
@@ -169,6 +171,7 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
             reused: true,
             entryId: reusablePass.id,
             durationMs: reusablePass.duration_ms,
+            ...skippedIn(reusablePass),
           };
         }
         const reusableFail = [...phaseRuns]
@@ -202,9 +205,9 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
       if (run.result === "no_command") return { kind: "unverified", reason: "no_command" };
 
       await mirror(run, false);
-      await events.emit("test_suite_run", { kind: "phase", phase: gateInput.phase, result: run.result, duration_ms: run.duration_ms });
+      await events.emit("test_suite_run", { kind: "phase", phase: gateInput.phase, result: run.result, duration_ms: run.duration_ms, ...(run.skipped_tests !== undefined ? { skipped: run.skipped_tests } : {}) });
       if (run.result === "passed" && outcome.clean === true) cleanPassIds.add(run.id);
-      if (run.result !== "passed" && run.result !== "flaky" && run.result !== "no_tests") sessionNonPassIds.add(run.id);
+      if (run.result !== "passed" && run.result !== "flaky" && run.result !== "no_tests" && run.result !== "could_not_start") sessionNonPassIds.add(run.id);
       if (outcome.changedPaths > 0 && !changedPathsWarned) {
         changedPathsWarned = true;
         warnings.push(`The test command changed ${String(outcome.changedPaths)} file(s) outside .osa/ while it ran; they were left in place.`);
@@ -214,10 +217,11 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
       if (current !== null) await markStale(current, recorded);
 
       if (run.result === "passed" && run.tested_commit !== null) {
-        return { kind: "passed", testedCommit: run.tested_commit, reused: false, entryId: run.id, durationMs: run.duration_ms };
+        return { kind: "passed", testedCommit: run.tested_commit, reused: false, entryId: run.id, durationMs: run.duration_ms, ...skippedIn(run) };
       }
       if (run.result === "passed") return { kind: "unverified", reason: "store_unreadable" };
       if (run.result === "no_tests") return { kind: "unverified", reason: "no_tests" };
+      if (run.result === "could_not_start") return { kind: "unverified", reason: "could_not_start", ...(run.note !== undefined ? { note: run.note } : {}) };
       if (run.result === "flaky") {
         if (run.tested_commit === null) return { kind: "unverified", reason: "store_unreadable" };
         warnings.push(`Flaky tests in phase ${String(gateInput.phase)}: ${(run.flaky_tests ?? []).join(", ") || "(names not readable)"} failed once and passed when run again alone. They were not counted as a pass; the build carried on.`);

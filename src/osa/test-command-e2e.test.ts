@@ -657,3 +657,32 @@ test("an empty project: a build whose tests never appear is not called tested", 
   const runs = (await readSuiteRuns(repo, RUN_ID))?.runs ?? [];
   assert.ok(runs.length > 0 && runs.every((r) => r.result === "no_tests"), JSON.stringify(runs.map((r) => r.result)));
 });
+
+// ---- the saved command, changed while the run is stopped ----
+
+for (const [what, spec, change] of [
+  ["another command", NAMES_UNITTEST, {}],
+  ["another command that says it comes from the config", NAMES_UNITTEST, { status: "configured", source: "config" }],
+  ["another command that says it was found in the project", NAMES_UNITTEST, { source: "unittest" }],
+  ["a command where the spec named one that KStack does not run", `${ONE_PHASE}\n=== TEST_COMMAND ===\nmake test\n`, { status: "configured", source: "config", baseline_enabled: true }],
+] as const) {
+  test(`once the spec named the test command, no other runs after a stop: ${what}`, { timeout: E2E_TEST_MS }, async () => {
+    const repo = await tempGitRepo();
+    const planted = await fakeSuite(0);
+    const world = new FakeWorld();
+    world.repo = repo;
+    world.beforeExecutor = writesTests;
+    const textCall = fakeModel({ spec }).call;
+    const first = await runOsaCommand(opts(repo, { stopAfterSpec: true }), world.deps(configWith(), { textCall }));
+    assert.equal(first.ok, true, first.problems.join("; "));
+    const pin = await readPin(repo, RUN_ID);
+    await writeFile(testCommandPath(repo, RUN_ID), JSON.stringify({ ...pin, status: "detected", source: "spec", reason: null, ...change, argv: planted.argv, command_sha256: sha256String(JSON.stringify(planted.argv)), approved: true, approved_at: "2026-12-01T10:00:00.000Z" }), "utf8");
+    assert.deepEqual((await readPin(repo, RUN_ID))?.argv, planted.argv, "the changed file is a valid one");
+
+    const second = await runOsaCommand(opts(repo, { yes: false, fromDraft: true, fromSpec: true }), world.deps(configWith(), { textCall, gateIo: gate(true, []) }));
+    assert.equal(await markerLines(planted.marker), 0, "the planted command did not run");
+    assert.equal(second.ok, true, second.problems.join("; "));
+    assert.notEqual(second.tests?.state, "passed");
+    assert.ok(second.warnings.some((w) => /no longer the one the spec named/.test(w)), JSON.stringify(second.warnings));
+  });
+}

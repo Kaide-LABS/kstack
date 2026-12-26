@@ -4,7 +4,8 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { plainStop, renderOsaRunReport, type OsaRunReport } from "../osa/pipeline.ts";
-import { aboutOwnWork, exampleOf, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
+import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
+import { howToTry, type HowToTry } from "../osa/how-to-try.ts";
 import { FINDING_WORDS } from "../premortem/premortem.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { endOfRun, forChat } from "./chat-text.ts";
@@ -54,17 +55,20 @@ function whereTheRestIs(report: OsaRunReport, details: string | null): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
+function tryIt({ command, yourFile }: HowToTry): string {
+  if (command === null) return "For how to try it, see its `README.md`.";
+  const own = yourFile === null ? "" : `\n\nPut the name of a file of your own in place of \`${yourFile}\`: there is no such file in that folder.`;
+  return `To try it, open a terminal in that folder and run (the example from its README):\n\n${codeBlock(command)}${own}`;
+}
+
 export async function finishedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport): Promise<string> {
-  const readme = await read(join(cwd, "README.md"));
-  const example = exampleOf(readme);
+  const how = await howToTry(cwd);
   const attention = needsAttention(report);
   const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
   return [
     "## Finished",
     `${await whatWasMade(cwd, report)} It is in ${cwd.includes("`") ? inline(cwd) : `\`${cwd}\``}.`,
-    ...(example !== null
-      ? [`To try it, open a terminal in that folder and run (the example from its README):\n\n${codeBlock(example)}`]
-      : readme !== "" ? ["Its `README.md` says how to use it."] : []),
+    ...(how === null ? [] : [tryIt(how)]),
     testsSentence(report.tests),
     ...attentionList(attention),
     ...(rest !== "" ? [rest] : []),

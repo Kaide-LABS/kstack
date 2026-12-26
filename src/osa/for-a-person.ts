@@ -20,22 +20,12 @@ export function aboutOwnWork(kind: "note" | "stop", text: string): string | null
 
 /** Whether the finished project's tests passed, in one sentence. The only place that says it to the person. */
 export function testsSentence(tests: FinalTests | undefined): string {
-  if (tests?.state === "passed") return "Its tests passed: KStack ran them itself on the finished files.";
+  if (tests?.state === "passed") {
+    const skipped = tests.skipped ?? 0;
+    if (skipped === 0) return "Its tests passed: KStack ran them itself on the finished files.";
+    return `The tests that ran passed: KStack ran them itself on the finished files. **${skipped === 1 ? "1 test was skipped" : `${String(skipped)} tests were skipped`}**, so what ${skipped === 1 ? "it checks" : "they check"} is not tested.`;
+  }
   const why = tests?.reason == null ? "" : ` (${tests.reason})`;
   if (tests?.state === "failed") return `**Its tests did not pass**${why}, so do not rely on it yet.`;
   return `**KStack cannot say that its tests pass**${why}, so do not treat it as tested.`;
-}
-
-const INSTALLS = /^(?:(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|sudo|git|cd|source|export|mkdir|chmod|curl|wget)\b|python3? -m (?:pip|venv)\b)/;
-
-/** The first command of the README's example that runs the thing: not an install step. Null when the README shows none. */
-export function exampleOf(readme: string): string | null {
-  const blocks = [...readme.matchAll(/^```[ \t]*(\w*)[^\n]*\n([\s\S]*?)^```/gm)];
-  const headed = blocks.filter((m) => /^#{1,4}[^\n]*\b(?:use|using|usage|example|run|running|try|quick ?start)\b/im.test(readme.slice(0, m.index).split(/^(?=#{1,4} )/m).at(-1) ?? ""));
-  for (const [, language = "", body = ""] of [...headed, ...blocks]) {
-    if (!/^(?:|sh|bash|shell|console|text|cmd|powershell)$/i.test(language)) continue;
-    const command = body.split("\n").map((l) => l.trim().replace(/^\$ /, "")).find((l) => l !== "" && !l.startsWith("#") && !INSTALLS.test(l));
-    if (command !== undefined && command.length <= 200) return command;
-  }
-  return null;
 }

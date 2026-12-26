@@ -22,6 +22,7 @@ test("a new project: the final message says in plain words what was made, where,
     assert.ok(message.startsWith("## Finished"), end);
     assert.ok(message.includes(dir), "where it is");
     assert.match(message, /python3 wordcount\.py notes\.txt/, "the example of the README");
+    assert.match(message, /a file of your own in place of `notes\.txt`/, "that file is not there");
     assert.match(message, /tests passed/i);
     // The run id is part of the path of the run's folder; it is the one id that may stand there.
     assert.doesNotMatch(message.replaceAll(/runs\/[0-9a-f-]{36}/g, "runs/RUN"), /[0-9a-f]{12}|sha256|D3_BUILD|FINISHED OK|Harnessify/, "no ids, hashes or internal marks");
@@ -39,7 +40,9 @@ test("a new project: the final message says in plain words what was made, where,
   }
 });
 
-for (const [fresh, expected] of [["no tests", /^## Finished[\s\S]*\*\*KStack cannot say that its tests pass\*\* \(the test command ran, but its output shows no test that ran\)/], ["failing", /^## Stopped before the end\n\nThe project's tests did not pass for a finished stage/]] as const) {
+for (const [fresh, expected] of [["no tests", /^## Finished[\s\S]*\*\*KStack cannot say that its tests pass\*\* \(the test command ran, but its output shows no test that ran\)/], ["failing", /^## Stopped before the end\n\nThe project's tests did not pass for a finished stage/],
+  ["skipped", /^## Finished[\s\S]*The tests that ran passed: [^\n]*\*\*2 tests were skipped\*\*, so what they check is not tested/],
+  ["no pytest", /^## Finished[\s\S]*\*\*KStack cannot say that its tests pass\*\* \(`pytest`, which the test command needs, is not installed on this computer\)/]] as const) {
   test(`a new project whose test file is of the kind "${fresh}" is not called tested`, { timeout: TEST_MS }, async () => {
     const h = await startAgent({ fresh });
     try {
@@ -51,8 +54,22 @@ for (const [fresh, expected] of [["no tests", /^## Finished[\s\S]*\*\*KStack can
       if (process.env["KSTACK_SHOW"] !== undefined) await writeFile(`${process.env["KSTACK_SHOW"]}-${fresh.replace(" ", "-")}`, end);
       assert.match(message, expected);
       assert.doesNotMatch(message, /tests passed/i);
+      if (fresh === "skipped") assert.match(end, /Tests after phase 1: passed, 2 skipped\./);
+      if (fresh === "no pytest") assert.doesNotMatch(end, /fail|did not pass|Stopped/i);
     } finally {
       await h.stop();
     }
   });
 }
+
+test("a known limit written down as an expected failure does not stop the build, and the tests are said to pass", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ fresh: "expected failure" });
+  try {
+    const id = await h.open(await repo());
+    await say(h, id, "a small command line tool that counts the words in a text file and prints the total");
+    await go(h, id);
+    assert.match((await approve(h, id)).text, /## Finished[\s\S]*Its tests passed/);
+  } finally {
+    await h.stop();
+  }
+});

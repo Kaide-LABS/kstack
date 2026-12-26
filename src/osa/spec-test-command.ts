@@ -20,6 +20,11 @@ function insidePattern(word: string): boolean {
   return /^(?:\.\/)?[A-Za-z0-9_*][\w.*-]*(?:\/[\w.*-]+)*\/?$/.test(word) && !word.split("/").includes("..");
 }
 
+/** `node --test tests/` runs the folder as if it were a program and fails, so a folder is named by the test files in it (.js, .mjs, .cjs). */
+function filesOf(word: string): string {
+  return /\*|\.[cm]?[jt]s$/.test(word) ? word : `${word.replace(/\/$/, "")}/**/*.*js`;
+}
+
 function unittestArgs(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
@@ -48,7 +53,7 @@ export function parseNamedTestCommand(text: string): NamedTestCommand {
   } else if (program === "pytest") {
     if (pytestArgs(rest)) return { argv: [PYTHON, "-m", "pytest", ...rest] };
   } else if (program === "node") {
-    if (rest[0] === "--test" && rest.slice(1).every(insidePattern)) return { argv: ["node", ...rest] };
+    if (rest[0] === "--test" && rest.slice(1).every(insidePattern)) return { argv: ["node", "--test", ...rest.slice(1).map(filesOf)] };
   } else if (program === "go") {
     const args = rest.slice(1);
     if (rest[0] === "test" && args.includes("./...") && args.every((a) => a === "./..." || a === "-v")) return { argv: ["go", ...rest] };
@@ -67,17 +72,22 @@ export interface RecordedTestCommand {
   readonly refused: string | null;
 }
 
-/** Saves the command the spec named, when it is one KStack runs. A file left by an earlier attempt at this spec is removed first. */
+/** Saves the command the spec named, or that it named one KStack does not run (`argv` null). A file left by an earlier attempt at this spec is removed first. */
 export async function recordNamedTestCommand(repoDir: string, runId: string, named: string | undefined): Promise<RecordedTestCommand> {
   await rm(repoRelToAbs(repoDir, fileRel(runId)), { force: true });
   if (named === undefined) return { argv: null, refused: null };
   const parsed = parseNamedTestCommand(named);
+  await mkdir(repoRelToAbs(repoDir, `runs/${runId}/spec`), { recursive: true });
+  await writeFile(repoRelToAbs(repoDir, fileRel(runId)), `${JSON.stringify({ argv: "argv" in parsed ? parsed.argv : null })}\n`, "utf8");
   if ("reason" in parsed) {
     return { argv: null, refused: `**Test command:** the spec named \`${showHidden(named.replace(/\s+/g, " ").slice(0, 200))}\`, which KStack does not run: ${parsed.reason}. Tests will be reported as unverified.` };
   }
-  await mkdir(repoRelToAbs(repoDir, `runs/${runId}/spec`), { recursive: true });
-  await writeFile(repoRelToAbs(repoDir, fileRel(runId)), `${JSON.stringify({ argv: parsed.argv })}\n`, "utf8");
   return { argv: parsed.argv, refused: null };
+}
+
+/** Whether the spec of this run named a command. A file that cannot be read counts: something was named, and nobody can say what. */
+export async function specNamedTestCommand(repoDir: string, runId: string): Promise<boolean> {
+  return readFile(repoRelToAbs(repoDir, fileRel(runId)), "utf8").then(() => true, (err: unknown) => (err as { code?: unknown }).code !== "ENOENT");
 }
 
 /** For a saved pin of source `spec`: whether it still is exactly the command among the spec's files, and still one KStack runs. */

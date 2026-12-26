@@ -8,6 +8,17 @@ test("a named test command is taken only as a known runner in a plain form", () 
   }
 });
 
+test("a bare folder for node, which it would run as a program, becomes the test files in it, and stays so when read again", () => {
+  const argvOf = (text: string): readonly string[] => {
+    const named = parseNamedTestCommand(text);
+    return "argv" in named ? named.argv : [];
+  };
+  for (const [text, argv] of [["node --test tests/", ["node", "--test", "tests/**/*.*js"]], ["node --test ./src/test", ["node", "--test", "./src/test/**/*.*js"]], ["node --test test/*.test.js a.mjs", ["node", "--test", "test/*.test.js", "a.mjs"]]] as const) {
+    assert.deepEqual(argvOf(text), argv);
+    assert.deepEqual(argvOf(argv.join(" ")), argv);
+  }
+});
+
 test("a named test command with a shell, an install, a script or a way out of the project is refused", () => {
   for (const text of [
     "", "npm test", "yarn test", "make test", "sh run.sh", "bash -c pytest", "python3 test_words.py", "python3 -c 'import os'", "python3 -m pip install pytest",

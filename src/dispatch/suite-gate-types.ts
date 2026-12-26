@@ -9,7 +9,7 @@
 export type BaselineLabel = "pre_existing" | "new" | "cannot_compare" | "cannot_tell";
 
 export type SuiteVerdict =
-  | { readonly kind: "passed"; readonly testedCommit: string; readonly reused: boolean; readonly entryId: string; readonly durationMs: number | null }
+  | { readonly kind: "passed"; readonly testedCommit: string; readonly reused: boolean; readonly entryId: string; readonly durationMs: number | null; /** Tests the runner skipped; absent when none. */ readonly skipped?: number }
   | {
       /** The suite failed, and the failed tests alone passed when run again. Not a pass: the build carries on with a warning naming these tests. */
       readonly kind: "flaky";
@@ -21,7 +21,7 @@ export type SuiteVerdict =
   | {
       readonly kind: "not_passed";
       readonly testedCommit: string | null;
-      readonly result: "failed" | "timed_out" | "cancelled" | "could_not_start";
+      readonly result: "failed" | "timed_out" | "cancelled";
       readonly entryId: string;
       readonly logPath: string | null;
       readonly baseline: BaselineLabel;
@@ -36,7 +36,14 @@ export type SuiteVerdict =
       /** A plain-language note about the run (for a GitHub Actions run: the failed jobs, or why the tests are unverified); null for a local run. */
       readonly note?: string | null;
     }
-  | { readonly kind: "unverified"; readonly reason: "no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout" | "no_tests" };
+  | {
+      /** Nobody can say whether the tests pass. Never a failure, and never a reason to stop a build. `note`: what exactly stood in the way, for `could_not_start`. */
+      readonly kind: "unverified";
+      readonly reason: UnverifiedReason;
+      readonly note?: string;
+    };
+
+export type UnverifiedReason = "no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout" | "no_tests" | "could_not_start";
 
 export interface SuiteGateInput {
   readonly phase: number;

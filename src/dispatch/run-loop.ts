@@ -40,7 +40,7 @@ import type { TurnSession } from "../domain/session.ts";
 import { newSessionId } from "../domain/session.ts";
 import type { TurnLedgerEntry, TurnState } from "./turn-ledger.ts";
 import { readTurnLedger, upsertTurnLedgerEntry } from "./turn-ledger.ts";
-import type { PhaseSuiteGate, SuiteVerdict } from "./suite-gate-types.ts";
+import type { PhaseSuiteGate, SuiteVerdict, UnverifiedReason } from "./suite-gate-types.ts";
 import type { Lease, ProviderHealth, Scheduler } from "./scheduler.ts";
 import { FALLBACK_KINDS } from "./scheduler.ts";
 import { buildTakeoverNote, takeoverFacts } from "./takeover-note.ts";
@@ -127,16 +127,23 @@ export interface RunTests {
   readonly state: "passed" | "flaky" | "unverified" | "not_passed";
   readonly commit: string | null;
   readonly reason: string | null;
+  /** Tests the runner skipped in a run that passed. Absent when there were none. */
+  readonly skipped?: number;
 }
 
-export const UNVERIFIED_SENTENCES: Record<"no_command" | "unknown_command" | "not_approved" | "store_unreadable" | "queue_timeout" | "no_tests", string> = {
+export const UNVERIFIED_SENTENCES: Record<UnverifiedReason, string> = {
   no_command: "no test command is configured or detected for this run",
   unknown_command: "the project's test command could not be identified",
   not_approved: "the test command was not approved",
   store_unreadable: "KStack could not read its own record of the test runs",
   queue_timeout: "the tests were not run: another test run held the shared test queue too long",
   no_tests: "the test command ran, but its output shows no test that ran",
+  could_not_start: "the test command could not be started on this computer",
 };
+
+export function unverifiedSentence(verdict: Extract<SuiteVerdict, { kind: "unverified" }>): string {
+  return verdict.note ?? UNVERIFIED_SENTENCES[verdict.reason];
+}
 
 const BASELINE_WORDS = { pre_existing: "pre-existing", new: "new", cannot_compare: "could not compare", cannot_tell: "cannot tell" } as const;
 
@@ -145,7 +152,7 @@ type GateVerdictOtherThanFailure = Exclude<SuiteVerdict, { kind: "not_passed" }>
 function suiteReviewFor(verdict: GateVerdictOtherThanFailure): SuiteReview {
   if (verdict.kind === "passed") return { kind: "passed", commit: verdict.testedCommit, durationMs: verdict.durationMs };
   if (verdict.kind === "flaky") return { kind: "flaky", commit: verdict.testedCommit, flakyTests: verdict.flakyTests };
-  return { kind: "unverified", reason: UNVERIFIED_SENTENCES[verdict.reason] };
+  return { kind: "unverified", reason: unverifiedSentence(verdict) };
 }
 
 /** What the reviewer is told about a suite that did not pass (SS1): which tests, how they compare with the baseline, and what the re-run did. */
@@ -161,15 +168,15 @@ function failedSuiteReview(verdict: Extract<SuiteVerdict, { kind: "not_passed" }
   };
 }
 
-/** A failed or timed-out suite still goes to the reviewer; a cancelled one or one that never started does not (there is nothing to tell the reviewer). */
+/** A failed or timed-out suite still goes to the reviewer; a cancelled one does not (there is nothing to tell the reviewer). */
 function reviewableFailure(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>): boolean {
   return verdict.result === "failed" || verdict.result === "timed_out";
 }
 
 function testsFor(verdict: GateVerdictOtherThanFailure): RunTests {
-  if (verdict.kind === "passed") return { state: "passed", commit: verdict.testedCommit, reason: null };
+  if (verdict.kind === "passed") return { state: "passed", commit: verdict.testedCommit, reason: null, ...(verdict.skipped !== undefined ? { skipped: verdict.skipped } : {}) };
   if (verdict.kind === "flaky") return { state: "flaky", commit: verdict.testedCommit, reason: `flaky: ${verdict.flakyTests.join(", ") || "tests not named"}` };
-  return { state: "unverified", commit: null, reason: UNVERIFIED_SENTENCES[verdict.reason] };
+  return { state: "unverified", commit: null, reason: unverifiedSentence(verdict) };
 }
 
 function notPassedTests(verdict: Extract<SuiteVerdict, { kind: "not_passed" }>): RunTests {
