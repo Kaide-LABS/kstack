@@ -43,6 +43,11 @@
       "seconds": 90,
       "reason": "measured"
     },
+    "src/acp/chat-repair.test.ts": {
+      "tier": "slow",
+      "seconds": 90,
+      "reason": "measured"
+    },
     "src/acp/chat-text.test.ts": {
       "tier": "fast",
       "seconds": 0.3,

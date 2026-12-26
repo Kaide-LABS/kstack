@@ -108,7 +108,7 @@ test("attached files must be real files inside the session folder", async () => 
     outside.push("link.txt");
   }
   for (const p of outside) await assert.rejects(fileInSession(dir, p), PromptProblem, p);
-  assert.deepEqual(await parsePrompt([{ type: "text", text: "build it" }, { type: "resource_link", name: "a", uri: pathToFileURL(join(dir, "docs", "a b.md")).href }, { type: "text", text: "<runtime_info>x</runtime_info>" }], dir), { text: "build it", files: ["docs/a b.md"] });
+  assert.deepEqual(await parsePrompt([{ type: "text", text: "build it" }, { type: "resource_link", name: "a", uri: pathToFileURL(join(dir, "docs", "a b.md")).href }, { type: "text", text: "<runtime_info>x</runtime_info>" }], dir), { text: "build it", files: ["docs/a b.md"], typed: true });
   await assert.rejects(parsePrompt([{ type: "image", data: "", mimeType: "image/png" }], dir), PromptProblem);
 });
 

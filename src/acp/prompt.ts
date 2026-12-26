@@ -21,7 +21,12 @@ export interface ParsedPrompt {
   readonly text: string;
   /** Files the client attached by link: session-relative, forward slashes, each checked to be a real file inside the session folder. */
   readonly files: readonly string[];
+  /** False when the app marked the message as one no person typed: it may ask for a plan, and can never say go, approve or continue. */
+  readonly typed: boolean;
 }
+
+/** The line T3 Code puts, with an empty line after it, before a message that no person typed: sent through its tools, by another agent or by a scheduled task. */
+const NOT_TYPED_MARK = /^\s*\[T3 Code:[^\n]*\bnot (?:from )?the user\b[^\n]*\](?:[ \t\r]*\n|\s*$)/;
 
 const ENVELOPE = /^<([a-z0-9_]*instructions)>[\s\S]*?<\/\1>\s*<user_request>([\s\S]*)<\/user_request>\s*$/;
 
@@ -70,15 +75,26 @@ export async function fileInSession(sessionDir: string, uriOrPath: string): Prom
 export async function parsePrompt(blocks: readonly ContentBlock[], sessionDir: string): Promise<ParsedPrompt> {
   const texts: string[] = [];
   const files: string[] = [];
+  let typed = true;
+  const unmarked = (text: string): string => {
+    let out = text;
+    while (NOT_TYPED_MARK.test(out)) {
+      typed = false;
+      out = out.replace(NOT_TYPED_MARK, "");
+    }
+    return out;
+  };
   for (const b of blocks) {
     if (b.type === "text") {
-      const t = personText(b.text);
-      if (t !== null && t !== "") texts.push(t);
+      // The mark may stand before what the app wraps a message in, or inside it.
+      const t = personText(unmarked(b.text));
+      const own = t === null ? "" : unmarked(t).trim();
+      if (own !== "") texts.push(own);
     } else if (b.type === "resource_link") files.push(await fileInSession(sessionDir, b.uri));
     else if (b.type === "resource") files.push(await fileInSession(sessionDir, b.resource.uri));
     else throw new PromptProblem(`KStack cannot read ${b.type} attachments, so nothing was started. Describe it in words instead.`);
   }
-  return { text: texts.join("\n\n"), files: [...new Set(files)] };
+  return { text: texts.join("\n\n"), files: [...new Set(files)], typed };
 }
 
 // ---- replies ---------------------------------------------------------------------------------------------------------------------
@@ -99,6 +115,8 @@ const APPROVE = new RegExp(`^${LEAD}approved?(?: it)?(?: and (?:build|start|go))
 const CONTINUE_RISKS = new RegExp(`^continue ${RISKS}$`);
 const GO = new RegExp(`^${LEAD}(?:go|go ahead|go on|go for it|start|let's go|lets go|yes|y|continue|do it|proceed)(?: (?:please|now|then|ahead|go|thanks|thank you))*$`);
 const GO_CODE = new RegExp(`^${LEAD}(?:go|go ahead|start) ([0-9a-f]{${String(CODE_LENGTH)}})$`);
+/** A "yes" and nothing but politeness, which can be the answer to a question as well. */
+const BARE_YES = /^(?:(?:ok|okay) )*(?:yes|y)(?: (?:please|thanks|thank you))*$/;
 const NEW_CODE = new RegExp(`^new ([0-9a-f]{${String(CODE_LENGTH)}})$`);
 
 /**
@@ -193,7 +211,7 @@ export function isReplyWord(text: string): boolean {
 }
 
 export type PlanReply =
-  /** `code` is null for plain words. `bareYes`: the message is just "yes", which can also be the answer to a question. */
+  /** `code` is null for plain words. `bareYes`: the message is just "yes" (or "yes please"), which can also be the answer to a question. */
   | { readonly kind: "go"; readonly code: string | null; readonly bareYes: boolean }
   /** An approval, or `rewrite`, where there is only a plan and no spec yet. */
   | { readonly kind: "too_early" }
@@ -211,7 +229,7 @@ export function parsePlanReply(text: string, questions: readonly string[]): Plan
   const k = keyword(text);
   const words = spoken(text);
   const go = GO_CODE.exec(words);
-  if (go !== null || GO.test(words)) return { kind: "go", code: go?.[1] ?? null, bareYes: words === "yes" || words === "y" };
+  if (go !== null || GO.test(words)) return { kind: "go", code: go?.[1] ?? null, bareYes: BARE_YES.test(words) };
   if (REJECT.has(k)) return { kind: "cancel" };
   const gate = parseGateReply(text).kind;
   if (gate === "approve" || gate === "example" || parseContinue(text) !== null || isRewrite(text)) return { kind: "too_early" };

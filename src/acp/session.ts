@@ -23,8 +23,8 @@ import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
-import type { OsaToolDeps, PlanOutput, ResolvedSeats, StatusOutput } from "../mcp/tools/osa.ts";
-import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
+import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/tools/osa.ts";
+import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { renderOsaRunReport } from "../osa/pipeline.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
@@ -36,7 +36,9 @@ import { withoutMarks } from "../util/hidden-meaning.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { runPreflight } from "../verify/preflight.ts";
-import { healthyProviders, liveProbe, seatKey } from "../osa/seats.ts";
+import { healthyProviders, liveProbe } from "../osa/seats.ts";
+import { classifyModel } from "../adapters/model-classes.ts";
+import { describeIndependence, independenceOf } from "../domain/independence.ts";
 import { hasChoice, writeChosenRoles } from "../osa/chosen-roles.ts";
 import type { ChosenRoles } from "../osa/chosen-roles.ts";
 import { checkClaudeSettings } from "../util/claude-settings.ts";
@@ -101,6 +103,8 @@ const howToApprove = (risky: boolean): string =>
 const tooEarly = (what: "plan" | "spec", again: string): string => `Nothing was started: that came at the same moment as the ${what}. Saying \`${again}\` again in a few seconds is enough.`;
 const UNCLEAR_MODELS = "Which model should do which job? Say it like `haiku builds, opus reviews`, or `sonnet 5.5 for planning`. Nothing was started, and nothing changed.";
 const ROLE_VERBS: Readonly<Record<ChatRole, string>> = { planner: "plans and writes the spec", builder: "builds", reviewer: "reviews", researcher: "researches", crossChecker: "checks the research" };
+const ROLE_NOUNS: Readonly<Record<ChatRole, string>> = { planner: "a planner", builder: "a builder", reviewer: "a reviewer", researcher: "a researcher", crossChecker: "a cross-checker" };
+const NOT_TYPED = "Nothing was started: that was not typed by you in this chat (T3 Code marked it as sent for someone else). Please type it yourself.";
 const CHANGED_SPEC = "The spec files are not the ones KStack wrote and summarised: they were changed, or cannot be read. So this spec cannot be approved, and nothing was built. Undo the change in the files and reply `continue` to see the summary again, or reply `reject`. After `reject`, `continue` writes the spec again (this uses your AI tools), and `new: ...` asks for something else.";
 const NEXT_AFTER_STOP = "Reply `continue` to carry this run on, or start your message with `new:` to leave it and ask for something else.";
 const NOT_SURE = "KStack told the AI tools to stop, but could not check that every program they had started has ended. One may still run and use credits: look at your computer's list of running programs.";
@@ -119,16 +123,26 @@ const YES_OR_NO = /^\s*(?:is|are|am|was|were|do|does|did|may|might|can|could|sho
 /** A go-ahead at the end of a change or an answer. */
 const AND_GO = /(?:\s*[,.;!]|\s+and|\s+then)\s*(?:(?:ok|okay|yes)[, ]+)?(?:go|go ahead|start|let'?s go)[.!\s]*$/i;
 
-/** "**Who does what:** ...", from the roles a run recorded and what was chosen since. */
-function whoLine(roles: Readonly<Record<string, string | null>> | null, chosen: ChosenRoles): string {
-  const shown: ChatRole[] = ["planner", "builder", "reviewer", ...(["researcher", "crossChecker"] as const).filter((r) => chosen[r] !== undefined)];
+/** Whether a message says go, approve, continue or rewrite, alone or with who does what: what only a person may say. */
+function decides(text: string): boolean {
+  const rest = readRoleWords(text).rest.trim();
+  if (rest === "") return false;
+  const gate = parseGateReply(rest).kind;
+  return gate === "approve" || gate === "example" || ["go", "too_early"].includes(parsePlanReply(rest, []).kind) || parseContinue(rest) !== null;
+}
+
+/**
+ * "**Who does what:** ...", from the roles the work will use (rolesAhead, or the plan's own). `specDone`: the plan, the research and the spec are written, so only
+ * the jobs of the build are listed. `named`: the roles said in the chat, which decide whether the research's two jobs are listed.
+ */
+function whoLine(roles: Readonly<Record<string, string | null>> | null, named: ChosenRoles, specDone: boolean): string {
+  if (roles === null) return "**Who does what** is decided when the work starts.";
+  const shown: ChatRole[] = ["planner", "builder", "reviewer", ...(specDone ? [] : (["researcher", "crossChecker"] as const).filter((r) => named[r] !== undefined))];
   const parts = shown.flatMap((r) => {
-    const c = chosen[r];
-    const who = c !== undefined ? seatKey(c) : (roles?.[r] ?? null);
-    return who === null ? [] : [`${inline(who.replace(/^([^(]+)$/, "$1 (its default model)"))} ${ROLE_VERBS[r]}`];
+    const who = roles[r] ?? null;
+    return who === null ? [] : [`${inline(who.replace(/^([^(]+)$/, "$1 (its default model)"))} ${specDone && r === "planner" ? "writes the build's summaries" : ROLE_VERBS[r]}`];
   });
-  if (!hasChoice(chosen) && roles === null) return "**Who does what** is decided when the work starts.";
-  return `**Who does what:** ${parts.join(" · ")}.`;
+  return specDone ? `**Who does what from here:** ${parts.join(" · ")}. The plan, the research and the spec are already done.` : `**Who does what:** ${parts.join(" · ")}.`;
 }
 
 /** What an approval is bound to: the run, its spec files, and the summary and risks shown with them. Its first characters are the code to repeat. Pure. */
@@ -220,6 +234,8 @@ export class AcpSession {
 
   private async answer(turn: Turn, p: ParsedPrompt): Promise<Reply> {
     if (p.text === "") throw new PromptProblem("There was no text in that message, so nothing was started. Tell KStack what you want built.");
+    // However late it comes: a message the app marked as not typed can ask for a plan, and decides nothing.
+    if (!p.typed && decides(p.text)) return this.note(NOT_TYPED);
     const runId = this.record.run_id;
     if (runId === null) return parseNewCode(p.text) !== null ? this.newByCode(turn, parseNewCode(p.text) as string, p.files) : this.newRequest(turn, p);
 
@@ -255,10 +271,11 @@ export class AcpSession {
       if (built) return this.note("Nothing was started: this build has begun, and it keeps who does what. Say `continue` alone to carry it on.");
       const problem = await this.modelProblem(turn, w);
       if (problem !== null) return this.note(problem);
-      await this.choose(w.roles);
+      const specDone = status.spec_sha256 !== null;
+      const told = await this.choose(w.roles, specDone, false);
       carryOn = parseContinue(w.rest);
-      if (carryOn === null) return this.note(`${await this.whoNow()} Say \`continue\` to carry the run on.`);
-      await this.say(await this.whoNow());
+      if (carryOn === null) return this.note(`${await this.whoNow(specDone)}${told} Say \`continue\` to carry the run on.`);
+      await this.say(`${await this.whoNow(specDone)}${told}`);
     }
     const hadBuild = built || this.record.approved_spec_sha256 !== null;
     const code = parseNewCode(p.text);
@@ -297,7 +314,7 @@ export class AcpSession {
     let code: string;
     do code = randomUUID().slice(0, CODE_LENGTH);
     while (this.offers.has(code));
-    this.offers.set(code, { text: p.text.replace(NEW, ""), files: p.files });
+    this.offers.set(code, { text: p.text.replace(NEW, ""), files: p.files, typed: p.typed });
     const [oldest] = this.offers.keys();
     if (this.offers.size > MAX_OFFERS && oldest !== undefined) this.offers.delete(oldest);
     return code;
@@ -346,17 +363,41 @@ export class AcpSession {
     return null;
   }
 
-  /** Keeps what was said about who does what, for this run. */
-  private async choose(roles: ChatRoles): Promise<void> {
-    const chosen: ChosenRoles = { ...this.record.chosen_roles, ...roles };
+  /**
+   * Keeps what was said about who does what, for the jobs still to be done, and returns what the person must be told about the others. `specDone`: the plan, the
+   * research and the spec are written. `rewritable`: `rewrite` can have the spec written, and the research checked, once more.
+   */
+  private async choose(roles: ChatRoles, specDone: boolean, rewritable: boolean): Promise<string> {
+    const named = CHAT_ROLES.filter((r) => roles[r] !== undefined);
+    const done = specDone ? named.filter((r) => r === "researcher" || (r === "crossChecker" && !rewritable)) : [];
+    const chosen: ChosenRoles = { ...this.record.chosen_roles };
+    for (const r of named) if (!done.includes(r)) chosen[r] = roles[r];
     await this.save({ chosen_roles: chosen });
-    if (this.record.run_id !== null) await writeChosenRoles(this.cwd, this.record.run_id, chosen);
+    const runId = this.record.run_id;
+    if (runId !== null) await writeChosenRoles(this.cwd, runId, chosen);
+    const told: string[] = [];
+    if (done.length > 0) told.push(`The plan, the research and the spec are already done, so naming ${done.map((r) => ROLE_NOUNS[r]).join(" and ")} has no effect on this run.`);
+    if (specDone && named.includes("planner")) told.push("The plan and the spec are already written: the planner you named writes only the build's summaries.");
+    if (specDone && named.includes("crossChecker") && rewritable) told.push("The cross-checker you named is used if you reply `rewrite`.");
+    if (specDone && (done.length > 0 || named.includes("planner"))) told.push("To have finished jobs done again, send your request again, starting with `new:` and naming every model you want.");
+    if (!specDone) {
+      if (named.includes("planner")) told.push("The plan above is already written: the planner you named writes the spec.");
+      // A role with no seat is a job this setup does not do.
+      const ahead = runId === null ? null : await this.ahead();
+      const config = this.deps.pipeline?.config ?? (await loadOsaConfig(this.cwd)).config;
+      const idle = named.filter((r) => (r === "researcher" || r === "crossChecker") && ((ahead !== null && ahead.roles[r] === null) || (r === "crossChecker" && !config.research.crossProviderCheck)));
+      if (idle.length > 0) told.push(`This setup has no such job, so naming ${idle.map((r) => ROLE_NOUNS[r]).join(" and ")} has no effect.`);
+    }
+    return told.length === 0 ? "" : `\n\n${told.join(" ")}\n\n`;
   }
 
-  /** One line with who does what from here on: the seats the run has, with what was chosen since. */
-  private async whoNow(): Promise<string> {
-    const roles = this.record.run_id === null ? null : ((await readResolvedSeats(this.cwd, this.record.run_id))?.roles ?? null);
-    return whoLine(roles, this.record.chosen_roles);
+  private ahead(): Promise<RolesAhead | null> {
+    return rolesAhead(this.cwd, this.record.run_id as string, this.deps);
+  }
+
+  /** One line with who does what from here on. */
+  private async whoNow(specDone: boolean): Promise<string> {
+    return whoLine((await this.ahead())?.roles ?? null, this.record.chosen_roles, specDone);
   }
 
   /** A file came with a reply that starts work. That work would not read it, so the person decides again, knowing that. */
@@ -391,12 +432,12 @@ export class AcpSession {
     const problem = await this.modelProblem(turn, w);
     if (problem !== null) return this.note(problem);
     const named = w.taken.length > 0;
-    if (named) await this.choose(w.roles);
+    const told = named ? await this.choose(w.roles, false, false) : "";
     const text = w.rest;
-    if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow()} Nothing was started yet. ${howPlan(startable)}`);
+    if (named && text === "") return p.files.length > 0 ? this.unusedFile(p.files, "who does what") : this.note(`${await this.whoNow(false)}${told} Nothing was started yet. ${howPlan(startable)}`);
     const reply = parsePlanReply(text, this.record.questions);
     const files = [...new Set([...this.record.files, ...p.files])];
-    const who = named ? `${await this.whoNow()}\n\n` : "";
+    const who = named ? `${await this.whoNow(false)}${told.trimEnd()}\n\n` : "";
     switch (reply.kind) {
       case "go": {
         if (this.record.plan_code === null) return this.note(`Nothing was started: this plan was not shown whole. ${howPlan(false)}`);
@@ -452,9 +493,10 @@ export class AcpSession {
     // None of these needs a decision: they share one paragraph, each of them whole.
     if (plan.safe_assumptions.length > 0) L.push(`**Other assumptions:**\n${quote(plan.safe_assumptions.map((a) => a.replace(/\s+/g, " ").trim()).join(" · "))}`);
     if (plan.warnings.length > 0) L.push(`**Warnings:**\n${quoteList(plan.warnings)}`);
-    L.push(await this.costNotes(plan.seats, "Research and the spec usually take 15 to 20 minutes."));
+    L.push(await this.costNotes(whoLine(plan.seats?.roles ?? null, this.record.chosen_roles, false), "Research and the spec usually take 15 to 20 minutes."));
     if (words !== null && words.taken.length > 0) L.push(`Read as who does what, so not part of what is built: ${words.taken.map((t) => `\`${inline(t)}\``).join(", ")}. If it belongs to what you want built, put it in quotes.`);
-    if (words !== null && words.unclear.length > 0) L.push(`You may have meant to name a model in ${words.unclear.map((t) => `\`${inline(t)}\``).join(", ")}. KStack changed nothing for it; who does what is in the line above. To change it, say for example \`haiku builds\`.`);
+    const doubted = words === null ? [] : [...words.unclear, ...words.kept];
+    if (doubted.length > 0) L.push(`You may have meant to name a model in ${doubted.map((t) => `\`${inline(t)}\``).join(", ")}. KStack changed nothing for it; who does what is in the line above. To change it, say for example \`haiku builds\`.`);
     if (plan.recommended_questions.length > 0) {
       L.push(`## Questions\nAnswering now avoids paying for research and a spec that go the wrong way.\n${quoteList(plan.recommended_questions.map((q) => `${q.question}\nSuggested answer: ${q.default}`), true)}`);
       L.push(`${plan.recommended_questions.length === 1 ? "Reply with your answer" : "Reply with one line per answer, like `1: your answer`"}; what you leave out keeps its suggested answer. ${howPlan(startable)}`);
@@ -464,10 +506,10 @@ export class AcpSession {
     return L.join("\n\n");
   }
 
-  private async costNotes(seats: ResolvedSeats | null, time: string): Promise<string> {
+  private async costNotes(who: string, time: string): Promise<string> {
     const cap = (this.deps.pipeline?.config ?? (await loadOsaConfig(this.cwd)).config).providers.maxRunTokens;
     const limit = cap === undefined ? "No token limit is set (`providers.maxRunTokens` sets one)." : `The run stops at ${String(cap)} tokens (\`providers.maxRunTokens\`).`;
-    return `${whoLine(seats?.roles ?? null, {})}\n${time} Your own AI subscriptions or credits pay; KStack cannot tell the price in advance. ${limit}`;
+    return `${who}\n${time} Your own AI subscriptions or credits pay; KStack cannot tell the price in advance. ${limit}`;
   }
 
   // ---- research and the spec ----
@@ -529,14 +571,18 @@ export class AcpSession {
     const notes = (at < 0 ? [status.message] : [status.message.slice(0, at), status.message.slice(at + text.length)]).map(forChat).filter((t) => t !== "");
     const title = "## Ready to build?";
     const risky = status.risky_assumptions.length > 0;
-    const L = [title, "This is the whole summary of the spec. What is in a quote bar comes from the plan and the spec, which AI tools wrote; KStack itself speaks only outside of it.", quoteSummary(summary[0] === title ? summary.slice(summary[1] === "" ? 2 : 1) : summary)];
+    const ahead = await this.ahead();
+    const review = ahead?.review ?? null;
+    // The summary's line about the review was written with the spec. After roles were named since, it says what the build will do now.
+    const current = review === null || !hasChoice(this.record.chosen_roles) ? summary : summary.map((l) => (l.startsWith("**Review:** ") ? `**Review:** ${describeIndependence(independenceOf(review.author, review.reviewer, classifyModel), review.author, review.reviewer)}` : l));
+    const L = [title, "This is the whole summary of the spec. What is in a quote bar comes from the plan and the spec, which AI tools wrote; KStack itself speaks only outside of it.", quoteSummary(current[0] === title ? current.slice(current[1] === "" ? 2 : 1) : current)];
     if (notes.length > 0) L.push(`**Notes:**\n${quote(notes.join("\n\n"))}`);
     if (risky) {
       L.push(`**Risky assumptions to decide:**\n${quoteList(status.risky_assumptions, true)}`);
       if (startable) L.push(`To build, each one needs your decision: say \`approve with risks\` to accept all of them, or decide one by one in one message, for example with your own words instead of \`<...>\`:\n\`\`\`\naccept 1\ncorrect 2: ${EXAMPLE_CORRECTION}\napprove\n\`\`\``);
     }
     if (startable && MARK.test(L.join())) L.push(HARMLESS_TEXT);
-    L.push(await this.costNotes(status.seats, "A build usually takes 30 to 60 minutes."));
+    L.push(await this.costNotes(whoLine(ahead?.roles ?? null, this.record.chosen_roles, true), "A build usually takes 30 to 60 minutes."));
     L.push(`The full spec is in \`runs/${status.run_id}/spec/\`.`, startable ? howToApprove(risky) : `**This spec cannot be approved, and nothing was built.** ${HIDDEN_TEXT} Reply \`rewrite\` to have only the spec written again. This uses your AI tools, usually for about six calls: the spec and its reviews, and two that check and sum up the research again. The research itself is kept. The new one may say the same, or there may be a password or key in your request. Reply \`reject\` then, and send the request again without it.`);
     return L.join("\n\n");
   }
@@ -577,10 +623,10 @@ export class AcpSession {
     if (w.taken.length > 0) {
       const problem = await this.modelProblem(turn, w);
       if (problem !== null) return this.note(problem);
-      await this.choose(w.roles);
+      const told = await this.choose(w.roles, true, this.gateHides(status));
       await this.save({ roles_changed: true });
       const rest = w.rest === "" || isRemark(w.rest) ? "" : parseGateReply(w.rest).kind === "approve" ? " A message that changes something does not approve at the same time." : " The rest of your message was not acted on; to change what is built, reply `reject` and send your request again with the change.";
-      return this.note(`${await this.whoNow()} Nothing was started.${rest} ${how}`);
+      return this.note(`${await this.whoNow(true)}${told === "" ? " " : told}Nothing was started.${rest} ${how}`);
     }
     if (reply.kind === "example") return this.note(`Nothing was started: that is the example as KStack wrote it. Put your own words in place of \`<...>\`, and leave out the lines you do not need. ${how}`);
     if (reply.kind === "unclear" && speaksOfApproval(p.text)) return this.note(`Nothing was started: that message approves and also says something else. To build the spec as it is, say \`approve${risky ? " with risks" : ""}\` alone. To change what is built, reply \`reject\` and then send your request again with the change.`);
@@ -613,7 +659,8 @@ export class AcpSession {
       await this.save({ rejected: true });
       return "The spec files had been changed or could not be read. Reply `continue` to have the spec written again (this uses your AI tools), or send a new request.";
     }
-    await this.save({ run_id: null, plan_sha256: null });
+    // The models named for the run go with it.
+    await this.save({ run_id: null, plan_sha256: null, chosen_roles: {} });
     return "The run's files could not be read, so this chat has left it. Send a new request to start again.";
   }
 
