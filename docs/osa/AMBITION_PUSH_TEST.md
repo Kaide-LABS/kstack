@@ -6,7 +6,7 @@
 
 ## Repair
 
-With the push on, the prompt said each proposal had 6 fields, then asked for 6 more that its own example left out. It now lists all 12 in one place, and the example shows them. With the push off, the prompts are byte for byte as on `main`.
+With the push on, the prompt said each proposal had 6 fields, then asked for 6 more that its own example left out. It now lists all 12 in one place, and the example shows them. With the push off, the prompts are byte for byte as on `main`. `main` had by then repaired the same fault in its own way; this repair replaces that one, and the test below ran with this branch's prompt, not with `main`'s.
 
 Full test suite on this machine: 4137 tests, 4091 pass, 0 fail, 46 skipped. Typecheck, build, boundary check and test list passed. Online: green on Linux and Windows for the last commit before this report, on the second try. The first Linux run failed one timing test in a part this work does not touch; it passes here.
 
@@ -38,7 +38,7 @@ A hint, not proof. Three comparisons are very few: if the push made no differenc
 ## What went wrong
 
 - **My mistake cost idea 1.** My test script left research marked as on while giving none, so the spec writer refused. One of the two runs failed this way; the other failed for the reason below. I fixed the script and did not repeat the idea, as the plan said (about $1.54 spent).
-- **Two runs failed in the discussion itself:** a debater, answering the attacks on its plan, twice sent more than one block of data where one was asked for. With only two debaters, that ends the discussion. In normal use KStack would then write the spec with one agent.
+- **Two runs failed in the discussion itself:** a debater, answering the attacks on its plan, twice sent a reply with one closing brace too many in the middle: one block of data, broken in two by that brace. With only two debaters, that ends the discussion. In normal use KStack would then write the spec with one agent.
 
 ## Not checked
 
