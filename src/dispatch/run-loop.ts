@@ -1590,7 +1590,7 @@ async function runTurnLoop(
     if (work !== undefined) {
       if (!cutOffWorkUsable(work)) {
         throw new InternalError(
-          `The unfinished turn of phase ${String(config.phase)} has ${String(work.unproven.length)} commit(s) that OSA cannot show belong to it (${work.why ?? "unproven"}), and no person accepted them. Nothing was run.`,
+          `The unfinished turn of phase ${String(config.phase)} has ${String(work.unproven.length)} commit(s) that KStack cannot show belong to it (${work.why ?? "unproven"}), and no person accepted them. Nothing was run.`,
           { base: work.base, unproven: work.unproven },
         );
       }

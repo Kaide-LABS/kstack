@@ -122,6 +122,15 @@ test("final files: a tracked file changed but not saved in git is not what was t
   assert.match(said.reason ?? "", /changed/);
 });
 
+test("final files: a pass that needed an edit which was never saved does not stand once the edit is gone", async (t) => {
+  const p = await project(t, { "a.test.js": 'require("node:test")("adds", () => { require("node:assert").equal(require("./words.js"), 2); });\n', "words.js": "module.exports = 1;\n" });
+  const gate = p.gateFor();
+  await p.write({ "words.js": "module.exports = 2;\n" });
+  assert.equal((await gate.phase()).kind, "passed");
+  await p.write({ "words.js": "module.exports = 1;\n" });
+  assert.equal((await gate.final()).state, "failed");
+});
+
 test("run by KStack itself: a pass that only stands in the saved record is not taken over", async (t) => {
   const p = await project(t, { "a.test.js": ONE_TEST });
   await p.gateFor().phase();

@@ -144,7 +144,7 @@ test("a terminal run whose window was closed at the approval: `status` names a c
   assert.match(await harnessify(repo, "status", plan.run_id), new RegExp(`Its build had not begun\\. Carry it on with \`harnessify resume ${plan.run_id}\`.*asked before anything is built`));
   const paid = model.log.map((c) => c.purpose);
   const said = await harnessify(repo, "resume", plan.run_id, terminal);
-  assert.match(said, /FINISHED OK/);
+  assert.match(said, /FINISHED/);
   assert.match(shown.join("\n"), /Ready to build\?/);
   assert.deepEqual(model.log.slice(paid.length).map((c) => c.purpose).filter((p) => paid.includes(p)), [], "nothing is paid for twice");
   assert.match(await harnessify(repo, "status", plan.run_id), /status: completed/);

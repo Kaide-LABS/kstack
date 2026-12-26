@@ -485,7 +485,7 @@ scenario("simulated crash: a turn left started has commits OSA cannot show are i
   const first = s.world.calls[0] as Call;
   assert.equal(first.req.provider, "claude-code");
   assert.ok(adjacent(first.args, "--resume", recordedId));
-  assert.match(first.stdin ?? "", /cut off before it finished \(OSA stopped before the turn finished \(for example a crash or a server restart\)\)/);
+  assert.match(first.stdin ?? "", /cut off before it finished \(KStack stopped before the turn finished \(for example a crash or a server restart\)\)/);
   assert.match(done, /"state":"finished"/);
   const report = (await osaRunStatus({ repo_dir: s.repo, run_id: s.runId })) as { report: OsaRunReport };
   assert.ok(report.report.warnings.some((w) => /A person accepted \d+ commit\(s\) as the work of the cut-off turn 2 of phase 1/.test(w) && w.includes(head) && /turn 1 part/.test(w)), JSON.stringify(report.report.warnings));

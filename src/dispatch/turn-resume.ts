@@ -86,12 +86,12 @@ export function buildResumeNote(kind: ResumeNoteKind, turn: UnfinishedTurn, reas
 }
 
 function cutOffReasonOf(entry: TurnLedgerEntry | null): string {
-  if (entry === null) return "OSA stopped before the turn finished (for example a crash or a server restart)";
+  if (entry === null) return "KStack stopped before the turn finished (for example a crash or a server restart)";
   if (entry.state === "stopped" && entry.failure_kind === "token_cap") return "the run's token cap was reached before it started";
   if (entry.state === "stopped") return entry.failure_kind === "ceiling" ? "it hit the hard ceiling" : "it stalled";
   if (entry.state === "failed" && (entry.failure_kind === "blocked" || entry.failure_kind === "halted")) return `it reported itself ${entry.failure_kind}`;
   if (entry.state === "failed") return `the provider failed (${entry.failure_kind ?? "unknown"})`;
-  return "OSA stopped before the turn finished (for example a crash or a server restart)";
+  return "KStack stopped before the turn finished (for example a crash or a server restart)";
 }
 
 async function safeIsAncestor(repoDir: string, ancestor: string, descendant: string): Promise<boolean> {
@@ -205,7 +205,7 @@ function recordedIdsOf(attempts: readonly TurnLedgerEntry[], slot: TurnPlan): st
 }
 
 /** Why a turn of a run recorded before OSA kept turn sessions is run in a new session. */
-const PRE_LEDGER_CUT_OFF = "the run was recorded before OSA kept turn sessions";
+const PRE_LEDGER_CUT_OFF = "the run was recorded before KStack kept turn sessions";
 
 /**
  * Turn plan for a phase with no ledger entries, from its reconciled hand-over records (a run recorded before the turn ledger existed).
@@ -453,7 +453,7 @@ export async function planTurnResumeFromRunEntries(input: {
         slotIndex: unfinishedSlot,
         lastAttempt: null,
         reopen: null,
-        cutOffReason: hadAttempt ? "its earlier attempt finished but was not accepted by OSA's checks" : cutOffReasonOf(null),
+        cutOffReason: hadAttempt ? "its earlier attempt finished but was not accepted by KStack's checks" : cutOffReasonOf(null),
         notReopenedReason: hadAttempt ? "its earlier attempt had already ended" : null,
       };
     } else {

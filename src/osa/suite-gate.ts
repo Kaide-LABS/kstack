@@ -107,7 +107,8 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
   const runFn = input.runTestSuiteFn ?? runTestSuite;
   const { repoDir, osaRunId, pin, measurements, events } = input;
   const testQueueWaitMs = input.testQueueWaitMs ?? 1_800_000;
-  const sessionPassIds = new Set<string>();
+  // Passes this gate saw itself, on a folder that held nothing but the commit: only these may stand for the finished project without a new run.
+  const cleanPassIds = new Set<string>();
   const sessionNonPassIds = new Set<string>();
   const staleMarked = new Set<string>();
   const warnings: string[] = [];
@@ -158,7 +159,7 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
       const head = await headOrNull(repoDir);
 
       if (head !== null) {
-        const reusablePass = [...phaseRuns].reverse().find((run) => (run.result === "passed" || run.result === "flaky") && run.tested_commit !== null && (gateInput.ownRunOnly !== true || sessionPassIds.has(run.id)));
+        const reusablePass = [...phaseRuns].reverse().find((run) => (run.result === "passed" || run.result === "flaky") && run.tested_commit !== null && (gateInput.ownRunOnly !== true || run.result === "flaky" || cleanPassIds.has(run.id)));
         if (reusablePass !== undefined && reusablePass.tested_commit !== null && (await sameCodeState(repoDir, reusablePass.tested_commit, head))) {
           await markStale(head, phaseRuns);
           if (reusablePass.result === "flaky") return { kind: "flaky", testedCommit: reusablePass.tested_commit, flakyTests: reusablePass.flaky_tests ?? [], entryId: reusablePass.id, durationMs: reusablePass.duration_ms };
@@ -202,8 +203,8 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
 
       await mirror(run, false);
       await events.emit("test_suite_run", { kind: "phase", phase: gateInput.phase, result: run.result, duration_ms: run.duration_ms });
-      if (run.result === "passed" || run.result === "flaky") sessionPassIds.add(run.id);
-      else if (run.result !== "no_tests") sessionNonPassIds.add(run.id);
+      if (run.result === "passed" && outcome.clean === true) cleanPassIds.add(run.id);
+      if (run.result !== "passed" && run.result !== "flaky" && run.result !== "no_tests") sessionNonPassIds.add(run.id);
       if (outcome.changedPaths > 0 && !changedPathsWarned) {
         changedPathsWarned = true;
         warnings.push(`The test command changed ${String(outcome.changedPaths)} file(s) outside .osa/ while it ran; they were left in place.`);

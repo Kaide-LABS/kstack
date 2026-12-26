@@ -214,7 +214,7 @@ function tokenNumber(raw: string, unit: string | undefined): number {
 export function contradictsRecordedFacts(text: string, facts: RecordedFacts): string | null {
   const flat = text.replace(/\s+/g, " ");
   if (facts.fullSuiteRan && /\b(?:full|whole|entire|complete)\s+(?:set\s+of\s+)?(?:tests?|test\s+suite|test\s+run|suite)\b[^.]*\b(?:not|never|wasn't|weren't|hasn't|haven't)\b[^.]*\b(?:run|ran|executed|checked)\b/i.test(flat)) {
-    return "it says the full set of tests was not run, but OSA ran it";
+    return "it says the full set of tests was not run, but KStack ran it";
   }
   if (!facts.failingBeforeBuild && /\balready\s+(?:been\s+)?(?:failing|failed|broken)\b|\b(?:were|was|had\s+been|have\s+been)\s+(?:failing|failed|broken)\s+(?:before|beforehand|already)\b/i.test(flat) && /\btests?\b/i.test(flat)) {
     return "it says tests were already failing, but they were not recorded as failing before the build";

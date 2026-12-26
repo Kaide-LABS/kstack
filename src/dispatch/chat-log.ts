@@ -257,7 +257,7 @@ export async function ensureChatLogGitignore(repoDir: string, gitignored: boolea
       }
       await writeGitignore(gitignorePath);
       return (
-        `chat log: a pre-existing file at "${gitignorePath}" did not match OSA's managed ` +
+        `chat log: a pre-existing file at "${gitignorePath}" did not match KStack's managed ` +
         "gitignore content and was overwritten with the managed default."
       );
     }
@@ -271,7 +271,7 @@ export async function ensureChatLogGitignore(repoDir: string, gitignored: boolea
       return null;
     }
     return (
-      `chat log: chat_log_gitignored is false, but a file at "${gitignorePath}" that OSA does ` +
+      `chat log: chat_log_gitignored is false, but a file at "${gitignorePath}" that KStack does ` +
       "not manage sits at that path, so the override could not take effect. It was left untouched."
     );
   } catch (err) {

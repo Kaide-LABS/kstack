@@ -123,7 +123,7 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
       throw err;
     }
     fixPhasesUsed++;
-    warnings.push(`The pre-mortem found ${String(findings.length)} proven problem(s) after the last stage, so OSA added fix stage ${String(fixPhase)}.`);
+    warnings.push(`The pre-mortem found ${String(findings.length)} proven problem(s) after the last stage, so KStack added fix stage ${String(fixPhase)}.`);
     await i.events.emit("premortem_fix_phase", { phase: fixPhase, findings: findings.map((f) => f.id) });
     return { extraPhases: 1 };
   };

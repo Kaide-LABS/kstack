@@ -157,14 +157,14 @@ test("slot 1 stalled with a claude-code session: carry on at slot 1, reopen the 
   assert.equal(plan.nextTurnIndex, 2);
 });
 
-test("slot 0 left started only (a crash): carry on at slot 0 with the 'OSA stopped before the turn finished' reason", { timeout: 20_000 }, async () => {
+test("slot 0 left started only (a crash): carry on at slot 0 with the 'KStack stopped before the turn finished' reason", { timeout: 20_000 }, async () => {
   const f = await fixture();
   await upsertTurnLedgerEntry(f.repo, OSA_RUN, entry(f, { turn_index: 0, slot_index: 0, provider: "claude-code", session: { support: "caller-chosen", id: UUID, mode: "create" } }));
   const plan = asPlan(await planTurnResumeFromLedger({ repoDir: f.repo, osaRunId: OSA_RUN, phase: 1, plan: [slot("executor", "claude-code"), slot("executor", "codex-cli"), slot("reviewer", "claude-code")] }));
   assert.deepStrictEqual(plan.completed, []);
   assert.equal(plan.unfinished?.slotIndex, 0);
   assert.equal(plan.unfinished?.lastAttempt?.state, "started");
-  assert.match(plan.unfinished?.cutOffReason ?? "", /^OSA stopped before the turn finished/);
+  assert.match(plan.unfinished?.cutOffReason ?? "", /^KStack stopped before the turn finished/);
   assert.deepStrictEqual(plan.unfinished?.reopen, { id: UUID, mode: "reopen" });
 });
 
@@ -324,7 +324,7 @@ function asRecordsPlan(result: Awaited<ReturnType<typeof planTurnResumeFromRecor
   return result;
 }
 
-test("records: slot 0 finished and nothing else: carry on at slot 1 in a new session, with the 'recorded before OSA kept turn sessions' reason", { timeout: 20_000 }, async () => {
+test("records: slot 0 finished and nothing else: carry on at slot 1 in a new session, with the 'recorded before KStack kept turn sessions' reason", { timeout: 20_000 }, async () => {
   const f = await fixture();
   const s0 = await slot0Done(f);
   const plan = asRecordsPlan(await planTurnResumeFromRecords({ repoDir: f.repo, phase: 1, specPath: SPEC, boundary: f.base, plan: PLAN_CLAUDE }));
@@ -336,7 +336,7 @@ test("records: slot 0 finished and nothing else: carry on at slot 1 in a new ses
   assert.equal(u.slotIndex, 1);
   assert.equal(u.lastAttempt, null);
   assert.equal(u.reopen, null);
-  assert.equal(u.cutOffReason, "the run was recorded before OSA kept turn sessions");
+  assert.equal(u.cutOffReason, "the run was recorded before KStack kept turn sessions");
   assert.equal(u.notReopenedReason, "no session id was recorded for it");
   assert.equal(resumeNoteKindFor(u), "cut_off_new_session");
   assert.match(buildResumeNote("cut_off_new_session", u), /could not be reopened \(no session id was recorded for it\), so this is a new session/);

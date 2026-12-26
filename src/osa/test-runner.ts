@@ -85,6 +85,8 @@ export interface TestSuiteOutcome {
   readonly entry: SuiteRunEntry;
   /** Paths outside `.osa/` that became uncommitted while the command ran. The files are left in place; OSA never deletes them. */
   readonly changedPaths: number;
+  /** The files were exactly those of `tested_commit` when the command started. Absent when that is not known. */
+  readonly clean?: boolean;
 }
 
 function isNotFound(err: unknown): boolean {
@@ -132,11 +134,11 @@ async function headOrNull(repoDir: string): Promise<string | null> {
   }
 }
 
-async function uncommittedSet(repoDir: string): Promise<Set<string>> {
+async function uncommittedSet(repoDir: string): Promise<Set<string> | null> {
   try {
     return new Set((await uncommittedPaths(repoDir, [".osa"])).map((p) => p.path));
   } catch {
-    return new Set();
+    return null;
   }
 }
 
@@ -299,7 +301,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const endedAt = now().toISOString();
   let result = classify(raw, currentRunCancelled());
 
-  const changedPaths = [...(await uncommittedSet(repoDir))].filter((p) => !before.has(p)).length;
+  const changedPaths = [...((await uncommittedSet(repoDir)) ?? [])].filter((p) => before?.has(p) !== true).length;
 
   let outputLog: string | null = null;
   if (raw !== null) {
@@ -358,5 +360,5 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     ...(rerun !== undefined ? { rerun } : {}),
   };
   await appendEntry(repoDir, osaRunId, entry);
-  return { entry, changedPaths };
+  return { entry, changedPaths, clean: before?.size === 0 };
 }

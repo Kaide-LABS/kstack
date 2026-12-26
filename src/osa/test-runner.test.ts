@@ -125,7 +125,7 @@ test("a corrupt store is never rewritten and the attempt throws", async (t) => {
 test("AC16: the test process gets no OSA or provider credential, and keeps unrelated project variables", async (t) => {
   const dir = await repo(t);
   const dump = join(dir, "env.json");
-  const script = await writeScript(dir, "env.mjs", `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));\n`);
+  const script = await writeScript(dir, "env.mjs", `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));\nconsole.log('# pass 1');\n`);
   const marker = "osa-test-marker-7f3a";
   const keys = ["OSA_GITHUB_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "PROJECT_VAR"];
   const before = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
@@ -193,7 +193,7 @@ test("AC18: a silent test run longer than a stall window but shorter than its ti
 
 test("output: only the last 16 KiB is kept in a local log and no output reaches the store", async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "noisy.mjs", "process.stdout.write('START-MARKER' + 'x'.repeat(102400));\n");
+  const script = await writeScript(dir, "noisy.mjs", "process.stdout.write('START-MARKER' + 'x'.repeat(102400) + '\\n# pass 1\\n');\n");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(outcome.entry.result, "passed");
   assert.ok(outcome.entry.output_log !== null);
@@ -207,7 +207,7 @@ test("output: only the last 16 KiB is kept in a local log and no output reaches 
 
 test("a passing run that writes files reports how many paths outside .osa/ changed", async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "touch.mjs", "import { writeFileSync } from 'node:fs';\nwriteFileSync('made-by-tests.txt', 'x');\n");
+  const script = await writeScript(dir, "touch.mjs", "import { writeFileSync } from 'node:fs';\nwriteFileSync('made-by-tests.txt', 'x');\nconsole.log('# pass 1');\n");
   const outcome = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(outcome.entry.result, "passed");
   assert.equal(outcome.changedPaths, 1);
@@ -225,7 +225,7 @@ test("runTestSuite writes suite-output/.gitignore before the first log, and git 
 
 async function npmProject(dir: string, testScript: string): Promise<void> {
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fake-project", version: "1.0.0", scripts: { test: testScript, "check:ok": testScript } }), "utf8");
-  await writeFile(join(dir, "marker-ok.mjs"), "console.log('OSA-NPM-MARKER-OK');\n", "utf8");
+  await writeFile(join(dir, "marker-ok.mjs"), "console.log('OSA-NPM-MARKER-OK\\n# pass 1');\n", "utf8");
   await writeFile(join(dir, "marker-bad.mjs"), "console.log('OSA-NPM-MARKER-BAD');\nprocess.exit(4);\n", "utf8");
 }
 
