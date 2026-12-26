@@ -95,6 +95,8 @@ const DriveConfigShape = z.strictObject({
   next_phase_files_required: z.literal(true).optional(),
   next_phase_max_parts: z.number().int().min(3).max(MAX_PARTS).optional(),
   next_phase_balanced: z.literal(true).optional(),
+  /** Only with `next_phase_files_required`: the reviewer looks for one other sound cut into two before it says the parts are not independent, and names what prevents it. */
+  next_phase_second_cut: z.literal(true).optional(),
   /** Threaded into every phase's `RunConfig.test_scope` by `buildPhaseRunConfig`; absent means "full". */
   test_scope: TestScope.optional(),
   /** Threaded into every phase's `RunConfig.review_during_suite` by `buildPhaseRunConfig`; absent means false. */

@@ -19,9 +19,14 @@ export interface PhaseShape {
    * judge that (see {@link balanceLines}). Absent = the rules are exactly what they were.
    */
   readonly balanced?: boolean;
+  /**
+   * Only with `requireFiles`: before giving up, the author looks for one other sound cut into two, and names the file or function that prevents every cut
+   * ({@link SECOND_CUT_DECLARATION_RULES}). The pipeline always asks for it. Absent = the rules are exactly what they were.
+   */
+  readonly secondCut?: boolean;
 }
 
-export function phaseShape(input: { level: "light" | "full"; parallelEnabled: boolean; maxParts?: number; balanced?: boolean }): PhaseShape {
+export function phaseShape(input: { level: "light" | "full"; parallelEnabled: boolean; maxParts?: number; balanced?: boolean; secondCut?: boolean }): PhaseShape {
   if (input.level === "light") return { builderTurns: 1, parts: 1, requireFiles: false };
   const many = input.parallelEnabled && input.maxParts !== undefined && input.maxParts > 2 ? Math.min(input.maxParts, MAX_PARTS) : null;
   return {
@@ -30,6 +35,7 @@ export function phaseShape(input: { level: "light" | "full"; parallelEnabled: bo
     requireFiles: input.parallelEnabled,
     ...(many !== null ? { maxParts: many } : {}),
     ...(input.parallelEnabled && input.balanced === true ? { balanced: true } : {}),
+    ...(input.parallelEnabled && input.secondCut === true ? { secondCut: true } : {}),
   };
 }
 
@@ -39,20 +45,41 @@ export const DEFAULT_PHASE_SHAPE: PhaseShape = phaseShape({ level: "full", paral
 /** The line a spec writes, on its own, when its parts depend on each other. `planPartSplit` then builds them one after another. */
 export const NOT_INDEPENDENT_LINE = "Parts are not independent.";
 
-/** The one-line reason an author gives under {@link NOT_INDEPENDENT_LINE}. A statement with this line is respected as it is; one without it is asked about once. */
+/**
+ * The one-line reason an author gives under {@link NOT_INDEPENDENT_LINE}. A reason that names a file or a function is respected as it is; one that names neither
+ * counts as missing, and a missing reason is asked about at most once (`fixableDeclarationProblem`).
+ */
 export const NOT_INDEPENDENT_REASON_LABEL = "Reason:";
 
 /** The heading of the section where a spec with two parts that are built at once lists what the parts share. */
 export const CONTRACT_HEADING = "## Contract between parts";
 
-/** The `Files:` or not-independent requirement, for every prompt that writes or rewrites a spec whose parts may be built at once. */
-export const FILES_DECLARATION_RULES: readonly string[] = [
+const RULES_BEFORE: readonly string[] = [
   "- PARTS AND FILES: the two parts may be built at the same time in separate copies of the repository. Do exactly ONE of these:",
   "  (a) independent parts: each part can be built and tested without the other's code (names and shapes they share go in the contract below), each holds its own tests and docs, and each '## Part X' section has exactly one line",
   "      'Files: <comma-separated repo-relative paths>' naming, on that one line, ONLY the files the part will create or change. No path of one part",
   "      may be the same as, contain or sit inside a path of the other part (letter case is ignored). Two modules that call nothing of each other are independent.",
+];
+
+/** Rule (b) as it was, for a caller whose shape does not say {@link PhaseShape.secondCut}. */
+const GIVE_UP: readonly string[] = [
   `  (b) otherwise, write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line saying why>'.`,
   "      Use (b) ONLY when one part truly needs the other's code or both must change the same file. Never use it just because the parts belong to one feature.",
+];
+
+/** Rule (b) with {@link PhaseShape.secondCut}: look for one other sound cut first, make honest cuts only, and name what prevents every cut. */
+const SECOND_CUT: readonly string[] = [
+  "  LOOK FOR ANOTHER CUT before you choose (b). When your first cut does not meet (a), try one other cut into two: keep code that calls each other in ONE part, and look for work",
+  "      that stands on its own (a separate module, tool or command with its own tests, fixes in other files, tests of what already exists) instead of 'the core first, the rest after it'.",
+  "      A name, a data shape or an interface that the contract can describe is NO reason for (b). A small first piece that both parts naturally need (a type or interface declaration, a constant,",
+  "      a data format) may be written in full in the contract, with one part as its owner; the other part must still pass its own tests without the owner's file in its copy.",
+  "  HONEST CUTS ONLY: a cut into two very unequal parts (one more than about three times the other), or a cut made only to have two, is worse than one builder. Do not make it: use (b).",
+  `  (b) no sound cut into two exists: write this line on its own: ${NOT_INDEPENDENT_LINE}  and, on the next line, '${NOT_INDEPENDENT_REASON_LABEL} <one line that names the file or function that prevents every cut, and why>'.`,
+  "      Use (b) ONLY after you looked for another cut and one file or function still stands in the way of every sound one: both parts would have to change it, one part cannot run its own tests without",
+  "      it, or it holds nearly all the work. A reason that names no file and no function counts as missing. Never use (b) just because the parts belong to one feature.",
+];
+
+const RULES_AFTER: readonly string[] = [
   "      A shared setup change is NOT a reason for (b). Keep the module style, test runner and settings the repository already has, so neither part has to edit a manifest",
   "      or config: for example, when package.json has no 'type' of 'module' and the new files need ES modules, name them .mjs instead of changing package.json.",
   "- SHARED FILES: never name package.json (or any manifest or lockfile), a tsconfig*.json, or anything under runs/ or .osa/ in either 'Files:' line. A file that",
@@ -64,6 +91,12 @@ export const FILES_DECLARATION_RULES: readonly string[] = [
   "  function or class signature, module export, file format, CLI flag or data shape that one part provides and the other part uses, and says which part",
   "  owns each one. Each builder works alone in its own copy of the repository and builds against this section exactly, so a name or shape that is not in it will not match.",
 ];
+
+/** The `Files:` or not-independent requirement, for every prompt that writes or rewrites a spec whose parts may be built at once. */
+export const FILES_DECLARATION_RULES: readonly string[] = [...RULES_BEFORE, ...GIVE_UP, ...RULES_AFTER];
+
+/** {@link FILES_DECLARATION_RULES} with the look for a second cut, which every real run with parallel parts gets (docs/osa/BETTER_CUT.md). */
+export const SECOND_CUT_DECLARATION_RULES: readonly string[] = [...RULES_BEFORE, ...SECOND_CUT, ...RULES_AFTER];
 
 /** The letters of the parts a spec of up to `maxParts` parts may use, as a phrase: "Part A, Part B and Part C". */
 function partsPhrase(maxParts: number): string {
@@ -102,12 +135,13 @@ export function manyPartsLines(shape: Pick<PhaseShape, "maxParts">): readonly st
  * The size rule for the parts of a spec (`build.parallel.similarSizedParts`). The build takes as long as its slowest part, so unequal parts waste the time of
  * the others; the rule says how to judge size, what to move, and when to stop, so that it never makes the author invent work or break independence.
  */
-export function balanceLines(maxParts?: number): readonly string[] {
+export function balanceLines(maxParts?: number, secondCut = false): readonly string[] {
   const lines = [
     "- PART SIZE: the build takes as long as its slowest part, so make the parts about the same size. Judge a part's size as the number of files it creates or changes plus the lines of code and",
     "  tests it needs (a rough count is enough). When the largest part is more than about 1.3 times the smallest, move a whole file, function or group of tests from the larger part to the smaller",
     "  one, but ONLY if that keeps every part's own 'Files:' and own tests, adds nothing to the contract, and needs no file that both parts change. If it cannot be done that way, keep the uneven split:",
     "  never add a part, split one file in two, or invent work just to even the parts out, and never turn independent parts into 'Parts are not independent.' for this reason.",
+    ...(secondCut ? ["  The one exception is a cut into two that is as unequal as HONEST CUTS ONLY describes: that one is not made."] : []),
   ];
   if (maxParts === undefined || maxParts <= 2) return lines;
   return [
@@ -120,21 +154,22 @@ export function balanceLines(maxParts?: number): readonly string[] {
  * {@link FILES_DECLARATION_RULES} for a shape: the same rules, worded for "the parts" instead of "the two parts" when the spec may have more than two,
  * followed by {@link manyPartsLines}. For any other shape it is the constant itself. Empty when the shape needs no `Files:` declaration.
  */
-export function declarationRules(shape: Pick<PhaseShape, "requireFiles" | "maxParts" | "balanced">): readonly string[] {
+export function declarationRules(shape: Pick<PhaseShape, "requireFiles" | "maxParts" | "balanced" | "secondCut">): readonly string[] {
   if (!shape.requireFiles) return [];
   const many = manyPartsLines(shape);
-  const balance = shape.balanced === true ? balanceLines(shape.maxParts) : [];
-  if (many.length === 0) return balance.length === 0 ? FILES_DECLARATION_RULES : [...FILES_DECLARATION_RULES, ...balance];
+  const rules = shape.secondCut === true ? SECOND_CUT_DECLARATION_RULES : FILES_DECLARATION_RULES;
+  const balance = shape.balanced === true ? balanceLines(shape.maxParts, shape.secondCut === true) : [];
+  if (many.length === 0) return balance.length === 0 ? rules : [...rules, ...balance];
   const reword = (line: string): string =>
     line
       .replace("the two parts may be built", "the parts may be built")
       .replace("path of the other part (letter case", "path of any other part (letter case")
       .replace("that one part provides and the other part uses", "that one part provides and another part uses");
-  return [...FILES_DECLARATION_RULES.map(reword), ...many, ...balance];
+  return [...rules.map(reword), ...many, ...balance];
 }
 
 /** What the reviewer is told about the next phase's spec. */
-export function nextPhasePartLines(shape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced">): readonly string[] {
+export function nextPhasePartLines(shape: Pick<PhaseShape, "parts" | "requireFiles" | "maxParts" | "balanced" | "secondCut">): readonly string[] {
   if (shape.parts === 1) {
     return [
       "The next phase is built by ONE builder turn: write its spec as exactly one part that describes the whole phase, with its own deliverables " +

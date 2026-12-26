@@ -1008,6 +1008,11 @@
       "seconds": 0.3,
       "reason": "measured"
     },
+    "src/osa/better-cut.test.ts": {
+      "tier": "fast",
+      "seconds": 0.45,
+      "reason": "measured"
+    },
     "src/osa/build-resume-parts.test.ts": {
       "tier": "fast",
       "seconds": 0.77,

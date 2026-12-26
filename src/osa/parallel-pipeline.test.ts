@@ -53,7 +53,7 @@ const STAMP: BuildStamp = { schema_version: 1, source_hash: GATE_HASH, built_at:
  * path-length notice on a long worktree root names the build.parallel setting but is not about parallel building; it appears on CI, where
  * temporary folders are long.
  */
-const PARALLEL_LINE = /^(?!The worktree root is )(?=[\s\S]*(?:parallel|sequential|one part at a time))/i;
+const PARALLEL_LINE = /^(?!The worktree root is )(?=[\s\S]*(?:parallel|sequential|one part at a time|one part after the other))/i;
 
 let gateHome = "";
 let savedGateEnv: string | undefined;
@@ -863,7 +863,7 @@ for (const [label, spec, reason] of [
   ["one part has two Files lines", withFiles("Files: a-p1.txt\nFiles: c-p1.txt", "Files: b-p1.txt"), /Part A.*'Files:'/],
   ["a path cannot be read", withFiles("Files: /abs/a-p1.txt", "Files: b-p1.txt"), /\/abs\/a-p1\.txt/],
   ["the spec has no contract between the parts", withFiles("Files: a-p1.txt", "Files: b-p1.txt"), /Contract between parts/],
-  ["the spec says the parts are not independent", withFiles("Files: a-p1.txt\nParts are not independent.", "Files: b-p1.txt"), /says the parts are not independent/],
+  ["the spec says the parts are not independent", withFiles("Files: a-p1.txt\nParts are not independent.", "Files: b-p1.txt"), /^Phase 1 is built one part after the other[^.]*does not name the file or function that prevents a cut\.$/],
 ] as const) {
   test(`parallel parts enabled with a passed gate, but ${label}: the spec stage completes, the build is sequential, with one warning`, { timeout: E2E_TEST_MS }, async () => {
     const run = await buildWith(spec, true, passedGate());
@@ -876,6 +876,17 @@ for (const [label, spec, reason] of [
     assert.equal(existsSync(partsIndexPath(run.repo, RUN_ID)), false);
   });
 }
+
+test("a plan that names the file that prevents every cut: no repeat, a sequential build that finishes, and one sentence with that reason", { timeout: E2E_TEST_MS }, async () => {
+  const run = await buildWith(withFiles("Parts are not independent.\nReason: both parts must change src/store.ts.", ""), true, passedGate());
+  assert.equal(run.report.ok, true, JSON.stringify(run.report.problems));
+  assert.equal(run.model.log.filter((l) => l.purpose === "spec").length, 1, "a named reason is respected at once");
+  assert.match(run.model.log.find((l) => l.purpose === "spec")?.req.prompt ?? "", /LOOK FOR ANOTHER CUT/);
+  const warnings = run.report.warnings.filter((w) => PARALLEL_LINE.test(w));
+  assert.deepEqual(warnings, ['Phase 1 is built one part after the other, not two parts at the same time, because the plan found no sound way to cut the work in two: "both parts must change src/store.ts".']);
+  assert.match(String(run.events.events.find((e) => e.event === "parallel_decided")?.data["reason"]), /both parts must change src\/store\.ts/);
+  assert.deepEqual(turnsOf(run), ["main executor claude-code", "main executor codex-cli", "main reviewer codex-cli"]);
+});
 
 test("a spec reply with a Files line in each part: the spec prompt asked for them, and the same run decides to build in parallel", { timeout: E2E_TEST_MS }, async () => {
   const run = await buildWith(TWO_PARTS_ONE_PHASE, true, passedGate());
