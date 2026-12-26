@@ -3174,6 +3174,8 @@ test("runDispatch commits none of the person's edits on a branch that they switc
     const artifacts = await looprArtifactRefs(dir);
     let before = "";
     const runProcessFn: typeof runProcess = async () => {
+      // Only the first turn does anything.
+      if (before !== "") return { exitCode: 0, signal: null, stdout: "", stderr: "", durationMs: 1, timedOut: false };
       await commitFile(dir, "foo.txt", "v1\n", "turn0");
       await writeHandoffRecord(
         handoffPath(dir, RUN_ID, 1, 0, "executor", "claude-code"),
