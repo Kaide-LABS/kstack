@@ -28,7 +28,6 @@ const MENDABLE: readonly (readonly [RegExp, string, (m: RegExpExecArray) => stri
   [/was built in parts, so it cannot go on one part at a time: ([^\n]*)/, "two builders had begun this phase, and KStack cannot use two builders now.", (m) => `Set back what was changed since then. KStack's reason: ${piece(m[1])}.`],
   [/ was planned on ([^\n]*?) but would now run on ([^\n]*?), so/, "the AI tools in your settings are not the ones the builders had begun with.", (m) => `Set them back to ${piece(m[1])} (now: ${piece(m[2])}).`],
   [/osa\.config\.json now gives its (\w+) as ([^\n]*?), but the build started with ([^\n]*?)\. Start/, "the AI tools in your settings are not the ones this build started with.", (m) => `Set the ${piece(m[1])} back to ${piece(m[3])} in \`osa.config.json\` (now: ${piece(m[2])}).`],
-  [/The AI model this work was approved with is not available to your account/, "the AI model you approved is not available to your account, and no other takes over by itself.", () => "Wait until it is available again."],
   [/worktree (\S.*?) is on branch (\S+), not its own branch (\S+?)[.;\s]/, "a builder's own folder was switched to another branch.", (m) => `Switch the folder ${piece(m[1])} back to the branch ${piece(m[3])}.`],
   [/The current branch no longer contains the commit that closed|The repository history no longer holds the commit that closed/, "your project is on another branch than the build, or its history was changed.", () => "Switch back to the branch the build was on, or undo that change."],
 ];

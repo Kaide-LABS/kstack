@@ -1022,10 +1022,12 @@ While it builds, the chat says once why a phase is built one part after the othe
 
 - **Previous behaviour**: `summary.md` listed every risky, usual and technical choice and the whole note of each stage: 2,600 words for a small page.
 - **New behaviour**: it begins with what was built, how to start it, whether the tests passed, what to look at and what is uncertain. At most five choices stay (`MAX_PLAIN_CHOICES`), and one sentence names `choices.md`, beside it and committed with it, which holds all of them. What a stage decided is in its own note, which is named. The headings of the sections are the same; `## What is uncertain` is new, and "Choices made for you" and "Does it actually work?" stand earlier.
+- **Justification**: a person looks for what was built and how to start it, and did not find it under a list of choices they had confirmed already.
 - **Opt-out**: none.
 
 ### A stop that carrying on cannot mend, and the wait for a left-over lock
 
 - **Previous behaviour**: the chat ended with "Reply `continue`" also after a builder had failed for good. Some stops while the work of two builders was joined were called "on purpose". The wait of up to 30 seconds for a left-over lock was told in the terminal only.
 - **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
+- **Justification**: a reply that only runs into the same stop wastes time, and half a minute of silence looks like a fault.
 - **Opt-out**: none.
