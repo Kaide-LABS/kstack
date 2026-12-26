@@ -15,6 +15,7 @@
 //   (2) `phase-N-summary.md`  -- a plain-language note for the user: what was built, what was decided,
 //       what is uncertain. Written in layman terms, never trimmed engineering text.
 
+import { isCredentialWarning } from "./plain-warnings.ts";
 import { NO_QUESTIONS } from "./prompt-rules.ts";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
@@ -136,7 +137,7 @@ export async function gatherPhaseFacts(repoDir: string, runDispatchId: string, p
     changedFiles: changed,
     commitSubjects: subjects,
     problems: [...result.problems, ...extraProblems],
-    warnings: [...result.warnings],
+    warnings: result.warnings.filter((w) => !isCredentialWarning(w)), // said once for the whole run, see plain-warnings.ts
   };
 }
 
@@ -213,7 +214,7 @@ function tokenNumber(raw: string, unit: string | undefined): number {
 export function contradictsRecordedFacts(text: string, facts: RecordedFacts): string | null {
   const flat = text.replace(/\s+/g, " ");
   if (facts.fullSuiteRan && /\b(?:full|whole|entire|complete)\s+(?:set\s+of\s+)?(?:tests?|test\s+suite|test\s+run|suite)\b[^.]*\b(?:not|never|wasn't|weren't|hasn't|haven't)\b[^.]*\b(?:run|ran|executed|checked)\b/i.test(flat)) {
-    return "it says the full set of tests was not run, but OSA ran it";
+    return "it says the full set of tests was not run, but KStack ran it";
   }
   if (!facts.failingBeforeBuild && /\balready\s+(?:been\s+)?(?:failing|failed|broken)\b|\b(?:were|was|had\s+been|have\s+been)\s+(?:failing|failed|broken)\s+(?:before|beforehand|already)\b/i.test(flat) && /\btests?\b/i.test(flat)) {
     return "it says tests were already failing, but they were not recorded as failing before the build";
@@ -374,11 +375,11 @@ const sha12 = (commit: string | null): string => (commit === null ? "an unknown 
 /** The one deterministic "Tests:" line of a phase note, built from OSA's own result only (never model text or test output). Pure. */
 export function testsLine(tests: RunTests | undefined, mode: TestsMode): string {
   if (tests === undefined) {
-    if (mode === "legacy") return "Tests: unverified (this run started before Harnessify ran test commands).";
+    if (mode === "legacy") return "Tests: unverified (this run started before KStack ran test commands).";
     if (mode === "unreadable") return "Tests: unverified (the test command saved for this run could not be read).";
-    return "Tests: unverified (the stage stopped before Harnessify could run the tests).";
+    return "Tests: unverified (the stage stopped before KStack could run the tests).";
   }
-  if (tests.state === "passed") return `Tests: passed at ${sha12(tests.commit)}.`;
+  if (tests.state === "passed") return `Tests: passed at ${sha12(tests.commit)}${tests.skipped !== undefined ? `; ${String(tests.skipped)} test(s) were skipped` : ""}.`;
   if (tests.state === "flaky") return `Tests: flaky at ${sha12(tests.commit)}, not a pass (${tests.reason ?? "tests not named"}); the failed tests passed when run again alone.`;
   if (tests.state === "unverified") return `Tests: unverified (${tests.reason ?? "no reason recorded"}).`;
   return `Tests: did not pass at ${sha12(tests.commit)} (${tests.reason ?? "no detail recorded"}).`;
@@ -448,7 +449,7 @@ export async function runStep14(input: Step14Input): Promise<Step14Result> {
   if (input.commit !== false) {
     if (input.combine !== undefined) {
       const blocked = await (input.mergeCheck ?? mergeInProgressProblem)(input.repoDir);
-      if (blocked !== null) throw new InternalError(`${blocked} Phase ${String(input.phase)} of Harnessify run ${input.runId} was not committed.`, { phase: input.phase, runId: input.runId });
+      if (blocked !== null) throw new InternalError(`${blocked} Phase ${String(input.phase)} of KStack run ${input.runId} was not committed.`, { phase: input.phase, runId: input.runId });
     }
     await commitPaths(input.repoDir, `chore: step 14 handoff for phase ${String(input.phase)} of OSA run ${input.runId}`, [dir]);
   }

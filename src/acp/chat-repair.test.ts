@@ -31,7 +31,7 @@ async function withAgent(scenario: Omit<FakeScenario, "dir">, body: (h: Harness)
 /** A config of the person's own, in which KStack picks the two AI tools itself unless `providers` names them. */
 function ownConfig(providers: Record<string, unknown>): Omit<FakeScenario, "dir"> {
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-own-")), "suite.cjs");
-  writeFileSync(suite, "process.exit(0);\n");
+  writeFileSync(suite, 'console.log("# pass 1");\n');
   return {
     signedOut: ["antigravity-cli", "opencode-cli", "copilot-cli"],
     ownConfig: { providers, agents: { application: false }, premortem: { mode: "off" }, memory: { global: { capture: false, reuse: { enabled: false } } }, tests: { command: [process.execPath, suite] } },
@@ -67,7 +67,7 @@ test("a planner and a researcher named while the spec waits: what is done is sai
     assert.match(said, /The plan, the research and the spec are already done, so naming a researcher has no effect on this run\./);
     assert.match(said, /starting with `new:`/);
     const before = (await calls(h)).length;
-    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     const after = (await calls(h)).slice(before).filter((l) => !l.startsWith("turn-"));
     assert.ok(after.length > 0, "the build asks the planner for its summaries");
     for (const l of after) assert.match(l, / claude-code opus$/, "every planner call of the build is the named one's");
@@ -106,7 +106,7 @@ test("KStack picks the tools itself: a builder and reviewer named while the spec
     await tell("go");
     const said = await tell("haiku builds, sonnet reviews");
     assert.match(whoIn(said), /claude-code \(haiku\) builds · claude-code \(sonnet\) reviews\./);
-    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     assert.deepEqual((await calls(h)).filter((l) => l.startsWith("turn-")), ["turn-executor claude-code haiku", "turn-executor claude-code haiku", "turn-reviewer claude-code sonnet"]);
   });
 });
@@ -118,7 +118,7 @@ test("only a tool named, and the config names its model: KStack says that model,
     const started = await tell("claude reviews, claude builds, go");
     assert.doesNotMatch(started, /claude-code \(its default model\)/);
     assert.match(whoIn(started), /claude-code \(opus\) builds · claude-code \(opus\) reviews\./);
-    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     for (const l of (await calls(h)).filter((c) => c.startsWith("turn-"))) assert.match(l, /claude-code opus$/);
   });
 });
@@ -214,7 +214,7 @@ test("a message T3 Code marks as not typed never says go, approve or continue, h
       // Still waiting, and the person's own word builds. The mark inside T3 Code's wrapping of a first message counts as well.
       const wrapped = `<t3code_instructions>\nx\n</t3code_instructions>\n<user_request>\n${mark}\n\napprove\n</user_request>`;
       assert.match(await tell(wrapped), NOT_TYPED);
-      assert.match(await tell("approve"), /FINISHED OK/);
+      assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     }
   });
 });
@@ -231,7 +231,7 @@ test("`continue` of a stopped run from a marked message is refused, and nothing 
     const before = (await calls(h)).length;
     for (const mark of MARKS) for (const word of ["continue", "continue with risks"]) assert.match(await tell(`${mark}\n\n${word}`, 3_600_000), NOT_TYPED, `${mark} ${word}`);
     assert.equal((await calls(h)).length, before);
-    assert.match(await tell("continue"), /FINISHED OK/);
+    assert.match(await tell("continue"), /## Finished[\s\S]*Its tests passed/);
   });
 });
 
@@ -246,7 +246,7 @@ async function namedAtSpec(h: Harness, words: string): Promise<string[]> {
   await tell("make me a word counter");
   await tell("go");
   await tell(words);
-  assert.match(await tell("approve"), /FINISHED OK/);
+  assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
   return turnsOf(h);
 }
 
@@ -264,7 +264,7 @@ test("KStack picks the tools: the shown builder named at the spec writes both bu
     const builder = /and then (\S+) \([^)]*\) build/.exec(whoIn(gate.slice(gate.indexOf("Ready to build?"))))?.[1] as string;
     assert.equal(builder, "codex-cli", whoIn(gate));
     await tell("codex builds");
-    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     const ran = await turnsOf(h);
     assert.equal(ran.length, 3, ran.join());
     for (const l of ran.slice(0, 2)) assert.match(l, /^turn-executor codex-cli /, ran.join());
@@ -285,7 +285,7 @@ for (const words of ["claude builds", "codex reviews"]) {
         await hangingPids(h.dir);
         await cancel(h, id);
         await building;
-        assert.match(await tell("continue"), /FINISHED OK/);
+        assert.match(await tell("continue"), /## Finished[\s\S]*Its tests passed/);
         assert.deepEqual(await turnsOf(h), ALL_CLAUDE);
       });
     });
@@ -307,7 +307,7 @@ test("names in a reply to a spec that cannot be approved are used for `rewrite`,
     const made = (await calls(h)).slice(before);
     assert.ok(made.includes("spec claude-code opus"), made.join("\n"));
     assert.ok(made.includes("research-crosscheck claude-code sonnet"), made.join("\n"));
-    assert.match(await tell("approve with risks"), /FINISHED OK/);
+    assert.match(await tell("approve with risks"), /## Finished[\s\S]*Its tests passed/);
     assert.deepEqual((await turnsOf(h)).slice(0, 2), ["turn-executor claude-code haiku", "turn-executor claude-code haiku"]);
   });
 });
@@ -334,7 +334,7 @@ test("with nothing named, the line says who writes the first builder turn", { ti
     assert.match(whoIn(plan), both);
     const gate = await tell("go");
     assert.match(whoIn(gate.slice(gate.indexOf("Ready to build?"))), both);
-    assert.match(await tell("approve"), /FINISHED OK/);
+    assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/);
     assert.deepEqual(await turnsOf(h), ["turn-executor codex-cli default", "turn-executor claude-code default", "turn-reviewer codex-cli default"]);
   });
 });
@@ -353,13 +353,13 @@ for (const words of ["claude builds", "codex reviews"]) {
           setClock(h, T0 + 3_600_000);
           await say(h, id, words);
           setClock(h, T0 + 7_200_000);
-          assert.match((await say(h, id, "approve")).text, /FINISHED OK/, when);
+          assert.match((await say(h, id, "approve")).text, /## Finished[\s\S]*Its tests passed/, when);
         } else {
           if (when === "after reject") {
             await tell("reject");
             await tell(`${words}, continue`);
           }
-          assert.match(await tell("approve"), /FINISHED OK/, when);
+          assert.match(await tell("approve"), /## Finished[\s\S]*Its tests passed/, when);
         }
         assert.deepEqual(await turnsOf(h), ALL_CLAUDE, when);
       } finally {

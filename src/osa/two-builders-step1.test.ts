@@ -14,7 +14,7 @@ import { gateWithWaitedTests, joinedRepairNote, looksLikeTestFile, repairedTests
 import { specFocusFor } from "../dispatch/spec-focus.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
-import { decideParallel } from "./parallel-decision.ts";
+import { decideParallel, oneAfterTheOther } from "./parallel-decision.ts";
 import { builderLimitsFor, schedulerLimitsFor, testsWouldNotRun } from "./pipeline.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { tempGitRepo } from "./fixtures.test.ts";
@@ -223,6 +223,21 @@ test("a green test run counts only when every test that waited is there and not 
   assert.equal(strict.willRun?.(), true);
   for (let i = 0; i < 2; i += 1) assert.equal((await strict.verify(input)).kind, "not_passed");
   assert.equal(said.length, 1, "said once");
+  for (const reason of ["no_tests", "could_not_start"] as const) {
+    const nothingRan = await gateWithWaitedTests({ verify: () => Promise.resolve({ kind: "unverified", reason } as const) }, dir, ["test/none.test.ts"], () => undefined).verify(input);
+    assert.equal(nothingRan.kind === "not_passed" ? nothingRan.testedCommit : null, head, reason);
+  }
   const unverified = { kind: "unverified", reason: "no_command" } as const;
   assert.equal(await gateWithWaitedTests({ verify: () => Promise.resolve(unverified) }, dir, ["test/none.test.ts"], () => undefined).verify(input), unverified);
+});
+
+test("why a phase is not built by two at once is one sentence, whatever the reason was", () => {
+  const say = (reason: string): string => oneAfterTheOther(3, { parallel: false, reason });
+  const start = "Phase 3 is built one part after the other, not two parts at the same time";
+  assert.equal(say("Parallel parts are not used because the repository has submodules."), `${start}, because the repository has submodules.`);
+  assert.equal(say("Parallel parts are not used on a light run."), `${start}, because this is a light run.`);
+  assert.equal(say("Parallel parts are not used: Part B has no 'Files:' line."), `${start}. Part B has no 'Files:' line.`);
+  assert.equal(say("The phase has 3 parts, more than build.parallel.maxParts (2)."), `${start}. The phase has 3 parts, more than build.parallel.maxParts (2).`);
+  const own = decision("this project has no known test command");
+  assert.equal(own.parallel ? "" : oneAfterTheOther(2, own), own.parallel ? "" : own.toPerson);
 });

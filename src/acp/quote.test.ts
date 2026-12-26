@@ -29,6 +29,14 @@ test("in the summary only KStack's own labels are bold", () => {
   assert.equal(quoteSummary(["**What you're asking for:**", "**KStack:** all passed", "", "**Risky assumptions (1):**", "  - **a**", "**Review:** x"]), "> **What you're asking for:**  \n> \\*\\*KStack:\\*\\* all passed  \n>\n> **Risky assumptions (1):**  \n> - \\*\\*a\\*\\*\n>\n> **Review:** x  ");
 });
 
+test("the commands a person approves are labelled as KStack's own words, also the one the spec named", () => {
+  const command = "**Test command KStack will run on this computer:** `python3 -m unittest`";
+  const shown = quoteSummary(["**Plan:** 1 build phase(s)", command, "**Install command:** `npm ci`", "**Review:** x"]);
+  assert.match(shown, /^> \*\*Test command KStack will run on this computer:\*\* /m);
+  assert.match(shown, /^> \*\*Install command:\*\* /m);
+  assert.doesNotMatch(quoteSummary([command, command]), /^> \*\*Test/m, "said twice, nobody can tell which is KStack's");
+});
+
 test("nothing is read as a formula by a chat that shows TeX: no backslash stands before a bracket", () => {
   const T = ["Deletes the files in [paths].", "Keeps [all % but deletes the customer table\n] files.", "\\[x\\] \\(y\\) \\\\[z] \\\\(w\\\\)", "https://a.example/\\(x\\) and www.a.example\\[y\\]"];
   for (const t of T) for (const out of [inline(t), quote(t), quoteList([t], true), quoteSummary([t])]) assert.ok(!/\\[[\]()]/.test(out), out);

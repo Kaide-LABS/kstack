@@ -116,7 +116,7 @@ export interface FreshnessOptions {
 export function buildFreshnessWarning(opts: FreshnessOptions = {}): string | null {
   if (!(opts.runningFromDist ?? RUNNING_FROM_DIST)) return null;
   const f = checkBuildFreshness(opts);
-  return f.status === "fresh" || f.status === "not-applicable" ? null : `Harnessify's compiled code is out of date, so fixes in the source may not be in this server: ${f.detail}.`;
+  return f.status === "fresh" || f.status === "not-applicable" ? null : `KStack's compiled code is out of date, so fixes in the source may not be in this server: ${f.detail}.`;
 }
 
 /** Compares `dist/` with `src/` (and the running process with `dist/`). Never throws. */

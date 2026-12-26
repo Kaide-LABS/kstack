@@ -1,5 +1,5 @@
 // Runs the approved test command once and records the attempt in the durable suite-run store (`.osa/runs/<id>/suite-runs.json`). Only a
-// `passed` result is ever a pass. The command runs through `runProcess` as an argv with no shell, a scrubbed environment and a total timeout,
+// `passed` result is ever a pass (what makes one: tests-passed.ts). The command runs through `runProcess` as an argv with no shell, a scrubbed environment and a total timeout,
 // and the whole process tree is killed on timeout or cancel. No stall window applies to it.
 
 import { randomUUID } from "node:crypto";
@@ -10,15 +10,19 @@ import type { RawInvocationResult } from "../domain/run.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { buildWindowsCmdRelaunch, currentRunCancelled, runProcess } from "../util/exec.ts";
 import { testCommandEnv } from "../util/safe-env.ts";
+import { activated, pythonEnvironment } from "../util/python-env.ts";
+import { listedLibraries } from "./listed-libraries.ts";
 import { suiteOutputPath, suiteRunsPath } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { revParse, uncommittedPaths } from "../verify/git.ts";
 import { SUITE_RESULTS, type SuiteRunResult } from "./suite-results.ts";
 import type { TestCommandPin } from "./test-command.ts";
+import { readTestRun, type MissingLibrary, type TestOutput } from "./tests-passed.ts";
 import { parseFailedTests, readTestScript, rerunCommand } from "./failed-tests.ts";
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
-const MAX_CAPTURED_OUTPUT_BYTES = 2_000_000;
+// Generous: the summary of a run stands at its end, and a run whose summary was cut off cannot be called a pass.
+const MAX_CAPTURED_OUTPUT_BYTES = 50_000_000;
 const WINDOWS_COMMAND_NOT_RECOGNISED = 9009;
 
 const Iso = z.iso.datetime();
@@ -44,7 +48,9 @@ export const SuiteRunEntry = z.strictObject({
   flaky_tests: z.array(z.string()).optional(),
   /** What the re-run of the failed tests did (SS2). `skipped` carries why the failed tests could not be selected. */
   rerun: z.strictObject({ status: z.enum(["passed", "failed", "skipped", "could_not_start"]), note: z.string() }).optional(),
-  /** A plain-language note about the run: for a GitHub Actions run, the failed jobs, or why the tests are unverified. Absent on local runs. */
+  /** Tests the runner skipped, read from its output. Present only when there were some. */
+  skipped_tests: z.number().int().positive().optional(),
+  /** A plain-language note about the run: for a GitHub Actions run, the failed jobs, or why the tests are unverified; for a local one, only which test program or library is missing. */
   note: z.string().optional(),
 });
 export type SuiteRunEntry = z.infer<typeof SuiteRunEntry>;
@@ -83,6 +89,8 @@ export interface TestSuiteOutcome {
   readonly entry: SuiteRunEntry;
   /** Paths outside `.osa/` that became uncommitted while the command ran. The files are left in place; OSA never deletes them. */
   readonly changedPaths: number;
+  /** The files were exactly those of `tested_commit` when the command started. Absent when that is not known. */
+  readonly clean?: boolean;
 }
 
 function isNotFound(err: unknown): boolean {
@@ -130,11 +138,11 @@ async function headOrNull(repoDir: string): Promise<string | null> {
   }
 }
 
-async function uncommittedSet(repoDir: string): Promise<Set<string>> {
+async function uncommittedSet(repoDir: string): Promise<Set<string> | null> {
   try {
     return new Set((await uncommittedPaths(repoDir, [".osa"])).map((p) => p.path));
   } catch {
-    return new Set();
+    return null;
   }
 }
 
@@ -203,14 +211,25 @@ export async function npmLaunch(program: string, args: readonly string[], env: R
   return unchanged;
 }
 
-function classify(raw: RawInvocationResult | null, cancelled: boolean): SuiteRunResult {
+const notInstalled = (program: string): string => `\`${program.replace(/[^\w./@ -]/g, "").slice(0, 100)}\`, which the test command needs, is not installed on this computer`;
+
+const libraryMissing = (name: string): string => `the library \`${name}\`, which the project lists as a dependency, is not installed where the tests ran`;
+
+function classify(raw: RawInvocationResult | null, cancelled: boolean, isListed: MissingLibrary): { readonly result: SuiteRunResult; readonly read: TestOutput | null } {
+  const result = withoutOutput(raw, cancelled);
+  if (result !== null || raw === null || raw.exitCode === null) return { result: result ?? "failed", read: null };
+  const read = readTestRun(`${raw.stdout}\n${raw.stderr}`, raw.exitCode, isListed);
+  return { result: read.result, read };
+}
+
+/** The result of a run whose output says nothing about it; null when the output must be read. */
+function withoutOutput(raw: RawInvocationResult | null, cancelled: boolean): SuiteRunResult | null {
   if (cancelled) return "cancelled";
   if (raw === null) return "could_not_start";
   if (raw.timedOut) return "timed_out";
   if (raw.exitCode === null && raw.signal === null) return "could_not_start";
-  if (raw.exitCode === 0) return "passed";
   if (process.platform === "win32" && raw.exitCode === WINDOWS_COMMAND_NOT_RECOGNISED) return "could_not_start";
-  return "failed";
+  return raw.exitCode === null ? "failed" : null;
 }
 
 export async function ensureSuiteOutputIgnore(outputDir: string): Promise<void> {
@@ -246,8 +265,8 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     command_sha256: pin.command_sha256,
     started_at: startedAt,
   };
-  const unspawned = async (result: SuiteRunResult): Promise<TestSuiteOutcome> => {
-    const entry: SuiteRunEntry = { ...common, tested_commit: null, result, exit_code: null, duration_ms: null, ended_at: startedAt, output_log: null };
+  const unspawned = async (result: SuiteRunResult, note?: string): Promise<TestSuiteOutcome> => {
+    const entry: SuiteRunEntry = { ...common, tested_commit: null, result, exit_code: null, duration_ms: null, ended_at: startedAt, output_log: null, ...(note !== undefined ? { note } : {}) };
     await appendEntry(repoDir, osaRunId, entry);
     return { entry, changedPaths: 0 };
   };
@@ -255,8 +274,14 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const [program] = pin.argv ?? [];
   if (pin.argv === null || program === undefined) return unspawned("no_command");
   if (!pin.approved) return unspawned("could_not_start");
-  const env = testCommandEnv(input.env ?? processEnv());
-  if (!(await isResolvable(program, env))) return unspawned("could_not_start");
+  // With NODE_TEST_CONTEXT (KStack itself started by a test) `node --test` would run nothing.
+  const { NODE_TEST_CONTEXT: _outer, ...own } = testCommandEnv(input.env ?? processEnv());
+  // Python would leave __pycache__ folders in the person's project, and go would repeat a result it kept from somebody else's run,
+  // and without -v not say whether a test ran or was skipped.
+  const base = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1 -v`.trim() };
+  // A project keeps its libraries in its own .venv or venv: the tests need that Python, not the computer's.
+  const env = activated(base, await pythonEnvironment(repoDir));
+  if (!(await isResolvable(program, env))) return unspawned("could_not_start", notInstalled(program));
 
   const tested = await headOrNull(repoDir);
   if (tested === null) return unspawned(currentRunCancelled() ? "cancelled" : "could_not_start");
@@ -292,9 +317,11 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   if (first === "unspawnable") return unspawned("could_not_start");
   const raw: RawInvocationResult | null = first;
   const endedAt = now().toISOString();
-  let result = classify(raw, currentRunCancelled());
+  const isListed = await listedLibraries(repoDir);
+  const { result: firstResult, read } = classify(raw, currentRunCancelled(), isListed);
+  let result = firstResult;
 
-  const changedPaths = [...(await uncommittedSet(repoDir))].filter((p) => !before.has(p)).length;
+  const changedPaths = [...((await uncommittedSet(repoDir)) ?? [])].filter((p) => before?.has(p) !== true).length;
 
   let outputLog: string | null = null;
   if (raw !== null) {
@@ -321,7 +348,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
         rerun = { status: "skipped", note: `The failed tests were not run again: ${plan.note}.` };
       } else {
         const second = await execute(plan.argv);
-        const secondResult = second === "unspawnable" ? "could_not_start" : classify(second, currentRunCancelled());
+        const secondResult = second === "unspawnable" ? "could_not_start" : classify(second, currentRunCancelled(), isListed).result;
         if (secondResult === "passed") {
           result = "flaky";
           flakyTests = failedTests ?? [];
@@ -351,7 +378,9 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     ...(failedTests !== undefined ? { failed_tests: failedTests } : {}),
     ...(flakyTests !== undefined ? { flaky_tests: flakyTests } : {}),
     ...(rerun !== undefined ? { rerun } : {}),
+    ...(read !== null && read.skipped > 0 ? { skipped_tests: read.skipped } : {}),
+    ...(read !== null && read.missing !== null ? { note: read.library ? libraryMissing(read.missing) : notInstalled(read.missing) } : {}),
   };
   await appendEntry(repoDir, osaRunId, entry);
-  return { entry, changedPaths };
+  return { entry, changedPaths, clean: before?.size === 0 };
 }

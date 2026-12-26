@@ -92,7 +92,7 @@ Events with the highest adaptation value, with the fields I read at the emit sit
 
 - Written by: `src/osa/test-runner.ts` (store), `src/osa/suite-gate.ts` (decision), `src/osa/test-command.ts` (the pinned command).
 - `suite-runs.json` (`paths.ts:167`): `SuiteRunStore {schema_version, run_id, runs[]}`; each `SuiteRunEntry` (`test-runner.ts:27`) has `id`, `kind` (baseline or phase), `phase`, `phase_run_id`, `tested_commit`, `result`, `exit_code`, `duration_ms`, `output_log`, `failed_tests[]`, `flaky_tests[]`, `rerun {status, note}`, `note`.
-- `result` is one of `passed, flaky, failed, timed_out, cancelled, could_not_start, no_command` (`src/osa/suite-results.ts`). `flaky` is never counted as a pass.
+- `result` is one of `passed, flaky, failed, timed_out, cancelled, could_not_start, no_command, no_tests` (`src/osa/suite-results.ts`). `flaky` is never counted as a pass; `could_not_start` and `no_tests` are neither a pass nor a failure. `skipped_tests` is there when the runner skipped some.
 - The gate's verdict type (`src/dispatch/suite-gate-types.ts`) adds a comparison with the baseline: `pre_existing`, `new`, `cannot_compare`, `cannot_tell`, and which failing tests are new.
 - `test-command.json` (`paths.ts:108`): `TestCommandPin` (`test-command.ts:32`): `status`, `argv`, `source` (config, package.json, pytest, go, cargo), `timeout_ms`, `approved`, `approved_at`, `drift[]`. The pin is built only from config and repo files, never from model text (`test-command.ts:2-3`).
 - Says about the user: what their project's test command is, how long it takes, how often the suite fails, whether failures are new or already there, whether they approved the command and whether it drifted.

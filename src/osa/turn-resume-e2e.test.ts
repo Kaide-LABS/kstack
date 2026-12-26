@@ -423,7 +423,7 @@ scenario("AC12/AC13/AC17: a stalled phase is carried on at the stalled turn: not
   // The ledger recorded where the cut-off turn stopped, so its commits are proven the turn's own and no acceptance was needed; its record covers the whole turn.
   const stoppedAt = git(s.repo, "log", "-1", "--format=%H", "--grep", "turn 1 part");
   assert.equal(cutOff?.head_after, stoppedAt, "the stop was recorded at the cut-off turn's last commit, before OSA's own closing commits");
-  assert.ok(report.warnings.some((w) => /commit\(s\) since the turn first started are counted as its work: by Harnessify's record they were made while it ran\. A commit that a person made in that time is counted too/.test(w)), JSON.stringify(report.warnings));
+  assert.ok(report.warnings.some((w) => /commit\(s\) since the turn first started are counted as its work: by KStack's record they were made while it ran\. A commit that a person made in that time is counted too/.test(w)), JSON.stringify(report.warnings));
   const slot0 = after.find((e) => e.slot_index === 0 && e.state === "completed");
   const resumedRecord = JSON.parse(await readFile(handoffPath(s.repo, resumedEntry?.phase_run_id as string, 1, resumedEntry?.turn_index as number, "executor", "claude-code"), "utf8")) as HandoffRecord;
   assert.equal(resumedRecord.repo.head_before, slot0?.head_after, "reconciled from where the turn first started");
@@ -485,7 +485,7 @@ scenario("simulated crash: a turn left started has commits OSA cannot show are i
   const first = s.world.calls[0] as Call;
   assert.equal(first.req.provider, "claude-code");
   assert.ok(adjacent(first.args, "--resume", recordedId));
-  assert.match(first.stdin ?? "", /cut off before it finished \(OSA stopped before the turn finished \(for example a crash or a server restart\)\)/);
+  assert.match(first.stdin ?? "", /cut off before it finished \(KStack stopped before the turn finished \(for example a crash or a server restart\)\)/);
   assert.match(done, /"state":"finished"/);
   const report = (await osaRunStatus({ repo_dir: s.repo, run_id: s.runId })) as { report: OsaRunReport };
   assert.ok(report.report.warnings.some((w) => /A person accepted \d+ commit\(s\) as the work of the cut-off turn 2 of phase 1/.test(w) && w.includes(head) && /turn 1 part/.test(w)), JSON.stringify(report.report.warnings));

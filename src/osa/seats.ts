@@ -82,11 +82,11 @@ export async function discoverKiroModels(listing: () => Promise<readonly KiroLis
   const fallback = (why: string): KiroDiscovery => ({
     models: knownModels("kiro-cli"),
     kiroExcluded: [],
-    warnings: [`kiro-cli's model list could not be read (${why}), so Harnessify chooses among its built-in models: ${knownModels("kiro-cli").join(", ")}.`],
+    warnings: [`kiro-cli's model list could not be read (${why}), so KStack chooses among its built-in models: ${knownModels("kiro-cli").join(", ")}.`],
   });
   try {
     const models = (await listing()).filter((m) => m.id !== "auto");
-    if (models.length === 0) return fallback("it lists no model Harnessify can choose");
+    if (models.length === 0) return fallback("it lists no model KStack can choose");
     return { models: models.map((m) => m.id), kiroExcluded: models.filter((m) => m.kiroExcluded).map((m) => m.id), warnings: [] };
   } catch (err) {
     return fallback(err instanceof Error ? err.message : String(err));
@@ -169,17 +169,17 @@ export function planSeats(input: SeatInput): SeatPlan {
     usable = verified.length > 0 ? verified : [...input.healthy];
     const aside = input.healthy.filter((p) => !usable.includes(p));
     if (aside.length > 0) {
-      notes.push(`${aside.join(" and ")} also answered, but Harnessify only chooses providers it has run builds on by itself (${AUTO_PROVIDERS.join(", ")}) unless they are the only ones; name ${aside.length === 1 ? "it" : "them"} in providers.pair to use ${aside.length === 1 ? "it" : "them"}.`);
+      notes.push(`${aside.join(" and ")} also answered, but KStack only chooses providers it has run builds on by itself (${AUTO_PROVIDERS.join(", ")}) unless they are the only ones; name ${aside.length === 1 ? "it" : "them"} in providers.pair to use ${aside.length === 1 ? "it" : "them"}.`);
     }
     if (usable.length >= 2) {
       const [a, b] = bestProviderPair(usable, classify);
       seat0 = { provider: a, model: providers.seatModels[0] };
       seat1 = { provider: b, model: providers.seatModels[1] };
-      notes.push(`Harnessify chose ${a} and ${b} from the providers that are installed and signed in.`);
+      notes.push(`KStack chose ${a} and ${b} from the providers that are installed and signed in.`);
     } else {
       const only = usable[0] as ProviderId;
       [seat0, seat1] = providers.independence === "off" ? [{ provider: only, model: providers.seatModels[0] }, { provider: only, model: providers.seatModels[1] }] : sameProviderSeats(only, seatsOf(input, only), providers.seatModels, classify);
-      notes.push(`${aside.length > 0 ? `Only ${only} is among the providers Harnessify chooses on its own` : `Only ${only} is installed and signed in`}, so one provider fills both seats; the review is separated by model instead.`);
+      notes.push(`${aside.length > 0 ? `Only ${only} is among the providers KStack chooses on its own` : `Only ${only} is installed and signed in`}, so one provider fills both seats; the review is separated by model instead.`);
     }
   } else {
     const [p0, p1] = providers.pair;

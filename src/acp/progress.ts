@@ -144,6 +144,13 @@ function rangeOf(turns: readonly TurnLedgerEntry[]): Item["range"] {
   return from === undefined || to === undefined ? null : { from, to };
 }
 
+/** The result of a test run in the words of the last message: what nobody can say is not said as a failure. */
+function testsWords(result: string, skipped: unknown): string {
+  if (result === "no_tests") return "no tests yet";
+  if (result === "could_not_start") return "KStack could not run them on this computer, so it cannot say";
+  return `${inline(result)}${typeof skipped === "number" ? `, ${String(skipped)} skipped` : ""}`;
+}
+
 export class RunFollower {
   readonly runId: string;
   private readonly repoDir: string;
@@ -162,6 +169,8 @@ export class RunFollower {
   private buildNote = "";
   private researched = 0;
   private lastSaid = "";
+  /** The reasons for building one part after the other that were said already. */
+  private readonly saidOneAfterTheOther = new Set<string>();
   usage: AcpUsage | null = null;
 
   constructor(input: { readonly repoDir: string; readonly runId: string; readonly stage: number; readonly send: SendUpdate }) {
@@ -254,6 +263,15 @@ export class RunFollower {
         return;
       case "parallel_decided":
         if (d["parallel"] === true) await say(`Phase ${phase} is built in parts, by several builders at once.`);
+        else if (typeof d["to_person"] === "string") {
+          // The same reason holds for most phases of a run: it is said once.
+          const why = d["to_person"].replace(/^Phase \d+ /, "");
+          if (!this.saidOneAfterTheOther.has(why)) await say(inline(d["to_person"]));
+          this.saidOneAfterTheOther.add(why);
+        }
+        return;
+      case "review_restarted_from_join":
+        await say(`Phase ${phase}: the build had stopped after the repair of the joined work had begun. KStack went back to the joined work and does the test run, the repair and the review again. The earlier repair is kept on the branch \`${inline(String(d["branch"]))}\`.`);
         return;
       case "part_waits_for_provider":
         await say(`Phase ${phase}: ${inline(String(d["provider"]))} did not let two builders work at the same time. One of them waits for the other, then goes on.`);
@@ -266,7 +284,7 @@ export class RunFollower {
         await this.showPlan();
         return;
       case "test_suite_run":
-        await say(d["kind"] === "baseline" ? `Tests before the build: ${inline(String(d["result"]))}.` : `Tests after phase ${phase}: ${inline(String(d["result"]))}.`);
+        await say(`${d["kind"] === "baseline" ? "Tests before the build" : `Tests after phase ${phase}`}: ${testsWords(String(d["result"]), d["skipped"])}.`);
         return;
       case "turn_retried":
         await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${inline(String(d["reason"]))}).`);

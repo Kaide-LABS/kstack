@@ -20,6 +20,7 @@ import { noProgressCause, noProgressEventData, noProgressNote } from "./no-progr
 import { createScheduler, type Lease, type ProviderHealth, type Scheduler } from "./scheduler.ts";
 import type { EventSink } from "../osa/events.ts";
 import { earlyReviewConflict, earlyReviewerProvider, runEarlyReview, type EarlyReviewOutcome } from "./part-early-review.ts";
+import { pythonEnvironment, type PythonEnvironment } from "../util/python-env.ts";
 import { choosePartReviewer, runPartReviewer, type PartReviewOutcome } from "./part-reviewer.ts";
 
 const MIN_PARTS = 2;
@@ -256,6 +257,15 @@ export function retryableCause(outcome: { readonly state: PartState; readonly wo
   }
 }
 
+/** A part's copy holds only what git holds, so it has no .venv: its builder is told where the project's libraries are, or its tests would fail for none of its doing. */
+function copyPythonNote(python: PythonEnvironment): string {
+  return (
+    `This folder is a copy of the project without its Python environment. The project's libraries are installed in "${python.folder}". To run tests, use the ` +
+    `programs in "${python.bin}" (its python, not the computer's), with this copy as the working folder. Do not make another environment here, and do not ` +
+    "install this copy into that one (`pip install -e`): the other builders and the project itself use it."
+  );
+}
+
 /** A reason as a sentence inside another: without its final full stop. */
 function clause(text: string): string {
   return text.replace(/\.$/, "");
@@ -301,7 +311,9 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
 
   const dispatchPart = async (config: RunConfig, name: string, extra: RunDispatchDeps | undefined): Promise<RunResult> => {
     if (!firstDispatch.has(name)) firstDispatch.set(name, Date.now());
+    const python = (await pythonEnvironment(config.repo_dir)) === null ? await pythonEnvironment(input.repoDir) : null;
     const partDeps: RunDispatchDeps = {
+      ...(python !== null ? { projectNote: copyPythonNote(python) } : {}),
       ...(deps.dispatchDeps ?? {}),
       ...(extra ?? {}),
       ...(retryNote.has(name) ? { turnNote: retryNote.get(name) as string } : {}),

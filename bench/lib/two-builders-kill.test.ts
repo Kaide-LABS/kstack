@@ -41,10 +41,16 @@ async function carryOn(place: BuildPlace): Promise<{ readonly outcome: BuildOutc
 
 const sideBranches = (repo: string): string[] => git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/osa/*/repair-*").split("\n").filter((b) => b !== "");
 
-/** `reused`: the pass of the same code from before the kill counts, so the last test run that this process made is the red one on the join. */
-async function finished(place: BuildPlace, outcome: BuildOutcome, reused = false): Promise<void> {
+/** The test runs on the joined work, in order. After them KStack may run the tests once more, on the finished project. */
+function testRuns(outcome: BuildOutcome, expected: readonly string[]): void {
+  const all = outcome.suiteResults ?? [];
+  assert.deepEqual(all.slice(0, expected.length), expected, JSON.stringify(all));
+  assert.ok(all.length <= expected.length + 1 && all.slice(expected.length).every((r) => r === "passed"), JSON.stringify(all));
+}
+
+async function finished(place: BuildPlace, outcome: BuildOutcome): Promise<void> {
   assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
-  assert.deepEqual(Object.entries(outcome.checks).filter(([, v]) => !v).map(([k]) => k), reused ? ["suiteGreen"] : [], JSON.stringify(outcome.problems));
+  assert.deepEqual(Object.entries(outcome.checks).filter(([, v]) => !v).map(([k]) => k), [], JSON.stringify(outcome.problems));
   assert.deepEqual(await inspectMeeting(place.repo), []);
 }
 
@@ -54,7 +60,7 @@ for (const [point, half] of [["part-a", "a"], ["part-b", "b"]] as const) {
     const { outcome, session } = await carryOn(place);
     await finished(place, outcome);
     assert.ok(session.turnCalls().some((c) => c.part === half), "the killed half went on");
-    assert.deepEqual(outcome.suiteResults, ["failed", "passed"]);
+    testRuns(outcome, ["failed", "passed"]);
     assert.deepEqual(sideBranches(place.repo), [], "nothing lay on the join");
   });
 }
@@ -75,9 +81,10 @@ for (const [point, when] of [["repair", "during the repair, after its commit"], 
     const join_ = git(place.repo, "rev-parse", "HEAD^");
     const { outcome, session } = await carryOn(place);
     const reused = point === "review";
-    await finished(place, outcome, reused);
+    await finished(place, outcome);
     assert.deepEqual(session.turnCalls().map((c) => [c.part, c.archetype, c.repair === true]), [[null, "executor", true], [null, "reviewer", false]], "no builder ran again; one repair and one review");
-    assert.deepEqual(outcome.suiteResults, reused ? ["failed"] : ["failed", "passed"], "the test run on the join was repeated");
+    // The pass of the same code from before the kill still counts for the review; the finished project is tested again.
+    testRuns(outcome, reused ? ["failed"] : ["failed", "passed"]);
     const branches = sideBranches(place.repo);
     assert.equal(branches.length, 1);
     assert.equal(git(place.repo, "rev-parse", branches[0] as string), cutOff, "the cut-off repair is on the side branch");

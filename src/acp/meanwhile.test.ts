@@ -35,7 +35,7 @@ for (const restart of [true, false]) {
       await configure(other);
       if (restart) h = await killAndReopen(h, id, dir, { parts: true, ownConfig: OWN });
       const end = (await say(h, id, `approve ${code}`)).text;
-      assert.match(end, /^FINISHED/m);
+      assert.match(end, /^## Finished/m);
       assert.deepEqual([existsSync(other), existsSync(shown)], [false, true]);
       if (restart) assert.match(end, /install command in the config is not the one that was shown/);
     } finally {
@@ -49,8 +49,8 @@ for (const parts of [false, true]) {
     const [first, second] = [await startAgent({ parts }), await startAgent({ parts })];
     try {
       const { top, dir } = await repoInFolder();
-      assert.match((await approve(first, await atGate(first, dir))).text, /FINISHED OK/);
-      assert.match((await approve(second, await atGate(second, top))).text, /FINISHED OK/);
+      assert.match((await approve(first, await atGate(first, dir))).text, /## Finished[\s\S]*Its tests passed/);
+      assert.match((await approve(second, await atGate(second, top))).text, /## Finished[\s\S]*Its tests passed/);
       assert.deepEqual(git(top, "ls-files").split("\n").filter((f) => f.includes(".osa/")), []);
     } finally {
       await Promise.all([first.stop(), second.stop()]);
@@ -67,12 +67,12 @@ test("a commit of the person while the builders work: the chat shows lines that 
     assert.match(stopped, /commits? .*made in your project while the builders worked/);
     assert.ok(subjects(dir).includes(PERSON));
     for (const c of takeOff(stopped)) execSync(c, { stdio: "ignore" });
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished[\s\S]*Its tests passed/);
     const kept = /merge --no-edit "?(kept-[^\s"`]+)/.exec(stopped)?.[1];
     assert.ok(kept !== undefined, stopped);
     git(dir, "merge", "-q", "--no-edit", kept);
     assert.equal(await text(join(dir, "beside.txt")), "a day of work\n");
-    assert.ok(subjects(dir).includes(PERSON) && existsSync(join(dir, "BUILD_COMPLETE.md")));
+    assert.ok(subjects(dir).includes(PERSON) && git(dir, "ls-files").split("\n").some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f)));
   } finally {
     await h.stop();
   }
@@ -91,7 +91,7 @@ for (const sub of [false, true]) {
       assert.doesNotMatch(stopped, /The commits (?:codex-cli|claude-code) made/);
       const end = (await say(h, id, "continue")).text;
       assert.ok(subjects(top).includes(PERSON), end);
-      assert.match(end, /FINISHED OK/);
+      assert.match(end, /## Finished[\s\S]*Its tests passed/);
       assert.doesNotMatch(end, /shows they are the turn's own/);
       assert.equal(subjects(dir).filter((s) => s === "write b-p1.txt").length, 2, "the turn was done again, not accepted");
     } finally {
@@ -116,7 +116,7 @@ for (const [where, scenario] of [["a whole repository", { personEdits: { turn: 2
       git(top, "add", "-A");
       git(top, "commit", "-qm", "notes");
       const end = (await approve(h, await atGate(h, dir))).text;
-      assert.match(end, /FINISHED OK/);
+      assert.match(end, /## Finished[\s\S]*Its tests passed/);
       execSync(bringBack(end), { stdio: "pipe" });
       assert.equal(await text(join(dir, "notes.txt")), "the person's edit\n");
       assert.equal(await text(join(dir, "added.txt")), "added by the person\n");
@@ -137,7 +137,7 @@ for (const [what, ownGit, logOff] of [["as it is", {}, false], ["two spaces in i
         await rm(join(dir, ".git", "logs"), { recursive: true, force: true });
       }
       const end = (await approve(h, await atGate(h, dir))).text;
-      assert.match(end, /FINISHED OK/);
+      assert.match(end, /## Finished[\s\S]*Its tests passed/);
       assert.equal(subjects(dir).filter((s) => s.startsWith("write b-p1.txt")).length, 1, "the rejected commit was taken back");
     } finally {
       await h.stop();
@@ -151,7 +151,7 @@ test("an AI tool that hides KStack's mark from git: the stop says it may be the 
     const id = await atGate(h, await repo());
     const stopped = (await approve(h, id)).text;
     assert.match(stopped, /the AI tool's own/);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished[\s\S]*Its tests passed/);
   } finally {
     await h.stop();
   }
@@ -168,7 +168,7 @@ test("two stops in a build in parts: the last message shows how to bring back th
     git(dir, "commit", "-qm", "the person's second commit");
     const stopped = (await say(h, id, "continue")).text;
     for (const c of takeOff(stopped)) execSync(c, { stdio: "ignore" });
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished[\s\S]*Its tests passed/);
     const merges = [...stopped.matchAll(/^git -C .* merge --no-edit .*$/gm)].map((m) => m[0]);
     assert.equal(merges.length, 2, stopped);
     for (const c of merges) execSync(c, { stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });

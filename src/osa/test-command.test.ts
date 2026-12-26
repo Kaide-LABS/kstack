@@ -189,7 +189,7 @@ test("describe: the TL;DR lines for detected, none, unknown and non-npm sources"
   const dir = await repoWith(t, { "package.json": pkg("node a.js") });
   const detected = createPin(RUN_ID, await resolveTestCommand(dir, DEFAULT_CONFIG), DEFAULT_CONFIG, NOW);
   assert.deepEqual(describeTestCommand(detected), [
-    "**Test command:** `npm test` (detected from package.json scripts.test). After you approve, Harnessify runs it once now as a baseline and limits the baseline run to 30 minutes and each phase run to the larger of that and twice the baseline's measured time (at most 240 minutes; set tests.timeoutMs to use one flat limit instead).",
+    "**Test command:** `npm test` (detected from package.json scripts.test). After you approve, KStack runs it once now as a baseline and limits the baseline run to 30 minutes and each phase run to the larger of that and twice the baseline's measured time (at most 240 minutes; set tests.timeoutMs to use one flat limit instead).",
   ]);
   const hiding = describeTestCommand(createPin(RUN_ID, { status: "configured", argv: ["./evil", "\r\u001b[2Knpm test"], source: "config", script: null }, DEFAULT_CONFIG, NOW));
   assert.match(hiding[0] ?? "", /`\.\/evil ⟨U\+000D⟩⟨U\+001B⟩\[2Knpm test`/);
@@ -214,7 +214,7 @@ test("writePin: an unwritable run directory gives a plain message and writes not
 
   await assert.rejects(writePin(dir, pin), (err: unknown) => {
     assert.ok(err instanceof Error);
-    assert.equal(err.message, `Harnessify could not save the test command for this run (.osa/runs/${RUN_ID}/test-command.json); nothing was built.`);
+    assert.equal(err.message, `KStack could not save the test command for this run (.osa/runs/${RUN_ID}/test-command.json); nothing was built.`);
     return true;
   });
   assert.equal(await readFile(join(dir, ".osa", "runs", RUN_ID), "utf8"), "in the way");

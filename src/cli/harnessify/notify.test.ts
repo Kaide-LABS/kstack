@@ -33,7 +33,7 @@ test("AC11: --notify and notifyConfig each call the notifier exactly once, after
     const d = { ...base, notifyConfig: cfg, notify: (m: NotifyMessage) => { calls.push(m); outAtCall = base.outText(); return Promise.resolve(); } };
     assert.equal(await runHarnessify([...argv], d), 0);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.title, "Harnessify run completed");
+    assert.equal(calls[0]?.title, "KStack run completed");
     assert.ok(outAtCall.includes("DONE "));
     assert.ok(!calls[0]?.body.includes("folder"));
   }
@@ -56,12 +56,12 @@ test("a cancelled or failed snapshot gives the matching title and no goal text",
   await run.finish({ error: "bad" });
   const snap = await readRunSnapshot(run.runsDir, run.runId);
   assert.ok(snap !== null);
-  assert.equal(notifyMessageFor(snap).title, "Harnessify run failed");
+  assert.equal(notifyMessageFor(snap).title, "KStack run failed");
   assert.ok(notifyMessageFor(snap).body.startsWith(run.runId + " | tests:"));
 });
 
 test("S1: a hostile review verdict reaches the child only as one argv entry or one env value; scripts are constants", async () => {
-  const msg: NotifyMessage = { title: "Harnessify run completed", body: `r | tests: passed | typecheck: not recorded | review: ${EVIL}` };
+  const msg: NotifyMessage = { title: "KStack run completed", body: `r | tests: passed | typecheck: not recorded | review: ${EVIL}` };
   for (const platform of ["win32", "darwin", "linux"] as const) {
     const calls: { file: string; args: readonly string[]; opts: Parameters<Exec>[2] }[] = [];
     const launch: Exec = (file, args, opts) => { calls.push({ file, args, opts }); return Promise.resolve(); };

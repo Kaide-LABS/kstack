@@ -24,7 +24,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { plannerSeatOf, seatKey } from "./seats.ts";
 import { findSpecDirectives } from "./untrusted.ts";
 import type { SurplusBrace } from "./surplus-brace.ts";
-import { MARKERS, appendSpecAssumptions, runSpecStage } from "./spec.ts";
+import { MARKERS, TEST_COMMAND_MARKER, appendSpecAssumptions, runSpecStage } from "./spec.ts";
 import type { SpecStageInput, SpecStageResult } from "./spec.ts";
 import type { SwarmScheduler } from "./spec-swarm.ts";
 import { mergeAssumptionLists, splitAssumption, standardAssumption, stripAssumptionsSections } from "./spec-risky.ts";
@@ -162,7 +162,7 @@ export function cutUnknownSections(reply: string): { readonly text: string; read
     const m = marker.exec(line.replace(/\r$/, ""));
     if (m !== null) {
       const name = m[1] as string;
-      if (known.includes(name)) skipping = false;
+      if (known.includes(name) || name === TEST_COMMAND_MARKER) skipping = false;
       else {
         skipping = true;
         cut.push(name);

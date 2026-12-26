@@ -250,7 +250,7 @@ export async function runSetupCommand(
       command: null,
       args: null,
       detail: cli.refusal ?? "the claude CLI was not found on PATH; nothing was attempted",
-      remediation: "Install the Claude Code CLI and sign in yourself; Harnessify never installs or signs in on your behalf. Then re-run `harnessify setup`.",
+      remediation: "Install the Claude Code CLI and sign in yourself; KStack never installs or signs in on your behalf. Then re-run `harnessify setup`.",
     }));
     const exitCode = computeSetupExitCode({ agentCliFound: false, selfOutcome: "skipped-no-agent-cli" });
     const report: SetupReport = {
@@ -261,7 +261,7 @@ export async function runSetupCommand(
       scope: "user",
       agent_cli: { found: false, version: null },
       servers,
-      problems: [cli.refusal ?? "The claude CLI was not found on PATH. Install it and sign in yourself; Harnessify never installs or signs in on your behalf."],
+      problems: [cli.refusal ?? "The claude CLI was not found on PATH. Install it and sign in yourself; KStack never installs or signs in on your behalf."],
       notes: [],
     };
     return { report, exitCode };

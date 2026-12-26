@@ -80,7 +80,7 @@ export function resolveServerLaunch(_def: SetupServerDefinition, facts: Launcher
     return {
       kind: "unavailable",
       reason: `the osa CLI entry path "${entryPath}" cannot be safely written into a spawned command (not absolute, or contains a quote, or ends in a backslash)`,
-      remediation: "Reinstall Harnessify so its entry module resolves to a safe absolute path, then re-run `harnessify setup`.",
+      remediation: "Reinstall KStack so its entry module resolves to a safe absolute path, then re-run `harnessify setup`.",
     };
   }
   return facts.nodeOnPath

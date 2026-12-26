@@ -11,6 +11,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
+import { labelFailure } from "../dispatch/failure-kind.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -65,12 +66,59 @@ export interface FakeScenario {
   readonly ownGit?: { readonly subject?: string; readonly dropsMark?: boolean };
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
-  /** AI tools that are not signed in, and model names that the tools do not know. */
+  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. `no pytest`: the spec names a test program that is not installed. The others: what its test file is like. */
+  readonly fresh?: true | "failing" | "no tests" | "skipped" | "expected failure" | "no pytest";
+  /** With `fresh`: what is built imports the library `kstack_fixture_lib`, which only the project's own .venv holds. */
+  readonly library?: boolean;
+  /** With `fresh`: the spec names pytest. */
+  readonly runner?: "pytest";
   /** With `broad`: only the first question waits. */
   readonly oneQuestion?: boolean;
+  /** AI tools that are not signed in, and model names that the tools do not know. */
   readonly signedOut?: readonly string[];
   readonly noSuchModels?: readonly string[];
+  /** Every build turn fails, and the tool says this in its error output. */
+  readonly turnsFail?: string;
+  /** Writing the spec fails, and the tool says this in its error output. */
+  readonly specFails?: string;
+  /** The documentation targets of the plan. */
+  readonly docs?: readonly string[];
 }
+
+const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
+  a: {
+    "wordcount.py": "import sys\n\n\ndef count(path):\n    with open(path, encoding='utf-8') as f:\n        return len(f.read().split())\n\n\nif __name__ == '__main__':\n    print(count(sys.argv[1]))\n",
+    "README.md": "# Word counter\n\nCounts the words in a text file.\n\n## Use it\n\n```sh\npython3 wordcount.py notes.txt\n```\n",
+  },
+  b: {
+    "test_wordcount.py": "import pathlib\nimport tempfile\nimport unittest\n\nimport wordcount\n\n\nclass CountTest(unittest.TestCase):\n    def test_counts(self):\n        with tempfile.TemporaryDirectory() as d:\n            p = pathlib.Path(d, 'a.txt')\n            p.write_text('one two three', encoding='utf-8')\n            self.assertEqual(wordcount.count(p), 3)\n",
+  },
+};
+
+function freshContent(kind: NonNullable<FakeScenario["fresh"]>, content: string, library = false): string {
+  if (library && content.startsWith("import pathlib")) content = `import kstack_fixture_lib\n${content}`;
+  if (kind === "failing") return content.replace("(p), 3)", "(p), 4)");
+  if (kind === "no tests") return content.replace("def test_counts", "def counts");
+  if (!content.includes("class CountTest")) return content;
+  if (kind === "skipped") return `${content}\n    @unittest.skip("later")\n    def test_dashes(self):\n        self.fail("later")\n\n    @unittest.skip("later")\n    def test_empty(self):\n        self.fail("later")\n`;
+  if (kind === "expected failure") return `${content}\n    @unittest.expectedFailure\n    def test_known_limit(self):\n        self.assertEqual(1, 2)\n`;
+  return content;
+}
+
+/** Python looks for a file of this name wherever it starts; this one takes pytest away, also where it is installed, so that Python itself says that it is missing. */
+const WITHOUT_PYTEST = "import os, sys\nsys.path[:] = [p for p in sys.path if not os.path.exists(os.path.join(p, 'pytest'))]\n";
+
+/** A pre-mortem reply with the finding of the first real build. */
+const FRESH_FINDINGS = JSON.stringify({ hypotheses: [{ claim: "when a script closes standard error the tool exits 120 instead of 1", severity: "medium", status: "confirmed", location: "wordcount.py:10", evidence: { command: "python3 wordcount.py missing.txt 2>&-", output: "exit 120" }, regression_test: null }], rechecks: [] });
+
+/** What a tool's reply looks like on a real turn: ids, a signed thinking block, a commit id at the start of a line, the hand-over record. None of it is a secret. */
+const replyOfNormalShape = (head: string): string =>
+  [
+    { type: "system", session_id: "0f8fad5b-d9cb-469f-a165-70867728950e" },
+    { type: "assistant", message: { id: "msg_01XFDUDYJgAACzvnptvVoYEL", content: [{ type: "thinking", thinking: "Commit, then write the record.", signature: "EuYBCkQYBCKpgEaDGz3VZ8xk1Qm0c2rNhIw".repeat(3) }, { type: "tool_use", id: "toolu_01A09q90qw90lq917835lq9", name: "Bash", input: { command: "git rev-parse HEAD" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01A09q90qw90lq917835lq9", content: `done\n${head}\n` }] } },
+    { type: "result", result: `Committed as\n${head}` },
+  ].map((line) => JSON.stringify(line)).join("\n");
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
 const PARTS_SPEC = ONE_PHASE.replace("## Part A (first agent)\n", "## Contract between parts\nPart A provides what Part B uses; Part A owns it.\n\n## Part A (first agent)\nFiles: a-p1.txt\n").replace("## Part B (second agent)\n", "## Part B (second agent)\nFiles: b-p1.txt\n");
@@ -143,6 +191,8 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
+    if ((this.s.noSuchModels ?? []).includes(req.modelOverride ?? "")) return { ...done, exitCode: 1, stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` };
+    if (this.s.turnsFail !== undefined) return { ...done, exitCode: 1, stderr: this.s.turnsFail };
     appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
     return this.turn(req, turn, o.env ?? {});
   };
@@ -181,6 +231,7 @@ class FakeWorld {
 
   private async turn(req: TurnRequest, turn: number, env: Readonly<Record<string, string | undefined>>): Promise<RawInvocationResult> {
     const dir = req.repoDir;
+    appendFileSync(join(this.s.dir, "prompts.txt"), `${JSON.stringify({ dir, archetype: req.archetype, prompt: req.prompt })}\n`);
     // In a project that is a folder of a larger repository a part works in that folder of its copy.
     const part = /[\\/]p1-([ab])(?:[\\/]|$)/.exec(dir)?.[1];
     const head = await git(dir, "rev-parse", "HEAD");
@@ -190,11 +241,12 @@ class FakeWorld {
     if (this.s.personEdits?.turn === turn) this.personEdits(dir);
     const rejected = (meanwhile && this.s.personCommits?.redo === true) || this.s.redoTurn === turn;
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
-    for (const rel of ["a-p1.txt", "b-p1.txt"]) {
+    for (const rel of ["a-p1.txt", "b-p1.txt", ...(this.s.fresh !== undefined ? Object.values(FRESH_FILES).flatMap((f) => Object.keys(f)) : [])]) {
       const text = await blobContentAt(dir, head, rel);
       if (text !== null && !rejected) read.push({ path: rel, sha256: sha256String(text) });
     }
     let written: FileRef;
+    const extra: FileRef[] = [];
     if (req.archetype === "reviewer") {
       try {
         const combined = JSON.parse(await readFile(combinePath(dir, req.babyPrdPath.split("/")[1] as string, 1), "utf8")) as HandoffRecord;
@@ -205,17 +257,23 @@ class FakeWorld {
       written = await this.commit(dir, req.expectedArtifactPath as string, "done\n", env);
     } else {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
-      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
+      if (this.s.fresh !== undefined) {
+        const files: FileRef[] = [];
+        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, freshContent(this.s.fresh, content, this.s.library), env));
+        extra.push(...files.slice(1));
+        written = files[0] as FileRef;
+      } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`, env);
     }
     const after = await git(dir, "rev-parse", "HEAD");
+    const fresh = this.s.fresh !== undefined;
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
       schema_version: 1, run_id: req.runId, phase: req.phase, turn_index: req.turnIndex, role: req.archetype as "executor" | "reviewer", provider: req.provider,
       model_tier: "high-volume-low-effort", started_at: "2026-12-01T10:00:00Z", completed_at: "2026-12-01T10:05:00Z",
       repo: { branch: await git(dir, "rev-parse", "--abbrev-ref", "HEAD"), head_before: head, head_after: after, commits: [after] },
-      spec_ref: { path: req.specRef.path, sha256: req.specRef.sha256 }, artifacts_read: read, artifacts_written: [written],
+      spec_ref: { path: req.specRef.path, sha256: req.specRef.sha256 }, artifacts_read: read, artifacts_written: [written, ...extra],
       status: "completed", work_done: "did work", next_steps: [], open_questions: [], halt: null,
     });
-    return done;
+    return fresh ? { ...done, stdout: replyOfNormalShape(after) } : done;
   }
 
   readonly sessionIdFn = (format: "uuid" | "opencode"): string => {
@@ -228,14 +286,20 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const world = new FakeWorld(s);
   const base = s.parts === true ? PARTS_SPEC : s.light === true ? FAKE_LIGHT_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n") : ONE_PHASE;
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
-  writeFileSync(suite, "process.exit(0);\n");
+  writeFileSync(suite, 'console.log("# pass 1");\n');
   if (s.parts === true) {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
-  const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  const fresh = s.fresh !== undefined;
+  if (s.fresh === "no pytest") {
+    const dir = mkdtempSync(join(tmpdir(), "kstack-acp-python-"));
+    writeFileSync(join(dir, "sitecustomize.py"), WITHOUT_PYTEST);
+    process.env["PYTHONPATH"] = dir;
+  }
+  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m ${s.fresh === "no pytest" || s.runner === "pytest" ? "pytest" : "unittest"}\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  const prd = { ...sample, ...(s.docs !== undefined ? { researchPlan: { ...sample.researchPlan, docsTargets: [...s.docs] } } : {}), ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
@@ -245,9 +309,19 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       return { provider, durationMs: 1, outcome: known ? { ok: true, text: "OK", failure: null } : { ok: false, text: null, failure: new InternalError("no model of that name") } } as unknown as Awaited<ReturnType<TextCall>>;
     }
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
+    // A call on a model that is not there fails as the tool says it, and is read by the real classifier.
+    if ((s.noSuchModels ?? []).includes(req.modelOverride ?? "")) {
+      const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` } as unknown as RawInvocationResult;
+      return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
+    if (purpose === "spec" && s.specFails !== undefined) {
+      const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: s.specFails } as unknown as RawInvocationResult;
+      return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
     if (purpose === s.hang) await world.hang({ ownGroup: true });
+    if (fresh && purpose === "premortem") return { provider, outcome: { ok: true, text: FRESH_FINDINGS, failure: null }, durationMs: 1 };
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
@@ -271,8 +345,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     buildWarning: () => null,
     pipeline: {
       ...(s.ownConfig !== undefined ? {} : { config: OsaConfig.parse({
-        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
-        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: fresh ? "on" : "off" },
+        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, ...(fresh ? {} : { tests: { command: [process.execPath, suite] } }),
         ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
       }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),

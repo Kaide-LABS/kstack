@@ -78,9 +78,24 @@
       "seconds": 0.48,
       "reason": "measured"
     },
+    "src/acp/end-message.test.ts": {
+      "tier": "fast",
+      "seconds": 0.45,
+      "reason": "measured"
+    },
+    "src/acp/costly-surprises.test.ts": {
+      "tier": "slow",
+      "seconds": 23.46,
+      "reason": "measured"
+    },
     "src/acp/fakes.test.ts": {
       "tier": "fast",
       "seconds": 0.89,
+      "reason": "measured"
+    },
+    "src/acp/first-real-run-acp.test.ts": {
+      "tier": "slow",
+      "seconds": 17.67,
       "reason": "measured"
     },
     "src/acp/folder-claim.test.ts": {
@@ -106,6 +121,11 @@
     "src/acp/plain-words.test.ts": {
       "tier": "slow",
       "seconds": 118,
+      "reason": "measured"
+    },
+    "src/acp/project-python-acp.test.ts": {
+      "tier": "slow",
+      "seconds": 32.44,
       "reason": "measured"
     },
     "src/acp/prompt.test.ts": {
@@ -1073,6 +1093,11 @@
       "seconds": 0.14,
       "reason": "measured"
     },
+    "src/osa/first-real-run.test.ts": {
+      "tier": "fast",
+      "seconds": 1.21,
+      "reason": "measured"
+    },
     "src/osa/fixtures.test.ts": {
       "tier": "fast",
       "seconds": 0.13,
@@ -1091,6 +1116,11 @@
     "src/osa/handover-code.test.ts": {
       "tier": "slow",
       "seconds": 14.33,
+      "reason": "measured"
+    },
+    "src/osa/how-to-try.test.ts": {
+      "tier": "fast",
+      "seconds": 0.23,
       "reason": "measured"
     },
     "src/osa/injection-fixtures.test.ts": {
@@ -1273,6 +1303,11 @@
       "seconds": 0.53,
       "reason": "measured"
     },
+    "src/osa/project-python.test.ts": {
+      "tier": "slow",
+      "seconds": 7.85,
+      "reason": "measured"
+    },
     "src/osa/providers-rules.test.ts": {
       "tier": "fast",
       "seconds": 1.93,
@@ -1443,6 +1478,11 @@
       "seconds": 0.16,
       "reason": "measured"
     },
+    "src/osa/spec-test-command.test.ts": {
+      "tier": "fast",
+      "seconds": 0.54,
+      "reason": "measured"
+    },
     "src/osa/spec.test.ts": {
       "tier": "fast",
       "seconds": 1.01,
@@ -1533,6 +1573,11 @@
       "seconds": 0.21,
       "reason": "measured"
     },
+    "src/osa/tests-passed.test.ts": {
+      "tier": "slow",
+      "seconds": 6.38,
+      "reason": "measured"
+    },
     "src/osa/text-cap.test.ts": {
       "tier": "fast",
       "seconds": 0.83,
@@ -1603,6 +1648,11 @@
       "seconds": 1.82,
       "reason": "measured"
     },
+    "src/premortem/weigh.test.ts": {
+      "tier": "fast",
+      "seconds": 1.4,
+      "reason": "measured"
+    },
     "src/research/academic.test.ts": {
       "tier": "fast",
       "seconds": 0.21,
@@ -1626,6 +1676,11 @@
     "src/research/github-lookup.test.ts": {
       "tier": "fast",
       "seconds": 0.22,
+      "reason": "measured"
+    },
+    "src/research/limit.test.ts": {
+      "tier": "fast",
+      "seconds": 0.23,
       "reason": "measured"
     },
     "src/research/net/allowlist.test.ts": {

@@ -22,6 +22,7 @@
 // crash or restart left no recorded stop, a run recorded before the ledger), the plan is refused, changing nothing, with the commits listed. The person
 // accepts them by calling again with `acceptCutOffHead`: the exact HEAD commit id they reviewed. A stale or wrong id is refused the same way.
 
+import { keptMarkerPath } from "./stale-marker.ts";
 import { readFile, stat } from "node:fs/promises";
 import { nextPhaseSpecPath } from "../dispatch/artifacts.ts";
 import type { TurnPlan } from "../dispatch/plan.ts";
@@ -124,7 +125,7 @@ function applyOperatorSession(
   if (slot === undefined) return { refused: `The session id cannot be used: turn ${String(unfinished.slotIndex + 1)} is not part of this phase's plan. Nothing was changed.` };
   const support = sessionSupportFor(slot.provider);
   if (support.kind !== "caller-chosen" || support.idFormat === null) {
-    return { refused: `The session id cannot be used: turn ${String(unfinished.slotIndex + 1)} runs on ${slot.provider}, which does not reopen a conversation by an id Harnessify can give it. Leave session_id out and the turn runs in a new session. Nothing was changed.` };
+    return { refused: `The session id cannot be used: turn ${String(unfinished.slotIndex + 1)} runs on ${slot.provider}, which does not reopen a conversation by an id KStack can give it. Leave session_id out and the turn runs in a new session. Nothing was changed.` };
   }
   if (!isValidSessionId(support.idFormat, sessionId)) {
     const expected = support.idFormat === "uuid" ? "a UUID" : "an id starting with ses_";
@@ -133,14 +134,14 @@ function applyOperatorSession(
   const lastAttempt = unfinished.lastAttempt;
   const notReopenable = lastAttempt !== null ? reopenRefusedBecauseOf(lastAttempt, slot, modelOverrides) : null;
   if (notReopenable !== null) {
-    return { refused: `The session id cannot be used: ${notReopenable}. Leave session_id out and Harnessify plans the turn as usual. Nothing was changed.` };
+    return { refused: `The session id cannot be used: ${notReopenable}. Leave session_id out and KStack plans the turn as usual. Nothing was changed.` };
   }
   // An id the ledger holds for this turn (one the provider could not find earlier, or one a new session replaced) may be given again.
   const recorded = unfinished.recordedSessionIds ?? [];
   if (recorded.length > 0 && !recorded.includes(sessionId)) {
     const newest = recorded[recorded.length - 1] as string;
     const others = recorded.filter((id) => id !== newest);
-    return { refused: `The run recorded session ${newest} for this turn; leave session_id out for the turn to carry on as Harnessify plans it${others.length > 0 ? `, or give one of the other ids recorded for this turn: ${others.join(", ")}` : ""}. Nothing was changed.` };
+    return { refused: `The run recorded session ${newest} for this turn; leave session_id out for the turn to carry on as KStack plans it${others.length > 0 ? `, or give one of the other ids recorded for this turn: ${others.join(", ")}` : ""}. Nothing was changed.` };
   }
   return { unfinished: { ...unfinished, reopen: { id: sessionId, mode: "reopen" }, notReopenedReason: null } };
 }
@@ -173,7 +174,7 @@ async function partsRefusalFor(repoDir: string, runId: string, phase: number): P
   try {
     index = await readPartsIndex(repoDir, runId);
   } catch (err) {
-    return `The parts index could not be read (${err instanceof Error ? err.message : String(err)}), so Harnessify cannot tell whether phase ${String(phase)} was built as parts. Nothing was changed.`;
+    return `The parts index could not be read (${err instanceof Error ? err.message : String(err)}), so KStack cannot tell whether phase ${String(phase)} was built as parts. Nothing was changed.`;
   }
   const parts = (index?.entries ?? []).filter((e) => e.phase === phase);
   if (parts.length > 0) {
@@ -198,7 +199,8 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
   const nextSpecPresent = await exists(repoRelToAbs(repoDir, startingSpecPath));
 
   if (k >= totalPhases) {
-    if (await exists(repoRelToAbs(repoDir, buildComplete))) return { kind: "finished", lastFinishedPhase: k };
+    // A run that finished keeps its marker with its own files.
+    if ((await exists(repoRelToAbs(repoDir, buildComplete))) || (await exists(repoRelToAbs(repoDir, keptMarkerPath(runId))))) return { kind: "finished", lastFinishedPhase: k };
     if (!nextSpecPresent) return { kind: "refused", reason: `All ${String(totalPhases)} phases are recorded as finished, but ${buildComplete} is missing, so the build cannot be told apart from an unfinished one. Nothing was changed.` };
   }
 
@@ -227,14 +229,14 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
     try {
       turnPlan = await planTurnResumeFromLedger({ repoDir, osaRunId: runId, phase: k + 1, plan: input.plan, ...(input.modelOverrides !== undefined ? { modelOverrides: input.modelOverrides } : {}) });
     } catch (err) {
-      return { kind: "refused", reason: `The build-turn ledger could not be read (${err instanceof Error ? err.message : String(err)}), so Harnessify cannot tell where to carry on. Nothing was changed.` };
+      return { kind: "refused", reason: `The build-turn ledger could not be read (${err instanceof Error ? err.message : String(err)}), so KStack cannot tell where to carry on. Nothing was changed.` };
     }
     // No ledger entry for the phase: a run recorded before the ledger existed may still show its finished turns in its hand-over records.
     if (turnPlan === null) {
       try {
         turnPlan = await planTurnResumeFromRecords({ repoDir, phase: k + 1, specPath: startingSpecPath, boundary, plan: input.plan });
       } catch (err) {
-        return { kind: "refused", reason: `The hand-over records of phase ${String(k + 1)} could not be read (${err instanceof Error ? err.message : String(err)}), so Harnessify cannot tell where to carry on. Nothing was changed.` };
+        return { kind: "refused", reason: `The hand-over records of phase ${String(k + 1)} could not be read (${err instanceof Error ? err.message : String(err)}), so KStack cannot tell where to carry on. Nothing was changed.` };
       }
     }
     if (turnPlan !== null) {

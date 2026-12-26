@@ -47,6 +47,8 @@ export const OSA_EVENT_NAMES = [
   "prd_lock_cancelled",
   "prd_integrity_verified",
   "research_routed",
+  // `research.maxItems` left part of an approved plan out: the limit is stricter now than when the plan was made (src/research/limit.ts).
+  "research_limited",
   "research_swarm",
   "research_docs_checked",
   "research_reused",

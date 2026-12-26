@@ -13,7 +13,7 @@ import type { OsaConfig } from "../domain/osa-config.ts";
 import { checkCoverage, contextListedIds, criterionIds, MAPPING_FORMAT_LINES, type CoverageResult } from "./criteria-map.ts";
 import { plannerSeatOf } from "./seats.ts";
 import type { Seat } from "../domain/independence.ts";
-import type { TextCall } from "../ports/text-provider.ts";
+import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import type { DocsReport } from "../research/docs.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import type { EventSink } from "./events.ts";
@@ -52,6 +52,8 @@ export interface SpecStageInput {
   readonly shape?: PhaseShape;
   /** The seat of the author. Absent = the planner's seat (`plannerSeatOf`), as always. Set only by the spec discussion, whose writer may sit elsewhere. */
   readonly seat?: Seat;
+  /** Set when the project has no test command yet: the reply then names one in a fifth section (see spec-test-command.ts). */
+  readonly askTestCommand?: boolean;
   readonly config: OsaConfig;
   readonly textCall: TextCall;
   readonly events: EventSink;
@@ -66,6 +68,8 @@ export interface SpecStageResult {
   /** The assumptions the reply left untagged after the retry: each was tagged [risky] in `specAssumptions`, and is reported as a warning. */
   readonly untagged: readonly string[];
   readonly docSourceCount: number;
+  /** The test command the reply named, as written; absent when it was not asked for or not given. Checked by the caller. */
+  readonly testCommand?: string;
 }
 
 /** The parsed model reply. */
@@ -74,10 +78,14 @@ export interface ParsedSpecReply {
   readonly assumptions: readonly string[];
   readonly contextMd: string;
   readonly specMd: string;
+  readonly testCommand?: string;
 }
 
 /** The section markers of the author's reply. A `=== NAME ===` line with any other name is not a section (see `parseSpecReply`). */
 export const MARKERS = ["TOTAL_PHASES", "SPEC_ASSUMPTIONS", "CONTEXT.MD", "PHASE_1_SPEC.MD"] as const;
+
+/** A fifth section, asked for only when the project has no test command yet. It may be left out. */
+export const TEST_COMMAND_MARKER = "TEST_COMMAND";
 
 /** Directory (repo-relative) holding a run's spec artifacts. */
 export function specDirRel(runId: string): string {
@@ -131,7 +139,7 @@ function partsOutline(shape: PhaseShape): string {
 }
 
 /** Builds the spec-author prompt. Pure. */
-export function buildSpecPrompt(input: Pick<SpecStageInput, "prdMarkdown" | "acceptanceCriteria" | "reportMarkdown" | "flaggedClaims" | "extraSections" | "docs" | "maxPhases" | "shape">): string {
+export function buildSpecPrompt(input: Pick<SpecStageInput, "prdMarkdown" | "acceptanceCriteria" | "reportMarkdown" | "flaggedClaims" | "extraSections" | "docs" | "maxPhases" | "shape" | "askTestCommand">): string {
   const shape = input.shape ?? DEFAULT_PHASE_SHAPE;
   const lines: string[] = [
     "You are the spec author for OSA (One-Shot Anything). A human locked the baby PRD below and will NOT answer questions.",
@@ -155,11 +163,17 @@ export function buildSpecPrompt(input: Pick<SpecStageInput, "prdMarkdown" | "acc
     "- Tell agents to run the tests relevant to the files they change, and the tests of code that depends on those files where that can be determined. Do not tell agents to run the whole test suite repeatedly: OSA runs it once per code state and gives the reviewer the result.",
     ...executionModelLines(shape),
     "",
-    "Reply with EXACTLY these four sections, each starting with its marker on its own line, and nothing before the first marker:",
+    ...(input.askTestCommand === true
+      ? [
+          "- The project has no test command yet. Name the one command that will run its tests, in the TEST_COMMAND section, and tell the agents to write tests that exactly this command finds, from the project's own folder. It must be one of: 'python3 -m unittest' (standard library; test files test_*.py at the top of the project, or in tests/ with an __init__.py), 'python3 -m pytest', 'node --test', 'go test ./...' or 'cargo test'. No shell, no package manager, no script name.",
+        ]
+      : []),
+    `Reply with EXACTLY these ${input.askTestCommand === true ? "five" : "four"} sections, each starting with its marker on its own line, and nothing before the first marker:`,
     "=== TOTAL_PHASES ===        a single integer 1-" + String(input.maxPhases ?? MAX_PLANNED_PHASES) + ": how many build phases the whole project needs (keep it as small as honestly possible" + (input.maxPhases !== undefined ? `; this is a light run, so at most ${String(input.maxPhases)} phases)` : ")"),
     "=== SPEC_ASSUMPTIONS ===    bullet list, one decision/assumption per line, each starting with its tag [risky], [safe] or [defaulted] (or the single line '- none')",
     "=== CONTEXT.MD ===          markdown: stack and why, repo layout, conventions, constraints, glossary, a one-paragraph research digest, the phase plan (what each phase delivers), a REQUIRED '## Planned architecture' section (the architecture you chose and why, in 1-3 paragraphs -- an independent reviewer will challenge it), and a REQUIRED '## Acceptance-criteria mapping' table (criterion, phase) that lists every AC<n> ID",
     "=== PHASE_1_SPEC.MD ===     markdown: Goal; Scope; " + partsOutline(shape) + "; '## Acceptance-criteria mapping' (every AC<n> ID this phase covers); '## Documentation sources' (bulleted URLs); 'Out of scope for this phase'",
+    ...(input.askTestCommand === true ? ["=== TEST_COMMAND ===        the one command, on one line, and nothing else"] : []),
     "",
     "=== LOCKED BABY PRD (verbatim) ===",
     input.prdMarkdown.trim(),
@@ -186,7 +200,7 @@ export function buildSpecPrompt(input: Pick<SpecStageInput, "prdMarkdown" | "acc
 export function parseSpecReply(text: string): ParsedSpecReply {
   const found = new Map<string, string>();
   const re = /^=== ([A-Z0-9_.]+) ===[^\n]*$/gm;
-  const hits = [...text.matchAll(re)].filter((m) => (MARKERS as readonly string[]).includes(m[1] ?? ""));
+  const hits = [...text.matchAll(re)].filter((m) => (MARKERS as readonly string[]).includes(m[1] ?? "") || m[1] === TEST_COMMAND_MARKER);
   hits.forEach((m, i) => {
     const start = (m.index ?? 0) + m[0].length;
     const end = hits[i + 1]?.index ?? text.length;
@@ -205,7 +219,8 @@ export function parseSpecReply(text: string): ParsedSpecReply {
     .map(splitAssumption)
     .filter((a) => a.text !== "" && !(a.tag === null && a.text.toLowerCase() === "none"))
     .map((a) => standardAssumption(a.tag, a.text));
-  return { totalPhases: total, assumptions, contextMd: found.get("CONTEXT.MD") as string, specMd: found.get("PHASE_1_SPEC.MD") as string };
+  const testCommand = found.get(TEST_COMMAND_MARKER) ?? "";
+  return { totalPhases: total, assumptions, contextMd: found.get("CONTEXT.MD") as string, specMd: found.get("PHASE_1_SPEC.MD") as string, ...(testCommand !== "" ? { testCommand } : {}) };
 }
 
 /**
@@ -366,6 +381,15 @@ export async function validateSpecReply(text: string, input: Pick<SpecStageInput
   return parsed;
 }
 
+/**
+ * Whether a call failed because the planner cannot be reached for now: its model is gone, a usage limit, a missing sign-in, no network. A stage that stops
+ * for that carries `toolsGone`: nothing is wrong with the run, and the research is paid for, so the run must stay able to be carried on
+ * (src/mcp/tools/osa.ts, src/cli/harnessify/control.ts).
+ */
+function plannerAway(failure: TextCallResult["outcome"]["failure"]): boolean {
+  return ["model_missing", "rate_limit", "auth", "network"].includes(String(failure?.details["failureKind"]));
+}
+
 /** The seat the author's calls run on: the input's own, else the planner's. */
 function authorSeat(input: Pick<SpecStageInput, "seat" | "config">): Seat {
   return input.seat ?? plannerSeatOf(input.config);
@@ -422,6 +446,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
   let lastError = "no attempt was made";
   let noteHint = "";
   let retryUsed = false;
+  let away = false;
   for (let attempt = 1; attempt <= 2 && parsed === null; attempt++) {
     retryUsed = attempt === 2;
     // The second attempt after a rejected reply is the one re-ask for a mechanical problem; it goes through input.textCall like every other call, so it counts toward providers.maxRunTokens.
@@ -439,6 +464,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       },
       "spec",
     );
+    away = plannerAway(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       lastError = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -458,7 +484,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       noteHint = err instanceof StageError && err.details["mappingProblem"] === true ? `\n${MAPPING_REASK_HINT}` : "";
     }
   }
-  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`);
+  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`, away ? { toolsGone: true } : {});
   parsed = await reaskDeclaration(input, parsed, retryUsed);
   // The list is the reply's SPEC_ASSUMPTIONS, plus any items the author wrote under its own Spec assumptions heading in the body (as the architecture rewrite does).
   const tagged = tagUntagged(parsed.assumptions);
@@ -479,7 +505,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
   await writeFile(repoRelToAbs(input.repoDir, specPath), specMd, "utf8");
   await writeFile(repoRelToAbs(input.repoDir, contextPath), `${parsed.contextMd.trim()}\n`, "utf8");
   await input.events.emit("spec_written", { specPath, contextPath, totalPhases: parsed.totalPhases, assumptions: assumptions.length, docSources: withDocs.cited });
-  return { specPath, contextPath, totalPhases: parsed.totalPhases, specAssumptions: assumptions, untagged: [...tagged.untagged, ...inBody.untagged], docSourceCount: withDocs.cited };
+  return { specPath, contextPath, totalPhases: parsed.totalPhases, specAssumptions: assumptions, untagged: [...tagged.untagged, ...inBody.untagged], docSourceCount: withDocs.cited, ...(input.askTestCommand === true && parsed.testCommand !== undefined ? { testCommand: parsed.testCommand } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -603,6 +629,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
   const planner = plannerSeatOf(i.config).provider;
   let note: string | null = null;
   let last = "no attempt was made";
+  let away = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const call = await i.textCall(
       planner,
@@ -616,6 +643,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       },
       "architecture-decision",
     );
+    away = plannerAway(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       last = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -658,5 +686,5 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       note = last;
     }
   }
-  throw new StageError(`The planner could not record an architecture decision: ${last}`);
+  throw new StageError(`The planner could not record an architecture decision: ${last}`, away ? { toolsGone: true } : {});
 }

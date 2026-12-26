@@ -290,7 +290,7 @@ function pipelineDeps(repoDir: string, extra: Partial<OsaDeps>): OsaDeps {
     io: { show: () => undefined, choose: () => Promise.resolve("lock"), edit: () => Promise.resolve() },
     interactive: true,
     runId: PIPELINE_RUN_ID,
-    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "0"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
+    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "console.log('# pass 1')"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
     textCall: fakeModel().call,
     research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
     trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },
@@ -324,15 +324,15 @@ function fakeBaselineSuite(calls: { count: number }): (input: RunTestSuiteInput)
   };
 }
 
-test("the baseline test run goes through the shared test queue exactly once", async () => {
+test("the baseline and the run on the finished files each go through the shared test queue exactly once", async () => {
   const repoDir = await tempGitRepo();
   const queue = { queued: 0 };
   const suite = { count: 0 };
   const scheduler = countingScheduler({}, queue);
   const report = await runOsaCommand(PIPELINE_OPTS(repoDir), pipelineDeps(repoDir, { scheduler, runTestSuiteFn: fakeBaselineSuite(suite) }));
   assert.equal(report.stage, "done", report.problems.join("; "));
-  assert.equal(queue.queued, 1);
-  assert.equal(suite.count, 1);
+  assert.equal(queue.queued, 2);
+  assert.equal(suite.count, 2);
 });
 
 test("a queue timeout at the baseline records no passed baseline, and the build goes on without it", async () => {

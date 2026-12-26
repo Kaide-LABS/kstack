@@ -16,6 +16,7 @@ import { noProgressSettings, resolveTurnLimits } from "../domain/turn-limits.ts"
 import { buildExecutorPrompt } from "./prompt.ts";
 import { buildInvalidHandoffNote, type RunDispatchDeps } from "./run-loop.ts";
 import { runTurn } from "./turn.ts";
+import { readTurnLedger } from "./turn-ledger.ts";
 import { runProcess } from "../util/exec.ts";
 import type { UnreadablePartRecord } from "./combine-record.ts";
 
@@ -49,6 +50,15 @@ export function buildCombineRepairNote(problem: string): string {
       '`"halt": {"code": "SPEC_UNCLEAR", "message": "why you stopped"}` (an UPPER_SNAKE_CASE code and a non-empty message) only when status is "halted". ' +
       "You write the value; nothing will fill it in for you. Do not change any code: only rewrite the record at the path above.",
   ].join("\n");
+}
+
+/** The model the turn that wrote the record ran on, from the part's ledger; from the settings when the ledger does not say. */
+async function modelOfTurn(input: RepairPartRecordInput, turnIndex: number, provider: ProviderId): Promise<string | null> {
+  const { config } = input;
+  const ledger = await readTurnLedger(input.worktreePath, input.osaRunId).catch(() => null);
+  const ran = ledger?.entries.find((e) => e.phase_run_id === input.phaseRunId && e.turn_index === turnIndex && e.provider === provider);
+  if (ran?.model !== undefined) return ran.model;
+  return config.builder_model ?? config.seat_models?.[config.executor_providers.indexOf(provider)] ?? config.model_overrides?.[provider] ?? null;
 }
 
 export async function repairPartRecord(input: RepairPartRecordInput, deps: RunDispatchDeps = {}): Promise<RepairPartRecordResult> {
@@ -94,7 +104,7 @@ export async function repairPartRecord(input: RepairPartRecordInput, deps: RunDi
     archetype: "executor",
     provider,
     tier: getRole("executor").tier,
-    modelOverride: config.model_overrides?.[provider] ?? null,
+    modelOverride: await modelOfTurn(input, turnIndex, provider),
     repoDir: worktreePath,
     specRef,
     priorRecord: null,

@@ -80,7 +80,7 @@ test("HEAD that moved after the recorded stop leaves only the later commits unpr
   const h = await history();
   const work = await assessCutOffWork({ repoDir: h.repo, base: h.b, head: h.c3, attempts: [entry(1, { before: h.b, after: h.c1 })] });
   assert.deepStrictEqual(work?.unproven, [h.c2, h.c3]);
-  assert.match(work?.why ?? "", /HEAD moved after Harnessify recorded where the last attempt of this turn stopped/);
+  assert.match(work?.why ?? "", /HEAD moved after KStack recorded where the last attempt of this turn stopped/);
 });
 
 test("no attempt on record (a run recorded before the ledger existed) proves nothing", async () => {
@@ -99,7 +99,7 @@ test("attempts must chain: a start that is not where the one before stopped brea
     attempts: [entry(1, { before: h.b, after: h.c1 }), entry(2, { before: h.c2, after: h.c3 })],
   });
   assert.deepStrictEqual(work?.unproven, [h.c2, h.c3], "the commit between the two attempts was not made by either");
-  assert.match(work?.why ?? "", /commits were made in between that Harnessify did not see/);
+  assert.match(work?.why ?? "", /commits were made in between that KStack did not see/);
 });
 
 test("two attempts that chain prove the whole turn, and a rewind back to the base starts the chain again", async () => {

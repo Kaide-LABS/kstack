@@ -1,8 +1,8 @@
 // The project's test command for one OSA run: where it comes from, the pin that fixes it for the run, its approval and the drift checks.
-// The only inputs are the config and files in the target repository. No model-written text is ever read, so the command cannot be
-// steered by a reply, a spec or a handoff record.
+// The inputs are the config and files in the target repository. One exception, for a project that has no test command yet: the spec names one (source
+// `spec`, see spec-test-command.ts). It is fixed before the approval and shown there; nothing written after that can change it.
 
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { DEFAULT_TEST_TIMEOUT_MS, MAX_TEST_TIMEOUT_MS, type OsaConfig } from "../domain/osa-config.ts";
@@ -12,7 +12,7 @@ import { sha256String } from "../util/hash.ts";
 import { showHidden } from "../util/hidden-meaning.ts";
 import { testCommandPath, toRepoRelPosix } from "../util/paths.ts";
 
-export const TEST_COMMAND_SOURCES = ["config", "package.json", "pytest", "go", "cargo"] as const;
+export const TEST_COMMAND_SOURCES = ["config", "package.json", "pytest", "go", "cargo", "unittest", "spec"] as const;
 export type TestCommandSource = (typeof TEST_COMMAND_SOURCES)[number];
 
 export const DRIFT_KINDS = ["config_changed", "script_changed", "script_unreadable"] as const;
@@ -99,6 +99,31 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+const UNITTEST_CASE = /\bunittest\.(?:IsolatedAsyncio)?TestCase\b|^\s*from\s+unittest\s+import\b.*\bTestCase\b/m;
+
+async function hasUnittestCases(dir: string): Promise<boolean> {
+  let names: string[];
+  try {
+    names = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && /^test[\w-]*\.py$/.test(e.name)).map((e) => e.name);
+  } catch (err) {
+    if (isNotFound(err)) return false;
+    throw err;
+  }
+  for (const name of names) if (UNITTEST_CASE.test((await readOptional(join(dir, name))) ?? "")) return true;
+  return false;
+}
+
+/** The standard library's test runner, when test files that use it stand where its discovery, or one folder option, finds them. */
+async function unittestCommand(repoDir: string): Promise<string[] | null> {
+  const python = process.platform === "win32" ? "python" : "python3";
+  if (await hasUnittestCases(repoDir)) return [python, "-m", "unittest"];
+  for (const folder of ["tests", "test"]) {
+    if (!(await hasUnittestCases(join(repoDir, folder)))) continue;
+    return (await fileExists(join(repoDir, folder, "__init__.py"))) ? [python, "-m", "unittest"] : [python, "-m", "unittest", "discover", "-s", folder];
+  }
+  return null;
+}
+
 async function resolveUnchecked(repoDir: string, config: OsaConfig): Promise<TestCommandResolution> {
   const { command, detect } = config.tests;
   if (command !== undefined) return { status: "configured", argv: [...command], source: "config", script: null };
@@ -135,6 +160,12 @@ async function resolveUnchecked(repoDir: string, config: OsaConfig): Promise<Tes
   }
   if (await fileExists(join(repoDir, "Cargo.toml"))) {
     matches.push({ status: "detected", argv: ["cargo", "test"], source: "cargo", script: null });
+  }
+
+  // Looked for only when nothing else matched: a project that uses another runner often has files of this shape too.
+  if (matches.length === 0) {
+    const argv = await unittestCommand(repoDir);
+    if (argv !== null) matches.push({ status: "detected", argv, source: "unittest", script: null });
   }
 
   if (matches.length === 0) return { status: "none" };
@@ -179,6 +210,8 @@ export function createPin(osaRunId: string, resolution: TestCommandResolution, c
       reason: null,
       command_sha256: sha256String(JSON.stringify(resolution.argv)),
       script: resolution.script,
+      // A command the spec named has nothing to measure before the project is built.
+      ...(resolution.source === "spec" ? { baseline_enabled: false } : {}),
     };
   }
   if (resolution.status === "none") {
@@ -218,7 +251,7 @@ export async function writePin(repoDir: string, pin: TestCommandPin): Promise<vo
   } catch {
     // Still a hard error: a run with no saved test command would be silently unverified.
     const rel = toRepoRelPosix(repoDir, path);
-    throw new InternalError(`Harnessify could not save the test command for this run (${rel}); nothing was built.`, { path: rel });
+    throw new InternalError(`KStack could not save the test command for this run (${rel}); nothing was built.`, { path: rel });
   }
 }
 
@@ -255,6 +288,11 @@ async function scriptState(repoDir: string, script: NonNullable<TestCommandPin["
   return sha256String(value) === script.sha256 ? "unchanged" : "changed";
 }
 
+/** False when the package.json script behind the approved command is no longer the one the person approved. */
+export async function testScriptIsApproved(repoDir: string, pin: TestCommandPin): Promise<boolean> {
+  return pin.script === null || (await scriptState(repoDir, pin.script)) === "unchanged";
+}
+
 /**
  * Compares the pinned command with the config and the package.json script it calls. Each kind is recorded once per run: only kinds not
  * already in the pin are appended to the pin file and returned. The pinned argv is never changed.
@@ -286,6 +324,8 @@ const SOURCE_LABEL: Record<TestCommandSource, string> = {
   pytest: "detected from the pytest configuration",
   go: "detected from go.mod",
   cargo: "detected from Cargo.toml",
+  unittest: "detected from the unittest test files",
+  spec: "named by the spec, for this new project",
 };
 
 function formatLimit(ms: number): string {
@@ -310,7 +350,7 @@ export function installCommandNotShown(pin: TestCommandPin | null, config: OsaCo
 export function describeInstallCommand(config: OsaConfig): string[] {
   const argv = installCommandOf(config);
   if (argv === null) return [];
-  return [`**Install command:** \`${showHidden(argv.join(" "))}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
+  return [`**Install command:** \`${showHidden(argv.join(" "))}\` (set in build.parallel.installCommand). After you approve, KStack runs it in the copy of the project that a part is built in.`];
 }
 
 /** The lines shown in the approval TL;DR for this pin. */
@@ -325,7 +365,12 @@ export function describeTestCommand(pin: TestCommandPin): string[] {
   const limit = explicit || !pin.baseline_enabled
     ? `limits each run to ${formatLimit(pin.timeout_ms)}`
     : `limits the baseline run to ${formatLimit(pin.timeout_ms)} and each phase run to the larger of that and twice the baseline's measured time (at most ${formatLimit(MAX_TEST_TIMEOUT_MS)}; set tests.timeoutMs to use one flat limit instead)`;
-  const tail = pin.baseline_enabled ? `. After you approve, Harnessify runs it once now as a baseline and ${limit}.` : `. Harnessify ${limit}.`;
+  const tail = pin.baseline_enabled ? `. After you approve, KStack runs it once now as a baseline and ${limit}.` : `. KStack ${limit}.`;
+  if (pin.source === "spec") {
+    return [
+      `**Test command KStack will run on this computer:** \`${shown}\` (named by the spec for this new project; there are no tests yet). After you approve, KStack runs it itself after each build phase and at the end, and ${limit}. It runs the tests the AI tools write during the build.`,
+    ];
+  }
   const lines = [`**Test command:** \`${shown}\`${label}${tail}`];
   if (pin.source === "pytest" || pin.source === "go" || pin.source === "cargo") {
     lines.push("Changes to this ecosystem's test configuration are not monitored.");

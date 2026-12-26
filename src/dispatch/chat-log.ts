@@ -18,6 +18,7 @@ import type { ChatLogEntry } from "../domain/chat-log.ts";
 import { CHAT_LOG_SCHEMA_VERSION } from "../domain/chat-log.ts";
 import { InternalError } from "../domain/errors.ts";
 import { chatLogGitignorePath } from "../util/paths.ts";
+import { replyHoldsSecret } from "./reply-secrets.ts";
 import { redactJson, redactSecrets } from "../util/redact.ts";
 
 /**
@@ -61,7 +62,7 @@ export const CHAT_LOG_GITIGNORE_CONTENT: string = [
  * flag only; it does not alter the texts it inspects. The log file itself is redacted when the entry is serialised ({@link serialiseChatLogEntry}).
  */
 export function detectCredentialShapedContent(texts: readonly (string | null)[]): boolean {
-  return texts.some((t) => t !== null && redactSecrets(t, { keepIdentifiers: true }).redactions.length > 0);
+  return texts.some((t) => t !== null && replyHoldsSecret(t));
 }
 
 /** Input to {@link buildPromptEntry}. */
@@ -256,7 +257,7 @@ export async function ensureChatLogGitignore(repoDir: string, gitignored: boolea
       }
       await writeGitignore(gitignorePath);
       return (
-        `chat log: a pre-existing file at "${gitignorePath}" did not match OSA's managed ` +
+        `chat log: a pre-existing file at "${gitignorePath}" did not match KStack's managed ` +
         "gitignore content and was overwritten with the managed default."
       );
     }
@@ -270,7 +271,7 @@ export async function ensureChatLogGitignore(repoDir: string, gitignored: boolea
       return null;
     }
     return (
-      `chat log: chat_log_gitignored is false, but a file at "${gitignorePath}" that OSA does ` +
+      `chat log: chat_log_gitignored is false, but a file at "${gitignorePath}" that KStack does ` +
       "not manage sits at that path, so the override could not take effect. It was left untouched."
     );
   } catch (err) {

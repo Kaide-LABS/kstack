@@ -900,6 +900,16 @@ A new task with 3 or more files that must stay at 1 or 2 parts (for example `src
 - **Justification**: the many-part swarm was only measured on a task that should split; nothing measured whether it splits work that should not.
 - **Opt-out**: none needed; `bench/` only. Nothing in `src/` changed and no default changed. Never run with a real model: the command is in `bench/README.md`.
 
+## Costly surprises (2026-12-26)
+
+### `research.maxItems` covers documentation too, and its default is 20 instead of 8
+
+- **Previous behaviour**: the limit (default 8) counted free research items only. Every documentation target of the plan was read as well, up to 64, whatever the limit said: with `maxItems` 2, a real run made 14 look-ups.
+- **New behaviour**: the limit counts everything that starts a research run: free items and documentation targets together. When a plan holds more, plain code chooses (`src/research/limit.ts`): half of the places each, the odd one for documentation, and what one side does not need goes to the other; documentation that the request, scope, checks or constraints name comes first, then the plan's order. The plan, the approval message and the summary name what is not read. A light run keeps its own limits (`process.light`), and the stricter one counts.
+- **Justification**: why 20: the 15 plans in `runs/` hold 9 to 20 topics (median 15; 5 to 12 of them documentation). In the 6 runs with a spec, it cites sources of 19 of 20, 7 of 15, 3 of 6, 8 of 12, 5 of 6 and 5 of 11 topics; 25 of the 36 documentation targets were cited. At 20 no real plan loses anything. At 16, four of the 15 would, and the largest would lose documentation its spec cited. What 20 stops is a plan that names far more.
+- **If you set `maxItems` yourself**: it now also counts documentation, so the same number reads less than before. Raise it if the plan says something you need is left out.
+- **Opt-out**: `research.maxItems` up to 64.
+
 ## Spec discussion: the ambition push (slice E; off by default)
 
 ### Every debater can be asked for a less obvious design (`spec.discussion.push`, off)
@@ -961,5 +971,6 @@ A green test run does not count as passed while a test of an `After joining:` li
 
 - **Previous behaviour**: the message before the approval did not mention two builders.
 - **New behaviour**: with the setting on, it says that several parts may be built at once and what that can cost at most in builder turns, or why this build will not do it (no passed safety check, a token limit). Nothing is said on a light run.
+While it builds, the chat says once why a phase is built one part after the other, and that a repair cut off by a stop is done again. The last message names a common test of the two halves that was made weaker, switched off or never written.
 - **Justification**: the person approves the spending there, and learned only after the build that the setting had not been used.
 - **Opt-out**: leave `build.parallel` off (the default).

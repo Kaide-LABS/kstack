@@ -48,7 +48,7 @@ function writtenByNewer(value: unknown): boolean {
 export async function readSavedTotals(repoDir: string, runId: string): Promise<SavedTotals> {
   try {
     const value: unknown = JSON.parse(await readFile(tokenTotalsPath(repoDir, runId), "utf8"));
-    if (writtenByNewer(value)) return { kind: "damaged", reason: "it was written by a newer version of Harnessify", newer: true };
+    if (writtenByNewer(value)) return { kind: "damaged", reason: "it was written by a newer version of KStack", newer: true };
     const file = TokenTotals.parse(value);
     if (file.run_id !== runId) return { kind: "damaged", reason: `it belongs to run ${file.run_id}` };
     return { kind: "ok", sessions: file.sessions };
@@ -79,7 +79,7 @@ export function damagedTotalsMessage(repoDir: string, runId: string, reason: str
  */
 export function capRefusal(repoDir: string, runId: string, saved: SavedTotals, cap: number): string | null {
   if (saved.kind === "damaged") {
-    if (saved.newer === true) return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Update Harnessify to that version, or remove providers.maxRunTokens from osa.config.json.`;
+    if (saved.newer === true) return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Update KStack to that version, or remove providers.maxRunTokens from osa.config.json.`;
     return `${damagedTotalsMessage(repoDir, runId, saved.reason)} Nothing was started. Repair the file, delete it (the earlier sessions then count as zero), or remove providers.maxRunTokens from osa.config.json.`;
   }
   const used = totalOf(saved.sessions);
