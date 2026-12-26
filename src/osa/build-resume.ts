@@ -31,7 +31,7 @@ import { planTurnResumeFromLedger, planTurnResumeFromRecords, reopenRefusedBecau
 import { sessionSupportFor } from "../adapters/session-support.ts";
 import { isValidSessionId } from "../domain/session.ts";
 import { repoRelToAbs } from "../util/paths.ts";
-import { commitSummaries, commitsBetween, findCommitByMessage, isAncestor, resetSoft, revParse } from "../verify/git.ts";
+import { commitSummaries, commitsBetween, findCommitByMessage, foreignCommits, isAncestor, resetSoft, revParse } from "../verify/git.ts";
 import type { CutOffWork } from "../dispatch/cut-off-work.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { eventsPath } from "./events.ts";
@@ -262,7 +262,8 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
     }
   }
 
-  const folded = (await commitsBetween(repoDir, boundary, head)).length;
+  // With a commit of a person among them the branch stays as it is, and the phase is built on top.
+  const folded = (await foreignCommits(repoDir, boundary)).length > 0 ? 0 : (await commitsBetween(repoDir, boundary, head)).length;
   if (folded > 0) await resetSoft(repoDir, boundary);
   return { kind: "drive", lastFinishedPhase: k, startingPhase: k + 1, startingSpecPath, foldedCommits: folded };
 }

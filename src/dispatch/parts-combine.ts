@@ -264,8 +264,11 @@ async function mainProblem(repoDir: string, baseSha: string): Promise<string | n
   if (changes.hasAny) return `The main repository has ${describeChanges(changes)} outside ${OSA_DIR_NAME}.`;
   const head = await git(repoDir, ["rev-parse", "HEAD"]);
   if (head.exitCode !== 0) return `The main repository's HEAD could not be read: ${firstLine(head.stderr)}.`;
-  if (head.stdout.trim() !== baseSha) return `The main repository is at ${head.stdout.trim()}, not the base ${baseSha}.`;
-  return null;
+  const at = head.stdout.trim();
+  if (at === baseSha) return null;
+  const added = (await git(repoDir, ["merge-base", "--is-ancestor", baseSha, at])).exitCode === 0;
+  const help = " Commits were made there while the parts were built. To go on: give them a branch of their own, put this branch back to the base, carry the run on, and merge that branch when the build has finished.";
+  return `The main repository is at ${at}, not the base ${baseSha}.${added ? help : ""}`;
 }
 
 /** What the checks learned about one part: the files it changed and the tip they were read from, and why it stopped the combine, if it did. */

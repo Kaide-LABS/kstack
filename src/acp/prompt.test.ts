@@ -38,8 +38,8 @@ test("a message is planned after a build only with its code", () => {
 
 test("replies to a plan: start, drop, answers by number, a single answer, a change", () => {
   const q = ["Words or lines?", "Which language?"];
-  for (const t of ["go 4c1e", "Go 4C1E.", "start 4c1e"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: "4c1e" }, t);
-  for (const t of ["go", "yes", "y", "continue", "start", "Go ahead!"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: null }, `${t}: recognised, but without a code`);
+  for (const t of ["go 4c1e", "Go 4C1E.", "start 4c1e"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: "4c1e", bareYes: false }, t);
+  for (const t of ["go", "yes", "y", "continue", "start", "Go ahead!"]) assert.deepEqual(parsePlanReply(t, q.slice(0, 1)), { kind: "go", code: null, bareYes: t === "yes" || t === "y" }, t);
   assert.equal(parsePlanReply("cancel", q).kind, "cancel");
   assert.deepEqual(parsePlanReply("1: lines\n2) TypeScript,\nstrict", q), { kind: "answers", answers: { [q[0] as string]: "lines", [q[1] as string]: "TypeScript,\nstrict" } });
   assert.deepEqual(parsePlanReply("2. Rust", q), { kind: "answers", answers: { [q[1] as string]: "Rust" } });
@@ -52,7 +52,7 @@ test("replies to a plan: start, drop, answers by number, a single answer, a chan
 
 test("polite words are neither a change nor an answer; words that say something are", () => {
   const q = ["Words or lines?"];
-  for (const t of ["ok", "OK!", "okay, thanks", "thanks a lot", "looks good", "Looks good to me.", "sounds great, thank you!", "yes please", "do it", "go ahead, thanks", "perfect", "lgtm", "?", "\u{1F44D}", "ok :)"]) {
+  for (const t of ["ok", "OK!", "okay, thanks", "thanks a lot", "looks good", "Looks good to me.", "sounds great, thank you!", "perfect", "lgtm", "?", "\u{1F44D}", "ok :)"]) {
     assert.ok(isRemark(t), t);
     for (const questions of [[], q]) assert.equal(parsePlanReply(t, questions).kind, "remark", t);
   }
@@ -108,7 +108,7 @@ test("attached files must be real files inside the session folder", async () => 
     outside.push("link.txt");
   }
   for (const p of outside) await assert.rejects(fileInSession(dir, p), PromptProblem, p);
-  assert.deepEqual(await parsePrompt([{ type: "text", text: "build it" }, { type: "resource_link", name: "a", uri: pathToFileURL(join(dir, "docs", "a b.md")).href }, { type: "text", text: "<runtime_info>x</runtime_info>" }], dir), { text: "build it", files: ["docs/a b.md"] });
+  assert.deepEqual(await parsePrompt([{ type: "text", text: "build it" }, { type: "resource_link", name: "a", uri: pathToFileURL(join(dir, "docs", "a b.md")).href }, { type: "text", text: "<runtime_info>x</runtime_info>" }], dir), { text: "build it", files: ["docs/a b.md"], typed: true });
   await assert.rejects(parsePrompt([{ type: "image", data: "", mimeType: "image/png" }], dir), PromptProblem);
 });
 

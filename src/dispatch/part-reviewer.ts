@@ -159,7 +159,7 @@ export async function runPartReviewer(input: PartReviewInput, deps: PartReviewDe
   };
   /** Puts the part back on the tip it was reviewed at. */
   const undo = async (): Promise<void> => {
-    await resetHard(worktreePath, sealed.tip);
+    await resetHard(worktreePath, sealed.tip, { own: true });
     await gitClean(worktreePath);
   };
   let result: RunResult;

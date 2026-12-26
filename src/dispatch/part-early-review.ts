@@ -123,7 +123,7 @@ async function undoReviewerChanges(worktree: string, tip: string): Promise<strin
   const touched = head === tip ? [] : (await changedPaths(worktree, tip, head)).filter((p) => !isOsaPath(p));
   const dirty = (await workingTreeChanges(worktree, [".osa"])).hasAny;
   if (head === tip && !dirty) return null;
-  await resetHard(worktree, tip);
+  await resetHard(worktree, tip, { own: true });
   await gitClean(worktree);
   if (touched.length === 0 && !dirty) return null;
   return touched.length > 0 ? touched.join(", ") : "uncommitted changes";

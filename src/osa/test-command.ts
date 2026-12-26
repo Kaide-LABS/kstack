@@ -47,6 +47,8 @@ export const TestCommandPin = z.strictObject({
   approved_at: Iso.nullable(),
   pinned_at: Iso,
   drift: z.array(DriftEntry),
+  /** The install command as the approval showed it; null when it showed none. Absent in a run from before: nobody can say then what was shown. */
+  install_argv: z.array(z.string().min(1)).min(1).nullable().optional(),
 });
 export type TestCommandPin = z.infer<typeof TestCommandPin>;
 
@@ -150,8 +152,9 @@ export async function resolveTestCommand(repoDir: string, config: OsaConfig): Pr
   }
 }
 
-function pinBase(osaRunId: string, config: OsaConfig, pinnedAt: string): Pick<TestCommandPin, "schema_version" | "run_id" | "timeout_ms" | "timeout_source" | "baseline_enabled" | "approved" | "approved_at" | "pinned_at" | "drift"> {
+function pinBase(osaRunId: string, config: OsaConfig, pinnedAt: string): Pick<TestCommandPin, "schema_version" | "run_id" | "timeout_ms" | "timeout_source" | "baseline_enabled" | "approved" | "approved_at" | "pinned_at" | "drift" | "install_argv"> {
   return {
+    install_argv: installCommandOf(config),
     schema_version: 1,
     run_id: osaRunId,
     timeout_ms: config.tests.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS,
@@ -289,10 +292,25 @@ function formatLimit(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`;
 }
 
+/** The install command a build with this config would run: only parts built side by side have an install step. */
+function installCommandOf(config: OsaConfig): string[] | null {
+  const { enabled, installCommand } = config.build.parallel;
+  return enabled && installCommand !== undefined ? [...installCommand] : null;
+}
+
+/** What to say when a run that is carried on would run another install command by its config than the approval showed; null when there is none, or the same. */
+export function installCommandNotShown(pin: TestCommandPin | null, config: OsaConfig): string | null {
+  const now = installCommandOf(config);
+  const shown = pin?.install_argv ?? null;
+  if (now === null || sameArgv(now, shown)) return null;
+  return `The install command in the config is not the one that was shown for approval, so it does not run; ${shown === null ? "nothing is installed for the parts" : "the one that was shown does"}. To use the new one, start a new run.`;
+}
+
 /** The line of the approval TL;DR for the install step of parts built side by side: a program the config names must be seen before it is approved. */
-export function describeInstallCommand(parallel: OsaConfig["build"]["parallel"]): string[] {
-  if (!parallel.enabled || parallel.installCommand === undefined) return [];
-  return [`**Install command:** \`${showHidden(parallel.installCommand.join(" "))}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
+export function describeInstallCommand(config: OsaConfig): string[] {
+  const argv = installCommandOf(config);
+  if (argv === null) return [];
+  return [`**Install command:** \`${showHidden(argv.join(" "))}\` (set in build.parallel.installCommand). After you approve, Harnessify runs it in the copy of the project that a part is built in.`];
 }
 
 /** The lines shown in the approval TL;DR for this pin. */

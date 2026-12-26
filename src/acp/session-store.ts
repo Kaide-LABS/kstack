@@ -5,6 +5,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
+import { ChosenRoles } from "../osa/chosen-roles.ts";
 import { osaDir } from "../util/paths.ts";
 
 export const SessionRecord = z.strictObject({
@@ -16,6 +17,14 @@ export const SessionRecord = z.strictObject({
   plan_sha256: z.string().nullable(),
   /** The code `go` needs for this plan, or null when the plan was not shown whole. */
   plan_code: z.string().nullable().default(null),
+  /** When the whole plan had been sent, in ms since 1970; null when it was not. A plain `go` counts only a while after that. */
+  plan_shown_at: z.number().nullable().default(null),
+  /** The same for the spec at `shown_spec_sha256`, for a plain `approve`. */
+  spec_shown_at: z.number().nullable().default(null),
+  /** Who does what, as the person said in this chat, for this run (or for the next one, while there is none). */
+  chosen_roles: ChosenRoles.default({}),
+  /** The roles changed while a spec waited: the build must not use the seats the waiting run was made with. */
+  roles_changed: z.boolean().default(false),
   /** The request the plan was made from, so a change can be added to it. */
   request: z.string(),
   files: z.array(z.string()),
@@ -34,7 +43,7 @@ export const SessionRecord = z.strictObject({
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
 export function newSessionRecord(sessionId: string): SessionRecord {
-  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, plan_code: null, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true };
+  return { schema_version: 1, session_id: sessionId, updated_at: "", run_id: null, plan_sha256: null, plan_code: null, plan_shown_at: null, spec_shown_at: null, chosen_roles: {}, roles_changed: false, request: "", files: [], questions: [], answers: {}, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true };
 }
 
 const pathOf = (dir: string, sessionId: string): string => `${osaDir(dir)}/acp/${sessionId}.json`;

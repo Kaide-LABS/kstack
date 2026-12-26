@@ -26,6 +26,10 @@ import {
   uncommittedPaths, workingTreeChanges,
 } from "./git.ts";
 import { repositoryHasSubmodules } from "./worktree.ts";
+import { BUILD_MARK } from "../util/git-switches.ts";
+
+// Every commit here stands for one of a build, so git marks it as such; what KStack does with a person's is in git.test.ts and src/acp/meanwhile.test.ts.
+Object.assign(process.env, BUILD_MARK);
 
 const PROJECT = "mein prøjekt/app 数";
 
