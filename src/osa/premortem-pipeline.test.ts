@@ -39,7 +39,7 @@ const fixed = (id: string, command = "node repro.mjs"): string => JSON.stringify
 async function flagSuite(): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "osa-premortem-suite-"));
   const script = join(dir, "suite.cjs");
-  await writeFile(script, 'const fs = require("node:fs");\nconst path = require("node:path");\nprocess.exit(fs.existsSync(path.join(process.cwd(), "bad.flag")) ? 1 : 0);\n', "utf8");
+  await writeFile(script, 'const fs = require("node:fs");\nconst path = require("node:path");\nconst bad = fs.existsSync(path.join(process.cwd(), "bad.flag"));\nconsole.log(bad ? "# fail 1" : "# pass 1");\nprocess.exitCode = bad ? 1 : 0;\n', "utf8");
   return [process.execPath, script];
 }
 

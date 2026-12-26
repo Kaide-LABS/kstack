@@ -235,7 +235,7 @@ test("the final phase: when the fix stage cannot be committed and a fix spec alr
 
 async function repoWithDeclaredDependencies(): Promise<string> {
   const dir = await repoWithBuildComplete();
-  await writeFile(`${dir}/package.json`, JSON.stringify({ name: "fixture", version: "1.0.0", scripts: { test: 'node -e "process.exit(0)"' }, devDependencies: { typescript: "7.0.2" } }), "utf8");
+  await writeFile(`${dir}/package.json`, JSON.stringify({ name: "fixture", version: "1.0.0", scripts: { test: 'node -e "console.log(\'# pass 1\')"' }, devDependencies: { typescript: "7.0.2" } }), "utf8");
   git(dir, "add", "--", "package.json");
   git(dir, "commit", "-q", "-m", "declare dependencies");
   return dir;

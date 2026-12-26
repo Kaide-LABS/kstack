@@ -3,9 +3,8 @@
 
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { CheckState } from "../cli/harnessify/run-store.ts";
 import { renderOsaRunReport, type OsaRunReport } from "../osa/pipeline.ts";
-import { exampleOf, INTERNAL_MARK } from "../osa/for-a-person.ts";
+import { exampleOf, INTERNAL_MARK, testsSentence } from "../osa/for-a-person.ts";
 import { FINDING_WORDS } from "../premortem/premortem.ts";
 import { writeDurably } from "../dispatch/turn-ledger.ts";
 import { endOfRun, forChat } from "./chat-text.ts";
@@ -20,13 +19,6 @@ async function whatWasMade(cwd: string, report: OsaRunReport): Promise<string> {
   return line === "" ? "The project you asked for is built." : `Built: ${inline(line)}`;
 }
 
-function testsSentence(tests: CheckState): string {
-  if (tests === "passed") return "Its tests passed (KStack ran them itself).";
-  if (tests === "failed") return "**Its tests did not pass**, so do not rely on it yet.";
-  if (tests === "flaky") return "**The tests failed once and passed when run again**, which KStack does not count as a pass.";
-  return "**KStack could not check it with tests**, so do not treat it as tested.";
-}
-
 const after = (warnings: readonly string[], words: string): string[] => warnings.filter((w) => w.startsWith(`${words}: `)).map((w) => w.slice(words.length + 2));
 
 function needsAttention(report: OsaRunReport): string[] {
@@ -39,9 +31,9 @@ function needsAttention(report: OsaRunReport): string[] {
 }
 
 /** Writes the full report where the message can point at it, and returns that place; null when it could not be written. */
-async function writeDetails(cwd: string, osa: string, runId: string, report: OsaRunReport, tests: CheckState): Promise<string | null> {
+async function writeDetails(cwd: string, osa: string, runId: string, report: OsaRunReport): Promise<string | null> {
   try {
-    await writeDurably(join(osa, "runs", runId, "details.txt"), endOfRun(renderOsaRunReport(report, tests)));
+    await writeDurably(join(osa, "runs", runId, "details.txt"), endOfRun(renderOsaRunReport(report)));
     return `.osa/runs/${runId}/details.txt`;
   } catch {
     return null;
@@ -57,25 +49,25 @@ function whereTheRestIs(report: OsaRunReport, details: string | null): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
-export async function finishedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport, tests: CheckState): Promise<string> {
+export async function finishedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport): Promise<string> {
   const readme = await read(join(cwd, "README.md"));
   const example = exampleOf(readme);
   const attention = needsAttention(report);
-  const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report, tests));
+  const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
   return [
     "## Finished",
     `${await whatWasMade(cwd, report)} It is in ${cwd.includes("`") ? inline(cwd) : `\`${cwd}\``}.`,
     ...(example !== null
       ? [`To try it, open a terminal in that folder and run (the example from its README):\n\n${codeBlock(example)}`]
       : readme !== "" ? ["Its `README.md` says how to use it."] : []),
-    testsSentence(tests),
+    testsSentence(report.tests),
     ...(attention.length > 0 ? [`**What needs your attention:**\n${attention.map((a) => `- ${a}`).join("\n")}`] : []),
     ...(rest !== "" ? [rest] : []),
   ].join("\n\n");
 }
 
 /** The message of a run that did not finish, without the step that comes next (the session adds it). */
-export async function stoppedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport, tests: CheckState): Promise<string> {
+export async function stoppedMessage(cwd: string, osa: string, runId: string, report: OsaRunReport): Promise<string> {
   const said = report.problems.map((p) => forChat(p).trim()).filter((p) => p !== "");
   const plain = said.filter((p) => !INTERNAL_MARK.test(p)).slice(0, 5);
   const reason =
@@ -84,6 +76,6 @@ export async function stoppedMessage(cwd: string, osa: string, runId: string, re
       : plain.length > 0
         ? plain.map((p) => inline(p.slice(0, 600))).join("\n\n")
         : "KStack stopped on a technical problem.";
-  const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report, tests));
+  const rest = whereTheRestIs(report, await writeDetails(cwd, osa, runId, report));
   return ["## Stopped before the end", reason, "Work already saved stays in the folder.", ...(rest !== "" ? [rest] : [])].join("\n\n");
 }

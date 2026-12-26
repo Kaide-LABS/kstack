@@ -216,7 +216,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   const world = new FakeWorld(s);
   const base = s.parts === true ? PARTS_SPEC : s.light === true ? FAKE_LIGHT_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n") : ONE_PHASE;
   const suite = join(mkdtempSync(join(tmpdir(), "kstack-acp-suite-")), "suite.cjs");
-  writeFileSync(suite, "process.exit(0);\n");
+  writeFileSync(suite, 'console.log("# pass 1");\n');
   if (s.parts === true) {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });

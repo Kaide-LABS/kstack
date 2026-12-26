@@ -210,7 +210,7 @@ async function fakeSuite(exitCode: number): Promise<{ argv: string[]; marker: st
   const dir = await mkdtemp(join(tmpdir(), "osa-suite-"));
   const script = join(dir, "suite.cjs");
   const marker = join(dir, "runs.txt");
-  await writeFile(script, 'require("node:fs").appendFileSync(process.argv[2], "run\\n");\nprocess.exit(Number(process.argv[3] ?? "0"));\n', "utf8");
+  await writeFile(script, 'require("node:fs").appendFileSync(process.argv[2], "run\\n");\nconst code = Number(process.argv[3] ?? "0");\nconsole.log(code === 0 ? "# pass 1" : "# fail 1");\nprocess.exitCode = code;\n', "utf8");
   return { argv: [process.execPath, script, marker, String(exitCode)], marker, dir };
 }
 
@@ -221,7 +221,7 @@ async function fakeSuiteFailingFirst(): Promise<{ argv: string[]; marker: string
   const marker = join(dir, "runs.txt");
   await writeFile(
     script,
-    ['const fs = require("node:fs");', "const first = !fs.existsSync(process.argv[2]);", 'fs.appendFileSync(process.argv[2], "run\\n");', "process.exit(first ? 1 : 0);", ""].join("\n"),
+    ['const fs = require("node:fs");', "const first = !fs.existsSync(process.argv[2]);", 'fs.appendFileSync(process.argv[2], "run\\n");', 'console.log(first ? "# fail 1" : "# pass 1");', "process.exitCode = first ? 1 : 0;", ""].join("\n"),
     "utf8",
   );
   return { argv: [process.execPath, script, marker], marker, dir };

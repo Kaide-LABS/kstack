@@ -42,6 +42,8 @@ export interface SuiteGateInput {
   readonly phase: number;
   readonly phaseRunId: string;
   readonly point: "before_review" | "acceptance";
+  /** Set for the finished project: only a run this gate made itself counts then, not a pass read from the saved record. */
+  readonly ownRunOnly?: true;
 }
 
 export interface PhaseSuiteGate {

@@ -1,5 +1,5 @@
 // Runs the approved test command once and records the attempt in the durable suite-run store (`.osa/runs/<id>/suite-runs.json`). Only a
-// `passed` result is ever a pass. The command runs through `runProcess` as an argv with no shell, a scrubbed environment and a total timeout,
+// `passed` result is ever a pass (what makes one: tests-passed.ts). The command runs through `runProcess` as an argv with no shell, a scrubbed environment and a total timeout,
 // and the whole process tree is killed on timeout or cancel. No stall window applies to it.
 
 import { randomUUID } from "node:crypto";
@@ -15,10 +15,12 @@ import { redactText } from "../util/redact.ts";
 import { revParse, uncommittedPaths } from "../verify/git.ts";
 import { SUITE_RESULTS, type SuiteRunResult } from "./suite-results.ts";
 import type { TestCommandPin } from "./test-command.ts";
+import { readTestOutput } from "./tests-passed.ts";
 import { parseFailedTests, readTestScript, rerunCommand } from "./failed-tests.ts";
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
-const MAX_CAPTURED_OUTPUT_BYTES = 2_000_000;
+// Generous: the summary of a run stands at its end, and a run whose summary was cut off cannot be called a pass.
+const MAX_CAPTURED_OUTPUT_BYTES = 50_000_000;
 const WINDOWS_COMMAND_NOT_RECOGNISED = 9009;
 
 const Iso = z.iso.datetime();
@@ -208,28 +210,8 @@ function classify(raw: RawInvocationResult | null, cancelled: boolean): SuiteRun
   if (raw === null) return "could_not_start";
   if (raw.timedOut) return "timed_out";
   if (raw.exitCode === null && raw.signal === null) return "could_not_start";
-  if (raw.exitCode === 0) return "passed";
   if (process.platform === "win32" && raw.exitCode === WINDOWS_COMMAND_NOT_RECOGNISED) return "could_not_start";
-  return "failed";
-}
-
-/**
- * For a command chosen before the project had tests (the spec's, or the standard library's runner): whether the run found no test at all. Each runner says
- * that in its own way, some with exit code 0, which must not be read as a pass.
- */
-async function ranNoTest(repoDir: string, argv: readonly string[], raw: RawInvocationResult): Promise<boolean> {
-  if (raw.timedOut || raw.exitCode === null) return false;
-  const output = raw.stdout + raw.stderr;
-  const missing = async (path: string): Promise<boolean> => !(await isFile(join(repoDir, path)));
-  if (argv.includes("unittest")) {
-    if (/^Ran 0 tests/m.test(output) && !/^(?:ERROR|FAIL)\b|^FAILED/m.test(output)) return true;
-    return raw.exitCode !== 0 && /Start directory is not importable/.test(output);
-  }
-  if (argv.includes("pytest")) return raw.exitCode === 5;
-  if (argv[0] === "node") return /^(?:#|ℹ) tests 0$/m.test(output) || /^Could not find /m.test(output);
-  if (argv[0] === "go") return (await missing("go.mod")) || (raw.exitCode === 0 && !/^ok\s/m.test(output));
-  if (argv[0] === "cargo") return (await missing("Cargo.toml")) || (raw.exitCode === 0 && !/^running [1-9]\d* tests?$/m.test(output));
-  return false;
+  return raw.exitCode === null ? "failed" : readTestOutput(`${raw.stdout}\n${raw.stderr}`, raw.exitCode);
 }
 
 export async function ensureSuiteOutputIgnore(outputDir: string): Promise<void> {
@@ -274,9 +256,10 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const [program] = pin.argv ?? [];
   if (pin.argv === null || program === undefined) return unspawned("no_command");
   if (!pin.approved) return unspawned("could_not_start");
-  const chosenEarly = pin.source === "spec" || pin.source === "unittest";
-  // Python would otherwise leave __pycache__ folders in the person's project.
-  const env = { ...testCommandEnv(input.env ?? processEnv()), ...(chosenEarly ? { PYTHONDONTWRITEBYTECODE: "1" } : {}) };
+  // With NODE_TEST_CONTEXT (KStack itself started by a test) `node --test` would run nothing.
+  const { NODE_TEST_CONTEXT: _outer, ...own } = testCommandEnv(input.env ?? processEnv());
+  // Python would leave __pycache__ folders in the person's project, and go would repeat a result it kept from somebody else's run.
+  const env = { ...own, PYTHONDONTWRITEBYTECODE: "1", GOFLAGS: `${own["GOFLAGS"] ?? ""} -count=1`.trim() };
   if (!(await isResolvable(program, env))) return unspawned("could_not_start");
 
   const tested = await headOrNull(repoDir);
@@ -314,7 +297,6 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   const raw: RawInvocationResult | null = first;
   const endedAt = now().toISOString();
   let result = classify(raw, currentRunCancelled());
-  if (chosenEarly && raw !== null && (result === "passed" || result === "failed") && (await ranNoTest(repoDir, pin.argv, raw))) result = "no_tests";
 
   const changedPaths = [...(await uncommittedSet(repoDir))].filter((p) => !before.has(p)).length;
 

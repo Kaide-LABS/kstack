@@ -63,7 +63,7 @@ export async function fakeSuite(): Promise<{ argv: string[]; marker: string }> {
   const dir = await mkdtemp(join(tmpdir(), "osa-legacy-suite-"));
   const script = join(dir, "suite.cjs");
   const marker = join(dir, "runs.txt");
-  await writeFile(script, 'const fs = require("node:fs");\nfs.appendFileSync(process.argv[2], "run\\n");\nprocess.exit(0);\n', "utf8");
+  await writeFile(script, 'const fs = require("node:fs");\nfs.appendFileSync(process.argv[2], "run\\n");\nconsole.log("# pass 1");\n', "utf8");
   return { argv: [process.execPath, script, marker], marker };
 }
 

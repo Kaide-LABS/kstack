@@ -33,7 +33,7 @@ import type { FeatureFlags } from "../features/features.ts";
 import { loadOsaConfig } from "../util/config-file.ts";
 import { DEFAULT_POLL_INTERVAL_MS, isHarnessifyCommand, runHarnessify } from "./harnessify/index.ts";
 import { DEFAULT_CANCEL_POLL_MS, defaultCancel, defaultResume, realCancelDeps, runForegroundCommand } from "./harnessify/control.ts";
-import { readForegroundRecord, readTestsState } from "./harnessify/run-store.ts";
+import { readForegroundRecord } from "./harnessify/run-store.ts";
 import { realNotifier } from "./harnessify/notify.ts";
 import { defaultRunIndexDir, resolveRunLocation } from "./harnessify/run-index.ts";
 import { runCancelScope } from "../util/exec.ts";
@@ -1013,7 +1013,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           err: process.stderr,
           now: () => new Date(),
           run: (abort) => runCancelScope(abort.signal, () => runOsaCommand(command, { runId })),
-          print: async (r) => writeFlushed(process.stdout, command.json ? safeJson(r) : redactText(renderOsaRunReport(r, await readTestsState(join(command.repoDir, ".osa", "runs", runId))))),
+          print: async (r) => writeFlushed(process.stdout, command.json ? safeJson(r) : redactText(renderOsaRunReport(r))),
           notifyEnabled: async () => notifyFlag || (await loadNotifyConfig(command.repoDir, process.stderr)),
           notifier: realNotifier(),
         });

@@ -341,7 +341,7 @@ async function repoWithPackageJson(testScript: string | null): Promise<string> {
 }
 
 test("runPremortem: a fixed recheck closes its finding only when the project's test script passes at that commit", async () => {
-  const pass = await runPremortem(premortemInput({ repoDir: await repoWithPackageJson('node -e "process.exit(0)"'), textCall: scriptedTextCall([CLOSING_REPLY]).call, sandboxFactory: () => Promise.resolve(fakeSandbox("/fake/sandbox/repo").sandbox) }));
+  const pass = await runPremortem(premortemInput({ repoDir: await repoWithPackageJson('node -e "console.log(\'# pass 1\')"'), textCall: scriptedTextCall([CLOSING_REPLY]).call, sandboxFactory: () => Promise.resolve(fakeSandbox("/fake/sandbox/repo").sandbox) }));
   assert.deepEqual(pass.closed.map((f) => f.id), ["PM1-1"]);
   const fail = await runPremortem(premortemInput({ repoDir: await repoWithPackageJson('node -e "process.exit(1)"'), textCall: scriptedTextCall([CLOSING_REPLY]).call, sandboxFactory: () => Promise.resolve(fakeSandbox("/fake/sandbox/repo").sandbox) }));
   assert.deepEqual(fail.closed, []);
@@ -406,7 +406,7 @@ test("runPremortem: a test script that changes the real repository is detected a
 });
 
 test("suitePassesAtHead: a project that declares dependencies the copy does not have is could_not_run; nothing is installed", async () => {
-  const repoDir = await commitFiles(await tempGitRepo(), { "package.json": packageJson('node -e "process.exit(0)"', { devDependencies: { typescript: "7.0.2" } }) });
+  const repoDir = await commitFiles(await tempGitRepo(), { "package.json": packageJson('node -e "console.log(\'# pass 1\')"', { devDependencies: { typescript: "7.0.2" } }) });
   assert.equal(await afterApproval(() => suitePassesAtHead(repoDir)), "could_not_run");
 });
 
@@ -431,7 +431,7 @@ test("evaluatePremortem: when the suite could not run, a finding reported fixed 
 
 test("runPremortem: the suite result is recorded in the verdict and in the premortem_check event", async () => {
   const events = new MemoryEventSink();
-  const repoDir = await commitFiles(await tempGitRepo(), { "package.json": packageJson('node -e "process.exit(0)"', { devDependencies: { typescript: "7.0.2" } }) });
+  const repoDir = await commitFiles(await tempGitRepo(), { "package.json": packageJson('node -e "console.log(\'# pass 1\')"', { devDependencies: { typescript: "7.0.2" } }) });
   const v = await runPremortem(premortemInput({ repoDir, textCall: scriptedTextCall([CLOSING_REPLY]).call, events, sandboxFactory: () => Promise.resolve(fakeSandbox("/fake/sandbox/repo").sandbox) }));
   assert.equal(v.suite, "could_not_run");
   assert.deepEqual(v.unconfirmed, ["PM1-1"]);

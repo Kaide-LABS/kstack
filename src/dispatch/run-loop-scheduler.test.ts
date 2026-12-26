@@ -290,7 +290,7 @@ function pipelineDeps(repoDir: string, extra: Partial<OsaDeps>): OsaDeps {
     io: { show: () => undefined, choose: () => Promise.resolve("lock"), edit: () => Promise.resolve() },
     interactive: true,
     runId: PIPELINE_RUN_ID,
-    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "0"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
+    config: OsaConfig.parse({ tests: { command: [process.execPath, "-e", "console.log('# pass 1')"] }, agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }),
     textCall: fakeModel().call,
     research: { http: { fetchFn: researchFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
     trimmer: { trimmer: new NoopTrimmer("noop in tests"), note: null },

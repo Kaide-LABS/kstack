@@ -148,16 +148,17 @@ test("watch --json on a failed run exits 1 and prints one JSON object", async (t
 test("status never says 'tests: passed' for an unverified, flaky or failed suite, or for a baseline-only record", async (t) => {
   const { testsState } = await import("./run-store.ts");
   const e = (kind: string, phase: number, result: string) => ({ kind, phase, result });
-  assert.equal(testsState({ runs: [e("baseline", 0, "passed")] }), "unverified", "a baseline says nothing about the built code");
-  assert.equal(testsState({ runs: [e("baseline", 0, "passed"), e("phase", 1, "passed"), e("phase", 2, "passed")] }), "passed");
-  assert.equal(testsState({ runs: [e("baseline", 0, "passed"), e("phase", 1, "passed"), e("phase", 2, "no_command")] }), "unverified");
-  assert.equal(testsState({ runs: [e("phase", 1, "passed"), e("phase", 2, "could_not_start")] }), "unverified");
-  assert.equal(testsState({ runs: [e("phase", 1, "passed"), e("phase", 2, "flaky")] }), "flaky");
-  assert.equal(testsState({ runs: [e("phase", 1, "passed"), e("phase", 2, "failed")] }), "failed");
-  assert.equal(testsState({ runs: [e("phase", 1, "passed"), e("phase", 2, "timed_out")] }), "failed");
-  assert.equal(testsState({ runs: [e("phase", 2, "failed"), e("phase", 2, "passed")] }), "passed", "a later passing run of the same phase replaces the failure");
-  assert.equal(testsState({ runs: [] }), "not recorded");
-  assert.equal(testsState(null), "not recorded");
+  assert.equal(testsState(null, { runs: [e("baseline", 0, "passed")] }), "unverified", "a baseline says nothing about the built code");
+  assert.equal(testsState(null, { runs: [e("baseline", 0, "passed"), e("phase", 1, "passed"), e("phase", 2, "passed")] }), "unverified", "a pass during the build is not one of the final files");
+  assert.equal(testsState({ tests: { state: "passed", reason: null } }, { runs: [e("phase", 1, "failed")] }), "passed", "the finished run's report holds the answer");
+  assert.equal(testsState(null, { runs: [e("baseline", 0, "passed"), e("phase", 1, "passed"), e("phase", 2, "no_command")] }), "unverified");
+  assert.equal(testsState(null, { runs: [e("phase", 1, "passed"), e("phase", 2, "could_not_start")] }), "unverified");
+  assert.equal(testsState(null, { runs: [e("phase", 1, "passed"), e("phase", 2, "flaky")] }), "flaky");
+  assert.equal(testsState(null, { runs: [e("phase", 1, "passed"), e("phase", 2, "failed")] }), "failed");
+  assert.equal(testsState(null, { runs: [e("phase", 1, "passed"), e("phase", 2, "timed_out")] }), "failed");
+  assert.equal(testsState(null, { runs: [e("phase", 2, "failed"), e("phase", 2, "passed")] }), "unverified", "a later passing run replaces the failure");
+  assert.equal(testsState(null, { runs: [] }), "not recorded");
+  assert.equal(testsState(null, null), "not recorded");
   const run = await makeFakeRun();
   t.after(() => run.cleanup());
   await run.suite("flaky");

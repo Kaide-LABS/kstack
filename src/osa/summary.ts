@@ -6,7 +6,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
-import { INTERNAL_MARK } from "./for-a-person.ts";
+import { INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
+import type { FinalTests } from "./tests-passed.ts";
 import { redactText } from "../util/redact.ts";
 
 /** One stage's plain-language note (from step 14). */
@@ -39,6 +40,8 @@ export interface RunSummaryInput {
   readonly applicationNotes?: readonly string[];
   /** One deterministic "Tests:" line per stage (OSA's own result, never model text). Absent for callers that do not report tests. */
   readonly testLines?: readonly { readonly phase: number; readonly line: string }[];
+  /** Whether the tests passed on the finished files; absent for a run that stopped. */
+  readonly tests?: FinalTests;
   /** One deterministic "Review:" line per stage (from the turn ledger: did a reviewer run). Absent for callers that do not report reviews. */
   readonly reviewLines?: readonly { readonly phase: number; readonly line: string }[];
   /** The run's token estimate summed over every session of the run, and the configured cap (`providers.maxRunTokens`, null when none is set). */
@@ -57,7 +60,6 @@ export function renderRunSummary(i: RunSummaryInput): string {
   const plain = i.warnings.filter((w) => !INTERNAL_MARK.test(w));
   const internal = i.warnings.filter((w) => INTERNAL_MARK.test(w));
   const technical = [...internal, ...(i.testLines ?? []).filter((t) => INTERNAL_MARK.test(t.line)).map((t) => `stage ${String(t.phase)}: ${t.line}`), ...(i.technicalDetail ?? [])];
-  const tested = i.testLines?.at(-1)?.line;
   const L: string[] = [
     `# ${i.outcome === "finished" ? "What KStack built" : "What KStack got done before it stopped"}`,
     "",
@@ -66,7 +68,7 @@ export function renderRunSummary(i: RunSummaryInput): string {
     "",
     `${i.outcome === "finished" ? "It is in the project folder." : "What was built so far is in the project folder."}${
       i.howToTry == null ? "" : ` To try it, run \`${i.howToTry.replaceAll("`", "'")}\` there.`
-    }${tested === undefined ? "" : /^Tests: passed/.test(tested) ? " Its tests passed." : " Its tests did not pass or could not be checked, so do not treat it as tested."}`,
+    }${i.tests === undefined ? "" : ` ${testsSentence(i.tests)}`}`,
   ];
   if (i.outcome === "stopped") {
     L.push("", "## It did not finish", i.stoppedBecause ?? "The run stopped before the project was complete.");

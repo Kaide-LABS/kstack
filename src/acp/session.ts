@@ -17,7 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
+import { hasEvent } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, ResolvedSeats, StatusOutput } from "../mcp/tools/osa.ts";
 import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, releaseUnstartedBuild, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { finishedMessage, stoppedMessage } from "./end-message.ts";
@@ -598,9 +598,8 @@ export class AcpSession {
   private async endMessage(status: StatusOutput): Promise<string> {
     const report = status.report as OsaRunReport | null;
     if (report === null || typeof report !== "object") return `The run has ended:\n\n${quote(forChat(status.message))}\n\n${await this.nextStep(status, status.message)}`;
-    const tests = await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`);
-    if (status.state === "finished") return finishedMessage(this.cwd, osaDir(this.cwd), status.run_id, report, tests);
-    return `${await stoppedMessage(this.cwd, osaDir(this.cwd), status.run_id, report, tests)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
+    if (status.state === "finished") return finishedMessage(this.cwd, osaDir(this.cwd), status.run_id, report);
+    return `${await stoppedMessage(this.cwd, osaDir(this.cwd), status.run_id, report)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
   }
 
   /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */

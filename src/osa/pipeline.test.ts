@@ -196,7 +196,7 @@ test("the spec is checked again just before the build starts: a change made afte
     }
   }
   const events = new ChangeWhenTestsApproved(RUN_ID);
-  const config = { ...defaultOsaConfig(), tests: { ...defaultOsaConfig().tests, command: ["node", "-e", "0"], baseline: false } };
+  const config = { ...defaultOsaConfig(), tests: { ...defaultOsaConfig().tests, command: ["node", "-e", "console.log('# pass 1')"], baseline: false } };
   const spec = fakeSpecReply(["[safe] Output uses plain text.", "[safe] Lines end with a newline."]);
   const report = await runOsaCommand({ prompt: "x y", files: [], repoDir, yes: true, json: false, build: true }, deps({ textCall: fakeModel({ prd: samplePrd({ risky: false }), spec }).call, events, config }));
   assert.equal(events.names().includes("test_command_approved"), true, "the change was made after the yes, when the test command was approved");

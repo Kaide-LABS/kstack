@@ -6,6 +6,7 @@
 // whole pipeline is testable with fakes and no provider CLI.
 
 import { exampleOf } from "./for-a-person.ts";
+import { finalTests, type FinalTests } from "./tests-passed.ts";
 import { isRecordedTestCommand, recordNamedTestCommand } from "./spec-test-command.ts";
 import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
@@ -336,6 +337,8 @@ export interface OsaRunReport {
    * (`--accept-light-risk`, or `accept_light_risk` with level light at the approval gate) continues it as light, or it continues as full.
    */
   readonly light_risk?: { readonly refused: true; readonly hard: boolean; readonly message: string; readonly reasons: readonly string[] };
+  /** Whether the tests passed on the finished files (see tests-passed.ts): the one answer every message reads. Absent until a build has ended. */
+  readonly tests?: FinalTests;
   /** Repo-relative path of the plain-language run summary, or `null`. */
   readonly summary_path: string | null;
   readonly warnings: readonly string[];
@@ -2582,12 +2585,21 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const tb = acct.breakdown(null);
   // The accountant only knows this session; a carried-on build adds to the earlier sessions' totals instead of replacing them.
   const runTokens = await tokenLedger.record(tb.categories);
+  // The last thing before KStack writes its own files: nothing changes the project after this.
+  const lastPhase = stageNotes.at(-1)?.phase;
+  const tests: FinalTests | undefined =
+    !driven.ok || driven.pausedAfterPhase !== null || lastPhase === undefined
+      ? undefined
+      : suiteGate === null || testPin === null
+        ? { state: "not recorded", reason: savedPinUnreadable.value ? "the test command saved for this run could not be read" : "this run started before KStack ran test commands" }
+        : await finalTests({ repoDir: opts.repoDir, pin: testPin, gate: suiteGate, ownRunner: config.tests.runner !== "github-actions", phase: lastPhase, phaseRunId: runId });
   const summaryPath = await writeRunSummary(opts.repoDir, runId, {
     prd: outcome.prd,
     outcome: completed ? "finished" : "stopped",
     stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check against the requirements." : finalCheckNotRun,
     stages: stageNotes,
     testLines,
+    ...(tests !== undefined ? { tests } : {}),
     reviewLines,
     howToTry: exampleOf(await readFile(repoRelToAbs(opts.repoDir, "README.md"), "utf8").catch(() => "")),
     tokens: { total: runTokens.total, sessions: runTokens.sessions, thisSession: runTokens.thisSession, cap: config.providers.maxRunTokens ?? null },
@@ -2645,6 +2657,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           ? null
           : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: application.unmet.length, could_not_run: application.couldNotRun },
     },
+    ...(tests !== undefined ? { tests } : {}),
     summary_path: summaryPath,
     warnings,
     problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
@@ -2743,13 +2756,10 @@ export function plainStop(_problems: readonly string[], exitCode: number, stopRe
 /** The end state of a run, as the terminal names it. Pure. */
 export type OsaEndState = "finished" | "unverified" | "gate" | "cancelled" | "failed";
 
-/** What the run's suite record shows (the same reading `harnessify status` uses): a build is "verified" only when it is "passed". */
-export type TestsView = "passed" | "failed" | "flaky" | "unverified" | "not recorded";
-
-export function endStateOf(report: OsaRunReport, tests: TestsView = "passed"): OsaEndState {
+export function endStateOf(report: OsaRunReport): OsaEndState {
   if (report.exit_code === ExitCode.LOCK_CANCELLED || report.exit_code === ExitCode.RUN_CANCELLED) return "cancelled";
   if (!report.ok) return report.build === null && (report.exit_code === ExitCode.PRD_LOCK_REFUSED || report.exit_code === ExitCode.PRD_LOCK_VIOLATION) ? "gate" : "failed";
-  return report.build !== null && tests !== "passed" ? "unverified" : "finished";
+  return report.build !== null && report.tests?.state !== "passed" ? "unverified" : "finished";
 }
 
 function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null {
@@ -2763,9 +2773,9 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
 }
 
 /** Plain-language rendering of an {@link OsaRunReport}. */
-export function renderOsaRunReport(report: OsaRunReport, tests: TestsView = "passed"): string {
+export function renderOsaRunReport(report: OsaRunReport): string {
   const lines: string[] = [];
-  const end = endStateOf(report, tests);
+  const end = endStateOf(report);
   const where = report.stage === "verify" ? "at the final check" : report.stage === "build" || report.build !== null ? "while building" : `at the ${report.stage} stage`;
   const first = report.problems.find((p) => p.trim() !== "")?.split(/\r?\n/).find((l) => l.trim() !== "")?.trim();
   const head = {
@@ -2777,7 +2787,7 @@ export function renderOsaRunReport(report: OsaRunReport, tests: TestsView = "pas
   }[end];
   lines.push(head);
   if (end === "failed" || end === "gate") lines.push(`First problem: ${first ?? "none was recorded; see the summary"}`);
-  if (end === "unverified") lines.push(`Tests: NOT verified (${tests === "not recorded" ? "no test result was recorded for this run" : tests === "flaky" ? "the suite failed once and only passed when the failed tests were run again alone, which is not a pass" : "the suite result was inconclusive"}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
+  if (end === "unverified") lines.push(`Tests: ${report.tests?.state === "failed" ? "did NOT pass" : "NOT verified"} (${report.tests?.reason ?? (report.tests?.state === "failed" ? "at least one test fails on the finished files" : "no test result was recorded for this run")}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
   const next = nextCommandFor(report, end);
   if (next !== null && end !== "finished" && end !== "unverified") lines.push(`Next: ${next}`);
   if (end === "cancelled" && next !== null) lines.splice(1, 0, "Nothing further was started; work done so far is kept.");

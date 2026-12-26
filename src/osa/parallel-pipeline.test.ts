@@ -323,7 +323,7 @@ function ok(): RawInvocationResult {
 async function fakeSuite(): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "osa-pp-suite-"));
   const script = join(dir, "suite.cjs");
-  await writeFile(script, 'process.exit(0);\n', "utf8");
+  await writeFile(script, 'console.log("# pass 1");\n', "utf8");
   return [process.execPath, script];
 }
 

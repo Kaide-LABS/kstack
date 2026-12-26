@@ -93,7 +93,7 @@ test("AC14 (unit): an unapproved pin and a pin without argv never call the proce
 test("result mapping: exit 0 passes, exit 3 fails with its code, a missing program could not start; each keeps HEAD and a distinct id", async (t) => {
   const dir = await repo(t);
   const head = await revParse(dir, "HEAD");
-  const ok = await writeScript(dir, "ok.mjs", "process.exit(0);\n");
+  const ok = await writeScript(dir, "ok.mjs", 'console.log("# pass 1");\n');
   const bad = await writeScript(dir, "bad.mjs", "process.exit(3);\n");
 
   const passed = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, ok]), kind: "baseline", phase: 0, phaseRunId: null });
@@ -178,7 +178,7 @@ test("AC17: a cancel kills the whole process tree and the attempt is recorded as
 
 test("AC18: a silent test run longer than a stall window but shorter than its timeout is not killed, and no activity option is passed", { timeout: 30_000 }, async (t) => {
   const dir = await repo(t);
-  const script = await writeScript(dir, "quiet.mjs", "setTimeout(() => process.exit(0), 2000);\n");
+  const script = await writeScript(dir, "quiet.mjs", 'setTimeout(() => console.log("# pass 1"), 2000);\n');
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
@@ -216,7 +216,7 @@ test("a passing run that writes files reports how many paths outside .osa/ chang
 test("runTestSuite writes suite-output/.gitignore before the first log, and git status lists no suite-output path", async (t) => {
   const dir = await repo(t);
   const outside = await scratch(t);
-  const script = await writeScript(outside, "pass.mjs", "process.exit(0);\n");
+  const script = await writeScript(outside, "pass.mjs", 'console.log("# pass 1");\n');
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, script]), kind: "phase", phase: 1, phaseRunId: null });
   assert.equal(await readFile(join(dir, ".osa", "runs", RUN_ID, "suite-output", ".gitignore"), "utf8"), "*\n");
   const status = await runProcess({ command: "git", args: ["status", "--porcelain"], cwd: dir, timeoutMs: 60_000 });
@@ -264,7 +264,7 @@ test("a non-npm program keeps its command line unchanged", async (t) => {
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
-    return runProcess({ ...o, command: process.execPath, args: ["-e", "0"] });
+    return runProcess({ ...o, command: process.execPath, args: ["-e", "console.log('# pass 1')"] });
   };
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor([process.execPath, "x.js", "--flag"]), kind: "baseline", phase: 0, phaseRunId: null, runProcessFn: spy });
   assert.equal(seen[0]?.command, process.execPath);
@@ -276,7 +276,7 @@ test("npm: Windows runs npm-cli through node with the pinned arguments; elsewher
   const seen: Parameters<typeof runProcess>[0][] = [];
   const spy: typeof runProcess = (o) => {
     seen.push(o);
-    return runProcess({ ...o, command: process.execPath, args: ["-e", "0"] });
+    return runProcess({ ...o, command: process.execPath, args: ["-e", "console.log('# pass 1')"] });
   };
   await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinFor(["npm", "run", "check:ok"]), kind: "baseline", phase: 0, phaseRunId: null, runProcessFn: spy });
   const call = seen[0];

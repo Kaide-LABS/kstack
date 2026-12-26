@@ -285,6 +285,11 @@ async function scriptState(repoDir: string, script: NonNullable<TestCommandPin["
   return sha256String(value) === script.sha256 ? "unchanged" : "changed";
 }
 
+/** False when the package.json script behind the approved command is no longer the one the person approved. */
+export async function testScriptIsApproved(repoDir: string, pin: TestCommandPin): Promise<boolean> {
+  return pin.script === null || (await scriptState(repoDir, pin.script)) === "unchanged";
+}
+
 /**
  * Compares the pinned command with the config and the package.json script it calls. Each kind is recorded once per run: only kinds not
  * already in the pin are appended to the pin file and returned. The pinned argv is never changed.
