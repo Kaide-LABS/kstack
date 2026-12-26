@@ -2,11 +2,15 @@
 // this build can use them and what that can cost.
 
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { eventLogPath } from "../cli/harnessify/run-store.ts";
+import { osaDir } from "../util/paths.ts";
 import { atGate, repo, startAgent } from "./client-kit.test.ts";
 import type { FakeScenario } from "./fakes.test.ts";
+import { RunFollower, STAGE } from "./progress.ts";
 
 const TEST_MS = 240_000;
 const own = (more: object = {}): unknown => ({ build: { parallel: { enabled: true } }, providers: { pair: ["codex-cli", "claude-code"], ...more }, agents: { application: false }, premortem: { mode: "off" } });
@@ -41,4 +45,29 @@ test("a large task with two builders: before the approval each extra cost is sai
   assert.equal(times(gate, /more AI calls/g), 1);
   assert.equal(times(gate, /up to four times as many builder turns/g), 1);
   assert.doesNotMatch(neither.split("## Ready to build?")[1] ?? "", /debate about the plan has|Two builders/);
+});
+
+test("while it builds, the chat says once why it builds one part after the other, that a repair is done again, and the real reason why one builder waits", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "kstack-follow-"));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const runId = "77777777-7777-4777-8777-777777777777";
+  const folder = join(osaDir(dir), "runs", runId);
+  await mkdir(folder, { recursive: true });
+  const said: string[] = [];
+  const follower = new RunFollower({ repoDir: dir, runId, stage: STAGE.build, send: (u) => (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" && said.push(u.content.text), Promise.resolve(true)) });
+  await follower.start();
+  const told = async (event: string, data: object): Promise<string[]> => {
+    await appendFile(eventLogPath(folder), JSON.stringify({ event, data }) + "\n");
+    said.length = 0;
+    await follower.poll();
+    return said.map((s) => s.trim());
+  };
+  const why = (phase: number, reason: string): Promise<string[]> => told("parallel_decided", { phase, parallel: false, reason: "r", to_person: `Phase ${String(phase)} is built one part after the other, ${reason}` });
+  assert.deepEqual(await why(1, "because a token limit is set."), ["Phase 1 is built one part after the other, because a token limit is set."]);
+  assert.deepEqual(await told("combine_done", { phase: 1 }), ["Phase 1: the parts were combined. An independent reviewer checks the result."]);
+  assert.deepEqual(await why(2, "because a token limit is set."), [], "said once");
+  assert.equal((await why(3, "because this is a light run.")).length, 1, "another reason is news");
+  assert.match((await told("review_restarted_from_join", { phase: 1, join: "x", branch: "osa/x/repair-1", commits: 1 }))[0] ?? "", /does the test run, the repair and the review again\. The earlier repair is kept on the branch `osa\/x\/repair-1`/);
+  assert.match((await told("part_waits_for_provider", { phase: 1, provider: "claude-code", limited: true }))[0] ?? "", /^Phase 1: claude-code is limiting requests right now \(a usage limit, or it is busy\)\. One of the two builders waits/);
+  assert.match((await told("part_waits_for_provider", { phase: 1, provider: "claude-code", limited: false }))[0] ?? "", /^Phase 1: claude-code did not let two builders work at the same time/);
 });

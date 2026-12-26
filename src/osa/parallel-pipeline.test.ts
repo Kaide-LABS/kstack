@@ -470,6 +470,9 @@ for (const [label, gateRecord, gateText, reason] of [
     const decided = run.events.events.filter((e) => e.event === "parallel_decided");
     assert.ok(decided.length >= 1);
     assert.ok(decided.every((e) => e.data["parallel"] === false));
+    // The chat says it while the phase is built.
+    assert.match(String(decided[0]?.data["to_person"]), /^Phase \d+ is built one part after the other, not two parts at the same time/);
+    assert.ok(String(decided[0]?.data["to_person"]).includes(reason), String(decided[0]?.data["to_person"]));
     assert.equal(existsSync(worktreeRegistryPath(run.repo, RUN_ID)), false, "no worktree registry");
     assert.equal(existsSync(partsIndexPath(run.repo, RUN_ID)), false, "no parts.json");
   });

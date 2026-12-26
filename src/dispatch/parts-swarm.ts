@@ -391,13 +391,16 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
   const runInTurn = async (part: PartsRunPart, name: string): Promise<PartOutcome> => {
     shared.delete(name);
     let outcome = await runOnce(part, name);
-    const refused = (o: PartOutcome): boolean => o.state === "failed" && o.worktreePath !== null && o.runResult?.providerRefused === true && !signal.aborted;
+    const refused = (o: PartOutcome): boolean => o.state === "failed" && o.worktreePath !== null && o.runResult?.providerRefused !== undefined && !signal.aborted;
     if (!refused(outcome)) return outcome;
     const provider = outcome.runResult?.turns.at(-1)?.provider;
     if (shared.has(name) && provider !== undefined && !inner.capReached() && (await reopen(name))) {
       created.oneAtATime(provider);
-      const told = `${provider} did not let two builders work at the same time, so ${name} waited until the other builder had ended and then went on. Nothing was lost.`;
-      await deps.events?.emit("part_waits_for_provider", { phase: input.phase, part: name, provider, reason: clause(outcome.reason ?? "no reason was recorded") });
+      const limited = outcome.runResult?.providerRefused === "limit";
+      const told = limited
+        ? `${provider} was limiting requests (a usage limit, or it was busy), so ${name} waited until the other builder had ended and then tried again. Nothing was lost.`
+        : `${provider} did not let two builders work at the same time, so ${name} waited until the other builder had ended and then went on. Nothing was lost.`;
+      await deps.events?.emit("part_waits_for_provider", { phase: input.phase, part: name, provider, limited, reason: clause(outcome.reason ?? "no reason was recorded") });
       const again = await runOnce(part, name);
       outcome = again.runResult === null ? again : { ...again, runResult: { ...again.runResult, warnings: [told, ...again.runResult.warnings] } };
     }

@@ -47,6 +47,7 @@ import { buildTakeoverNote, takeoverFacts } from "./takeover-note.ts";
 import type { PartLabel } from "./takeover-note.ts";
 import { joinedRepairNote, missingTestsFixNote, repairedTests, repairedTestsNote, repairedTestsWarning } from "./repair-tests.ts";
 import { refusedByProvider } from "./failure-kind.ts";
+import type { ProviderRefusal } from "./failure-kind.ts";
 import type { PhaseSpecCheck } from "./spec-check-types.ts";
 import type { PhaseRiskCheck } from "./risk-check-types.ts";
 import { runPreflight } from "../verify/preflight.ts";
@@ -123,7 +124,7 @@ export interface RunResult {
    */
   readonly noProgress?: NoProgressStop;
   /** Only for a builder in a part's worktree: its turn ended because the provider limits requests or refuses a second session beside a running one. */
-  readonly providerRefused?: true;
+  readonly providerRefused?: ProviderRefusal;
 }
 
 /** The test-suite outcome of the phase as the run ended. `commit` is the commit the outcome belongs to. */
@@ -2103,6 +2104,7 @@ async function runTurnLoop(
 
     if (!result.outcome.ok) {
       turns.push(nonCompleteSummary(turnIndex, slot, "failed", retriedForMissingHandoff));
+      const refusal = deps?.partLabel !== undefined ? refusedByProvider(result.outcome.failure) : null;
       return {
         ok: false,
         exitCode: exitCodeFor(result.outcome.failure),
@@ -2111,7 +2113,7 @@ async function runTurnLoop(
         problems: [result.outcome.failure?.message ?? "turn failed with no further detail"],
         warnings: [...warnings],
         ...noProgressField(result.outcome.failure),
-        ...(deps?.partLabel !== undefined && refusedByProvider(result.outcome.failure) ? { providerRefused: true as const } : {}),
+        ...(refusal !== null ? { providerRefused: refusal } : {}),
       };
     }
 
