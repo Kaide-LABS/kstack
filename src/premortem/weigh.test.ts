@@ -22,6 +22,11 @@ const CASES: readonly Case[] = [
   ["the help text has a typing error", "note", { likelihood: "ordinary", harm: "minor", severity: "low" }],
   ["an acceptance criterion broken only in a strange setup", "note", { likelihood: "exotic", harm: "acceptance" }],
   ["a reply that says nothing about likelihood or harm", "fix", {}],
+  ["an ordinary log file makes the program crash, shown with a memory limit", "fix", { command: "ulimit -v 200000; python3 wordcount.py app.log", severity: "critical", likelihood: "ordinary", harm: "wrong_result" }],
+  ["the same, and the second AI did not say how likely it is", "fix", { command: "ulimit -v 200000; python3 wordcount.py app.log", severity: "high" }],
+  ["an ordinary problem of medium weight, shown with a closed stream", "fix", { command: "python3 wordcount.py a.txt 2>&-", likelihood: "ordinary", harm: "wrong_result" }],
+  ["another stream than the standard ones is closed", "fix", { command: "exec 9>&- 10>&- 9<&-; python3 wordcount.py a.txt" }],
+  ["a serious problem shown on a full disk device", "fix", { command: "python3 wordcount.py a.txt > /dev/full", severity: "high", likelihood: "ordinary" }],
 ];
 
 test("a proven problem is weighed by who the thing is for and how likely it is", () => {

@@ -88,8 +88,12 @@ export interface Finding {
   readonly accepted?: boolean;
 }
 
-/** Ways of running a program that people do not come to by themselves: a closed standard stream, a full disk device, a lowered system limit. */
-const EXOTIC_SETUP = /[012]?>&-|<&-|\/dev\/full|\bulimit\b/;
+/**
+ * Ways of running a program that people do not come to by themselves: a closed standard stream, a full disk device, a lowered system limit. A word in the
+ * command says little: a limit may only keep the proof small, and closing another stream (`9>&-`) is housekeeping. So this is asked only when the second AI
+ * did not say how likely the problem is, and never for one it called serious.
+ */
+const EXOTIC_SETUP = /(?<!\d)[012]?>&-|(?<!\d)0?<&-|\/dev\/full|\bulimit\b/;
 
 export type Weight = "fix" | "note" | "accepted";
 
@@ -103,8 +107,9 @@ export function weigh(f: Pick<Finding, "severity" | "command" | "likelihood" | "
   if (harm === "data_loss" || harm === "security") return "fix";
   if (f.accepted === true) return "accepted";
   if (harm === "acceptance" && likelihood === "ordinary") return "fix";
-  if (likelihood === "exotic" || (harm !== "acceptance" && EXOTIC_SETUP.test(f.command))) return "note";
-  if (likelihood === "unusual") return f.severity === "critical" || f.severity === "high" ? "fix" : "note";
+  const serious = f.severity === "critical" || f.severity === "high";
+  if (likelihood === "exotic" || (f.likelihood === undefined && !serious && harm !== "acceptance" && EXOTIC_SETUP.test(f.command))) return "note";
+  if (likelihood === "unusual") return serious ? "fix" : "note";
   return f.severity === "low" && harm === "minor" ? "note" : "fix";
 }
 
@@ -355,7 +360,7 @@ export async function suitePassesAtHead(repoDir: string): Promise<SuiteOutcome> 
     const run = await runProcess({ command: process.execPath, args: [cli, "test"], cwd: project, env: withoutCredentials(filteredProcessEnv()), timeoutMs: SUITE_TIMEOUT_MS, projectCommand: true });
     if (run.timedOut || run.exitCode === null) return "could_not_run";
     const shown = readTestOutput(`${run.stdout}\n${run.stderr}`, run.exitCode);
-    return shown === "no_tests" ? "could_not_run" : shown;
+    return shown === "no_tests" || shown === "could_not_start" ? "could_not_run" : shown;
   } catch {
     return "could_not_run";
   } finally {
