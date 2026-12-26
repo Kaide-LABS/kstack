@@ -88,7 +88,7 @@ test("full flow: lateral review -> planner records the decision -> implication a
   // evidence is committed and the summary tells the person plainly
   assert.equal(git(repoDir, "ls-files", `runs/${RUN_ID}/application/evidence.json`), `runs/${RUN_ID}/application/evidence.json`);
   const summary = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
-  assert.match(summary, /Architecture: kept the original plan after an independent review/);
+  assert.match(await readFile(`${repoDir}/runs/${RUN_ID}/choices.md`, "utf8"), /Architecture: kept the original plan after an independent review/);
   assert.match(summary, /## Does it actually work\?\n- 3 of 3 requirements were seen working/);
   const text = renderOsaRunReport(report);
   assert.match(text, /Architecture: kept the original plan after an independent review by codex-cli/);

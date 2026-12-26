@@ -7,6 +7,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
+import { MAX_PLAIN_CHOICES } from "./plain-choices.ts";
+import { looksTechnical } from "./step14.ts";
 import type { HowToTry } from "./how-to-try.ts";
 import type { FinalTests } from "./tests-passed.ts";
 import { redactText } from "../util/redact.ts";
@@ -16,6 +18,8 @@ export interface StageNote {
   readonly phase: number;
   readonly ok: boolean;
   readonly summary: string;
+  /** Where the whole note is kept. With it the summary shows only what was built and what is uncertain; without it all of the note. */
+  readonly file?: string;
 }
 
 /** Inputs of {@link renderRunSummary}. */
@@ -33,7 +37,10 @@ export interface RunSummaryInput {
   readonly autoAcceptedBy?: string;
   /** Defaulted assumptions (when --yes --accept-risky is used). */
   readonly lockedDefaultedAssumptions?: readonly string[];
+  /** The choices a person would notice, in plain words (plain-choices.ts); empty when they could not be put so. */
   readonly specDecisions: readonly string[];
+  /** Every decision of the spec as it was written. They stand in the choices file only. */
+  readonly rawDecisions?: readonly string[];
   readonly research: { readonly skipped: boolean; readonly docSources: number; readonly papers: number; readonly repos: number; readonly crossChecked: boolean; readonly degradedCheck: boolean; /** What the research limit left out, in words. */ readonly limited?: readonly string[] } | null;
   /** Warnings, already phrased for people. */
   readonly warnings: readonly string[];
@@ -55,8 +62,81 @@ export interface RunSummaryInput {
   readonly howToTry?: HowToTry | null;
 }
 
-/** Renders the summary. Pure. */
-export function renderRunSummary(i: RunSummaryInput): string {
+/** The sections of a stage's note by their headings; what stands before the first one is under "". */
+function sectionsOf(note: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const part of `\n${note}`.split(/\n(?=## )/)) {
+    const m = /^## ([^\n]*)\n?([\s\S]*)$/.exec(part);
+    out.set(m === null ? "" : (m[1] as string).trim(), (m === null ? part : (m[2] as string)).trim());
+  }
+  return out;
+}
+
+const linesOf = (text: string | undefined): string[] => (text ?? "").split("\n").map((l) => l.replace(/^\s*[-*]\s+/, "").trim()).filter((l) => l !== "");
+/** `Nothing was flagged as uncertain.`; not `Nothing was tested on a phone.`, which is something to know. */
+const NOTHING_UNCERTAIN = /^(?:nothing|none)(?: (?:else |more )?(?:(?:is|was|has been) )?(?:left |known to be )?(?:flagged|uncertain|unclear|open|noted|to (?:report|note|flag|mention))(?: (?:as|at|in|for|from) [^,;:]{0,40})?)?[.!]?$/i;
+/** What a kept note says below its sections (step14.ts); it has sections of its own in the summary. */
+const RECORDED = /^(?:Tests|Review): /;
+const MAX_UNCERTAIN = 6;
+const MAX_BUILT_LINES = 4;
+
+/** What the notes of the stages call uncertain, without what is said above it already. */
+function uncertainOf(i: RunSummaryInput): string[] {
+  const said = new Set(i.warnings);
+  const all = i.stages.flatMap((s) => (s.file === undefined ? [] : linesOf(sectionsOf(s.summary).get("What is uncertain")).map((line) => ({ phase: s.phase, line }))));
+  const open = all.filter(({ line }) => !NOTHING_UNCERTAIN.test(line) && !said.has(line.replace(/^Note: /, "")) && !RECORDED.test(line));
+  const out = open.slice(0, MAX_UNCERTAIN).map(({ phase, line }) => `- Stage ${String(phase)}: ${line}`);
+  if (open.length > MAX_UNCERTAIN) out.push(`- ${String(open.length - MAX_UNCERTAIN)} more, in the notes of the stages named below.`);
+  return out;
+}
+
+function stageText(s: StageNote): string[] {
+  const title = `### Stage ${String(s.phase)}${s.ok ? "" : " (did not complete)"}`;
+  const built = sectionsOf(s.summary).get("What was built");
+  if (s.file === undefined || built === undefined || built === "") return [title, s.summary.replace(/^## /gm, "#### ").trim()];
+  const lines = built.split("\n");
+  return [title, "#### What was built", ...lines.slice(0, MAX_BUILT_LINES), "", `${lines.length > MAX_BUILT_LINES ? "The rest of this list and what was decided are" : "What was decided is"} in \`${s.file}\`.`];
+}
+
+/** The groups of choices behind the summary, each with what the person had to do with them. */
+function choiceGroups(i: RunSummaryInput): { readonly title: string; readonly label: string; readonly items: readonly string[] }[] {
+  const auto = i.autoAcceptedBy ?? null;
+  return [
+    { title: "Risky ones in the plan", label: auto === null ? "you confirmed this risky one" : `auto-accepted by ${auto}; nobody confirmed this risky one`, items: i.lockedRiskyAssumptions },
+    { title: "Risky ones in the spec", label: auto === null ? "you confirmed this risky one, from the spec" : `auto-accepted by ${auto}; nobody confirmed this risky one, from the spec`, items: i.lockedSpecRiskyAssumptions ?? [] },
+    { title: "Usual ones KStack took", label: auto === null ? "you accepted this as-is" : `auto-accepted as-is by ${auto}`, items: i.lockedDefaultedAssumptions ?? [] },
+  ].filter((g) => g.items.length > 0);
+}
+
+/** The file with every choice, or null when the summary itself shows them all. Pure. */
+export function renderChoices(i: RunSummaryInput): string | null {
+  const groups = choiceGroups(i);
+  const raw = i.rawDecisions ?? [];
+  if (groups.length === 0 && raw.length === 0 && i.specDecisions.length <= MAX_PLAIN_CHOICES) return null;
+  return [
+    "# All the choices made for this project",
+    "",
+    "The few that you are most likely to notice are also in `summary.md`, beside this file.",
+    ...(i.specDecisions.length > 0 ? ["", "## In plain words", ...i.specDecisions.map((d) => `- ${d}`)] : []),
+    ...groups.flatMap((g) => ["", `## ${g.title}`, ...g.items.map((a) => `- (${g.label}) ${a}`)]),
+    ...(raw.length > 0 ? ["", "## For engineers: the decisions of the spec, as they were written", ...raw.map((d) => `- decision: ${d}`)] : []),
+    "",
+  ].join("\n");
+}
+
+/** At most five choices a person would notice, and one sentence that names the file with all of them. */
+function choicesSection(i: RunSummaryInput, file: string): string[] {
+  const groups = choiceGroups(i);
+  const known = groups.flatMap((g) => g.items.filter((a) => !looksTechnical(a)).map((a) => `(${g.label}) ${a}`));
+  const shown = (i.specDecisions.length > 0 ? i.specDecisions : known).slice(0, MAX_PLAIN_CHOICES).map((d) => `- ${d}`);
+  if (renderChoices(i) === null) return shown.length === 0 ? ["- None beyond what was in the plan you locked."] : shown;
+  const risky = i.lockedRiskyAssumptions.length + (i.lockedSpecRiskyAssumptions?.length ?? 0);
+  const who = risky === 0 ? "" : i.autoAcceptedBy === undefined ? `, also the ${String(risky)} risky one(s) you confirmed,` : `, also the ${String(risky)} risky one(s) that nobody confirmed (accepted by ${i.autoAcceptedBy}),`;
+  return [...shown, ...(shown.length > 0 ? [""] : []), `All the choices${who} are in \`${file}\`.`];
+}
+
+/** Renders the summary. `choicesFile`: where {@link renderChoices} is written. Pure. */
+export function renderRunSummary(i: RunSummaryInput, choicesFile = "choices.md"): string {
   // A warning with an id, a hash or an internal mark in it is for an engineer; the person is told only that there is one. Not so what is about their own work.
   const technicalOnly = (w: string): boolean => INTERNAL_MARK.test(w) && aboutOwnWork("note", w) === null;
   const plain = i.warnings.filter((w) => !technicalOnly(w));
@@ -77,10 +157,14 @@ export function renderRunSummary(i: RunSummaryInput): string {
   }
   L.push("", "## What to look at", ...(i.warnings.length === 0 ? ["- Nothing was flagged."] : plain.map((w) => `- ${w}`)));
   if (internal.length > 0) L.push(`- ${String(internal.length)} technical note(s) are under "For engineers" at the end.`);
+  const uncertain = uncertainOf(i);
+  if (uncertain.length > 0) L.push("", "## What is uncertain", ...uncertain);
+  if (i.applicationNotes !== undefined && i.applicationNotes.length > 0) L.push("", "## Does it actually work?", ...i.applicationNotes.map((n) => `- ${n}`));
+  L.push("", "## Choices made for you", ...choicesSection(i, choicesFile));
   L.push("", "## Stage by stage");
   if (i.stages.length === 0) L.push("", "_No build stage ran._");
   for (const s of i.stages) {
-    L.push("", `### Stage ${String(s.phase)}${s.ok ? "" : " (did not complete)"}`, s.summary.replace(/^## /gm, "#### ").trim());
+    L.push("", ...stageText(s));
   }
   if (i.testsLegacy === true || (i.testLines !== undefined && i.testLines.length > 0)) {
     L.push("", "## Tests");
@@ -100,15 +184,6 @@ export function renderRunSummary(i: RunSummaryInput): string {
       t.cap === null ? "- No token limit is set for this run (providers.maxRunTokens is not configured)." : `- The token limit set for this run is ${String(t.cap)} tokens (providers.maxRunTokens).`,
     );
   }
-  const auto = i.autoAcceptedBy ?? null;
-  L.push("", "## Choices made for you");
-  const choices = [
-    ...i.lockedRiskyAssumptions.map((a) => `- (${auto === null ? "you confirmed this risky one" : `auto-accepted by ${auto}; nobody confirmed this risky one`}) ${a}`),
-    ...(i.lockedSpecRiskyAssumptions ?? []).map((a) => `- (${auto === null ? "you confirmed this risky one, from the spec" : `auto-accepted by ${auto}; nobody confirmed this risky one, from the spec`}) ${a}`),
-    ...(i.lockedDefaultedAssumptions ?? []).map((a) => `- (${auto === null ? "you accepted this as-is" : `auto-accepted as-is by ${auto}`}) ${a}`),
-    ...i.specDecisions.map((d) => `- ${d}`)
-  ];
-  L.push(...(choices.length === 0 ? ["- None beyond what was in the plan you locked."] : choices));
   if (i.research !== null) {
     L.push("", "## How it was checked");
     const r = i.research;
@@ -134,7 +209,6 @@ export function renderRunSummary(i: RunSummaryInput): string {
         : `- A different AI reviewed ${String(reviewed)} of ${String(i.reviewLines?.length ?? 0)} build stage(s); the others were not reviewed. Every change was recorded in git.`,
     );
   }
-  if (i.applicationNotes !== undefined && i.applicationNotes.length > 0) L.push("", "## Does it actually work?", ...i.applicationNotes.map((n) => `- ${n}`));
   if (technical.length > 0) {
     L.push("", "## For engineers (technical detail)", "", "_Everything above is written for non-engineers; this is the raw detail behind it._", "", ...technical.map((t) => `- \`${t.replace(/`/g, "'").replace(/\s+/g, " ").slice(0, 600)}\``));
   }
@@ -142,10 +216,15 @@ export function renderRunSummary(i: RunSummaryInput): string {
   return L.join("\n");
 }
 
-/** Writes `<folder>/<runId>/summary.md` (folder `runs` unless given); returns its repo-relative path. */
+/** The choices file beside a summary. */
+export const choicesPathOf = (summaryPath: string): string => summaryPath.replace(/summary\.md$/, "choices.md");
+
+/** Writes `<folder>/<runId>/summary.md` (folder `runs` unless given) and, when there is more to say about them, `choices.md` beside it; returns the summary's repo-relative path. */
 export async function writeRunSummary(repoDir: string, runId: string, input: RunSummaryInput, folder = "runs"): Promise<string> {
   const rel = `${folder}/${runId}/summary.md`;
   await mkdir(repoRelToAbs(repoDir, `${folder}/${runId}`), { recursive: true });
-  await writeFile(repoRelToAbs(repoDir, rel), redactText(renderRunSummary(input)), "utf8");
+  const choices = renderChoices(input);
+  if (choices !== null) await writeFile(repoRelToAbs(repoDir, choicesPathOf(rel)), redactText(choices), "utf8");
+  await writeFile(repoRelToAbs(repoDir, rel), redactText(renderRunSummary(input, choicesPathOf(rel))), "utf8");
   return rel;
 }

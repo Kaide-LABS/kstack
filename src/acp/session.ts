@@ -27,6 +27,7 @@ import type { OsaToolDeps, PlanOutput, RolesAhead, StatusOutput } from "../mcp/t
 import { UnclearedPartError } from "../osa/unstarted-parts.ts";
 import { cancelOsaRun, chooseDiscussion, discussionOfRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, readResolvedSeats, releaseUnstartedBuild, rolesAhead, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
 import { finishedMessage, stoppedMessage } from "./end-message.ts";
+import { pastMending } from "./past-mending.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { checkParallelGate, runningBuildStamp } from "../osa/parallel-gate.ts";
@@ -38,6 +39,7 @@ import { loadOsaConfig } from "../util/config-file.ts";
 import { runCancelScope, stopsInDoubt } from "../util/exec.ts";
 import { sha256String } from "../util/hash.ts";
 import { withoutMarks } from "../util/hidden-meaning.ts";
+import { tellingLockWaits } from "../util/lock.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
 import { runPreflight } from "../verify/preflight.ts";
@@ -117,6 +119,8 @@ const NOT_SURE = "KStack told the AI tools to stop, but could not check that eve
 const RISKS_OPEN = /risky assumption\(s\) that remain unaccepted|^Some of the assumption decisions cannot be applied/;
 /** How long the look for another process in the folder may take before the person is told. */
 const SLOW_LOOK_MS = 3_000;
+/** Said once for a message of the person, however many locks were left. */
+const LOCK_WAIT = "KStack was cut off here before and left a lock behind, which keeps two builds from working in one folder. It is checking that no other build still uses it. This can take half a minute, or a little longer if two builders were at work. Then it goes on by itself; you do not have to do anything.";
 const SLOW_LOOK = "Checking whether another KStack process still works here. This can take up to a minute.";
 const STILL_ENDING = "The run that was stopped in this folder is still ending, so nothing was started. Send the same reply again in a moment.";
 
@@ -202,7 +206,13 @@ export class AcpSession {
     this.turn = turn;
     this.arrived = arrived;
     try {
-      return await this.answer(turn, await read());
+      let told = false;
+      const tell = (): void => {
+        if (told || turn.abort.signal.aborted) return;
+        told = true;
+        void this.say(LOCK_WAIT);
+      };
+      return await tellingLockWaits(tell, async () => this.answer(turn, await read()));
     } catch (err) {
       if (turn.abort.signal.aborted) return { stopReason: "cancelled" };
       await this.say(err instanceof PromptProblem ? err.message : `KStack stopped. The reason:\n\n${quote(err instanceof Error ? err.message : String(err))}`);
@@ -316,6 +326,9 @@ export class AcpSession {
       if (!NEW.test(p.text) && (!this.record.rejected || isReplyWord(p.text))) {
         const leave = hadBuild && !isReplyWord(p.text) ? `reply \`new ${this.offer(p)}\` to leave it and have a plan made from the message you just sent` : "start your message with `new:` to leave it and ask for something else";
         const debate = debatable ? await this.debateLine(runId) : null;
+        const ended = status.report as Partial<OsaRunReport> | null;
+        const instead = await pastMending(this.cwd, runId, (ended?.problems ?? []).join("\n"), ended?.exit_code ?? null);
+        if (instead !== null) return this.note(`This chat has an unfinished run. Nothing was started. ${instead}\n\n${quote(forChat(status.message))}`);
         return this.note(`${debate === null ? "" : `${debate}\n\n`}This chat has an unfinished run. Nothing was started. Reply \`continue\` to carry it on${built ? "" : " (you will be asked before anything is built)"}, or ${leave}.\n\n${quote(forChat(status.message))}`);
       }
     }
@@ -944,6 +957,9 @@ export class AcpSession {
     if ((await recordedRiskStop(this.cwd, status.run_id)) !== null) return "Reply `continue` to accept that phase and build the rest with KStack's full process, or start your message with `new:` to ask for something else.";
     if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in every config that sets it (yours, `~/.osa/config.json`, and the project's: the lower one counts), then reply `continue` to carry this run on from where it stopped.";
     if (why.includes("the person approved changed since the approval")) return "Undo the change in the spec files, then reply `continue`. Or start your message with `new:` to ask for something else.";
+    const report = status.report as Partial<OsaRunReport> | null;
+    const instead = await pastMending(this.cwd, status.run_id, why, report?.exit_code ?? null);
+    if (instead !== null) return instead;
     const built = await hasEvent(`${osaDir(this.cwd)}/runs/${status.run_id}`, "build_started");
     return `Reply \`continue\` to carry this ${built ? "build" : "run"} on from where it stopped.`;
   }

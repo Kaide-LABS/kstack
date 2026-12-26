@@ -33,6 +33,14 @@ function realDeps(risky = true): OsaToolDeps {
 const eventNames = async (repoDir: string, runId: string): Promise<string[]> =>
   (await readFile(`${repoDir}/.osa/runs/${runId}/events.jsonl`, "utf8")).split("\n").filter((l) => l !== "").map((l) => (JSON.parse(l) as { event: string }).event);
 
+/** The summary names the file with all the choices, and that file holds `line`. */
+async function assertInChoices(repoDir: string, runId: string, done: Awaited<ReturnType<typeof osaRunStatus>>, line: string): Promise<void> {
+  const file = `runs/${runId}/choices.md`;
+  assert.ok(!("refusal" in done) && (done.summary_markdown ?? "").includes(`\`${file}\``), "the summary names it");
+  const all = await readFile(`${repoDir}/${file}`, "utf8");
+  assert.ok(all.includes(line), all);
+}
+
 test("osa_plan: returns the plan and its fingerprint, writes the request, and locks, researches and builds NOTHING", async () => {
   const repoDir = await tempGitRepo();
   const head = (await readFile(`${repoDir}/.git/HEAD`, "utf8")).trim();
@@ -1968,7 +1976,7 @@ test("a carried-on build's final summary lists the spec's risky assumption that 
   await waitForJobs();
   const done = await osaRunStatus({ repo_dir: repoDir, run_id: plan.run_id });
   assert.ok(!("refusal" in done) && done.state === "finished", JSON.stringify(done));
-  assert.ok(!("refusal" in done) && (done.summary_markdown ?? "").includes(`- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`), !("refusal" in done) ? String(done.summary_markdown) : "");
+  await assertInChoices(repoDir, plan.run_id, done, `- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`);
 });
 
 test("a build paused, then lost to a server restart and carried on: nothing is asked again about the spec's risky item, and the final summary still lists it as accepted", async () => {
@@ -1990,7 +1998,7 @@ test("a build paused, then lost to a server restart and carried on: nothing is a
   await waitForJobs();
   const done = await osaRunStatus({ repo_dir: repoDir, run_id: plan.run_id });
   assert.ok(!("refusal" in done) && done.state === "finished", JSON.stringify(done));
-  assert.ok(!("refusal" in done) && (done.summary_markdown ?? "").includes(`- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`), !("refusal" in done) ? String(done.summary_markdown) : "");
+  await assertInChoices(repoDir, plan.run_id, done, `- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`);
   const names = await eventNames(repoDir, plan.run_id);
   assert.equal(names.filter((n) => n === "run_resumed").length, 1, "the build went through the resume path");
   assert.equal(names.filter((n) => n === "spec_written").length, 1, "the spec was not written again");
@@ -2032,7 +2040,7 @@ test("a build that errored in phase 1 and is carried on: nothing is asked again 
   await waitForJobs();
   const done = await osaRunStatus({ repo_dir: repoDir, run_id: plan.run_id });
   assert.ok(!("refusal" in done) && done.state === "finished", JSON.stringify(done));
-  assert.ok(!("refusal" in done) && (done.summary_markdown ?? "").includes(`- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`), !("refusal" in done) ? String(done.summary_markdown) : "");
+  await assertInChoices(repoDir, plan.run_id, done, `- (you confirmed this risky one, from the spec) ${SPEC_WORD_LIST}`);
 });
 
 test("REDACTION: mcp-gate.json (the approval TL;DR) and mcp-result.json (the report of an errored build) are written with secrets redacted, and both still parse", async () => {

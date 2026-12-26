@@ -60,7 +60,7 @@ function targetPath(input: unknown): string {
 }
 
 const SPEC_PRD_PATH = /(?:baby-prd|baby_prd)\.md$|PHASE_\d+_SPEC\.md$|\/spec\/context\.md$|(?:^|\/)context\.md$|(?:^|\/)[A-Za-z0-9_-]*PRD[A-Za-z0-9_-]*\.md$/i;
-const HANDOFF_PATH = /step14\/|executor-context|handoff|summary\.md$|COMPREHENSION\.md$|BUILD_COMPLETE\.md$/i;
+const HANDOFF_PATH = /step14\/|executor-context|handoff|summary\.md$|choices\.md$|COMPREHENSION\.md$|BUILD_COMPLETE\.md$/i;
 
 /** Which category does the result of reading `path` belong to? Pure. */
 export function categoryForRead(path: string): TokenCategory {

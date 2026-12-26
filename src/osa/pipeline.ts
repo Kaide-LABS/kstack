@@ -9,8 +9,9 @@ import { aboutOwnWork } from "./for-a-person.ts";
 import { howToTry } from "./how-to-try.ts";
 import { finalTests, type FinalTests } from "./tests-passed.ts";
 import { isRecordedTestCommand, recordNamedTestCommand, specNamedTestCommand } from "./spec-test-command.ts";
-import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
+import { saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { ExitCode, PrdLockViolationError, StageError, UsageError, RunHaltedError } from "../domain/errors.ts";
@@ -118,7 +119,7 @@ import type { TestScope } from "../domain/run.ts";
 import { assumptionCorrectionBlock, executorContextRel, initialExecutorContext, runStep14, step14DirRel } from "./step14.ts";
 import type { CombineBase } from "./step14.ts";
 import type { TestsMode } from "./step14.ts";
-import { writeRunSummary } from "./summary.ts";
+import { choicesPathOf, writeRunSummary } from "./summary.ts";
 import { plainChoices } from "./plain-choices.ts";
 import { caveatFor, createCodeSearcher } from "../code-index/searcher.ts";
 import { rewriteSeatFor } from "../code-index/rewrite-seat.ts";
@@ -2391,7 +2392,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       if (keptTestsLine !== undefined) testLines.push({ phase: p, line: keptTestsLine });
       const keptReviewLine = text.match(/^Review: .+$/m)?.[0];
       if (keptReviewLine !== undefined) reviewLines.push({ phase: p, line: keptReviewLine });
-      stageNotes.push({ phase: p, ok: true, summary: summary === "" ? "(this phase finished before the build was interrupted; its note was not kept)" : summary });
+      stageNotes.push({ phase: p, ok: true, summary: summary === "" ? "(this phase finished before the build was interrupted; its note was not kept)" : summary, ...(summary === "" ? {} : { file: `${step14DirRel(runId)}/phase-${String(p)}-summary.md` }) });
       oneLiners.push(`phase ${String(p)}: ${firstBullet(summary)}`);
       phaseRecords.push({ phase: p, ok: true, retriedTurns: 0, problems: [] });
     }
@@ -2535,7 +2536,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         });
         if (s14.testsLine !== null) testLines.push({ phase: ctx.phase, line: s14.testsLine });
         if (s14.reviewLine !== null) reviewLines.push({ phase: ctx.phase, line: s14.reviewLine });
-        stageNotes.push({ phase: ctx.phase, ok: result.ok, summary: s14.summary });
+        stageNotes.push({ phase: ctx.phase, ok: result.ok, summary: s14.summary, file: s14.summaryPath });
         phaseRecords.push({ phase: ctx.phase, ok: result.ok, retriedTurns: result.turns.filter((t) => t.retried).length, problems: [...result.problems] });
         oneLiners.push(`phase ${String(ctx.phase)}: ${firstBullet(s14.summary)}`);
         await acct.emit(events, ctx.phase);
@@ -2758,7 +2759,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const completed = driven.ok && driven.pausedAfterPhase === null && !applicationFailed && finalCheckNotRun === null;
 
   // The spec's decisions are engineering text: rewrite the ones that matter to the person in plain words, and keep the raw
-  // list for the summary's "For engineers" section only.
+  // list for the file with all the choices only.
   const rawDecisions = [
     ...carried.spec.specAssumptions,
     ...(architecture !== null ? [`Architecture: ${architecture.chosen === "planned" ? "kept the original plan" : `switched to "${architecture.chosen}"`} after an independent review -- ${architecture.why}`] : []),
@@ -2800,15 +2801,16 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     lockedSpecRiskyAssumptions: specShown,
     ...(opts.yes ? { autoAcceptedBy: opts.acceptRisky === true ? "--yes --accept-risky" : "--yes" } : {}),
     ...(opts.acceptRisky === true ? { lockedDefaultedAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "defaulted").map((a) => a.text) } : {}),
-    specDecisions: plain.rewritten ? plain.bullets : [`${String(rawDecisions.length)} technical decision(s) were made while writing the spec; they are listed under "For engineers" at the end.`],
+    specDecisions: plain.bullets,
+    rawDecisions,
     research: { ...researchSummary, degradedCheck: carried.research.degradedCheck, limited: [limitNoteOf(outcome.prd), carried.research.limited].filter((t) => t != null) },
     warnings: saidOnce(warnings),
-    technicalDetail: [...warnings.filter(isCredentialWarning), ...driven.problems, ...rawDecisions.map((d) => `decision: ${d}`), `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
+    technicalDetail: [...driven.problems, `tokens (estimated): ${String(runTokens.total)} total over ${String(runTokens.sessions)} session(s) (this session ${String(runTokens.thisSession)}) -- ${TOKEN_CATEGORIES.map((c) => `${c} ${String(Math.round(runTokens.shares[c] * 100))}%`).join(", ")}`],
     ...(application !== null ? { applicationNotes: applicationNotes(application) } : {}),
   }, stoppedInParts.size > 0 ? ".osa/runs" : "runs");
   // A build that stopped with a phase built in parts keeps its summary under .osa/ and commits nothing: a commit would move HEAD past the base or the merge
   // the carry-on looks for, and a loose file would count as work left behind. The carry-on writes and commits the summary in the usual place when it ends.
-  if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath]);
+  if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath, ...(existsSync(repoRelToAbs(opts.repoDir, choicesPathOf(summaryPath))) ? [choicesPathOf(summaryPath)] : [])]);
   void measurements.endStage("summary", "ok");
   await assertPrdUnchanged(opts.repoDir, runId, "end of run", events, pinned);
   if (completed) {
@@ -2901,6 +2903,10 @@ export const SEQUENTIAL_BUILD_WARNING = sequentialBuildWarning(GATE_NOT_PASSED);
 
 const LIGHT_NO_PATHS_WARNING = "This light build declares no paths, so the first phase that changes any file will stop for the person at the risky-area check.";
 
+/** Sentences of KStack's own (parallel-phase.ts, parts-combine.ts, combine-record.ts, parts-review.ts) about a stop while two builders' work is put together or reviewed: nobody chose it. */
+const STOPPED_WHILE_JOINING =
+  /[Cc]ombined[- ]review|[Cc]ombine record|[Tt]he parts (?:conflict in|are not (?:combined|merged)|must not share)|[Nn]othing was merged|The merge (?:abort failed|was aborted|at HEAD)|part records could not be copied|The merge's |The merged index|Every part is kept|with (?:the merge and )?every part kept|No merge is in progress in the main repository|The main repository(?:'s| is at| has )/;
+
 /**
  * A plain-language reason for a stopped build, chosen by what KIND of failure it was (the exit code, or why an AI tool failed), never by pasting
  * the raw error: paths, JSON fragments and stack text belong in the summary's "For engineers" section. A stop that carries its own
@@ -2935,6 +2941,7 @@ export function plainStop(problems: readonly string[], exitCode: number, stopRea
       // Only a part that stopped goes on later; one that failed does not, so nothing is promised then.
       if (problems.some((p) => p.includes("was built in parts and not every part finished"))) return `At least one builder could not finish its part, so nothing was put together. Every part is kept${problems.some((p) => p.includes("The unfinished part resumes from its own record")) ? ", and the build can be carried on" : ""}.`;
       if (problems.some((p) => p.includes("was built in parts, so it cannot go on one part at a time"))) return "Two builders had begun this phase at the same time, and KStack cannot use two builders now, so it stopped. Every part is kept.";
+      if (problems.some((p) => STOPPED_WHILE_JOINING.test(p))) return "The work of the two builders could not be put together and checked, so the build stopped. Everything they built is kept.";
       return "One of the AI tools stopped the build on purpose and said it should not continue.";
     case ExitCode.LOOPR_ARTIFACT_BYPASSED:
       return "An AI tool did not actually read the plan it was given, or did not produce the next plan, so the stage was rejected.";

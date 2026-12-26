@@ -234,6 +234,7 @@ The other rules are unchanged: the reviewer's independence (roles you name are u
 - Stop: ends the AI processes and what they started, also when the app no longer reads what KStack writes. When KStack cannot be sure that everything has ended, it says so instead of "stopped". It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
   approval, it shows the same spec and asks for `approve` once more. A build with risky assumptions asks for `continue with risks`.
+- A stop that `continue` would only run into again: the last message says so and names what helps instead, a step to do first or a new request. Examples: a builder that failed for good, two builders whose work conflicts, AI tools changed in the settings.
 - Closing the app during a build: the AI processes are stopped and the run is kept. Open the thread again and reply `continue`.
 - A spec waiting for approval survives a restart, also of the computer. In rare cases (another program got the process number KStack had) the first reply then takes up to a minute longer.
 - A build that finished just as KStack was closed or killed: its result is shown with your next message.
@@ -297,7 +298,7 @@ git -C "the folder" checkout --no-overwrite-ignore main --
 A claim that a crash or a restart left behind ends by itself, after half a minute at most. If the message stays, some KStack process still runs: close T3 Code and any other app that uses KStack, wait half a
 minute, and open the chat again. If even that does not help, close them again and delete the folder `.osa/acp/folder` in your project. It holds nothing but these claims.
 
-A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. After a restart of the computer it ends by itself in most cases, sometimes after half a minute. When the message stays and no KStack runs any more, delete that file and reply `continue`. If it speaks of another computer or container of the same name, look there first.
+A message that names the file `.osa/run.lock` and a process number is another lock, of a build that was cut off by force. After a restart of the computer it ends by itself in most cases, sometimes after half a minute; the chat says once that it is waiting. When the message stays and no KStack runs any more, delete that file and reply `continue`. If it speaks of another computer or container of the same name, look there first.
 
 ### What happens to a builder's folder that was not used
 

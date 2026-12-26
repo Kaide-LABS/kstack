@@ -131,7 +131,7 @@ Events with the highest adaptation value, with the fields I read at the emit sit
 This is the closest thing to a "like or dislike" the harness has.
 
 - The plan lists assumptions, each tagged `risky`, `safe` or `defaulted` (`src/osa/intake.ts:341`). The person accepts risky ones one by one (by 1-based number or exact text) or all at once, or corrects one with replacement text (`src/osa/assumptions.ts`; MCP inputs `accepted_assumptions` and `assumption_corrections`, `src/mcp/tools/osa.ts:129-130`). A correction never edits the locked PRD; it is an additive overlay (`assumptions.ts:6-7`).
-- Recorded as `assumption_accepted` and `assumption_corrected` events (`pipeline.ts:1836-1837`), `prd_locked` (`lock.ts:85`), and `lockedRiskyAssumptions` in `summary.md` (`src/osa/summary.ts`).
+- Recorded as `assumption_accepted` and `assumption_corrected` events (`pipeline.ts:1836-1837`), `prd_locked` (`lock.ts:85`), and `lockedRiskyAssumptions` in `choices.md`, beside `summary.md` (`src/osa/summary.ts`).
 - The PRD itself is `runs/<id>/baby-prd.md` (tracked). Global memory derives "preferences" from the difference between the generated PRD and the locked one: wanted or did-not-want in scope, added acceptance criteria, "treats as safe" (`src/memory/derive.ts:97-104`). This is an existing, deterministic, no-model extractor of the same signal.
 - Reliability and caveats (important for any adapter):
   - With `--yes` plus accept-risky, items are accepted by default (`defaulted`; `run_started.unattended`, `prd_locked.unattended`). Those are not human decisions and must be filtered out.
@@ -149,12 +149,12 @@ This is the closest thing to a "like or dislike" the harness has.
 
 - `.osa/chat-log/<chat-log-id>.jsonl` (`paths.ts:213`), written by `src/dispatch/chat-log.ts`, schema `ChatLogEntry` (`src/domain/chat-log.ts`): one `prompt` entry and one `response` entry per dispatched turn, with `transcript {prompt, stdout, stderr}` verbatim and **no length cap**, plus `outcome {ok, exit_code, signal, timed_out, duration_ms, failure_message}`.
 - It is **write-only by design**: no reader exists anywhere in `src/` and none may be added (`chat-log.ts:3-5`; `domain/chat-log.ts` header, PRD FM16). The directory has a managed `.gitignore` of `*` (`CHAT_LOG_GITIGNORE_CONTENT`), switchable by `chat_log_gitignored: false` (`src/domain/run.ts:201`).
-- A credential-shaped check is run on entries and warns; it does not redact.
+- A credential-shaped check is run on entries and warns; secrets are redacted when an entry is written.
 - Consequence for adaptation: **the richest signal is deliberately off limits.** Any adapter that reads it reverses a stated invariant. Prefer the structured files above. Privacy: highest.
 
 ### 1.12 Step-14 hand-overs and run summary
 
-- `runs/<id>/step14/phase-N-handoff.md` (machine-facing, trimmed) and `phase-N-summary.md` (plain language), written and **committed** by `src/osa/step14.ts` (header, lines 12-17; commit at `:451`). `runs/<id>/summary.md` is assembled with no model call (`src/osa/summary.ts:1-5`): outcome, locked risky assumptions, spec decisions, warnings, per-stage `Tests:` and `Review:` lines, token total against the cap.
+- `runs/<id>/step14/phase-N-handoff.md` (machine-facing, trimmed) and `phase-N-summary.md` (plain language), written and **committed** by `src/osa/step14.ts` (header, lines 12-17; commit at `:451`). `runs/<id>/summary.md` is assembled with no model call (`src/osa/summary.ts:1-5`): outcome, warnings, what is uncertain, at most five choices (all of them, with the locked risky assumptions and the spec decisions, are in `choices.md` beside it), per-stage `Tests:` and `Review:` lines, token total against the cap.
 - The hand-over text is built from the hand-over records: turns with role, provider, status, continuity verdict, `retried`; `work_done`; `next_steps`; `open_questions`; changed files; commit subjects (`step14.ts:gatherPhaseFacts`, `renderHandoffText`).
 - Says: what happened per phase in prose. Reliability medium (prose). Privacy medium, and because these files are tracked, they travel with the repo if it is pushed.
 

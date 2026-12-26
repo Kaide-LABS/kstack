@@ -1,15 +1,14 @@
 // Plain-language rewrite of the spec's engineering decisions for the run summary (OSA_DIRECTIVE.md "Plain-language
 // surfaces"). The spec author's decisions are written for coding agents ("CommonJS", "readFileSync", exit codes); the
 // person reading the summary needs the handful that affect them, in everyday words. One short model call; if it cannot be
-// had, the summary says how many technical decisions were made and points at the "For engineers" section -- it never
-// pastes the raw text into the plain-language part.
+// had, the summary names the file with all the choices (choices.md, summary.ts) -- it never pastes the raw text into the plain-language part.
 
 import { NO_QUESTIONS } from "./prompt-rules.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 
 /** Cap on bullets shown to the person. */
-export const MAX_PLAIN_CHOICES = 8;
+export const MAX_PLAIN_CHOICES = 5;
 
 /** Builds the prompt. Pure. */
 export function buildPlainChoicesPrompt(decisions: readonly string[]): string {
@@ -17,7 +16,7 @@ export function buildPlainChoicesPrompt(decisions: readonly string[]): string {
     NO_QUESTIONS,
     "Below are technical decisions made while writing the spec for a software project. The reader is NOT an engineer.",
     `Rewrite them as at most ${String(MAX_PLAIN_CHOICES)} short bullet points ("- ...") saying what was chosen on their behalf and, in a few words, why it matters to them.`,
-    "Keep only choices a person would care about (how it behaves, what it will and will not do, what it needs to run). Merge related ones.",
+    "Keep only choices a person would notice (how it behaves, what it will and will not do, what it needs to run) or that cost them something (money, time, a service they must sign up for). The most noticeable first. Merge related ones.",
     "Plain everyday words only: no code, no file names, no programming terms (no 'CommonJS', 'stdout', 'exit code', 'module', 'API').",
     "Reply with the bullets and nothing else.",
     "",
@@ -40,7 +39,7 @@ export function parsePlainChoices(text: string): string[] {
 /** The result of {@link plainChoices}. */
 export interface PlainChoices {
   readonly bullets: readonly string[];
-  /** False when the model could not be used (the caller then shows only a count). */
+  /** False when the model could not be used (the summary then only names the file with all of them). */
   readonly rewritten: boolean;
 }
 

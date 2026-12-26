@@ -583,7 +583,7 @@ Paper estimate and limits (not a behaviour change, so not a numbered entry):
 ### 3. The summary says "auto-accepted" for items a flag accepted
 
 - **Previous behaviour**: risky items accepted by `--yes --accept-risky` were listed as `(you confirmed this risky one)` and defaulted ones as `(you accepted this as-is)`.
-- **New behaviour**: when `--yes` was used they are listed as `(auto-accepted by --yes --accept-risky; nobody confirmed this risky one)` and `(auto-accepted as-is by --yes --accept-risky)`. A person's own confirmation keeps the old wording.
+- **New behaviour** (since 2026-12-26 this list is in `choices.md`, see "The end of a build"): when `--yes` was used they are listed as `(auto-accepted by --yes --accept-risky; nobody confirmed this risky one)` and `(auto-accepted as-is by --yes --accept-risky)`. A person's own confirmation keeps the old wording.
 - **Justification**: the summary must not say a person confirmed what no one saw.
 - **Opt-out**: none.
 
@@ -1006,4 +1006,28 @@ While it builds, the chat says once why a phase is built one part after the othe
   Of two builds that find the same left-over lock at the same moment only one gets it; before, both could. A computer that slept meanwhile gives the holder its whole time to answer.
 - **Justification**: two builds must never work in one folder.
 - **Cost**: after a restart of the computer, or in a new container, a lock that was left over is free after 30 seconds, not at once.
+- **Opt-out**: none.
+
+## The end of a build: what the first real build showed (2026-12-26)
+
+### Counts of tokens, names of fields and sentences are not redacted
+
+- **Previous behaviour**: `total_input_tokens = cache_read_input_tokens + ...`, `tokens: input_tokens, ...`, `miscounts tokens: transcript lines summed` and long field names with a digit were taken for secrets, in logs and in research notes that later steps read. A secret in JSON that is quoted inside JSON (`\"secret\":\"...\"`) was not found.
+- **New behaviour**: `src/util/token-counts.ts` lets a value through only on positive evidence: it is made of names of token fields and numbers alone; or it follows the name of a count and begins a sentence about counting; or it says how something is written (`required`, `base64-encoded`). A name that says what kind of key it is (`access_token`, `BOT_TOKEN`) never lets one through, and a long name of a function (`shouldReturnNothing...2`) is kept only when no word for a password or key stands near it, because a password made of words looks the same. After `password`, `secret`, `api_key` or `auth_token` nothing else changed. Everything unknown stays hidden. The quoted JSON is found now. Global memory keeps its stricter rule.
+- **The warning** is one line for the whole run: what kind of secret, where it came up, and that it was hidden in the log.
+- **Justification**: a build without a secret warned three times of one, and the research read damaged text.
+- **Opt-out**: none.
+
+### The summary is short, and all the choices are in a file of their own
+
+- **Previous behaviour**: `summary.md` listed every risky, usual and technical choice and the whole note of each stage: 2,600 words for a small page.
+- **New behaviour**: it begins with what was built, how to start it, whether the tests passed, what to look at and what is uncertain. At most five choices stay (`MAX_PLAIN_CHOICES`), and one sentence names `choices.md`, beside it and committed with it, which holds all of them. What a stage decided is in its own note, which is named. The headings of the sections are the same; `## What is uncertain` is new, and "Choices made for you" and "Does it actually work?" stand earlier.
+- **Justification**: a person looks for what was built and how to start it, and did not find it under a list of choices they had confirmed already.
+- **Opt-out**: none.
+
+### A stop that carrying on cannot mend, and the wait for a left-over lock
+
+- **Previous behaviour**: the chat ended with "Reply `continue`" also after a builder had failed for good. Some stops while the work of two builders was joined were called "on purpose". The wait of up to 30 seconds for a left-over lock was told in the terminal only.
+- **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. A merge of two builders' work that is made but not yet recorded is not one of them: `continue` takes it up again. When the builders' work is not in the project, the message says that a new build does not begin with it. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
+- **Justification**: a reply that only runs into the same stop wastes time, and half a minute of silence looks like a fault.
 - **Opt-out**: none.

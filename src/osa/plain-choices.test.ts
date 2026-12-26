@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { defaultOsaConfig } from "../domain/osa-config.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -66,7 +67,7 @@ async function runWith(model: ReturnType<typeof fakeModel>) {
   return { repoDir, report };
 }
 
-test("the run summary's 'Choices made for you' is plain language; the raw engineering decisions appear ONLY under 'For engineers'", async () => {
+test("the run summary's 'Choices made for you' is plain language; the raw engineering decisions appear ONLY in the file with all the choices", async () => {
   const { repoDir, report } = await runWith(fakeModel());
   const md = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
   const split = md.indexOf("## For engineers (technical detail)");
@@ -75,14 +76,19 @@ test("the run summary's 'Choices made for you' is plain language; the raw engine
   assert.match(plain, /## Choices made for you[\s\S]*- Words are counted by splitting on spaces\.[\s\S]*- A missing file is reported but never stops the other files\./);
   assert.ok(!plain.includes("Output uses plain text."), "the raw spec decision is not in the plain part");
   assert.ok(!plain.includes("Architecture:"), "nor is the raw architecture line");
-  assert.match(md.slice(split), /decision: \[safe\] Output uses plain text\./);
-  assert.match(md.slice(split), /decision: Architecture: kept the original plan after an independent review/);
+  assert.ok(!md.slice(split).includes("decision:"), "the raw decisions are not in the summary at all");
+  const file = /in `(runs\/[^`]*\/choices\.md)`/.exec(plain)?.[1];
+  assert.ok(file !== undefined, "the summary names the file");
+  const all = await readFile(`${repoDir}/${file}`, "utf8");
+  assert.equal(execFileSync("git", ["ls-files", file], { cwd: repoDir }).toString().trim(), file, "it is committed with the summary");
+  assert.match(all, /decision: \[safe\] Output uses plain text\./);
+  assert.match(all, /decision: Architecture: kept the original plan after an independent review/);
 });
 
-test("if the plain rewrite is unavailable the summary says how many technical decisions there were -- it does not paste them into the plain part", async () => {
+test("if the plain rewrite is unavailable the summary names the file with all the choices -- it does not paste them into the plain part", async () => {
   const { repoDir, report } = await runWith(fakeModel({ failPurposes: new Set(["plain-choices"]) }));
   const md = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
   const split = md.indexOf("## For engineers (technical detail)");
-  assert.match(md.slice(0, split), /\d+ technical decision\(s\) were made while writing the spec; they are listed under "For engineers"/);
+  assert.match(md.slice(0, split), /## Choices made for you\n(?:- .*\n)*\n?All the choices[^\n]* are in `runs\/[^`]*\/choices\.md`\./);
   assert.ok(!md.slice(0, split).includes("Output uses plain text."));
 });
