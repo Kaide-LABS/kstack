@@ -317,6 +317,9 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
   await assertDocsPresent(docs, config.research.docsRequired, events);
 
   // ---- 6. cross-provider check ----
+  // Lines that only looked like commands (most READMEs have some) are no evidence of planting: one calm line in the report, no warning.
+  const cut = flagsOf(events);
+  const commandLines = cut.filter((f) => f.rule === "command").reduce((n, f) => n + (f.lines ?? 1), 0);
   let crosscheck: CrosscheckResult | null = null;
   if (config.research.crossProviderCheck) {
     crosscheck = await crossCheckReport({
@@ -325,7 +328,7 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
       ...(researchedBy.length > 0 ? { researchers: researchedBy } : {}),
       reviewer: routing.reviewer,
       reviewerHasWebSearch: routing.reviewerHasWebSearch,
-      planted: flagsOf(events),
+      planted: cut.filter((f) => f.rule !== "command"),
       textCall: input.textCall,
       cwd: repoDir,
       timeoutMs: config.providers.textTimeoutMs,
@@ -343,12 +346,13 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
     reportMd = appendCrosscheck(reportMd, "## Independent check\n\n_Skipped: research.crossProviderCheck is false in the configuration. This report was NOT independently checked._");
     warnings.push("The independent research check was disabled by configuration (research.crossProviderCheck); the research report was not independently checked.");
   }
+  if (commandLines > 0) reportMd += `\n${commandLines === 1 ? "1 line that looked like a command was" : `${String(commandLines)} lines that looked like commands were`} left out of the web material; see .osa/runs/${runId}/events.jsonl.\n`;
   await writeFile(`${researchDir}/report.md`, redactText(reportMd), "utf8");
 
   // ---- 6b. remember: store freshly-researched documentation items, only when the independent check ran and flagged nothing ----
   // The gate is strict on purpose (accuracy first): the check must have been a FULL one (the reviewer could open the sources, not a consistency-only read),
-  // must have ended in a pass, must have actually examined at least one claim, and must have flagged none. Anything less remembers nothing.
-  const fullyChecked = crosscheck !== null && !crosscheck.degraded && crosscheck.verdict.verdict === "pass" && crosscheck.flagged.length === 0 && crosscheck.verdict.claims.some((c) => c.status === "supported");
+  // must have ended in a pass, must have actually examined at least one claim, must have flagged none, and nothing may have been cut from the sources. Anything less remembers nothing.
+  const fullyChecked = crosscheck !== null && !crosscheck.degraded && crosscheck.verdict.verdict === "pass" && crosscheck.flagged.length === 0 && cut.length === 0 && crosscheck.verdict.claims.some((c) => c.status === "supported");
   if (reuseEnabled && !lookupLocked && crosscheck !== null && fullyChecked) {
     const toRemember: { target: string; title: string; resultJson: string; checkLevel: "full" | "consistency-only"; project: string; createdAt: string }[] = [];
     for (const o of outcomes) {
