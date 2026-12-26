@@ -276,3 +276,13 @@ test("a missing test program: nobody can say, so it is neither a failure nor a p
   await gate.phase();
   assert.deepEqual(await gate.final(), { state: "passed", reason: null, skipped: 1 }, "also when the run of the phase stands for the finished files");
 });
+
+test("GitHub Actions could not be asked: unverified with its reason, and not a failure", async (t) => {
+  const p = await project(t, { "a.test.js": ONE_TEST });
+  const pin = { ...createPin(RUN_ID, { status: "detected", argv: ["npm", "test"], source: "package.json", script: null }, CONFIG, new Date()), approved: true };
+  const at = "2026-12-01T10:00:00.000Z";
+  const note = "The GitHub CLI (gh) was not found. The tests were not run.";
+  const gate = createSuiteGate({ repoDir: p.dir, osaRunId: RUN_ID, pin, measurements: { recordSuiteRun: async () => undefined }, events, runTestSuiteFn: async () => ({ changedPaths: 0, entry: { id: RUN_ID, kind: "phase", phase: 1, phase_run_id: RUN_ID, tested_commit: null, result: "could_not_start", exit_code: null, duration_ms: null, started_at: at, ended_at: at, command_sha256: null, output_log: null, note } }) });
+  assert.deepEqual(await gate.verify({ phase: 1, phaseRunId: RUN_ID, point: "before_review" }), { kind: "unverified", reason: "could_not_start", note });
+  assert.deepEqual(await finalTests({ repoDir: p.dir, pin, gate, ownRunner: false, phase: 1, phaseRunId: RUN_ID }), { state: "unverified", reason: note.slice(0, -1) });
+});

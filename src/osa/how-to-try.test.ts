@@ -44,6 +44,7 @@ const POINTED: readonly (readonly [string, string, Record<string, string>])[] = 
   ["an install step after the command", `# A\n${sh("python3 app.py")}\n## Setup\n${sh("pip install -r requirements.txt")}`, PY],
   ["the README forgets the install step, the project does not (npm)", `# A\n${sh("npm start")}`, PKG({ dependencies: { express: "^4" } })],
   ["the README forgets the install step, the project does not (Python)", `# A\n${sh("python3 app.py")}`, { ...PY, "requirements.txt": "flask\n" }],
+  ["a library under Requirements", `# A\n\n## Requirements\n\n- Python 3.8 or newer\n- flask\n\n## Usage\n\n${sh("python3 app.py")}`, PY],
   ["a step before, in the same block", `# A\n${sh("python3 init_db.py", "python3 app.py")}`, PY],
   ["a step before, in another block", `# A\n## Prepare\n${sh("python3 init_db.py")}\n## Run\n${sh("python3 app.py")}`, PY],
   ["a step before, in a sentence", `# A\nRun \`python3 init_db.py\` once.\n${sh("python3 app.py")}`, PY],

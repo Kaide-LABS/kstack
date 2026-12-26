@@ -142,7 +142,7 @@ export const UNVERIFIED_SENTENCES: Record<UnverifiedReason, string> = {
 };
 
 export function unverifiedSentence(verdict: Extract<SuiteVerdict, { kind: "unverified" }>): string {
-  return verdict.note ?? UNVERIFIED_SENTENCES[verdict.reason];
+  return verdict.note?.replace(/\.$/, "") ?? UNVERIFIED_SENTENCES[verdict.reason];
 }
 
 const BASELINE_WORDS = { pre_existing: "pre-existing", new: "new", cannot_compare: "could not compare", cannot_tell: "cannot tell" } as const;

@@ -25,6 +25,25 @@ const NEEDS = /\b(?:install(?:ed|ing|ation)?|set ?up|set|configure|prerequisites
 /** A sentence that says there is no such step, or asks for nothing but the language itself, which the project is written in. */
 const NEEDS_NOTHING = /\b(?:no|nothing|zero|without(?: any)?)\b[^.]*\b(?:install\w*|dependenc\w+|packages?|libraries|set ?up|requirements?|configur\w+|else|build step)\b|\b(?:requires?|requirements?|required|needs?|prerequisites?)\b\W*(?:is |are |only |just |you |to have |have |a |any |recent |version |of |installed |standard |library )*(?:Python|Node(?:\.js)?|Go|Rust|Cargo|Ruby|PHP)\b[ \d.+x]*(?:or (?:newer|later|higher|above))?[\s.,;:)*]*(?:\(?standard library only\)?|(?:is )?installed)?[\s.,;:)*]*$/i;
 
+const NEEDS_HEADING = /^\s*#+.*\b(?:requirements?|prerequisites?|dependenc\w+|install\w*|set ?up|before)\b/i;
+/** A line under such a heading that names only the language: "- Python 3.8 or newer". */
+const ONLY_LANGUAGE = /^[\s*+-]*(?:Python|Node(?:\.js)?|Go|Rust|Cargo|Ruby|PHP)\b[ \d.+>=x]*(?:or (?:newer|later|higher|above))?(?: \(standard library only\))?[\s.]*$/i;
+
+/** Whether what is said outside of the code blocks speaks of something to do or to have first. */
+function speaksOfSteps(prose: readonly string[]): boolean {
+  let underNeeds = false;
+  for (const line of prose.map((l) => l.replace(/\*{2,3}/g, ""))) {
+    // A heading alone names no step; what stands under it does.
+    if (/^\s*#/.test(line)) {
+      underNeeds = NEEDS_HEADING.test(line);
+      continue;
+    }
+    if (line.trim() === "" || ONLY_LANGUAGE.test(line)) continue;
+    for (const s of line.split(/(?<=[.!?;])\s+/)) if (STEP.test(s) || ((underNeeds || NEEDS.test(s)) && !NEEDS_NOTHING.test(s))) return true;
+  }
+  return false;
+}
+
 interface Block {
   readonly language: string;
   readonly lines: readonly string[];
@@ -109,9 +128,7 @@ export async function howToTry(dir: string): Promise<HowToTry | null> {
   const parts = split(readme);
   if (parts === null) return SEE_README;
 
-  const sentences = parts.prose.flatMap((line) => line.replace(/\*{1,3}/g, "").split(/(?<=[.!?;])\s+/));
-  // A heading alone ("Requirements", "Setup") names no step; what stands under it does.
-  if (sentences.some((s) => !/^\s*#/.test(s) && (STEP.test(s) || (NEEDS.test(s) && !NEEDS_NOTHING.test(s))))) return SEE_README;
+  if (speaksOfSteps(parts.prose)) return SEE_README;
 
   let command: string | null = null;
   let tool: string | null = null;

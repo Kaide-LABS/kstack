@@ -63,7 +63,7 @@ For the baseline (on the starting commit) and for each phase's gate:
 
 ## What "unverified" means
 
-The run could not say whether the tests pass, so the phase is not accepted as passed and the build stops with exit code 26 (`TESTS_NOT_PASSED`) like any other test result that is not a pass; all work is kept and carrying the build on tries again. The reason is stored in the `note` of the entry in `.osa/runs/<id>/suite-runs.json` and shown in the run's problems. Reasons are:
+The run could not say whether the tests pass, so the phase is reported as "tests unverified", with the reason, never as passed and never as failed. It does not stop the build: the next phase, and the finished project, ask again. (Tests that did run and failed stop it with exit code 26, `TESTS_NOT_PASSED`.) The reason is stored in the `note` of the entry in `.osa/runs/<id>/suite-runs.json`, and for the finished project it stands in the last message. Reasons are:
 
 - gh is not installed or not signed in; the remote does not exist; there are uncommitted changes; the push was refused or the remote could not be reached; the branch name already exists.
 - No workflow run started for the pushed commit within two minutes. The repository may have no workflow that triggers on push to branches named `<branchPrefix>*`; a `branches-ignore` or `branches` filter in `on: push` can exclude them. Fix the filter, or change `tests.remote.branchPrefix`.
