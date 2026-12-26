@@ -103,7 +103,9 @@ export async function clearUnstartedParts(repoDir: string, runId: string, deps: 
   if (registry === null || index === undefined) return cleared;
   for (const e of registry.entries) {
     const part = index?.entries.find((p) => p.name === e.part);
-    if (part?.state === "built" || (e.state === "removed" && part === undefined)) continue;
+    if (part?.state === "built") continue;
+    // The folder is recorded as removed before its branch is deleted. A branch that is still there blocks the part from being made again, so the clearing goes on.
+    if (e.state === "removed" && part === undefined && (await tipOf(repoDir, e.branch).catch(() => null)) === null) continue;
     let proven = false;
     for (let attempt = 0; ; attempt++) {
       const began = Date.now();
