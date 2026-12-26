@@ -10,6 +10,7 @@
 // `processLivenessVerdict` for why "the liveness probe failed" and "the lock was minted on another
 // host" are both treated as held, never as stale.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, readlinkSync } from "node:fs";
 import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { hostname, uptime } from "node:os";
@@ -93,6 +94,16 @@ function startBeat(lockPath: string): void {
   });
 }
 
+/** Who is told, beside the terminal, that a left-over lock makes a build wait: the chat the build was started from. */
+const waitTellers = new AsyncLocalStorage<() => void>();
+/** A living holder touches its lock sooner than this, so only a real wait is told. */
+const TOLD_AFTER_MS = 3_000;
+
+/** Runs `work`; whatever it starts, also a build that goes on after it, calls `tell` for every lock that makes it wait for more than a moment. */
+export function tellingLockWaits<T>(tell: () => void, work: () => T): T {
+  return waitTellers.run(tell, work);
+}
+
 /** Whether nobody touches the lock for `ms`. Its time is compared only with itself, so no clock has to be right. Reading it first makes a network folder look again. */
 async function staysSilent(lockPath: string, ms: number): Promise<boolean> {
   process.stderr.write(`osa: checking whether the build that holds ${lockPath} still works. This can take half a minute.\n`);
@@ -101,11 +112,16 @@ async function staysSilent(lockPath: string, ms: number): Promise<boolean> {
   // A lock that cannot be read (a network folder that is away) says nothing about its holder.
   if (first === null) return false;
   // A computer that slept between two looks slept for its holder too (on Windows this clock goes on meanwhile), so one look never counts for much time.
+  let told = false;
   for (let silent = 0; silent < ms; ) {
     const from = performance.now();
     await new Promise((r) => setTimeout(r, 250));
     if ((await touched()) !== first) return false;
     silent += Math.min(performance.now() - from, 1_000);
+    if (!told && silent >= TOLD_AFTER_MS) {
+      told = true;
+      waitTellers.getStore()?.();
+    }
   }
   return true;
 }

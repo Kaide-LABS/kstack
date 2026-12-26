@@ -2903,6 +2903,10 @@ export const SEQUENTIAL_BUILD_WARNING = sequentialBuildWarning(GATE_NOT_PASSED);
 
 const LIGHT_NO_PATHS_WARNING = "This light build declares no paths, so the first phase that changes any file will stop for the person at the risky-area check.";
 
+/** Sentences of KStack's own (parallel-phase.ts, parts-combine.ts, combine-record.ts, parts-review.ts) about a stop while two builders' work is put together or reviewed: nobody chose it. */
+const STOPPED_WHILE_JOINING =
+  /[Cc]ombined[- ]review|[Cc]ombine record|[Tt]he parts (?:conflict in|are not (?:combined|merged)|must not share)|[Nn]othing was merged|The merge (?:abort failed|was aborted|at HEAD)|part records could not be copied|The merge's |The merged index|Every part is kept|with (?:the merge and )?every part kept|No merge is in progress in the main repository|The main repository(?:'s| is at| has )/;
+
 /**
  * A plain-language reason for a stopped build, chosen by what KIND of failure it was (the exit code, or why an AI tool failed), never by pasting
  * the raw error: paths, JSON fragments and stack text belong in the summary's "For engineers" section. A stop that carries its own
@@ -2937,6 +2941,7 @@ export function plainStop(problems: readonly string[], exitCode: number, stopRea
       // Only a part that stopped goes on later; one that failed does not, so nothing is promised then.
       if (problems.some((p) => p.includes("was built in parts and not every part finished"))) return `At least one builder could not finish its part, so nothing was put together. Every part is kept${problems.some((p) => p.includes("The unfinished part resumes from its own record")) ? ", and the build can be carried on" : ""}.`;
       if (problems.some((p) => p.includes("was built in parts, so it cannot go on one part at a time"))) return "Two builders had begun this phase at the same time, and KStack cannot use two builders now, so it stopped. Every part is kept.";
+      if (problems.some((p) => STOPPED_WHILE_JOINING.test(p))) return "The work of the two builders could not be put together and checked, so the build stopped. Everything they built is kept.";
       return "One of the AI tools stopped the build on purpose and said it should not continue.";
     case ExitCode.LOOPR_ARTIFACT_BYPASSED:
       return "An AI tool did not actually read the plan it was given, or did not produce the next plan, so the stage was rejected.";
