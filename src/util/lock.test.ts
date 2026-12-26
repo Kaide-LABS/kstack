@@ -444,3 +444,18 @@ test("a lock whose number another program has now is taken over once nobody touc
   await writeLockFile(dir, holder);
   await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), undefined, 100), LockHeldError);
 });
+
+test("a lock whose number a short-lived program had for a moment is free: that program is gone before the system can tell when it began", async () => {
+  const dir = await freshRepoDir();
+  const left = { pid: IMPLAUSIBLE_DEAD_PID, runId: randomUUID(), host: hostname(), acquiredAt: new Date().toISOString(), uptime: uptime(), born: "1" };
+  await writeLockFile(dir, left);
+  let asked = 0;
+  // Somebody has the number at the first look, and nobody at the next.
+  const gone = killProbeFailingWith("ESRCH");
+  await reclaimIfStaleOrThrow(runLockPath(dir), (pid, signal) => (++asked === 1 ? true : gone(pid, signal)), 100);
+  assert.equal(await readRunLock(dir), null);
+
+  // A number that stays in use, by a program the system says nothing about, keeps the lock.
+  await writeLockFile(dir, left);
+  await assert.rejects(reclaimIfStaleOrThrow(runLockPath(dir), () => true, 100), LockHeldError);
+});

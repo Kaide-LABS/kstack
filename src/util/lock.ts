@@ -196,7 +196,15 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
     if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
     // Its number is another program's now. The silence is asked for too: a holder in another container has a number that means nothing here.
-    if (liveness === "alive" && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    // The system cannot tell the start of a program that ended while it was asked. On Windows such a short one (a `git` command) often has the number of a build
+    // that was killed a moment ago. So the number is looked up again: when nobody has it any more, the holder is gone for certain.
+    for (let ask = 0; ask < 3 && liveness === "alive" && parsed.born !== undefined; ask++) {
+      const same = await beganAt(parsed.pid, parsed.born);
+      if (same === true) break;
+      if (same === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+      else liveness = processLivenessVerdict(parsed.pid, killFn);
+      if (same === false) break;
+    }
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
