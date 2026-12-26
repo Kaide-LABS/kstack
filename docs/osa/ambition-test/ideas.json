@@ -1,0 +1,12 @@
+[
+ {"id":1,"kind":"command-line tool for files","title":"Rename photos by date","idea":"A command-line tool that renames the photos in a folder by the date each one was taken.",
+  "criteria":["Running the tool on a folder renames every photo in it so that sorting by name sorts by the date taken.","No file is ever overwritten or lost, also when two photos were taken in the same second.","A file with no date inside it is left as it was and the tool says so.","The person can see what would be renamed before anything changes."]},
+ {"id":2,"kind":"small web app","title":"Potluck sign-up page","idea":"A web page where people coming to a neighbourhood potluck write down which dish they will bring.",
+  "criteria":["A visitor can add their name and dish without creating an account.","Everyone sees the same up-to-date list of names and dishes.","A visitor can change or remove their own entry.","An empty name or an empty dish is refused with a message."]},
+ {"id":3,"kind":"small library","title":"Durations from text","idea":"A small library that turns text such as \"1h 30m\" into a number of seconds, and a number of seconds back into such text.",
+  "criteria":["Text made of days, hours, minutes and seconds gives the right number of seconds.","Text that is not a duration gives an error that says what was wrong.","A number of seconds turned into text and read back gives the same number.","The library has no dependencies outside the language itself."]},
+ {"id":4,"kind":"scheduled monitor","title":"Website down notifier","idea":"A script that runs every few minutes, checks a list of web addresses and tells the owner when one stops answering.",
+  "criteria":["The list of addresses is kept in a file the owner can edit.","The owner is told once when an address goes down and once when it comes back, not on every run.","An address that does not answer within a time limit counts as down.","One bad address does not stop the others from being checked."]},
+ {"id":5,"kind":"data report","title":"Monthly spending summary","idea":"A program that reads the statement files downloaded from two banks and shows how much was spent each month in each category.",
+  "criteria":["The program reads CSV files from two banks whose columns differ.","Each month shows a total per category and an overall total.","Spending that fits no category is listed so the person can sort it.","Reading the same statement twice does not count anything twice."]}
+]
