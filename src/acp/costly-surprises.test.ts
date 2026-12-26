@@ -235,3 +235,29 @@ for (const [what, said, told, parts] of [
     }
   });
 }
+
+for (const [what, said, told] of [
+  ["the usage limit is reached", "You've hit your usage limit. Try again at 5pm.", /The AI provider is limiting requests right now/],
+  ["the sign-in is missing", "Error: Not logged in. Please run /login", /The AI provider isn't signed in on this computer/],
+] as const) {
+  test(`${what} when the spec is written: the run is carried on afterwards, and no research topic is read again`, { timeout: TEST_MS }, async () => {
+    const dir = await repo();
+    let h: Harness = await startAgent({ specFails: said });
+    try {
+      const id = await h.open(dir);
+      await say(h, id, "make me a word counter");
+      const stopped = (await go(h, id)).text;
+      assert.match(stopped, told);
+      assert.match(stopped, /Reply `continue`/);
+      const read = async (): Promise<string[]> => (await lines(h, "calls.txt")).filter((c) => c.startsWith("research:"));
+      const before = await read();
+      assert.ok(before.length > 0, "the research was paid for");
+      h = await killAndReopen(h, id, dir);
+      await say(h, id, "continue");
+      assert.match((await approve(h, id)).text, /## Finished/);
+      assert.deepEqual(await read(), before, "no topic was read again");
+    } finally {
+      await h.stop();
+    }
+  });
+}

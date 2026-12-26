@@ -79,6 +79,8 @@ export interface FakeScenario {
   readonly noSuchModels?: readonly string[];
   /** Every build turn fails, and the tool says this in its error output. */
   readonly turnsFail?: string;
+  /** Writing the spec fails, and the tool says this in its error output. */
+  readonly specFails?: string;
   /** The documentation targets of the plan. */
   readonly docs?: readonly string[];
 }
@@ -310,6 +312,10 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     // A call on a model that is not there fails as the tool says it, and is read by the real classifier.
     if ((s.noSuchModels ?? []).includes(req.modelOverride ?? "")) {
       const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` } as unknown as RawInvocationResult;
+      return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
+    if (purpose === "spec" && s.specFails !== undefined) {
+      const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: s.specFails } as unknown as RawInvocationResult;
       return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
     }
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);

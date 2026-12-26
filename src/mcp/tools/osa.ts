@@ -869,7 +869,7 @@ const STILL_SHUTTING_DOWN = "the cancelled job is still shutting down; try again
  * abandoned cancel before the build was approved keeps being carried on at once (the old job's late finish is ignored, see launchRunJob).
  */
 async function stoppedRun(repoDir: string, runId: string, result: z.infer<typeof ResultFile> | null, eventNames: readonly string[]): Promise<StoppedRun> {
-  // A job that stopped because the run's AI tools or the planner's model were gone began no build work, so the run can be carried on.
+  // A job that stopped because the run's AI tools were gone, or its planner could not be reached, began no build work, so the run can be carried on.
   const toolsGone = result?.tools_gone === true;
   if (result === null || (!toolsGone && (!eventNames.includes("prd_locked") || !(result.cancelled || declinedAtGate(result, eventNames))))) return { beforeBuild: false, finalBecause: null };
   const work = await buildWorkEvidence(repoDir, runId, eventNames);

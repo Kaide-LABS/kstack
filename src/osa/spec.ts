@@ -382,11 +382,12 @@ export async function validateSpecReply(text: string, input: Pick<SpecStageInput
 }
 
 /**
- * Whether a call failed because the planner's model is not there. A stage that stops for that carries `toolsGone`: its message says the run can be carried
- * on once the model is back, so the run must stay able to be (src/mcp/tools/osa.ts, src/cli/harnessify/control.ts).
+ * Whether a call failed because the planner cannot be reached for now: its model is gone, a usage limit, a missing sign-in, no network. A stage that stops
+ * for that carries `toolsGone`: nothing is wrong with the run, and the research is paid for, so the run must stay able to be carried on
+ * (src/mcp/tools/osa.ts, src/cli/harnessify/control.ts).
  */
-function modelGone(failure: TextCallResult["outcome"]["failure"]): boolean {
-  return failure?.details["failureKind"] === "model_missing";
+function plannerAway(failure: TextCallResult["outcome"]["failure"]): boolean {
+  return ["model_missing", "rate_limit", "auth", "network"].includes(String(failure?.details["failureKind"]));
 }
 
 /** The seat the author's calls run on: the input's own, else the planner's. */
@@ -445,7 +446,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
   let lastError = "no attempt was made";
   let noteHint = "";
   let retryUsed = false;
-  let gone = false;
+  let away = false;
   for (let attempt = 1; attempt <= 2 && parsed === null; attempt++) {
     retryUsed = attempt === 2;
     // The second attempt after a rejected reply is the one re-ask for a mechanical problem; it goes through input.textCall like every other call, so it counts toward providers.maxRunTokens.
@@ -463,7 +464,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       },
       "spec",
     );
-    gone = modelGone(call.outcome.failure);
+    away = plannerAway(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       lastError = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -483,7 +484,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       noteHint = err instanceof StageError && err.details["mappingProblem"] === true ? `\n${MAPPING_REASK_HINT}` : "";
     }
   }
-  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`, gone ? { toolsGone: true } : {});
+  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`, away ? { toolsGone: true } : {});
   parsed = await reaskDeclaration(input, parsed, retryUsed);
   // The list is the reply's SPEC_ASSUMPTIONS, plus any items the author wrote under its own Spec assumptions heading in the body (as the architecture rewrite does).
   const tagged = tagUntagged(parsed.assumptions);
@@ -628,7 +629,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
   const planner = plannerSeatOf(i.config).provider;
   let note: string | null = null;
   let last = "no attempt was made";
-  let gone = false;
+  let away = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const call = await i.textCall(
       planner,
@@ -642,7 +643,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       },
       "architecture-decision",
     );
-    gone = modelGone(call.outcome.failure);
+    away = plannerAway(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       last = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -685,5 +686,5 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       note = last;
     }
   }
-  throw new StageError(`The planner could not record an architecture decision: ${last}`, gone ? { toolsGone: true } : {});
+  throw new StageError(`The planner could not record an architecture decision: ${last}`, away ? { toolsGone: true } : {});
 }
