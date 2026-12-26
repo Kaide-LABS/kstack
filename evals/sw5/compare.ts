@@ -199,7 +199,7 @@ function planLines(args: CompareArgs, taskIds: readonly string[], defects: reado
     `  parallel run: ${String(par.builder)} builder turns (1 per part, ${String(args.parts)} parts at once) + ${String(par.review)} combined review = ${String(par.builder + par.review)} provider turns`,
     ...taskIds.map((id) => `  task ${id}${defects.includes(id) ? " (PLANTED defect, hidden checker)" : ""}: ${String(args.reps)} x sequential, ${String(args.reps)} x parallel`),
   ];
-  if (!maxPartsAllowed(args.parts)) lines.push(`  NOTE: this OSA build caps build.parallel.maxParts at 2 (plan decision 5: 3 parts only after 2 parts pass), so a ${String(args.parts)}-part run cannot start yet.`);
+  if (!maxPartsAllowed(args.parts)) lines.push(`  NOTE: this OSA build's build.parallel.maxParts does not allow ${String(args.parts)} parts, so this comparison cannot start.`);
   return lines;
 }
 
@@ -235,7 +235,7 @@ export async function runComparison(args: CompareArgs, deps: CompareDeps = {}): 
     }
   }
   if (!maxPartsAllowed(args.parts)) {
-    const why = `Refusing: this OSA build caps build.parallel.maxParts at 2, so ${String(args.parts)}-part runs cannot start (plan decision 5).`;
+    const why = `Refusing: this OSA build's build.parallel.maxParts does not allow ${String(args.parts)} parts, so ${String(args.parts)}-part runs cannot start.`;
     out(why);
     return { report: null, refused: why };
   }
@@ -258,7 +258,7 @@ export async function runComparison(args: CompareArgs, deps: CompareDeps = {}): 
           problems: o.problems,
         };
         runs.push(m);
-        out(`${task.id} ${m.mode} #${String(rep)}: ${secs(m.wallMs)}, ${String(m.tokens ?? "?")} tokens${m.defectTask ? `, planted defect ${m.defectCaught === true ? "caught" : "MISSED"}` : ""}${parallel && !o.checks.parallelUsed ? " (WARNING: OSA did not build this run in parts)" : ""}`);
+        out(`${task.id} ${m.mode} #${String(rep)}: ${secs(m.wallMs)}, ${String(m.tokens ?? "?")} tokens${m.defectTask ? `, planted defect ${m.defectCaught === true ? "caught" : "MISSED"}` : ""}${parallel && !o.checks.parallelUsed ? ` (WARNING: OSA did not build this run in parts: ${o.partsDecision?.reason ?? "no reason recorded"})` : ""}`);
       }
     }
   }

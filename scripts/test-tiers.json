@@ -28,6 +28,11 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/lib/swarm-still-used.test.ts": {
+      "tier": "fast",
+      "seconds": 2.54,
+      "reason": "measured"
+    },
     "bench/lib/tightlycoupled.test.ts": {
       "tier": "slow",
       "seconds": 5.6,

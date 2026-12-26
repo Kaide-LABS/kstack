@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ClaudeCodeAdapter } from "../../src/adapters/claude-code.ts";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry.ts";
 import { runDispatch, type RunDispatchDeps } from "../../src/dispatch/run-loop.ts";
+import { CONTRACT_HEADING } from "../../src/dispatch/phase-shape.ts";
 import { readTurnLedger, type TurnLedgerEntry } from "../../src/dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../../src/dispatch/worktree-registry.ts";
 import { InternalError } from "../../src/domain/errors.ts";
@@ -169,10 +170,17 @@ export function defectIn(task: TaskDef, n: number): DefectDef | null {
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // The fixed spec and PRD of a task
 
-/** The phase spec: one `## Part X` section per part with its `Files:` line (src/dispatch/part-split.ts). Pure. */
+/**
+ * The phase spec: a `## Contract between parts` section and one `## Part X` section per part with its `Files:` line (src/dispatch/part-split.ts). The
+ * pipeline builds a spec in parts only when it has both, and asks a real spec author for both (src/dispatch/phase-shape.ts). Pure.
+ */
 export function renderPhaseSpec(task: TaskDef, n: number): string {
   const parts = partsOf(task, n);
   const lines = ["# Phase 1", `${task.title}. ${task.prompt}`, "", "Node runs the .ts files directly (type stripping); there are no dependencies and no build step.", ""];
+  // True of every task here: each part is one helper in its own file, and no helper calls another.
+  lines.push(CONTRACT_HEADING, "The parts share no code: no part imports, calls or tests anything another part provides.");
+  for (const p of parts) lines.push(`- Part ${p.letter} owns ${p.files.join(" and ")} (${p.title}). No other part uses or changes them.`);
+  lines.push("");
   parts.forEach((p, i) => {
     lines.push(`## Part ${p.letter} (${ORDINAL[i] ?? "next"} agent)`, `Files: ${p.files.join(", ")}`, p.description, "");
   });
@@ -619,8 +627,69 @@ export interface BuildOutcome {
   readonly checks: BuildChecks;
   readonly continuity: readonly string[];
   readonly stepIns: number;
+  /** What the pipeline decided about building in parts, with its own reason when it did not (null when it recorded no decision). */
+  readonly partsDecision?: { readonly parallel: boolean; readonly reason: string | null } | null;
+  /** What the reviewer's hand-over records say, one line per review turn; [] when no review left a record. */
+  readonly reviewSaid?: readonly string[];
   readonly defect: { readonly present: boolean; readonly caught: boolean; readonly detail: string } | null;
+  /** The run report's problems, then at least one line for every check that is false (see {@link explainFailedChecks}); [] when everything passed. */
   readonly problems: readonly string[];
+}
+
+/** The facts behind the checks of one build. */
+export interface CheckFacts {
+  readonly parts: number;
+  readonly partsDecision: { readonly parallel: boolean; readonly reason: string | null } | null;
+  /** The end state of each part, from `parts_finished`; null when the parts never ran. */
+  readonly partStates: Readonly<Record<string, string>> | null;
+  readonly combineStopped: string | null;
+  readonly suiteResult: string | null;
+  /** `ok` of the combined review; null when none ran. */
+  readonly combinedReviewOk: boolean | null;
+  readonly reviewSaid: readonly string[];
+  readonly continuity: readonly string[];
+  readonly stepIns: number;
+}
+
+/** Why each failed check failed: at least one line for every check that is false, and none for a check that passed. Pure. */
+export function explainFailedChecks(checks: BuildChecks, f: CheckFacts): string[] {
+  const out: string[] = [];
+  const inParts = f.partsDecision?.parallel === true;
+  if (!checks.parallelUsed) out.push(f.partsDecision === null ? "parallelUsed: the pipeline recorded no decision about building in parts (no parallel_decided event)" : `parallelUsed: the pipeline did not build in parts. Its reason: ${f.partsDecision.reason ?? "(none given)"}`);
+  if (!checks.bothPartsBuilt) {
+    const states = Object.entries(f.partStates ?? {}).map(([name, state]) => `${name} ${state}`);
+    out.push(`bothPartsBuilt: ${!inParts ? "no part was built, because the phase was not built in parts" : f.partStates === null ? "the parts did not finish" : `${String(f.parts)} built parts were expected; got ${states.length > 0 ? states.join(", ") : "none"}`}`);
+  }
+  if (!checks.combinedWithoutConflict) out.push(`combinedWithoutConflict: ${f.combineStopped !== null ? `the combine step stopped: ${f.combineStopped}` : `nothing was combined${inParts ? "" : ", because the phase was not built in parts"}`}`);
+  if (!checks.suiteGreen) out.push(`suiteGreen: ${f.suiteResult === null ? "the test suite never ran for the phase" : `the last run of the test suite ended as: ${f.suiteResult}`}`);
+  if (!checks.reviewPassed) {
+    const what = f.combinedReviewOk === null ? `no combined review ran${inParts ? "" : ", because the phase was not built in parts"}` : f.combinedReviewOk ? "the combined review passed, but the build did not" : "the combined review did not pass";
+    out.push(`reviewPassed: ${what}. ${f.reviewSaid.length > 0 ? `The reviewer said: ${f.reviewSaid.join(" | ")}` : "No reviewer left a hand-over record."}`);
+  }
+  if (!checks.allContinued) out.push(`allContinued: ${f.continuity.length === 0 ? "no continuity check was recorded" : `the continuity checks were: ${f.continuity.join(", ")}`}`);
+  if (!checks.noHumanStepIn) out.push(`noHumanStepIn: ${f.stepIns > 0 ? `the build asked a person ${String(f.stepIns)} time(s) after it started` : "the run did not finish by itself"}`);
+  return out;
+}
+
+const REVIEW_TEXT_MAX = 600;
+
+/** What every review turn of phase 1 left in its hand-over record: status, work done and open questions, on one line, cut at 600 characters. */
+async function readReviewSaid(repo: string): Promise<string[]> {
+  const runs = join(repo, ".osa", "runs");
+  const out: string[] = [];
+  for (const run of (await readdir(runs).catch(() => [])).sort()) {
+    const dir = join(runs, run, "handoff", "1");
+    for (const name of (await readdir(dir).catch(() => [])).filter((x) => /^\d+-reviewer-.*\.json$/.test(x)).sort()) {
+      try {
+        const rec = JSON.parse(await readFile(join(dir, name), "utf8")) as Partial<HandoffRecord>;
+        const text = [rec.work_done ?? "", ...(rec.open_questions ?? [])].join(" ").replace(/\s+/g, " ").trim();
+        out.push(`[${rec.status ?? "no status"}] ${text.length > REVIEW_TEXT_MAX ? `${text.slice(0, REVIEW_TEXT_MAX)}...` : text}`);
+      } catch {
+        out.push(`(the review record ${name} could not be read)`);
+      }
+    }
+  }
+  return out;
 }
 
 interface Invocation_ {
@@ -900,7 +969,25 @@ export class BuildSession {
       const found = await runChecker(defectDef, this.repo);
       defect = { present: found.defectPresent, caught: !(found.defectPresent && reviewPassed), detail: found.detail };
     }
-    const problems = [...(last.report?.problems ?? []), ...(last.error !== null ? [last.error] : [])];
+    const checks: BuildChecks = { parallelUsed, bothPartsBuilt: partsBuilt, combinedWithoutConflict: combined, suiteGreen, reviewPassed, allContinued, noHumanStepIn };
+    const decision = (decided.find((e) => e.data["parallel"] === true) ?? decided.at(-1))?.data;
+    const partsDecision = decision === undefined ? null : { parallel: decision["parallel"] === true, reason: typeof decision["reason"] === "string" ? decision["reason"] : null };
+    const reviewSaid = await readReviewSaid(this.repo);
+    const finished = lastOf("parts_finished");
+    const stopped = lastOf("combine_stopped")?.["reason"];
+    const reviewOk = lastOf("combined_review_done")?.["ok"];
+    const why = explainFailedChecks(checks, {
+      parts: n,
+      partsDecision,
+      partStates: finished === undefined ? null : states,
+      combineStopped: typeof stopped === "string" ? stopped : null,
+      suiteResult: suite === undefined ? null : String(suite["result"]),
+      combinedReviewOk: typeof reviewOk === "boolean" ? reviewOk : null,
+      reviewSaid,
+      continuity: verdicts,
+      stepIns,
+    });
+    const problems = [...(last.report?.problems ?? []), ...(last.error !== null ? [last.error] : []), ...why];
     return {
       runId: this.runId,
       repo: this.repo,
@@ -910,9 +997,11 @@ export class BuildSession {
       wallMs: this.invocations.reduce((s, inv) => s + inv.wallMs, 0),
       tokens,
       reportedTokens: reported,
-      checks: { parallelUsed, bothPartsBuilt: partsBuilt, combinedWithoutConflict: combined, suiteGreen, reviewPassed, allContinued, noHumanStepIn },
+      checks,
       continuity: verdicts,
       stepIns,
+      partsDecision,
+      reviewSaid,
       defect,
       problems,
     };
