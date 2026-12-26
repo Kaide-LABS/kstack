@@ -59,6 +59,8 @@ function readClause(clause: string): Found | null {
   const [role, name] = forForm !== null ? [forForm[3], forForm[2]] : does !== null ? [does[3], does[2]] : is !== null ? [is[1], is[2]] : withForm !== null ? [withForm[1], withForm[2]] : [undefined, undefined];
   if (role === undefined || name === undefined) return null;
   const agent = AGENTS[role];
+  // A whole remark ("maybe haiku is good") is not a name: the clause is then one that cannot be read.
+  if (namedModel(name) === null && (name.split(" ").length > 3 || /(?:^| )(?:is|are|not|no|don't|maybe|good)(?: |$)/.test(name))) return null;
   // An unknown name is a wish only where a job is named as a job ("for the reviewer"), or where the words are clearly meant as a model's.
   if (namedModel(name) === null && !soundsLikeModel(name) && (agent === undefined || NOT_A_NAME.test(name) || name.split(" ").length > 2)) return null;
   return { role: agent ?? (ACTIVITIES[role] as ChatRole), name };
@@ -73,7 +75,7 @@ const BREAK = /([.!?;:]+(?=\s|$)|,(?=\s|$)|\n|\s+(?:and|but|then|also)\s+|(?<!\b
 const DECIDES = /^(?:(?:ok|okay|yes) )?(?:go|go ahead|start|approve)$/;
 
 /** Quoted words and code are the text of somebody or something else, or part of what is built. */
-const QUOTED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|^[ \t]*>.*$/gm;
+const QUOTED = /```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|^[ \t]*>.*$/gm;
 
 export function readRoleWords(text: string): RoleWords {
   const quoted: string[] = [];
@@ -85,7 +87,7 @@ export function readRoleWords(text: string): RoleWords {
   const taken: string[] = [];
   const unknown: string[] = [];
   const unclear: string[] = [];
-  const kept: { before: string; clause: string }[] = [];
+  const kept: { before: string; clause: string; after: string }[] = [];
   let previousTaken = false;
   for (let i = 0; i < parts.length; i += 2) {
     const before = i === 0 ? "" : (parts[i - 1] as string);
@@ -98,7 +100,7 @@ export function readRoleWords(text: string): RoleWords {
     if (found === null) {
       const words = clause.split(" ");
       if (words.length <= 14 && words.some((w) => soundsLikeModel(w) && namedModel(w) !== null) && new RegExp(`\\b(?:${ROLE})\\b`).test(clause) && !/\u0000/.test(clause)) unclear.push(written.trim());
-      kept.push({ before, clause: written });
+      kept.push({ before, clause: written, after: parts[i + 1] ?? "" });
       continue;
     }
     taken.push(written.trim().replace(/[.!?;,]+$/, ""));
@@ -110,7 +112,12 @@ export function readRoleWords(text: string): RoleWords {
   }
   if (taken.length === 0) return { roles, rest: text, taken, unknown, unclear };
   let rest = "";
-  for (const k of kept) if (k.clause.trim() !== "") rest += `${rest === "" ? "" : k.before}${k.clause}`;
+  for (const k of kept) {
+    if (k.clause.trim() === "") continue;
+    // The end of a sentence stays with it, also when what followed is taken out.
+    const joint = /[.!?]$/.test(rest) && /^[.!?]+$/.test(k.before) ? " " : k.before;
+    rest += `${rest === "" ? "" : joint}${k.clause}${/^[.!?]+$/.test(k.after) ? k.after : ""}`;
+  }
   // What joined the clauses that are gone, at the end.
   rest = rest.replace(/(?:[,;:]|\s+(?:and|but|then|also|with))\s*$/i, "").trim();
   return { roles, rest: restore(rest), taken, unknown, unclear };
