@@ -1013,7 +1013,7 @@ While it builds, the chat says once why a phase is built one part after the othe
 ### Counts of tokens, names of fields and sentences are not redacted
 
 - **Previous behaviour**: `total_input_tokens = cache_read_input_tokens + ...`, `tokens: input_tokens, ...`, `miscounts tokens: transcript lines summed` and long field names with a digit were taken for secrets, in logs and in research notes that later steps read. A secret in JSON that is quoted inside JSON (`\"secret\":\"...\"`) was not found.
-- **New behaviour**: `src/util/token-counts.ts` lets a value through only on positive evidence: it is made of names of token fields and numbers alone; or it follows the name of a count and begins a sentence about counting; or it says how something is written (`required`, `base64-encoded`). After `password`, `secret`, `api_key` or `auth_token` nothing else changed. Everything unknown stays hidden. The quoted JSON is found now. Global memory keeps its stricter rule.
+- **New behaviour**: `src/util/token-counts.ts` lets a value through only on positive evidence: it is made of names of token fields and numbers alone; or it follows the name of a count and begins a sentence about counting; or it says how something is written (`required`, `base64-encoded`). A name that says what kind of key it is (`access_token`, `BOT_TOKEN`) never lets one through, and a long name of a function (`shouldReturnNothing...2`) is kept only when no word for a password or key stands near it, because a password made of words looks the same. After `password`, `secret`, `api_key` or `auth_token` nothing else changed. Everything unknown stays hidden. The quoted JSON is found now. Global memory keeps its stricter rule.
 - **The warning** is one line for the whole run: what kind of secret, where it came up, and that it was hidden in the log.
 - **Justification**: a build without a secret warned three times of one, and the research read damaged text.
 - **Opt-out**: none.
@@ -1028,6 +1028,6 @@ While it builds, the chat says once why a phase is built one part after the othe
 ### A stop that carrying on cannot mend, and the wait for a left-over lock
 
 - **Previous behaviour**: the chat ended with "Reply `continue`" also after a builder had failed for good. Some stops while the work of two builders was joined were called "on purpose". The wait of up to 30 seconds for a left-over lock was told in the terminal only.
-- **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
+- **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. A merge of two builders' work that is made but not yet recorded is not one of them: `continue` takes it up again. When the builders' work is not in the project, the message says that a new build does not begin with it. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
 - **Justification**: a reply that only runs into the same stop wastes time, and half a minute of silence looks like a fault.
 - **Opt-out**: none.

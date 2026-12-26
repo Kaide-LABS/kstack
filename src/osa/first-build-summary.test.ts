@@ -58,6 +58,18 @@ test("nothing is lost: every choice is in the choices file, and what a stage dec
   assert.match(renderRunSummary({ ...input, stages: [{ phase: 1, ok: false, summary: note(1) }] }), /Decision of stage 1 number 6/);
 });
 
+test("what is uncertain: a warning that begins with 'Nothing' or 'None' stays, 'nothing uncertain' and the lines below a kept note do not", () => {
+  const uncertain = (...lines: string[]): string[] => {
+    const summary = `## What was built\n- The page.\n\n## What was decided\n- Little.\n\n## What is uncertain\n${lines.join("\n")}`;
+    const text = renderRunSummary({ ...input, stages: [{ phase: 1, ok: true, summary, file: "runs/x/step14/phase-1-summary.md" }] });
+    return (text.split("## What is uncertain\n")[1]?.split("\n\n")[0] ?? "").split("\n").filter((l) => l !== "");
+  };
+  for (const line of ["Nothing was tested on a phone.", "None of the tests ran.", "Nothing is saved when the page is closed."]) assert.deepEqual(uncertain(`- ${line}`), [`- Stage 1: ${line}`]);
+  for (const line of ["Nothing was flagged as uncertain.", "None.", "Nothing uncertain", "Nothing to report."]) assert.deepEqual(uncertain(`- ${line}`), [], line);
+  // As a carried-on run reads the note of an earlier stage from its file.
+  assert.deepEqual(uncertain("- Nothing was flagged as uncertain.", "", "Tests: passed.", "Review: a different AI reviewed this stage."), []);
+});
+
 test("with no choices the text is what it was, and no file is named", () => {
   const text = renderRunSummary({ ...input, lockedRiskyAssumptions: [], lockedSpecRiskyAssumptions: [], specDecisions: [], rawDecisions: [] });
   assert.match(text, /## Choices made for you\n- None beyond what was in the plan you locked\.\n/);

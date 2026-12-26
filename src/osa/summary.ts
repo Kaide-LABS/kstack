@@ -73,7 +73,10 @@ function sectionsOf(note: string): Map<string, string> {
 }
 
 const linesOf = (text: string | undefined): string[] => (text ?? "").split("\n").map((l) => l.replace(/^\s*[-*]\s+/, "").trim()).filter((l) => l !== "");
-const NOTHING_UNCERTAIN = /^(?:nothing|none)\b[^,;:]{0,60}$/i;
+/** `Nothing was flagged as uncertain.`; not `Nothing was tested on a phone.`, which is something to know. */
+const NOTHING_UNCERTAIN = /^(?:nothing|none)(?: (?:else |more )?(?:(?:is|was|has been) )?(?:left |known to be )?(?:flagged|uncertain|unclear|open|noted|to (?:report|note|flag|mention))(?: (?:as|at|in|for|from) [^,;:]{0,40})?)?[.!]?$/i;
+/** What a kept note says below its sections (step14.ts); it has sections of its own in the summary. */
+const RECORDED = /^(?:Tests|Review): /;
 const MAX_UNCERTAIN = 6;
 const MAX_BUILT_LINES = 4;
 
@@ -81,7 +84,7 @@ const MAX_BUILT_LINES = 4;
 function uncertainOf(i: RunSummaryInput): string[] {
   const said = new Set(i.warnings);
   const all = i.stages.flatMap((s) => (s.file === undefined ? [] : linesOf(sectionsOf(s.summary).get("What is uncertain")).map((line) => ({ phase: s.phase, line }))));
-  const open = all.filter(({ line }) => !NOTHING_UNCERTAIN.test(line) && !said.has(line.replace(/^Note: /, "")) && !line.startsWith("Tests: "));
+  const open = all.filter(({ line }) => !NOTHING_UNCERTAIN.test(line) && !said.has(line.replace(/^Note: /, "")) && !RECORDED.test(line));
   const out = open.slice(0, MAX_UNCERTAIN).map(({ phase, line }) => `- Stage ${String(phase)}: ${line}`);
   if (open.length > MAX_UNCERTAIN) out.push(`- ${String(open.length - MAX_UNCERTAIN)} more, in the notes of the stages named below.`);
   return out;

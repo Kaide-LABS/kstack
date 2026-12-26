@@ -20,7 +20,7 @@ test("two builders, and both fail for good: the chat does not send the person in
     const id = await atGate(h, await repo());
     for (const text of [(await approve(h, id)).text, (await say(h, id, "continue")).text]) {
       assert.match(text, /\*\*`continue` cannot help here:\*\* one of the two builders failed for good/);
-      assert.match(text, /What was built is kept\. To go on, start your message with `new:`/);
+      assert.match(text, /What was built is kept, but what the two builders made in this phase is only on branches of their own: it is not in your project, and a new build does not begin with it\. To go on, start your message with `new:`/);
       assert.doesNotMatch(text, /Reply `continue`|on purpose/);
     }
     assert.match((await say(h, id, "what now?")).text, /unfinished run\. Nothing was started\. \*\*`continue` cannot help here/);
@@ -38,7 +38,7 @@ test("each stop that going on runs into again has a step that helps, and the one
     `Part b changed x.ts, which is not among its declared files. The parts are not merged, and every part's worktree and branch are kept. ${KEEP}`,
     "The combine record of phase 1 did not pass its check: no sidecar.",
     "Part p1-a is recorded stopped with no turn plan (it may be from an older KStack version), so it cannot be carried on. Nothing was changed.",
-    "Phase 1 was built in parts and not every part finished, so the build stopped. Part p1-a failed: Part p1-a is stopped, but its worktree /w/p1-a is missing. Nothing was changed.",
+    "Phase 1 was built in parts and not every part finished, so the build stopped. Part p1-a failed: Part p1-a's branch does not descend from the phase base abc. Nothing was changed.",
     "This build's saved seats cannot be read, so it cannot be carried on safely; start a new run.",
     "The build-turn ledger could not be read (bad), so KStack cannot tell where to carry on. Nothing was changed.",
   ]) assert.match((await tell(why)) ?? "", /^\*\*`continue` cannot help here:\*\* .*start your message with `new:`/, why);
@@ -54,10 +54,18 @@ test("each stop that going on runs into again has a step that helps, and the one
   await alone("Part p1-a was planned on codex-cli, claude-code but would now run on codex-cli, codex-cli, so it cannot be carried on. Nothing was changed.", /Set them back to codex-cli, claude-code \(now: codex-cli, codex-cli\)/);
   await alone("This build's saved seats cannot be carried on safely: osa.config.json now gives its reviewer as codex-cli, but the build started with claude-code. Start a new run.", /Set the reviewer back to claude-code in `osa\.config\.json` \(now: codex-cli\)/);
   await alone("The current branch no longer contains the commit that closed phase 1 (it was reset or switched), so the build cannot be carried on safely.", /Switch back to the branch/);
+  await alone("Phase 1 was built in parts and not every part finished, so the build stopped. Part p1-a failed: Part p1-a is stopped, but its worktree /w/p1-a is missing. Nothing was changed.", /deleted \/w\/p1-a, .*put it back/);
+  await alone("Phase 1 finished but the spec for phase 2 (docs/PHASE_2_SPEC.md) is not in the repository, so there is nothing to carry on from. Nothing was changed.", /Put docs\/PHASE_2_SPEC\.md back/);
   await alone("a build-complete file is there already", /Move that file/, ExitCode.DRIVER_START_INCOHERENT);
 
   const halted = "Phase 1 was built in parts and not every part finished, so the build stopped with every part kept and nothing combined. Part p1-a failed: the install command failed. Its worktree /w is kept";
-  for (const why of [halted, "The combined review of phase 1 stopped with an error (x), so the build stopped with the merge and every part kept.", "the provider timed out", "The project's tests did not pass"]) assert.equal(await tell(why), null, why);
+  for (const why of [halted, "The combined review of phase 1 stopped with an error (x), so the build stopped with the merge and every part kept.", "the provider timed out", "The project's tests did not pass",
+    // The merge is made and kept, and going on takes it up again (parallel-phase.test.ts).
+    "The combine record could not be written: Part B's record x.json could not be read: bad. A second ask for it failed: a usage limit was reached. The merge 0a1b2c3d is kept.",
+    "The part records could not be copied: ENOSPC: no space left on device. The merge 0a1b2c3d is kept.",
+    "The merge at HEAD 0a1b2c3d was not recorded, and nothing was changed. Part A has untracked files (x.txt) outside .osa, which would not be merged.",
+    // The computer refused for the moment.
+    "The build-turn ledger could not be read (The build-turn ledger /p/build-turns.json could not be read: EBUSY: resource busy or locked), so KStack cannot tell where to carry on. Nothing was changed."]) assert.equal(await tell(why), null, why);
   await upsertPart(dir, RUN, { phase: 1, part: "A", name: "p1-a", phase_run_id: RUN, state: "pending", updated_at: "2026-12-01T10:00:00.000Z" });
   await upsertPart(dir, RUN, { phase: 1, part: "A", name: "p1-a", phase_run_id: RUN, state: "failed", updated_at: "2026-12-01T10:00:00.000Z" });
   assert.match((await tell(halted)) ?? "", /failed for good \(the install command failed\), and KStack does not run a failed builder again/);

@@ -3,6 +3,7 @@
 // Covered: the happy path, every stop (a part not built, a token-cap stop, a combine refusal, a review that fails), resume (the parts keep their run ids,
 // a stored combine record is re-sealed) and a tampered combine record (refused at the re-seal).
 
+import { pastMending } from "../acp/past-mending.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -1114,6 +1115,20 @@ test("a part's record that stays invalid after the second ask ends the phase wit
   assert.equal(f.reviewCalls.length, 0);
   assert.equal(sink.names().includes("part_record_repaired"), false);
   assert.equal(existsSync(combinePath(h.repo, OSA_RUN, 1)), false);
+});
+
+test("after a second ask that failed, going on takes up the kept merge and asks again, so the chat does not say that `continue` cannot help", async (t) => {
+  const h = await harness(t);
+  await pinPartIds(h);
+  const first = input(h, new MemoryEventSink(OSA_RUN), { breakRecordB: true, secondAsk: "leaves" }, fakes(), new Map());
+  const stopped = await runParallelPhase(first.input, first.deps);
+  assert.equal(stopped.ok, false);
+  assert.equal(await pastMending(h.repo, OSA_RUN, stopped.problems.join("\n"), stopped.exitCode), null);
+  const merge = git(h.repo, "rev-parse", "HEAD");
+  const again = input(h, new MemoryEventSink(OSA_RUN), { alreadyBuilt: true, breakRecordB: true, secondAsk: "fixes" }, fakes(), new Map());
+  const resumed = await runParallelPhase(again.input, again.deps);
+  assert.equal(resumed.ok, true, resumed.problems.join("; "));
+  assert.equal((JSON.parse(await readFile(combinePath(h.repo, OSA_RUN, 1), "utf8")) as HandoffRecord).repo.head_after, merge);
 });
 
 test("a record that is valid is never asked for again", async (t) => {
