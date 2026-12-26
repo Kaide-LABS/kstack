@@ -34,7 +34,7 @@ export interface RunSummaryInput {
   /** Defaulted assumptions (when --yes --accept-risky is used). */
   readonly lockedDefaultedAssumptions?: readonly string[];
   readonly specDecisions: readonly string[];
-  readonly research: { readonly skipped: boolean; readonly docSources: number; readonly papers: number; readonly repos: number; readonly crossChecked: boolean; readonly degradedCheck: boolean } | null;
+  readonly research: { readonly skipped: boolean; readonly docSources: number; readonly papers: number; readonly repos: number; readonly crossChecked: boolean; readonly degradedCheck: boolean; /** What the research limit left out, in words. */ readonly limited?: readonly string[] } | null;
   /** Warnings, already phrased for people. */
   readonly warnings: readonly string[];
   /** Application-check lines (WS6), if any. */
@@ -118,6 +118,7 @@ export function renderRunSummary(i: RunSummaryInput): string {
         : `- Research: ${String(r.docSources)} official documentation source(s), ${String(r.papers)} academic paper(s) and ${String(r.repos)} existing project(s) were consulted.`,
     );
     if (!r.skipped) {
+      for (const text of r.limited ?? []) L.push(`- ${text}`);
       L.push(
         r.crossChecked
           ? r.degradedCheck

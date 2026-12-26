@@ -11,7 +11,7 @@ import { RunConfig, type ProviderId, type RawInvocationResult, type TurnOutcome,
 import type { Invocation, PreflightReport, ProviderAdapter } from "../ports/provider-adapter.ts";
 import { runProcess } from "../util/exec.ts";
 import { sha256File } from "../util/hash.ts";
-import { handoffPath } from "../util/paths.ts";
+import { buildTurnsPath, handoffPath } from "../util/paths.ts";
 import { buildCombineRepairNote, missingFieldOf, repairPartRecord } from "./part-record-repair.ts";
 
 const RUN_ID = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
@@ -106,6 +106,23 @@ test("the second ask names the field and shows the shape of halt, and the record
   assert.equal(adapter.seen[0]?.turnIndex, 0, "the same turn number, so the same file is rewritten");
   assert.equal((await readHandoffRecord(f.path)).halt, null);
   assert.equal(await git(f.dir, ["rev-parse", "HEAD"]), f.tip, "the part's commits are untouched");
+});
+
+test("the second ask runs on the part's own model: the one its ledger entry names, else the builder's", async (t) => {
+  const f = await fixture(t);
+  const ask = async (): Promise<string | null | undefined> => {
+    const adapter = new FakeAdapter("kiro-cli");
+    await repairPartRecord({ ...f.input, config: { ...f.input.config, builder_model: "builder-model" } }, { adapters: { "kiro-cli": adapter }, runProcessFn: async () => OK_RAW });
+    return adapter.seen[0]?.modelOverride;
+  };
+  assert.equal(await ask(), "builder-model");
+  const ledger = buildTurnsPath(f.dir, RUN_ID);
+  await mkdir(dirname(ledger), { recursive: true });
+  await writeFile(ledger, JSON.stringify({ schema_version: 1, osa_run_id: RUN_ID, entries: [{
+    phase: 1, phase_run_id: RUN_ID, turn_index: 0, slot_index: 0, archetype: "executor", provider: "kiro-cli", model: "part-model", session: { support: "none", id: null, mode: "none" },
+    state: "completed", head_before: f.base, commits: [], handoff_path: "x.json", failure_kind: null, started_at: "2026-12-01T10:00:00Z", ended_at: null,
+  }] }), "utf8");
+  assert.equal(await ask(), "part-model");
 });
 
 test("an executor that writes the record without halt again is not repaired, and nothing is filled in", async (t) => {

@@ -190,6 +190,7 @@ async function dispatch(
   limits: Partial<Record<ProviderId, number>>,
   fallback: "off" | "auto",
   inject: Inject,
+  more: Partial<RunConfig> = {},
 ): Promise<{ result: RunResult; calls: TurnRequest[]; ledger: TurnLedgerEntry[] }> {
   const world: World = { lastReq: null, executorsDone: 0, calls: [] };
   const adapters: Partial<Record<ProviderId, ProviderAdapter>> = {};
@@ -203,7 +204,7 @@ async function dispatch(
     await succeed(dir, world, req);
     return EXIT_OK;
   };
-  const result = await runDispatch(baseConfig(dir), {
+  const result = await runDispatch({ ...baseConfig(dir), ...more }, {
     adapters,
     runProcessFn,
     preflightFn: healthyPreflight,
@@ -276,6 +277,16 @@ test("fallback auto: a cli_missing builder failure is retried once on the backup
   } finally {
     await cleanup(dir);
   }
+});
+
+test("fallback auto: the backup runs on the model the settings name for it, not on its tool's own default, and the warning names it", async (t) => {
+  const dir = await freshRepoWithSpec();
+  t.after(() => cleanup(dir));
+  const { result, calls } = await dispatch(dir, { ...PAIR }, "auto", failFirstOn("claude-code", CLI_MISSING), { backup_models: Object.fromEntries(Object.keys(PAIR).map((p) => [p, `${p}-cheap`])) });
+  assert.equal(result.ok, true, JSON.stringify(result.problems));
+  const backup = calls[1] as TurnRequest;
+  assert.equal(backup.modelOverride, `${backup.provider}-cheap`);
+  assert.ok(result.warnings.some((w) => w.includes(`run again on ${backup.provider} (${backup.provider}-cheap) as turn`)), result.warnings.join("\n"));
 });
 
 test("fallback auto: the failed attempt stays in the ledger as failed, with failure_kind cli_missing", async () => {

@@ -73,6 +73,11 @@
       "seconds": 0.45,
       "reason": "measured"
     },
+    "src/acp/costly-surprises.test.ts": {
+      "tier": "slow",
+      "seconds": 23.46,
+      "reason": "measured"
+    },
     "src/acp/fakes.test.ts": {
       "tier": "fast",
       "seconds": 0.89,
@@ -1651,6 +1656,11 @@
     "src/research/github-lookup.test.ts": {
       "tier": "fast",
       "seconds": 0.22,
+      "reason": "measured"
+    },
+    "src/research/limit.test.ts": {
+      "tier": "fast",
+      "seconds": 0.23,
       "reason": "measured"
     },
     "src/research/net/allowlist.test.ts": {

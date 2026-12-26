@@ -365,6 +365,34 @@ test("a paused build keeps the roles it started with: a changed reviewer model, 
   assert.equal(done.state, "finished", done.message);
 });
 
+test("a paused build keeps the approved model for BOTH builder turns and for a seat that names none, whatever the config says by then", async () => {
+  const claude = (model: string) => ({ provider: "claude-code", model });
+  for (const [name, start, now, want] of [
+    ["one tool, two models", { roles: { planner: claude("dear"), builder: claude("cheap"), reviewer: claude("dear") } }, { roles: { planner: claude("dear"), builder: claude("dearest"), reviewer: claude("dearest") } }, "executor:claude-code:cheap, executor:claude-code:cheap, reviewer:claude-code:dear"],
+    ["a model for each tool", { providers: { pair: ["claude-code", "codex-cli"], modelOverrides: { "claude-code": "cheap" } } }, { providers: { pair: ["claude-code", "codex-cli"] } }, "executor:claude-code:cheap, executor:codex-cli:-, reviewer:claude-code:cheap"],
+  ] as const) {
+    const repoDir = await tempGitRepo();
+    await writeFile(`${repoDir}/osa.config.json`, JSON.stringify(start), "utf8");
+    const turns: string[] = [];
+    const base = fileDeps(repoDir);
+    const inner = (base.pipeline?.drive as { runDispatchFn: (rc: Parameters<typeof planTurnSequence>[0] & { model_overrides?: Record<string, string> }) => Promise<unknown> }).runDispatchFn;
+    const drive = { runDispatchFn: (rc: Parameters<typeof inner>[0]) => {
+      turns.push(planTurnSequence(rc).map((t) => `${t.archetype}:${t.provider}:${t.model ?? rc.model_overrides?.[t.provider] ?? "-"}`).join(", "));
+      return inner(rc);
+    } } as never;
+    const deps = { pipeline: { ...base.pipeline, drive } };
+    const { runId, specSha } = await gateUnderway(repoDir, deps);
+    const approved = await startOsaBuild({ repo_dir: repoDir, run_id: runId, spec_sha256: specSha, decision: "lock", accept_risky_assumptions: false, stop_after_phase: 1 }, deps);
+    assert.ok(!("refusal" in approved), JSON.stringify(approved));
+    await waitForJobs();
+    await writeFile(`${repoDir}/osa.config.json`, JSON.stringify(now), "utf8");
+    const resumed = await startOsaBuild({ repo_dir: repoDir, run_id: runId, spec_sha256: specSha, decision: "lock", accept_risky_assumptions: false }, deps);
+    assert.ok(!("refusal" in resumed), JSON.stringify(resumed));
+    await waitForJobs();
+    assert.deepEqual(turns, [want, want], name);
+  }
+});
+
 test("an errored build keeps the roles it started with: a changed reviewer model does not reach its carried-on phase", async () => {
   const repoDir = await tempGitRepo();
   await writeConfig(repoDir, OLD_CONFIG);

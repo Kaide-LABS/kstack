@@ -1414,6 +1414,11 @@ async function runTurnLoop(
     return fallbackScheduler.pickBackup(args.provider, args.kind, fallbackHealth(args.provider, excluded));
   };
 
+  const backupSlot = (archetype: TurnPlan["archetype"], provider: ProviderId): TurnPlan => {
+    const model = config.backup_models?.[provider];
+    return { archetype, provider, ...(model !== undefined ? { model } : {}), reviewerReviewedOwnWork: false };
+  };
+
   type AttemptArgs = Parameters<typeof dispatchAttempt>[0];
   /**
    * A fix or spec-fix turn with its one fallback. When the turn fails with a fallback kind and `fallbackFor` names a backup, the failed attempt is
@@ -1435,11 +1440,11 @@ async function runTurnLoop(
     refuseIfCapReached(attemptCounter);
     const index = attemptCounter;
     attemptCounter += 1;
-    const slot: TurnPlan = { archetype: args.slot.archetype, provider: backup, reviewerReviewedOwnWork: false };
+    const slot = backupSlot(args.slot.archetype, backup);
     await resetSoft(config.repo_dir, first.headBefore, { branch: startedOn });
     const second = await dispatchAttempt({ ...args, index, slot, note: joinNotes(args.note, takeover) });
     warnings.push(
-      `Turn ${String(args.index)} (${args.slot.archetype}/${failedProvider}) failed (${kind ?? "unknown"}), so it was run again on ${backup} as turn ${String(index)}; the failed attempt is kept in the build-turn ledger.`,
+      `Turn ${String(args.index)} (${args.slot.archetype}/${failedProvider}) failed (${kind ?? "unknown"}), so it was run again on ${backup}${slot.model !== undefined ? ` (${slot.model})` : ""} as turn ${String(index)}; the failed attempt is kept in the build-turn ledger.`,
     );
     return { attempt: second, turnIndex: index, slot };
   };
@@ -2029,7 +2034,7 @@ async function runTurnLoop(
       turns.push(nonCompleteSummary(turnIndex, slot, "failed", retriedForMissingHandoff));
       refuseIfCapReached(attemptCounter);
       const takeover = buildTakeoverNote({ provider: failedProvider, failureKind: failedKind ?? "unknown", facts: await takeoverFacts(config.repo_dir, rewindTarget), ...(deps?.partLabel !== undefined ? { partLabel: deps.partLabel } : {}) });
-      slot = { archetype: slot.archetype, provider: backup, reviewerReviewedOwnWork: false };
+      slot = backupSlot(slot.archetype, backup);
       adapter = adapters[backup] ?? ADAPTER_REGISTRY[backup];
       slotNoSession = false;
       turnIndex = attemptCounter;
@@ -2039,7 +2044,7 @@ async function runTurnLoop(
       ({ result } = await attempt(turnIndex, joinNotes(slotNote, takeover)));
       warnings.push(...result.chatLogWarnings);
       warnings.push(
-        `Turn ${String(failedTurnIndex)} (${slot.archetype}/${failedProvider}) failed (${failedKind ?? "unknown"}), so it was run again on ${backup} as turn ${String(turnIndex)}; the failed attempt is kept in the build-turn ledger.`,
+        `Turn ${String(failedTurnIndex)} (${slot.archetype}/${failedProvider}) failed (${failedKind ?? "unknown"}), so it was run again on ${backup}${slot.model !== undefined ? ` (${slot.model})` : ""} as turn ${String(turnIndex)}; the failed attempt is kept in the build-turn ledger.`,
       );
     }
 

@@ -238,8 +238,11 @@ test("research items beyond research.maxItems are truncated and the truncation i
   const items = Array.from({ length: 5 }, (_, i) => ({ slug: `item-${String(i)}`, title: `T${String(i)}`, question: "q", modules: ["general-web" as const] }));
   const prd = { ...base, researchPlan: { ...base.researchPlan, items } };
   const r = await runIntake({ ...input, maxItems: 3 }, deps(scriptedTextCall([JSON.stringify(prd)]).call));
-  assert.equal(r.prd.researchPlan.items.length, 3);
-  assert.ok(r.prd.assumptions.some((a) => /limited to the first 3 of 5/.test(a.text)));
+  // The limit covers the plan's documentation target as well as its five items.
+  assert.equal(base.researchPlan.docsTargets.length, 1);
+  assert.deepEqual(r.prd.researchPlan.items.map((i) => i.slug), ["item-0", "item-1"]);
+  assert.deepEqual(r.prd.researchPlan.docsTargets, base.researchPlan.docsTargets);
+  assert.ok(r.prd.assumptions.some((a) => a.risk === "safe" && /limited to 3 of 6 planned topics \(research\.maxItems is 3\)\. Not read: T2; T3; T4\.$/.test(a.text)));
 });
 
 test("stray list markers a model puts on items are stripped so rendering never doubles them ('1. 1. ...')", async () => {

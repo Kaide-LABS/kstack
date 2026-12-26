@@ -13,7 +13,7 @@ import type { OsaConfig } from "../domain/osa-config.ts";
 import { checkCoverage, contextListedIds, criterionIds, MAPPING_FORMAT_LINES, type CoverageResult } from "./criteria-map.ts";
 import { plannerSeatOf } from "./seats.ts";
 import type { Seat } from "../domain/independence.ts";
-import type { TextCall } from "../ports/text-provider.ts";
+import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import type { DocsReport } from "../research/docs.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import type { EventSink } from "./events.ts";
@@ -381,6 +381,14 @@ export async function validateSpecReply(text: string, input: Pick<SpecStageInput
   return parsed;
 }
 
+/**
+ * Whether a call failed because the planner's model is not there. A stage that stops for that carries `toolsGone`: its message says the run can be carried
+ * on once the model is back, so the run must stay able to be (src/mcp/tools/osa.ts, src/cli/harnessify/control.ts).
+ */
+function modelGone(failure: TextCallResult["outcome"]["failure"]): boolean {
+  return failure?.details["failureKind"] === "model_missing";
+}
+
 /** The seat the author's calls run on: the input's own, else the planner's. */
 function authorSeat(input: Pick<SpecStageInput, "seat" | "config">): Seat {
   return input.seat ?? plannerSeatOf(input.config);
@@ -437,6 +445,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
   let lastError = "no attempt was made";
   let noteHint = "";
   let retryUsed = false;
+  let gone = false;
   for (let attempt = 1; attempt <= 2 && parsed === null; attempt++) {
     retryUsed = attempt === 2;
     // The second attempt after a rejected reply is the one re-ask for a mechanical problem; it goes through input.textCall like every other call, so it counts toward providers.maxRunTokens.
@@ -454,6 +463,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       },
       "spec",
     );
+    gone = modelGone(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       lastError = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -473,7 +483,7 @@ export async function runSpecStage(input: SpecStageInput): Promise<SpecStageResu
       noteHint = err instanceof StageError && err.details["mappingProblem"] === true ? `\n${MAPPING_REASK_HINT}` : "";
     }
   }
-  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`);
+  if (parsed === null) throw new StageError(`The spec could not be written: ${lastError}`, gone ? { toolsGone: true } : {});
   parsed = await reaskDeclaration(input, parsed, retryUsed);
   // The list is the reply's SPEC_ASSUMPTIONS, plus any items the author wrote under its own Spec assumptions heading in the body (as the architecture rewrite does).
   const tagged = tagUntagged(parsed.assumptions);
@@ -618,6 +628,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
   const planner = plannerSeatOf(i.config).provider;
   let note: string | null = null;
   let last = "no attempt was made";
+  let gone = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const call = await i.textCall(
       planner,
@@ -631,6 +642,7 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       },
       "architecture-decision",
     );
+    gone = modelGone(call.outcome.failure);
     if (!call.outcome.ok || call.outcome.text === null) {
       last = call.outcome.failure?.message ?? "the provider returned no text";
       note = null;
@@ -673,5 +685,5 @@ export async function runArchitectureDecision(i: ArchitectureDecisionInput): Pro
       note = last;
     }
   }
-  throw new StageError(`The planner could not record an architecture decision: ${last}`);
+  throw new StageError(`The planner could not record an architecture decision: ${last}`, gone ? { toolsGone: true } : {});
 }

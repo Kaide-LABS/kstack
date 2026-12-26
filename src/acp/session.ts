@@ -432,7 +432,7 @@ export class AcpSession {
     await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), answers: { ...answers }, plan_code: null, plan_shown_at: null, spec_shown_at: null, chosen_roles: chosen, roles_changed: false, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true });
     this.offers.clear();
     const code = sha256String(JSON.stringify([plan.run_id, plan.plan_sha256])).slice(0, CODE_LENGTH);
-    const texts = [plan.tldr, ...(plan.light_risk?.reasons ?? []), ...plan.risky_assumptions, ...plan.safe_assumptions, ...plan.warnings, ...plan.recommended_questions.flatMap((q) => [q.question, q.default])];
+    const texts = [plan.tldr, ...(plan.light_risk?.reasons ?? []), ...plan.research, ...plan.risky_assumptions, ...plan.safe_assumptions, ...plan.warnings, ...plan.recommended_questions.flatMap((q) => [q.question, q.default])];
     const whole = await this.planMessage(plan, true, words);
     const canGo = !hidesText(texts) && redactText(whole) === whole;
     if ((await this.say(canGo ? whole : await this.planMessage(plan, false, words))) && canGo) await this.save({ plan_code: code, plan_shown_at: this.now() });
@@ -504,9 +504,11 @@ export class AcpSession {
   private async planMessage(plan: PlanOutput, startable: boolean, words: RoleWords | null): Promise<string> {
     const L = ["## The plan", quote(plan.tldr)];
     if (plan.light_risk !== undefined) L.push(`**Light process:**\n${quote([plan.light_risk.message, ...plan.light_risk.reasons.map((t) => `- ${t}`)].join("\n"))}`);
+    L.push(`**Looked up before the spec is written:**\n${quoteList(plan.research)}`);
     if (plan.risky_assumptions.length > 0) L.push(`**Risky assumptions (wrong ones would change the result, the cost or your data):**\n${quoteList(plan.risky_assumptions)}`);
     // None of these needs a decision: they share one paragraph, each of them whole.
-    if (plan.safe_assumptions.length > 0) L.push(`**Other assumptions:**\n${quote(plan.safe_assumptions.map((a) => a.replace(/\s+/g, " ").trim()).join(" · "))}`);
+    const safe = plan.safe_assumptions.filter((a) => !plan.research.includes(a));
+    if (safe.length > 0) L.push(`**Other assumptions:**\n${quote(safe.map((a) => a.replace(/\s+/g, " ").trim()).join(" · "))}`);
     if (plan.warnings.length > 0) L.push(`**Warnings:**\n${quoteList(plan.warnings)}`);
     L.push(await this.costNotes(whoLine(plan.seats?.roles ?? null, this.record.chosen_roles, false, await this.lightRun()), "Research and the spec usually take 15 to 20 minutes."));
     if (words !== null && words.taken.length > 0) L.push(`Read as who does what, so not part of what is built: ${words.taken.map((t) => `\`${inline(t)}\``).join(", ")}. If it belongs to what you want built, put it in quotes.`);
@@ -866,6 +868,7 @@ export class AcpSession {
     if ((await recordedRiskStop(this.cwd, status.run_id)) !== null) return "Reply `continue` to accept that phase and build the rest with KStack's full process, or start your message with `new:` to ask for something else.";
     if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in every config that sets it (yours, `~/.osa/config.json`, and the project's: the lower one counts), then reply `continue` to carry this run on from where it stopped.";
     if (why.includes("the person approved changed since the approval")) return "Undo the change in the spec files, then reply `continue`. Or start your message with `new:` to ask for something else.";
-    return "Reply `continue` to carry this build on from where it stopped.";
+    const built = await hasEvent(`${osaDir(this.cwd)}/runs/${status.run_id}`, "build_started");
+    return `Reply \`continue\` to carry this ${built ? "build" : "run"} on from where it stopped.`;
   }
 }

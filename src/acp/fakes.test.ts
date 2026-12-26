@@ -11,6 +11,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
+import { labelFailure } from "../dispatch/failure-kind.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import type { RunDispatchDeps } from "../dispatch/run-loop.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -76,6 +77,10 @@ export interface FakeScenario {
   /** AI tools that are not signed in, and model names that the tools do not know. */
   readonly signedOut?: readonly string[];
   readonly noSuchModels?: readonly string[];
+  /** Every build turn fails, and the tool says this in its error output. */
+  readonly turnsFail?: string;
+  /** The documentation targets of the plan. */
+  readonly docs?: readonly string[];
 }
 
 const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
@@ -184,6 +189,8 @@ class FakeWorld {
       if (this.s.commitFirst === true) await this.commit(req.repoDir, `${req.provider === "codex-cli" ? "a" : "b"}-p1.txt`, "half\n");
       return this.hang(o);
     }
+    if ((this.s.noSuchModels ?? []).includes(req.modelOverride ?? "")) return { ...done, exitCode: 1, stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` };
+    if (this.s.turnsFail !== undefined) return { ...done, exitCode: 1, stderr: this.s.turnsFail };
     appendFileSync(join(this.s.dir, "models.txt"), `turn-${req.archetype} ${req.provider} ${req.modelOverride ?? "default"}\n`);
     return this.turn(req, turn, o.env ?? {});
   };
@@ -290,7 +297,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
   }
   const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m ${s.fresh === "no pytest" || s.runner === "pytest" ? "pytest" : "unittest"}\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
-  const prd = { ...sample, ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
+  const prd = { ...sample, ...(s.docs !== undefined ? { researchPlan: { ...sample.researchPlan, docsTargets: [...s.docs] } } : {}), ...(s.oneQuestion === true ? { recommendedQuestions: [{ question: "May it store the names?", default: "No" }] } : {}), tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
   let specs = 0;
   const textCall: TextCall = async (provider, req, purpose) => {
@@ -300,6 +307,11 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
       return { provider, durationMs: 1, outcome: known ? { ok: true, text: "OK", failure: null } : { ok: false, text: null, failure: new InternalError("no model of that name") } } as unknown as Awaited<ReturnType<TextCall>>;
     }
     appendFileSync(join(s.dir, "calls.txt"), `${purpose}\n`);
+    // A call on a model that is not there fails as the tool says it, and is read by the real classifier.
+    if ((s.noSuchModels ?? []).includes(req.modelOverride ?? "")) {
+      const raw = { exitCode: 1, signal: null, timedOut: false, stdout: "", stderr: `There's an issue with the selected model (${String(req.modelOverride)}). It may not exist or you may not have access to it.` } as unknown as RawInvocationResult;
+      return { provider, durationMs: 1, outcome: { ok: false, text: null, failure: labelFailure(provider, new InternalError("the call failed"), raw) } } as unknown as Awaited<ReturnType<TextCall>>;
+    }
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
     if (purpose === s.hang) await world.hang({ ownGroup: true });

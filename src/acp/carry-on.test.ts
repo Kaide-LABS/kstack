@@ -209,7 +209,7 @@ test("a part that cannot be cleared away is said plainly and nothing is built; `
     assert.match(text, /That was not done[\s\S]*Part p1-a was set up[\s\S]*Nothing was built[\s\S]*Reply `continue` to try again/);
     assert.equal((await lines(h, "calls.txt")).length, paid, "no AI tool was used");
     git("worktree", "remove", other);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
   } finally {
     await h.stop();
   }
