@@ -135,6 +135,8 @@ import type { Seat } from "../domain/independence.ts";
 import { KIRO_EXCLUDED_MODELS, classifyModel, kiroExcludedWarning } from "../adapters/model-classes.ts";
 import { runPreflight } from "../verify/preflight.ts";
 import type { PreflightSummary } from "../verify/preflight.ts";
+import { hasChoice, readChosenRoles, withChosenRoles, writeChosenRoles } from "./chosen-roles.ts";
+import type { ChosenRoles } from "./chosen-roles.ts";
 import { isReusableSpec, markProgress } from "./progress.ts";
 import { describeSetByProject } from "../domain/setting-rules.ts";
 import { approvePin, checkTestCommandDrift, createPin, describeInstallCommand, describeTestCommand, installCommandNotShown, readPin, resolveTestCommand, writePin } from "./test-command.ts";
@@ -232,6 +234,8 @@ export interface OsaDeps {
    * Null = no stamp, so the gate refuses.
    */
   readonly buildStamp?: BuildStamp | null;
+  /** The roles chosen for this run in a chat. Absent = those recorded with the run, if any. */
+  readonly chosenRoles?: ChosenRoles;
   /** Test seam: which providers are usable (default: a real preflight of every provider). Only consulted when the config file sets no `providers.pair`. */
   readonly preflightFn?: () => Promise<Pick<PreflightSummary, "providers">>;
   /**
@@ -852,6 +856,14 @@ export async function planRunSeats(repoDir: string, config: OsaConfig, pairSet: 
   return { seatPlan, config: applied, resolvedRoles, kiroWarnings: kiroListing?.warnings ?? [] };
 }
 
+/** {@link planRunSeats} for a run whose roles were chosen in a chat (src/osa/chosen-roles.ts): the others are planned as usual and stay where they were. */
+export async function planChosenSeats(repoDir: string, config: OsaConfig, pairSet: boolean, deps: OsaDeps, chosen: ChosenRoles, options: { readonly discover?: boolean } = {}): Promise<RunSeatChoice> {
+  const usual = await planRunSeats(repoDir, config, pairSet, deps, options);
+  if (!hasChoice(chosen)) return usual;
+  if (usual.resolvedRoles === null) throw new UsageError("The models you named cannot be used: the roles of this setup cannot be worked out. Nothing was started.");
+  return planRunSeats(repoDir, withChosenRoles(usual.config, usual.resolvedRoles, chosen), true, deps, options);
+}
+
 /** Refusal of a build that had begun when its saved seats cannot be read: nothing is changed and the run is not carried on. */
 export const SAVED_SEATS_UNREADABLE = "This build's saved seats cannot be read, so it cannot be carried on safely; start a new run.";
 
@@ -1081,8 +1093,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // Who sits where (src/osa/seats.ts, planRunSeats). A build carried on at a turn keeps the seats and roles it started with (recorded in events.jsonl). A
   // carry-on from osa_build refuses a build whose seats cannot be read at all (src/mcp/tools/osa.ts); here a record with no seats is planned as a new run.
   const saved = opts.resumeBuild === true ? await savedSeatsOf(opts.repoDir, runId) : null;
+  const chosen = deps.chosenRoles ?? (await readChosenRoles(opts.repoDir, runId));
+  if (deps.chosenRoles !== undefined && hasChoice(chosen)) await writeChosenRoles(opts.repoDir, runId, chosen);
   const choice =
-    saved === null ? await planRunSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
+    saved === null ? await planChosenSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps, chosen) : saved.kind === "full" ? pinnedSeatChoice(baseConfig, saved.seats, deps) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
 
   const seatPlan: SeatPlan = choice.seatPlan;
   let config = choice.config;
@@ -1200,7 +1214,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     let cutAnnounced = false;
     const intakeWith = async (answers: Readonly<Record<string, string>> | undefined): Promise<BabyPrd> => {
       const intake = await runIntake(
-        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, announceCut: !cutAnnounced, ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
+        { prompt: opts.prompt, files, memory, maxItems: config.research.maxItems, quoteStatedRules: config.intake.quoteStatedRules, announceCut: !cutAnnounced, ...(deps.chosenRoles !== undefined ? { noModelTalk: true } : {}), ...(answers !== undefined && Object.keys(answers).length > 0 ? { answers } : {}) },
         { textCall, provider: plannerSeatOf(config).provider, model: plannerSeatOf(config).model, cwd: opts.repoDir, timeoutMs: config.providers.textTimeoutMs, events },
       );
       assessment = intake.processAssessment;

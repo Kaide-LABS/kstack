@@ -22,8 +22,9 @@ import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "../../osa/pipelin
 import { capRefusal, readSavedTotals, savedReplyTokens } from "../../osa/token-totals.ts";
 import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-store.ts";
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
-import { SAVED_SEATS_UNREADABLE, planRunSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
+import { SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
+import { readChosenRoles } from "../../osa/chosen-roles.ts";
 import { sameBuildSeats } from "../../osa/seats.ts";
 import type { BuildSeats } from "../../osa/seats.ts";
 import type { OsaConfig } from "../../domain/osa-config.ts";
@@ -408,7 +409,7 @@ const buildOf = (v: ResolvedSeats): BuildSeats => ({ seats: v.seats, author: v.b
  * config does not name gets its model from Kiro's listing when the build starts ("pending"): the preview shows the config's explicit seats, and the
  * comparison treats those models as unknown. A config that cannot be read or planned is "invalid". Never throws.
  */
-async function nowSeats(repoDir: string, deps: OsaToolDeps): Promise<NowSeats> {
+async function nowSeats(repoDir: string, runId: string, deps: OsaToolDeps): Promise<NowSeats> {
   try {
     const pipeline: Partial<OsaDeps> = deps.pipeline ?? {};
     let config: OsaConfig;
@@ -421,7 +422,7 @@ async function nowSeats(repoDir: string, deps: OsaToolDeps): Promise<NowSeats> {
       config = loaded.config;
       source = loaded.source;
     }
-    const choice = await planRunSeats(repoDir, config, true, pipeline, { discover: false });
+    const choice = await planChosenSeats(repoDir, config, true, pipeline, await readChosenRoles(repoDir, runId), { discover: false });
     const plan = choice.seatPlan;
     const review = choice.resolvedRoles?.review ?? plan.review;
     const named = new Set<string>([...config.providers.seatModels, config.providers.builderModel, config.providers.reviewerModel, ...Object.values(config.providers.modelOverrides ?? {})].filter((m): m is string => typeof m === "string"));
@@ -1290,12 +1291,6 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   if (gate === undefined && (resumedBuild !== null || erroredBuild !== null || pausedBuild !== null) && (await savedSeatsOf(input.repo_dir, input.run_id)) === null) {
     return { refusal: `${SAVED_SEATS_UNREADABLE} Nothing was changed.` };
   }
-  // A spec still waiting in this process has its seats fixed by the job that resolved them, so a config change is not applied to it: decline and approve again.
-  if (gate !== undefined) {
-    const now = await nowSeats(input.repo_dir, deps);
-    const fixed = await readResolvedSeats(input.repo_dir, input.run_id);
-    if ((now.kind === "exact" || now.kind === "pending") && fixed !== null && !sameBuildSeats(buildOf(fixed), now.build)) return { refusal: SEATS_CHANGED_AT_GATE };
-  }
   // The cap, unlike the seats, can be applied to the waiting job: the one configured now is checked here and handed to the build.
   const capNow = gate === undefined ? null : await configuredCap(input.repo_dir, deps);
   const capUnread = gate !== undefined && capNow === null ? await unreadableConfig(input.repo_dir, deps) : null;
@@ -1330,6 +1325,13 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   if (allRisky.length > 0 && !resolved.satisfied) {
     const listed = resolved.unaccepted.map((a) => `- ${specOnly.includes(a) ? `(from the spec) [risky] ${a}` : a}`);
     return { refusal: `The plan or the spec has risky assumption(s) that remain unaccepted:\n${listed.join("\n")}\nShow them, and call osa_build again accepting or correcting each item.` };
+  }
+  // Looked at after every decision of the person was checked: who only needs to decline and approve again is told so, and nothing else is in the way.
+  // A spec still waiting in this process has its seats fixed by the job that resolved them, so a config change is not applied to it: decline and approve again.
+  if (gate !== undefined) {
+    const now = await nowSeats(input.repo_dir, input.run_id, deps);
+    const fixed = await readResolvedSeats(input.repo_dir, input.run_id);
+    if ((now.kind === "exact" || now.kind === "pending") && fixed !== null && !sameBuildSeats(buildOf(fixed), now.build)) return { refusal: SEATS_CHANGED_AT_GATE };
   }
   // A correction holds for the whole build, so what an earlier call gave is kept and merged with this call's (a correction of the same assumption replaces
   // the earlier text). It is written only once the call is going ahead, so a refused call leaves nothing behind.
@@ -1387,10 +1389,10 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   let seats = saved;
   let seatsNote = "";
   if (buildCarriedOn) {
-    const now = await nowSeats(input.repo_dir, deps);
+    const now = await nowSeats(input.repo_dir, input.run_id, deps);
     if ((now.kind === "exact" || now.kind === "pending") && saved !== null && !sameBuildSeats(buildOf(saved), now.build)) seatsNote = " Note: this build keeps the seats it started with; the config change applies to a new run.";
   } else if (gate === undefined) {
-    const now = await nowSeats(input.repo_dir, deps);
+    const now = await nowSeats(input.repo_dir, input.run_id, deps);
     if (now.kind === "exact") seats = now.seats;
     else if (now.kind === "pending") {
       seats = now.seats;
@@ -1537,7 +1539,7 @@ export async function osaRunStatus(input: StatusInput, deps: OsaToolDeps = {}): 
  * the config cannot be used, the saved seats are shown and the reason is said.
  */
 async function gateSeatsStatus(repoDir: string, status: Omit<StatusOutput, "seats">, saved: ResolvedSeats | null, deps: OsaToolDeps): Promise<StatusOutput> {
-  const now = await nowSeats(repoDir, deps);
+  const now = await nowSeats(repoDir, status.run_id, deps);
   if (now.kind === "auto") return { ...status, message: `${status.message}\n\n${autoSeatsLine(saved)}`, seats: null };
   if (now.kind === "invalid") return { ...status, message: `${status.message}\n\nThe seats in osa.config.json could not be used (${now.reason}), so the seats shown are the ones the spec was written with.`, seats: saved };
   const listing = now.kind === "pending" ? `\n\n${pendingSeatsLine(now.providers)}` : "";
