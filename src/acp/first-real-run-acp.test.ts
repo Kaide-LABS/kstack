@@ -1,0 +1,40 @@
+// The first real build, played through the real `acp` process with fake AI tools: a new, empty project and a small word counter for a person.
+
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { TEST_MS, approve, go, repo, say, startAgent } from "./client-kit.test.ts";
+
+test("a new project: the final message says in plain words what was made, where, how to try it and that its tests passed", { timeout: TEST_MS }, async () => {
+  const h = await startAgent({ fresh: true });
+  try {
+    const dir = await repo();
+    const id = await h.open(dir);
+    await say(h, id, "a small command line tool that counts the words in a text file and prints the total");
+    const gate = (await go(h, id)).text;
+    assert.match(gate, /KStack will run on this computer:[^\n]*python3? -m unittest/);
+    const end = (await approve(h, id)).text;
+    const message = end.slice(end.indexOf("## Finished"));
+    if (process.env["KSTACK_SHOW"] !== undefined) await writeFile(process.env["KSTACK_SHOW"], end);
+
+    assert.ok(message.startsWith("## Finished"), end);
+    assert.ok(message.includes(dir), "where it is");
+    assert.match(message, /python3 wordcount\.py notes\.txt/, "the example of the README");
+    assert.match(message, /tests passed/i);
+    // The run id is part of the path of the run's folder; it is the one id that may stand there.
+    assert.doesNotMatch(message.replaceAll(/runs\/[0-9a-f-]{36}/g, "runs/RUN"), /[0-9a-f]{12}|sha256|D3_BUILD|FINISHED OK|Harnessify/, "no ids, hashes or internal marks");
+    assert.doesNotMatch(message, /password|credential|still open|technical problem/i, "nothing needs the person");
+
+    const [run] = await readdir(join(dir, "runs"));
+    const summary = await readFile(join(dir, "runs", run as string, "summary.md"), "utf8");
+    assert.match(summary, /^# What KStack built/);
+    assert.match(summary, /Not repaired because it is unlikely[^\n]*closes standard error/);
+    assert.ok(message.includes("summary.md"), "the file with the rest is named");
+    assert.ok(!existsSync(join(dir, "BUILD_COMPLETE.md")), "KStack's own marker is not left in the person's project");
+    assert.ok(existsSync(join(dir, "runs", run as string, "BUILD_COMPLETE.md")), "it is kept with the run's files");
+  } finally {
+    await h.stop();
+  }
+});

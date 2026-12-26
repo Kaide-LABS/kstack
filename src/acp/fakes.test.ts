@@ -56,7 +56,31 @@ export interface FakeScenario {
   readonly stepAt?: number | string;
   /** The config is read from files, as in real life: the project's, and this as the person's own. */
   readonly ownConfig?: unknown;
+  /** The first real build: a new, empty project; the spec names the test command; a small word counter with real tests is built; the pre-mortem runs. */
+  readonly fresh?: boolean;
 }
+
+const FRESH_FILES: Record<"a" | "b", Record<string, string>> = {
+  a: {
+    "wordcount.py": "import sys\n\n\ndef count(path):\n    with open(path, encoding='utf-8') as f:\n        return len(f.read().split())\n\n\nif __name__ == '__main__':\n    print(count(sys.argv[1]))\n",
+    "README.md": "# Word counter\n\nCounts the words in a text file.\n\n## Use it\n\n```sh\npython3 wordcount.py notes.txt\n```\n",
+  },
+  b: {
+    "test_wordcount.py": "import pathlib\nimport tempfile\nimport unittest\n\nimport wordcount\n\n\nclass CountTest(unittest.TestCase):\n    def test_counts(self):\n        with tempfile.TemporaryDirectory() as d:\n            p = pathlib.Path(d, 'a.txt')\n            p.write_text('one two three', encoding='utf-8')\n            self.assertEqual(wordcount.count(p), 3)\n",
+  },
+};
+
+/** A pre-mortem reply with the finding of the first real build. */
+const FRESH_FINDINGS = JSON.stringify({ hypotheses: [{ claim: "when a script closes standard error the tool exits 120 instead of 1", severity: "medium", status: "confirmed", location: "wordcount.py:10", evidence: { command: "python3 wordcount.py missing.txt 2>&-", output: "exit 120" }, regression_test: null }], rechecks: [] });
+
+/** What a tool's reply looks like on a real turn: ids, a signed thinking block, a commit id at the start of a line, the hand-over record. None of it is a secret. */
+const replyOfNormalShape = (head: string): string =>
+  [
+    { type: "system", session_id: "0f8fad5b-d9cb-469f-a165-70867728950e" },
+    { type: "assistant", message: { id: "msg_01XFDUDYJgAACzvnptvVoYEL", content: [{ type: "thinking", thinking: "Commit, then write the record.", signature: "EuYBCkQYBCKpgEaDGz3VZ8xk1Qm0c2rNhIw".repeat(3) }, { type: "tool_use", id: "toolu_01A09q90qw90lq917835lq9", name: "Bash", input: { command: "git rev-parse HEAD" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01A09q90qw90lq917835lq9", content: `done\n${head}\n` }] } },
+    { type: "result", result: `Committed as\n${head}` },
+  ].map((line) => JSON.stringify(line)).join("\n");
 
 const ONE_PHASE = FAKE_SPEC_REPLY.replace("=== TOTAL_PHASES ===\n2\n", "=== TOTAL_PHASES ===\n1\n");
 const PARTS_SPEC = ONE_PHASE.replace("## Part A (first agent)\n", "## Contract between parts\nPart A provides what Part B uses; Part A owns it.\n\n## Part A (first agent)\nFiles: a-p1.txt\n").replace("## Part B (second agent)\n", "## Part B (second agent)\nFiles: b-p1.txt\n");
@@ -147,11 +171,12 @@ class FakeWorld {
     const head = await git(dir, "rev-parse", "HEAD");
     const read: FileRef[] = [];
     for (const path of [req.babyPrdPath, req.contextPath, req.specRef.path]) read.push({ path, sha256: sha256String((await blobContentAt(dir, head, path)) ?? "") });
-    for (const rel of ["a-p1.txt", "b-p1.txt"]) {
+    for (const rel of ["a-p1.txt", "b-p1.txt", ...(this.s.fresh === true ? Object.values(FRESH_FILES).flatMap((f) => Object.keys(f)) : [])]) {
       const text = await blobContentAt(dir, head, rel);
       if (text !== null) read.push({ path: rel, sha256: sha256String(text) });
     }
     let written: FileRef;
+    const extra: FileRef[] = [];
     if (req.archetype === "reviewer") {
       try {
         const combined = JSON.parse(await readFile(combinePath(dir, req.babyPrdPath.split("/")[1] as string, 1), "utf8")) as HandoffRecord;
@@ -162,17 +187,23 @@ class FakeWorld {
       written = await this.commit(dir, req.expectedArtifactPath as string, "done\n");
     } else {
       const letter = part ?? (req.provider === "codex-cli" ? "a" : "b");
-      written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
+      if (this.s.fresh === true) {
+        const files: FileRef[] = [];
+        for (const [rel, content] of Object.entries(FRESH_FILES[letter as "a" | "b"])) files.push(await this.commit(dir, rel, content));
+        extra.push(...files.slice(1));
+        written = files[0] as FileRef;
+      } else written = await this.commit(dir, `${letter}-p1.txt`, `${letter} ${this.s.fileText ?? "text"}\n`);
     }
     const after = await git(dir, "rev-parse", "HEAD");
+    const fresh = this.s.fresh === true;
     await writeHandoffRecord(handoffPath(dir, req.runId, req.phase, req.turnIndex, req.archetype, req.provider), {
       schema_version: 1, run_id: req.runId, phase: req.phase, turn_index: req.turnIndex, role: req.archetype as "executor" | "reviewer", provider: req.provider,
       model_tier: "high-volume-low-effort", started_at: "2026-12-01T10:00:00Z", completed_at: "2026-12-01T10:05:00Z",
       repo: { branch: await git(dir, "rev-parse", "--abbrev-ref", "HEAD"), head_before: head, head_after: after, commits: [after] },
-      spec_ref: { path: req.specRef.path, sha256: req.specRef.sha256 }, artifacts_read: read, artifacts_written: [written],
+      spec_ref: { path: req.specRef.path, sha256: req.specRef.sha256 }, artifacts_read: read, artifacts_written: [written, ...extra],
       status: "completed", work_done: "did work", next_steps: [], open_questions: [], halt: null,
     });
-    return done;
+    return fresh ? { ...done, stdout: replyOfNormalShape(after) } : done;
   }
 
   readonly sessionIdFn = (format: "uuid" | "opencode"): string => {
@@ -190,7 +221,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     process.env["OSA_PARALLEL_GATE"] = join(s.dir, "parallel-gate.json");
     await writeParallelGate(join(s.dir, "parallel-gate.json"), { schema_version: 1, passed_at: "2026-12-01T10:00:00.000Z", osa_build_hash: STAMP, runs_passed: 3, runs_total: 3, resume_checked: true });
   }
-  const spec = s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
+  const fresh = s.fresh === true;
+  const spec = fresh ? `${ONE_PHASE}\n=== TEST_COMMAND ===\npython3 -m unittest\n` : s.risky === true ? fakeSpecReply([`[risky] ${s.risk ?? "Uses a remote word list."}`, "[safe] Output uses plain text."], base) : base;
   const sample = samplePrd({ ...(s.risky === true ? { risky: true } : {}), ...(s.broad === true ? { broad: true } : {}) });
   const prd = { ...sample, tldr: [s.goal ?? (sample.tldr[0] as string), ...sample.tldr.slice(1)], assumptions: [...sample.assumptions, ...(s.defaulted !== undefined ? [{ text: s.defaulted, risk: "defaulted" as const }] : [])] };
   let model = fakeModel({ spec, prd }).call;
@@ -200,6 +232,7 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     if (purpose === "intake") appendFileSync(join(s.dir, "intake.txt"), `${req.prompt}\n=====\n`);
     if (purpose === "spec" && s.riskLater !== undefined && ++specs === 2) model = fakeModel({ spec: spec.replaceAll(s.risk as string, s.riskLater), prd }).call;
     if (purpose === s.hang) await world.hang({ ownGroup: true });
+    if (fresh && purpose === "premortem") return { provider, outcome: { ok: true, text: FRESH_FINDINGS, failure: null }, durationMs: 1 };
     return model(provider, req, purpose);
   };
   const adapters = { "codex-cli": world.adapter("codex-cli"), "claude-code": world.adapter("claude-code") };
@@ -223,8 +256,8 @@ export async function fakeToolDeps(s: FakeScenario): Promise<OsaToolDeps> {
     buildWarning: () => null,
     pipeline: {
       ...(s.ownConfig !== undefined ? {} : { config: OsaConfig.parse({
-        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: "off" },
-        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, tests: { command: [process.execPath, suite] },
+        providers: { pair: ["codex-cli", "claude-code"] }, agents: { application: false }, premortem: { mode: fresh ? "on" : "off" },
+        memory: { global: { capture: false, reuse: { enabled: false } } }, build: { parallel: { enabled: s.parts === true, worktreeRoot: join(s.dir, "parts") } }, ...(fresh ? {} : { tests: { command: [process.execPath, suite] } }),
         ...(s.light === true ? { process: { level: "light", riskyPaths: ["BUILD_COMPLETE.md", "a-p1.txt", "b-p1.txt"] } } : {}),
       }) }),
       ...(s.parts === true ? { buildStamp: { schema_version: 1 as const, source_hash: STAMP, built_at: "2026-12-01T09:00:00.000Z", file_count: 200 } } : {}),

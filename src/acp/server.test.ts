@@ -42,9 +42,9 @@ test("a full run: plan, go, approve, build; progress as a plan and tool calls wi
 
     const built = await approve(h, id);
     assert.equal(built.stop, "end_turn");
-    assert.match(built.text, /Approved\.[\s\S]*Tests after phase 1: passed[\s\S]*FINISHED OK/);
+    assert.match(built.text, /Approved\.[\s\S]*Tests after phase 1: passed[\s\S]*## Finished/);
     assert.equal(built.usage, undefined, "the fakes report no usage, so none is claimed");
-    assert.deepEqual(files(dir), ["BUILD_COMPLETE.md", "README.md", "a-p1.txt", "b-p1.txt"]);
+    assert.deepEqual(files(dir), ["README.md", "a-p1.txt", "b-p1.txt"]);
     assert.ok(h.seen(id).plan().every((e) => e.status === "completed"));
 
     const tools = h.seen(id).tools();
@@ -72,7 +72,7 @@ test("only an exact approval in the chat starts the build; reject stops it, and 
     const again = await say(h, id, "continue");
     assert.match(again.text, /Ready to build\?/);
     assert.deepEqual(files(dir), ["README.md"], "continue shows the spec, it does not approve it");
-    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.match((await approve(h, id)).text, /## Finished/);
     assert.ok(files(dir).includes("a-p1.txt"));
     // A finished run leaves the chat free for the next request.
     // What arrives the moment the build ends was typed while it ran (an app that queues messages holds it back until then): it is not planned unasked.
@@ -98,7 +98,7 @@ test("risky assumptions: a bare approve is refused; each one must be accepted or
     for (const m of ["approve with risks", "accept 1, 2\napprove"]) assert.match((await say(h, id, m)).text, /not taken as an approval[\s\S]*no code/, m);
     assert.match((await say(h, id, `accept 9\n${ok}`)).text, /cannot be applied/);
     assert.deepEqual(files(dir), ["README.md"]);
-    assert.match((await say(h, id, `accept 1\ncorrect 2: use a local list\n${ok}`)).text, /FINISHED OK/);
+    assert.match((await say(h, id, `accept 1\ncorrect 2: use a local list\n${ok}`)).text, /## Finished/);
     const [run] = await readdir(join(dir, "runs"));
     assert.match(await readFile(join(dir, ".osa", "runs", run as string, "assumption-corrections.json"), "utf8"), /use a local list/);
   });
@@ -125,7 +125,7 @@ test("several builders: one entry per part, side by side, with that part's chang
     const id = await h.open(await repo());
     await say(h, id, "make me a word counter");
     await go(h, id);
-    assert.match((await approve(h, id)).text, /built in parts[\s\S]*parts were combined[\s\S]*FINISHED OK/);
+    assert.match((await approve(h, id)).text, /built in parts[\s\S]*parts were combined[\s\S]*## Finished/);
     const all = h.seen(id).tools().filter((t) => t.title.includes("Part"));
     const parts = all.filter((t) => !t.title.endsWith("files changed"));
     // The parts start at the same moment, so either entry may come first.
@@ -146,7 +146,7 @@ test("two sessions at once: separate folders run side by side, one folder takes 
     assert.match((await go(h, third)).text, /still working in this repository/);
     const results = await Promise.all(ids.map((id) => approve(h, id)));
     for (const [i, r] of results.entries()) {
-      assert.match(r.text, /FINISHED OK/);
+      assert.match(r.text, /## Finished/);
       assert.ok(files(dirs[i] as string).includes("b-p1.txt"));
       assert.ok(h.seen(ids[i] as string).tools().every((t) => t.diffs.every((d) => d.path.startsWith(dirs[i] as string))), "a session sees only its own folder");
     }
@@ -226,7 +226,7 @@ test("a session waiting for approval is reopened by a new process and approved t
     await assert.rejects(resume(id, await repo()), RequestError, "a session is only found in its own folder");
     await resume(id, dir);
     assert.match((await say(h, id, "hello again")).text, /not taken as an approval/);
-    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.match((await approve(h, id)).text, /## Finished/);
   } finally {
     await h.stop();
   }

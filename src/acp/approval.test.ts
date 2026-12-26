@@ -49,7 +49,7 @@ for (const risky of [false, true]) {
         const reply = await research.then(() => say(h, id, early));
         assert.match(reply.text, /not taken as an approval, and nothing was started/, early);
         nothingBuilt(dir, early);
-        if (early === "approve") assert.match((await approve(h, id, risky ? " with risks" : "")).text, /FINISHED OK/, "the same person can approve after reading");
+        if (early === "approve") assert.match((await approve(h, id, risky ? " with risks" : "")).text, /## Finished/, "the same person can approve after reading");
       }));
     });
   });
@@ -115,7 +115,7 @@ test("a changed spec cannot be approved, and does not hold the chat or the folde
     assert.match((await say(h, id, "continue")).text, /Research has started[\s\S]*Ready to build\?/);
     assert.ok(!(await readFile(spec, "utf8")).includes("One more line."), "the spec was written again");
     nothingBuilt(dir, "until now");
-    assert.match((await approve(h, id)).text, /FINISHED OK/);
+    assert.match((await approve(h, id)).text, /## Finished/);
   });
 });
 
@@ -240,7 +240,7 @@ test("`rewrite` has only a spec that hides something written again: the research
     assert.equal(paid.length, 6, "as many as the chat says");
     assert.ok(paid.includes("spec") && !paid.some((c) => c === "intake" || c.startsWith("research:")), paid.join());
     assert.match((await say(h, id, "rewrite")).text, /not taken as an approval/, "a spec that can be approved is not written again");
-    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+    assert.match((await approve(h, id, " with risks")).text, /## Finished/);
   });
 });
 
@@ -254,7 +254,7 @@ test("ordinary words about passwords that the redactor hides leave the code, and
     // The summary is read back from the run's saved state then, without the hidden words.
     await say(h, id, "reject");
     assert.match((await say(h, id, "continue")).text, /To build this, reply/);
-    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+    assert.match((await approve(h, id, " with risks")).text, /## Finished/);
   });
 });
 
@@ -293,7 +293,7 @@ test("the risks are looked at by themselves: one that hides something keeps the 
 test("a spec that only speaks of passwords and tokens is approved as usual", { timeout: TEST_MS }, async () => {
   await withAgent({ risky: true, goal: "A login page. Passwords: stored as hashes. API tokens expire after 30 days.", defaulted: "Password: minimum 8 characters.", risk: "Token: expires after 15 minutes; the reset link and the API key are sent by e-mail." }, async (h) => {
     const { id } = await atGate(h, await repo());
-    assert.match((await approve(h, id, " with risks")).text, /FINISHED OK/);
+    assert.match((await approve(h, id, " with risks")).text, /## Finished/);
   });
 });
 
@@ -321,6 +321,6 @@ test("the printed example of single decisions, sent as it is, builds nothing", {
     const example = /```\n(accept 1[\s\S]*?)\n```/.exec(gate)?.[1] as string;
     assert.match((await say(h, id, example)).text, /Nothing was started: that is the example/);
     nothingBuilt(dir, example);
-    assert.match((await say(h, id, example.replace(/<.*>/, "use a local list"))).text, /FINISHED OK/, "filled in, it is a decision");
+    assert.match((await say(h, id, example.replace(/<.*>/, "use a local list"))).text, /## Finished/, "filled in, it is a decision");
   });
 });

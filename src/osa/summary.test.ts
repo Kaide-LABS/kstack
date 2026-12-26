@@ -19,7 +19,7 @@ const base = (over: Partial<RunSummaryInput> = {}): RunSummaryInput => ({
 
 test("a finished run's summary is plain language: TL;DR, stages, choices, how it was checked, nothing flagged", () => {
   const md = renderRunSummary(base());
-  assert.match(md, /^# What Harnessify built/);
+  assert.match(md, /^# What KStack built/);
   assert.match(md, /## In short[\s\S]*word/i);
   assert.match(md, /### Stage 1\n#### What was built/, "stage headings are demoted so the document has one outline");
   assert.match(md, /## Choices made for you[\s\S]*Output uses plain text\./);
@@ -31,7 +31,7 @@ test("a finished run's summary is plain language: TL;DR, stages, choices, how it
 
 test("a stopped run says so first and plainly; risky assumptions the person confirmed are listed as such", () => {
   const md = renderRunSummary(base({ outcome: "stopped", stoppedBecause: "The second AI disagreed with the first twice.", stages: [{ phase: 1, ok: false, summary: "## What was built\nPart of it.\n" }], lockedRiskyAssumptions: ["Input may contain personal data."], warnings: ["3 research claims were not confirmed."] }));
-  assert.match(md, /^# What Harnessify got done before it stopped/);
+  assert.match(md, /^# What KStack got done before it stopped/);
   assert.match(md, /## It did not finish\nThe second AI disagreed/);
   assert.match(md, /### Stage 1 \(did not complete\)/);
   assert.match(md, /\(you confirmed this risky one\) Input may contain personal data\./);
@@ -54,7 +54,7 @@ test("writeRunSummary writes runs/<id>/summary.md and returns its relative path"
   const repoDir = await tempGitRepo();
   const rel = await writeRunSummary(repoDir, "abc", base());
   assert.equal(rel, "runs/abc/summary.md");
-  assert.match(await readFile(`${repoDir}/${rel}`, "utf8"), /^# What Harnessify built/);
+  assert.match(await readFile(`${repoDir}/${rel}`, "utf8"), /^# What KStack built/);
 });
 
 test("raw technical detail appears ONLY under 'For engineers' at the very end; the plain-language sections never carry it", () => {

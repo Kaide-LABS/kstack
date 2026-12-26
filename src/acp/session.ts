@@ -20,7 +20,7 @@ import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { hasEvent, readTestsState } from "../cli/harnessify/run-store.ts";
 import type { OsaToolDeps, PlanOutput, ResolvedSeats, StatusOutput } from "../mcp/tools/osa.ts";
 import { cancelOsaRun, interruptOsaRun, isInterruptedRunEnding, isWaitingAtGate, osaRunStatus, planOsaRun, PlanInput, readGateFile, releaseUnstartedBuild, runningJobs, startOsaBuild, startOsaSpec } from "../mcp/tools/osa.ts";
-import { renderOsaRunReport } from "../osa/pipeline.ts";
+import { finishedMessage, stoppedMessage } from "./end-message.ts";
 import type { OsaRunReport } from "../osa/pipeline.ts";
 import { recordedRiskStop } from "../osa/light-risk-check.ts";
 import { buildSpecManifest } from "../osa/spec-gate.ts";
@@ -30,12 +30,12 @@ import { sha256String } from "../util/hash.ts";
 import { withoutMarks } from "../util/hidden-meaning.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
-import { endOfRun, forChat, wayOutOf } from "./chat-text.ts";
+import { forChat, wayOutOf } from "./chat-text.ts";
 import { claimFolder } from "./folder-claim.ts";
 import type { FolderClaim } from "./folder-claim.ts";
 import { CODE_LENGTH, EXAMPLE_CORRECTION, isRemark, isReplyWord, isRewrite, parseContinue, parseGateReply, parseNewCode, parsePlanReply, PromptProblem } from "./prompt.ts";
 import type { ParsedPrompt } from "./prompt.ts";
-import { codeBlock, hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
+import { hidesText, inline, quote, quoteList, quoteSummary } from "./quote.ts";
 import { planUpdate, RunFollower, STAGE, textUpdate } from "./progress.ts";
 import type { AcpUsage, SendUpdate } from "./progress.ts";
 import { writeSessionRecord } from "./session-store.ts";
@@ -598,9 +598,9 @@ export class AcpSession {
   private async endMessage(status: StatusOutput): Promise<string> {
     const report = status.report as OsaRunReport | null;
     if (report === null || typeof report !== "object") return `The run has ended:\n\n${quote(forChat(status.message))}\n\n${await this.nextStep(status, status.message)}`;
-    const text = endOfRun(renderOsaRunReport(report, await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`)));
-    if (status.state === "finished") return `## Finished\n${codeBlock(text)}`;
-    return `## Stopped before the end\n${codeBlock(text)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
+    const tests = await readTestsState(`${osaDir(this.cwd)}/runs/${status.run_id}`);
+    if (status.state === "finished") return finishedMessage(this.cwd, osaDir(this.cwd), status.run_id, report, tests);
+    return `${await stoppedMessage(this.cwd, osaDir(this.cwd), status.run_id, report, tests)}\n\n${await this.nextStep(status, report.problems.join("\n"))}`;
   }
 
   /** What the person can do now, in this chat, about a run that did not finish. `why`: what KStack says stopped it. */

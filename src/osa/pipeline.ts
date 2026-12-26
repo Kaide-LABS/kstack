@@ -5,6 +5,7 @@
 // Every collaborator that touches the outside world (model calls, terminal, clock) is injected, so the
 // whole pipeline is testable with fakes and no provider CLI.
 
+import { exampleOf } from "./for-a-person.ts";
 import { isRecordedTestCommand, recordNamedTestCommand } from "./spec-test-command.ts";
 import { isCredentialWarning, saidOnce } from "./plain-warnings.ts";
 import { randomUUID } from "node:crypto";
@@ -69,7 +70,7 @@ import type { NudgeIO } from "./terminal.ts";
 import { changedApprovedSpecFiles, writeSpecGate, verifyApprovedSpecIntact, verifySpecGate } from "./spec-gate.ts";
 import type { SpecGateRecord } from "./spec-gate.ts";
 import { planBuildResume } from "./build-resume.ts";
-import { archiveStaleBuildMarker } from "./stale-marker.ts";
+import { archiveStaleBuildMarker, keepMarkerWithRun } from "./stale-marker.ts";
 import { readResumeState, writeResumeState } from "./resume-state.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines } from "./spec-risky.ts";
 import type { ApprovedSpecRead } from "./spec-risky.ts";
@@ -533,7 +534,8 @@ async function refreshSavedLimit(repoDir: string, pin: TestCommandPin, config: O
 
 /** One line after the baseline: the phase limit that is in force when the user set none (the fallback is stated, not silent). */
 async function noteScaledLimit(repoDir: string, runId: string, pin: TestCommandPin, warnings: string[]): Promise<void> {
-  if (pinLimitIsExplicit(pin)) return;
+  // A command the spec named has no baseline by design, so there is nothing to say about one.
+  if (pinLimitIsExplicit(pin) || pin.source === "spec") return;
   try {
     const limit = phaseLimit(pin, (await readSuiteRuns(repoDir, runId))?.runs ?? null);
     if (limit.fallbackReason !== null) warnings.push(`The flat default test limit of ${String(Math.round(pin.timeout_ms / 60_000))} minutes applies to the phase runs: ${limit.fallbackReason}.`);
@@ -2587,6 +2589,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     stages: stageNotes,
     testLines,
     reviewLines,
+    howToTry: exampleOf(await readFile(repoRelToAbs(opts.repoDir, "README.md"), "utf8").catch(() => "")),
     tokens: { total: runTokens.total, sessions: runTokens.sessions, thisSession: runTokens.thisSession, cap: config.providers.maxRunTokens ?? null },
     ...(testsMode === "legacy" ? { testsLegacy: true } : {}),
     lockedRiskyAssumptions: outcome.prd.assumptions.filter((a) => a.risk === "risky").map((a) => a.text),
@@ -2604,6 +2607,13 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (stoppedInParts.size === 0) await commitPaths(opts.repoDir, `chore: run summary for OSA run ${runId}`, [summaryPath]);
   void measurements.endStage("summary", "ok");
   await assertPrdUnchanged(opts.repoDir, runId, "end of run", events, pinned);
+  if (completed) {
+    try {
+      await keepMarkerWithRun({ repoDir: opts.repoDir, markerRel: "BUILD_COMPLETE.md", runId });
+    } catch (err) {
+      warnings.push(`BUILD_COMPLETE.md could not be moved to the run's folder and stays in the project: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   // A deliberate pause is not an outcome: recording it as "stopped" would put a planned stop into the project and global memory as a failure.
   if (driven.pausedAfterPhase === null) await recordMemory({

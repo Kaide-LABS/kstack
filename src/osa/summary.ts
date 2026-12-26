@@ -6,6 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
+import { INTERNAL_MARK } from "./for-a-person.ts";
 import { redactText } from "../util/redact.ts";
 
 /** One stage's plain-language note (from step 14). */
@@ -46,19 +47,32 @@ export interface RunSummaryInput {
   readonly testsLegacy?: boolean;
   /** Raw technical problems (paths, error text). Rendered ONLY in a clearly labelled section at the very end. */
   readonly technicalDetail?: readonly string[];
+  /** The command of the README's example that runs the project; null or absent when it shows none. */
+  readonly howToTry?: string | null;
 }
 
 /** Renders the summary. Pure. */
 export function renderRunSummary(i: RunSummaryInput): string {
+  // A warning with an id, a hash or an internal mark in it is for an engineer; the person is told only that there is one.
+  const plain = i.warnings.filter((w) => !INTERNAL_MARK.test(w));
+  const internal = i.warnings.filter((w) => INTERNAL_MARK.test(w));
+  const technical = [...internal, ...(i.testLines ?? []).filter((t) => INTERNAL_MARK.test(t.line)).map((t) => `stage ${String(t.phase)}: ${t.line}`), ...(i.technicalDetail ?? [])];
+  const tested = i.testLines?.at(-1)?.line;
   const L: string[] = [
-    `# ${i.outcome === "finished" ? "What Harnessify built" : "What Harnessify got done before it stopped"}`,
+    `# ${i.outcome === "finished" ? "What KStack built" : "What KStack got done before it stopped"}`,
     "",
     "## In short",
     ...i.prd.tldr.map((l) => `- ${l}`),
+    "",
+    `${i.outcome === "finished" ? "It is in the project folder." : "What was built so far is in the project folder."}${
+      i.howToTry == null ? "" : ` To try it, run \`${i.howToTry.replaceAll("`", "'")}\` there.`
+    }${tested === undefined ? "" : /^Tests: passed/.test(tested) ? " Its tests passed." : " Its tests did not pass or could not be checked, so do not treat it as tested."}`,
   ];
   if (i.outcome === "stopped") {
     L.push("", "## It did not finish", i.stoppedBecause ?? "The run stopped before the project was complete.");
   }
+  L.push("", "## What to look at", ...(i.warnings.length === 0 ? ["- Nothing was flagged."] : plain.map((w) => `- ${w}`)));
+  if (internal.length > 0) L.push(`- ${String(internal.length)} technical note(s) are under "For engineers" at the end.`);
   L.push("", "## Stage by stage");
   if (i.stages.length === 0) L.push("", "_No build stage ran._");
   for (const s of i.stages) {
@@ -66,8 +80,8 @@ export function renderRunSummary(i: RunSummaryInput): string {
   }
   if (i.testsLegacy === true || (i.testLines !== undefined && i.testLines.length > 0)) {
     L.push("", "## Tests");
-    if (i.testsLegacy === true) L.push("- Tests unverified: this run started before Harnessify ran test commands.");
-    for (const t of i.testLines ?? []) L.push(`- Stage ${String(t.phase)}: ${t.line.replace(/^Tests: /, "")}`);
+    if (i.testsLegacy === true) L.push("- Tests unverified: this run started before KStack ran test commands.");
+    for (const t of i.testLines ?? []) L.push(`- Stage ${String(t.phase)}: ${t.line.replace(/^Tests: /, "").replace(/ (?:at|on) (?:commit )?[0-9a-f]{7,64}\b/g, "")}`);
   }
   if (i.reviewLines !== undefined && i.reviewLines.length > 0) {
     L.push("", "## Review");
@@ -116,9 +130,8 @@ export function renderRunSummary(i: RunSummaryInput): string {
     );
   }
   if (i.applicationNotes !== undefined && i.applicationNotes.length > 0) L.push("", "## Does it actually work?", ...i.applicationNotes.map((n) => `- ${n}`));
-  L.push("", "## What to look at", ...(i.warnings.length === 0 ? ["- Nothing was flagged."] : i.warnings.map((w) => `- ${w}`)));
-  if (i.technicalDetail !== undefined && i.technicalDetail.length > 0) {
-    L.push("", "## For engineers (technical detail)", "", "_Everything above is written for non-engineers; this is the raw detail behind it._", "", ...i.technicalDetail.map((t) => `- \`${t.replace(/`/g, "'").replace(/\s+/g, " ").slice(0, 600)}\``));
+  if (technical.length > 0) {
+    L.push("", "## For engineers (technical detail)", "", "_Everything above is written for non-engineers; this is the raw detail behind it._", "", ...technical.map((t) => `- \`${t.replace(/`/g, "'").replace(/\s+/g, " ").slice(0, 600)}\``));
   }
   L.push("");
   return L.join("\n");

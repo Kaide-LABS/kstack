@@ -73,8 +73,8 @@ async function interruptAt(how: "stop" | "kill", scenario: Scenario, stepAt: num
     // Not recorded as approved yet: the same spec is shown again, and only its code builds it.
     if (/Ready to build\?/.test(last)) last = (await approve(h, id, risks)).text;
     if (risks !== "" && /remain unaccepted/.test(last)) last = (await say(h, id, "continue with risks")).text;
-    assert.match(last, /FINISHED OK/, `${why}\n${last}`);
-    assert.ok(["a-p1.txt", "b-p1.txt", "BUILD_COMPLETE.md"].every((f) => committed(dir).includes(f)), why);
+    assert.match(last, /## Finished/, `${why}\n${last}`);
+    assert.ok(["a-p1.txt", "b-p1.txt"].every((f) => committed(dir).includes(f)) && committed(dir).some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f)), why);
     const now = await lines(h, "calls.txt");
     for (const purpose of new Set(paid)) assert.equal(now.filter((c) => c === purpose).length, paid.filter((c) => c === purpose).length, `${purpose} was paid for once: ${why}`);
   } finally {
@@ -126,7 +126,7 @@ test("a stop that comes as the build ends by itself still shows its result", { t
     await until("the step", () => existsSync(join(h.dir, "at-step")));
     await cancel(h, id);
     await build;
-    assert.match(h.seen(id).text(from), /## Finished[\s\S]*FINISHED OK/);
+    assert.match(h.seen(id).text(from), /## Finished/);
   } finally {
     await h.stop();
   }
@@ -148,7 +148,7 @@ test("a stop in the middle of a commit of KStack's own leaves no git lock behind
     assert.equal((await build).stopReason, "cancelled");
     assert.ok(!existsSync(join(dir, ".git", "index.lock")));
     rmSync(hook);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /## Finished/);
   } finally {
     await h.stop();
   }
@@ -182,7 +182,7 @@ test("a spec changed after its approval is not built by `continue`, and no reply
     assert.ok(!committed(dir).includes("a-p1.txt"));
     writeFileSync(record, kept);
     writeFileSync(spec, original);
-    assert.match((await say(h, id, "continue with risks")).text, /FINISHED OK/);
+    assert.match((await say(h, id, "continue with risks")).text, /## Finished/);
   } finally {
     await h.stop();
   }
@@ -229,7 +229,7 @@ test("messages that waited behind a stopped build start no plan either", { timeo
     await build;
     for (const m of ["how is it going?", "new: count lines", "thanks", "reject", "go"]) assert.match((await say(h, id, m)).text, /[Nn]othing was started/, m);
     assert.equal(await plans(h), 1);
-    assert.match((await say(h, id, "continue")).text, /FINISHED OK/, "and the build is still there");
+    assert.match((await say(h, id, "continue")).text, /## Finished/, "and the build is still there");
   } finally {
     await h.stop();
   }

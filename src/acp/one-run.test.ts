@@ -17,7 +17,11 @@ import { fakeToolDeps } from "./fakes.test.ts";
 
 const TEST_MS = 480_000;
 const NOT_IN_A_CHAT = /\bosa_(?:plan|spec|build|cancel|status)\b|harnessify (?:resume|run)|accept_cut_off_head/;
-const built = (dir: string): boolean => ["a-p1.txt", "b-p1.txt", "BUILD_COMPLETE.md"].every((f) => git(dir, "ls-files").split("\n").includes(f));
+const built = (dir: string): boolean => {
+  const files = git(dir, "ls-files").split("\n");
+  // A finished run keeps its marker with its own files.
+  return ["a-p1.txt", "b-p1.txt"].every((f) => files.includes(f)) && files.some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f));
+};
 
 test("after a restart of the computer, a process number that another program has now blocks neither the folder nor the run", { timeout: TEST_MS }, async () => {
   let h = await startAgent({});
@@ -36,7 +40,7 @@ test("after a restart of the computer, a process number that another program has
     }
     h = await startAgent({}, { dir: h.dir });
     await h.connection.agent.request(methods.agent.session.resume, { sessionId: id, cwd: dir, mcpServers: [] });
-    assert.match((await say(h, id, `approve ${code}`)).text, /FINISHED OK/);
+    assert.match((await say(h, id, `approve ${code}`)).text, /## Finished/);
   } finally {
     await h.stop();
   }
@@ -157,7 +161,7 @@ test("a run another process works on is not touched by the chat, which says so; 
     const started = await startOsaBuild({ repo_dir: dir, run_id: run, spec_sha256: status.spec_sha256 as string, decision: "lock" }, deps);
     assert.ok(!("refusal" in started), JSON.stringify(started));
     await waitForJobs();
-    assert.match((await say(h, id, "continue")).text, /The run has ended|## (?:Finished|Stopped)|FINISHED OK/);
+    assert.match((await say(h, id, "continue")).text, /The run has ended|## (?:Finished|Stopped)/);
   } finally {
     await h.stop();
   }

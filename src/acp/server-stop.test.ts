@@ -87,8 +87,8 @@ for (const [name, scenario] of CUT_OFF) {
       assert.match(typed.text, /Cancelled\. The AI tools were stopped[\s\S]*Reply `continue`[\s\S]*unfinished run\. Nothing was started/);
       assert.equal((await readFile(join(h.dir, "intake.txt"), "utf8")).split("=====\n").length - 1, 1, "only the first message was planned");
       if (scenario.risky === true) assert.match((await say(h, id, "continue")).text, /remain unaccepted[\s\S]*`continue with risks`/);
-      assert.match((await say(h, id, scenario.risky === true ? "continue with risks" : "continue")).text, /FINISHED OK/);
-      assert.ok(["a-p1.txt", "b-p1.txt", "BUILD_COMPLETE.md"].every((f) => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").includes(f)));
+      assert.match((await say(h, id, scenario.risky === true ? "continue with risks" : "continue")).text, /## Finished/);
+      assert.ok(["a-p1.txt", "b-p1.txt"].every((f) => execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").includes(f)) && execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").some((f) => /^runs\/[^/]+\/BUILD_COMPLETE\.md$/.test(f)));
     } finally {
       await h.stop();
     }
@@ -216,7 +216,7 @@ test("the client goes away in the middle of a build: no orphans, the process end
     await h.send(id, "are you still there?");
     assert.match(h.seen(id).text(), /unfinished run[\s\S]*`continue`/);
     await h.send(id, "continue");
-    assert.match(h.seen(id).text(), /FINISHED OK/);
+    assert.match(h.seen(id).text(), /## Finished/);
   } finally {
     await h.stop();
   }

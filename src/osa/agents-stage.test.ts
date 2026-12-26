@@ -106,7 +106,7 @@ test("an UNMET criterion FAILS the run (exit 24, stage 'verify'), says which one
   assert.equal(report.agents?.application?.passed, false);
   assert.ok(report.problems.some((p) => /Not working/.test(p)));
   const summary = await readFile(`${repoDir}/${report.summary_path as string}`, "utf8");
-  assert.match(summary, /^# What Harnessify got done before it stopped/);
+  assert.match(summary, /^# What KStack got done before it stopped/);
   assert.match(summary, /did not pass the final check/);
   assert.match(renderOsaRunReport(report), /Final check: FAILED \(1 requirement\(s\) not met\)/);
 });

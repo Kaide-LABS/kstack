@@ -28,6 +28,20 @@ const lf = (s: string): string => s.replace(/\r\n/g, "\n");
  * Never touches a marker that is untracked or differs from HEAD (that could be the work of a build in progress, or the wrong repository).
  */
 export async function archiveStaleBuildMarker(input: { readonly repoDir: string; readonly markerRel: string; readonly runId: string }): Promise<StaleMarkerOutcome> {
+  return moveCommittedMarker(input, archivedMarkerPath(input.markerRel, input.runId), `chore: move the finished build's completion marker aside for OSA run ${input.runId}`);
+}
+
+/** Where a finished run's own marker is kept: the marker is for KStack, not a file of the person's project. */
+export function keptMarkerPath(runId: string): string {
+  return `runs/${runId}/BUILD_COMPLETE.md`;
+}
+
+/** After a run that finished: moves its marker from the project's folder to the run's files, on the same terms as {@link archiveStaleBuildMarker}. */
+export async function keepMarkerWithRun(input: { readonly repoDir: string; readonly markerRel: string; readonly runId: string }): Promise<StaleMarkerOutcome> {
+  return moveCommittedMarker(input, keptMarkerPath(input.runId), `chore: keep the completion marker with the files of OSA run ${input.runId}`);
+}
+
+async function moveCommittedMarker(input: { readonly repoDir: string; readonly markerRel: string; readonly runId: string }, to: string, message: string): Promise<StaleMarkerOutcome> {
   const abs = repoRelToAbs(input.repoDir, input.markerRel);
   let onDisk: string;
   try {
@@ -43,9 +57,8 @@ export async function archiveStaleBuildMarker(input: { readonly repoDir: string;
   if (lf(committed) !== lf(onDisk)) {
     return { kind: "left", reason: `"${input.markerRel}" has been changed since the last commit, so it may belong to a build still in progress` };
   }
-  const to = archivedMarkerPath(input.markerRel, input.runId);
   await mkdir(dirname(repoRelToAbs(input.repoDir, to)), { recursive: true });
   await rename(abs, repoRelToAbs(input.repoDir, to));
-  await commitPaths(input.repoDir, `chore: move the finished build's completion marker aside for OSA run ${input.runId}`, [input.markerRel, to]);
+  await commitPaths(input.repoDir, message, [input.markerRel, to]);
   return { kind: "archived", from: input.markerRel, to };
 }

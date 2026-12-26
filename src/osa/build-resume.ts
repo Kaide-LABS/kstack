@@ -22,6 +22,7 @@
 // crash or restart left no recorded stop, a run recorded before the ledger), the plan is refused, changing nothing, with the commits listed. The person
 // accepts them by calling again with `acceptCutOffHead`: the exact HEAD commit id they reviewed. A stale or wrong id is refused the same way.
 
+import { keptMarkerPath } from "./stale-marker.ts";
 import { readFile, stat } from "node:fs/promises";
 import { nextPhaseSpecPath } from "../dispatch/artifacts.ts";
 import type { TurnPlan } from "../dispatch/plan.ts";
@@ -198,7 +199,8 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
   const nextSpecPresent = await exists(repoRelToAbs(repoDir, startingSpecPath));
 
   if (k >= totalPhases) {
-    if (await exists(repoRelToAbs(repoDir, buildComplete))) return { kind: "finished", lastFinishedPhase: k };
+    // A run that finished keeps its marker with its own files.
+    if ((await exists(repoRelToAbs(repoDir, buildComplete))) || (await exists(repoRelToAbs(repoDir, keptMarkerPath(runId))))) return { kind: "finished", lastFinishedPhase: k };
     if (!nextSpecPresent) return { kind: "refused", reason: `All ${String(totalPhases)} phases are recorded as finished, but ${buildComplete} is missing, so the build cannot be told apart from an unfinished one. Nothing was changed.` };
   }
 
