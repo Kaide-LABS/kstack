@@ -9,7 +9,7 @@ import type { DocsReport } from "../research/docs.ts";
 import type { SpecExtraSection } from "./spec.ts";
 import { UNTRUSTED_RULES, wrapUntrusted } from "./untrusted.ts";
 import { LIMITS, POINTS, POINT_TITLES, RISK_CLASSES, type PointId, type Proposal } from "./spec-discussion-schemas.ts";
-import { PUSH_BLOCK } from "./spec-discussion-push-text.ts";
+import { PUSH_BLOCK, PUSH_EXAMPLE_FIELDS, PUSH_FIELD_LINES } from "./spec-discussion-push-text.ts";
 import { debaterLabel, type AttackRecord, type DebaterBoard, type PointSettlement, type MergedAssumption } from "./spec-discussion-rules.ts";
 
 /** What every debater call starts from. */
@@ -118,15 +118,19 @@ export function buildDebatePrefix(ctx: DebateContext): string {
 
 const lim = (n: number): string => `at most ${String(n)} characters`;
 
-/** The proposal format, field by field. Shared by the brainstorm prompt and the defend prompt (a revised proposal has the same shape). */
-const PROPOSAL_FORMAT = [
-  "Every proposal is an object with these 6 fields, all required, all strings:",
+/**
+ * The proposal format, field by field. Shared by the brainstorm prompt and the defend prompt (a revised proposal has the same shape). `more` is the lines
+ * of further required string fields, listed and counted with the others, so that the format never says one number and asks for another.
+ */
+const proposalFormat = (more: readonly string[] = []): string[] => [
+  `Every proposal is an object with these ${String(6 + more.length)} fields, all required, all strings:`,
   '  "point": "P1", "P2" or "P3"',
   `  "approach": what you propose (${lim(LIMITS.approach)})`,
   `  "why": why this is right for THIS project; cite an AC id or a repository fact (${lim(LIMITS.why)})`,
   `  "invariant": what must stay true whatever else changes (${lim(LIMITS.invariant)})`,
   `  "proof": a test or command that shows the proposal holds (${lim(LIMITS.proof)})`,
   `  "risk": the sharpest way it could fail (${lim(LIMITS.risk)})`,
+  ...more,
   "and then ONE more field, the one for its point, and none of the fields of the other points:",
   `  P1 adds "parts": { "A": "what Part A builds", "B": "what Part B builds" } (each ${lim(LIMITS.parts)}),`,
   `     and EITHER "files": { "A": [paths], "B": [paths] } (1 to ${String(LIMITS.files)} paths per part) OR "notIndependent": { "reason": "one line" } (${lim(LIMITS.reason)}). Exactly one of the two, never both.`,
@@ -137,46 +141,48 @@ const PROPOSAL_FORMAT = [
   `  P3 adds "tests": { "A": "the tests Part A owns", "B": "the tests Part B owns" } (each ${lim(LIMITS.tests)}). P3 has no "parts", "files", "notIndependent" or "contract".`,
 ];
 
-const BRAINSTORM_EXAMPLE = JSON.stringify(
-  {
-    proposals: [
-      {
-        point: "P1",
-        approach: "Two parts: A builds the counting module, B builds the command line and the tests.",
-        why: "AC1 needs a word count printed, which is a pure function plus a thin wrapper.",
-        invariant: "The count of an empty file is 0.",
-        proof: "`node --test` passes.",
-        risk: "B guesses the name of the function A exports.",
-        parts: { A: "`countWords` in `src/count.js`", B: "`src/cli.js` and `test/count.test.js`" },
-        files: { A: ["src/count.js"], B: ["src/cli.js", "test/count.test.js"] },
-      },
-      {
-        point: "P2",
-        approach: "A exports one function and B calls it.",
-        why: "AC1: the CLI prints what the function returns.",
-        invariant: "The signature does not change.",
-        proof: "`node --test` imports `countWords` and calls it.",
-        risk: "B passes a Buffer instead of a string.",
-        contract: [{ name: "countWords", shape: "(text: string) => number", owner: "A", usedBy: "B" }],
-      },
-      {
-        point: "P3",
-        approach: "Each part owns the tests of its own files.",
-        why: "AC1 and AC2 each map to one test.",
-        invariant: "No test reads a file outside the repository.",
-        proof: "`node --test test/count.test.js`",
-        risk: "An empty file is not tested.",
-        tests: { A: "`test/count.test.js`: empty text, one word, many spaces", B: "`test/cli.test.js`: a file path as the argument, and a missing file" },
-      },
-    ],
-    assumptions: [
-      { text: "An empty file counts as 0 words.", tag: "defaulted" },
-      { text: "The tool never overwrites the input file.", tag: "risky", riskClass: "data-loss" },
-    ],
-  },
-  null,
-  1,
-);
+const EXAMPLE_REPLY = {
+  proposals: [
+    {
+      point: "P1",
+      approach: "Two parts: A builds the counting module, B builds the command line and the tests.",
+      why: "AC1 needs a word count printed, which is a pure function plus a thin wrapper.",
+      invariant: "The count of an empty file is 0.",
+      proof: "`node --test` passes.",
+      risk: "B guesses the name of the function A exports.",
+      parts: { A: "`countWords` in `src/count.js`", B: "`src/cli.js` and `test/count.test.js`" },
+      files: { A: ["src/count.js"], B: ["src/cli.js", "test/count.test.js"] },
+    },
+    {
+      point: "P2",
+      approach: "A exports one function and B calls it.",
+      why: "AC1: the CLI prints what the function returns.",
+      invariant: "The signature does not change.",
+      proof: "`node --test` imports `countWords` and calls it.",
+      risk: "B passes a Buffer instead of a string.",
+      contract: [{ name: "countWords", shape: "(text: string) => number", owner: "A", usedBy: "B" }],
+    },
+    {
+      point: "P3",
+      approach: "Each part owns the tests of its own files.",
+      why: "AC1 and AC2 each map to one test.",
+      invariant: "No test reads a file outside the repository.",
+      proof: "`node --test test/count.test.js`",
+      risk: "An empty file is not tested.",
+      tests: { A: "`test/count.test.js`: empty text, one word, many spaces", B: "`test/cli.test.js`: a file path as the argument, and a missing file" },
+    },
+  ],
+  assumptions: [
+    { text: "An empty file counts as 0 words.", tag: "defaulted" },
+    { text: "The tool never overwrites the input file.", tag: "risky", riskClass: "data-loss" },
+  ],
+};
+
+/** The example reply. `more` is further fields every proposal carries, printed after "risk"; with none it is the object above, key for key. */
+function brainstormExample(more: Readonly<Record<string, string>> = {}): string {
+  const proposals = EXAMPLE_REPLY.proposals.map(({ point, approach, why, invariant, proof, risk, ...ofPoint }) => ({ point, approach, why, invariant, proof, risk, ...more, ...ofPoint }));
+  return JSON.stringify({ ...EXAMPLE_REPLY, proposals }, null, 1);
+}
 
 const ASSUMPTION_FORMAT = [
   `"assumptions": a list of at most ${String(LIMITS.assumptions)} objects (write [] for none), each { "text": what you decided (${lim(LIMITS.assumption)}), "tag": "risky", "safe" or "defaulted", "riskClass": ... }.`,
@@ -184,20 +190,27 @@ const ASSUMPTION_FORMAT = [
   `  "riskClass" is only for a "risky" assumption and is then required: one of ${RISK_CLASSES.join(", ")}. For the others leave the field out (do not write null).`,
 ];
 
-/** The step 1 reply format, as the brainstorm prompt prints it. Exported so a test can check it against the schema. */
-export const BRAINSTORM_FORMAT: readonly string[] = [
-  "=== REPLY FORMAT (exact) ===",
-  "Reply with ONE JSON object and nothing before or after it. It has exactly two fields. Any other field is thrown away, and a field that tells the builders to do something makes the whole reply refused.",
-  '"proposals": a list of exactly 3 proposals, in the order P1, P2, P3.',
-  ...PROPOSAL_FORMAT,
-  ...ASSUMPTION_FORMAT,
-  "A field longer than its limit refuses the whole reply, so keep every field under its limit. Put every explanation inside the fields above: there is no place for notes, comments or extra keys.",
-  "",
-  "A valid reply (short; yours must be specific to this project):",
-  BRAINSTORM_EXAMPLE,
-];
+function brainstormFormat(more: readonly string[] = [], exampleFields: Readonly<Record<string, string>> = {}): string[] {
+  return [
+    "=== REPLY FORMAT (exact) ===",
+    "Reply with ONE JSON object and nothing before or after it. It has exactly two fields. Any other field is thrown away, and a field that tells the builders to do something makes the whole reply refused.",
+    '"proposals": a list of exactly 3 proposals, in the order P1, P2, P3.',
+    ...proposalFormat(more),
+    ...ASSUMPTION_FORMAT,
+    "A field longer than its limit refuses the whole reply, so keep every field under its limit. Put every explanation inside the fields above: there is no place for notes, comments or extra keys.",
+    "",
+    more.length === 0 ? "A valid reply (short; yours must be specific to this project):" : "The shape of a reply (short; yours must be specific to this project, and you fill in every <...> yourself):",
+    brainstormExample(exampleFields),
+  ];
+}
 
-/** The step 1 prompt: the debater alone, with its lens. With `push` the ambition text follows, and this is the only prompt that ever carries it. Pure. */
+/** The step 1 reply format, as the brainstorm prompt prints it. Exported so a test can check it against the schema. */
+export const BRAINSTORM_FORMAT: readonly string[] = brainstormFormat();
+
+/**
+ * The step 1 prompt: the debater alone, with its lens. With `push` the reply format also asks for the push fields and the ambition text follows it; this is
+ * the only prompt that ever carries either. Pure.
+ */
 export function buildBrainstormPrompt(prefix: string, debater: number, push = false): string {
   return [
     prefix,
@@ -208,8 +221,7 @@ export function buildBrainstormPrompt(prefix: string, debater: number, push = fa
     "Give exactly one proposal for each of P1, P2 and P3, and what you decided where the request is silent.",
     "Backtick every name that both parts mention (`like_this`) in `parts`, `tests` and the contract, so the code can see which shared names the contract lists.",
     "",
-    ...BRAINSTORM_FORMAT,
-    ...(push ? ["", ...PUSH_BLOCK] : []),
+    ...(push ? [...brainstormFormat(PUSH_FIELD_LINES, PUSH_EXAMPLE_FIELDS), "", ...PUSH_BLOCK] : BRAINSTORM_FORMAT),
   ].join("\n");
 }
 
@@ -304,7 +316,7 @@ export const DEFEND_FORMAT: readonly string[] = [
   '  Several attacks on one point: write one answer for each of them (each with its own "attack" id), and put "revised" on only one of those answers. The others are plain answers without "revised".',
   "  A revised proposal must stay within the limits below: shorten what you can instead of making \"approach\" longer.",
   "A revised proposal has the same fields as a proposal in the brainstorm, and only the extra field of its own point:",
-  ...PROPOSAL_FORMAT,
+  ...proposalFormat(),
   "A field longer than its limit refuses the whole reply. There is no place for notes, comments or extra keys.",
   "",
   "A valid reply:",

@@ -4,7 +4,7 @@
 // The ideas are from antialgorithm (MIT, mankidev) and from move-37, be-delusional and be-ambitious (MIT, Dan McAteer), in our own words:
 // docs/osa/ATTRIBUTION.md.
 
-import { PUSH_AXES, PUSH_LIMITS } from "./spec-discussion-push-reply.ts";
+import { PUSH_AXES, PUSH_LIMITS, type PushFields } from "./spec-discussion-push-reply.ts";
 
 const lim = (n: number): string => `at most ${String(n)} characters`;
 
@@ -18,12 +18,25 @@ export const PUSH_BLOCK: readonly string[] = [
   '4. It must beat the obvious design on the counted thing. If none does, the plain design wins: axis "none" is a good answer, not a failure.',
   'Your proposal is what you kept (the obvious design when the axis is "none"): approach, parts, files, contract and tests describe it. Keep every name a criterion gives.',
   "",
-  "Every proposal in this reply ALSO has these 6 string fields. They belong to the format, although the example above leaves them out:",
+  'And in the fields you already have: "invariant" keeps the acceptance criteria and the contract names unchanged, "proof" is a count, test or command, "risk" is the sharpest way it fails.',
+];
+
+/** The six further fields, as lines of the reply format: the format lists them with the usual ones, so the prompt asks for one shape. */
+export const PUSH_FIELD_LINES: readonly string[] = [
   `  "default": the design most people would write first, one line (${lim(PUSH_LIMITS.default)})`,
   `  "banned": the three obvious answers you ruled out (${lim(PUSH_LIMITS.banned)})`,
   `  "axis": one of ${PUSH_AXES.map((a) => `"${a}"`).join(", ")}`,
   `  "move": what you kept and the count it wins on; for "none", why the plain design wins (${lim(PUSH_LIMITS.move)})`,
   `  "floor": where the target meets a real limit, and the best you can show there (${lim(PUSH_LIMITS.floor)})`,
   `  "firstCheck": the cheapest check that would show the choice is wrong (${lim(PUSH_LIMITS.firstCheck)})`,
-  'And in the fields you already have: "invariant" keeps the acceptance criteria and the contract names unchanged, "proof" is a count, test or command, "risk" is the sharpest way it fails.',
 ];
+
+/** The same fields in the format's example. Placeholders on purpose: a worked value becomes the next obvious answer. */
+export const PUSH_EXAMPLE_FIELDS: Readonly<Record<keyof PushFields, string>> = {
+  default: "<the obvious design>",
+  banned: "<three obvious answers>",
+  axis: "<one of the axis values>",
+  move: "<what you kept and its count>",
+  floor: "<the real limit>",
+  firstCheck: "<the cheapest check>",
+};
