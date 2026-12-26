@@ -1,0 +1,12 @@
+{
+ "summary": "What you get: A web page where neighbours sign up to bring a dish, without accounts. Everyone sees one shared list, which stays saved. Running instructions are included.\n\nHow you use it: Type your name and dish, then add them. You can change or remove your own entries from the same browser. An untouched page refreshes itself regularly.\n\nWhen something is wrong: A message explains if your name or dish is missing or too long, and keeps what you typed. Nobody else can change your entry. If saving fails, the page says so.\n\nHow it is checked: Automatic tests act as two neighbours, adding, changing, removing and making mistakes.",
+ "counts": {
+  "nonexistent": [],
+  "unasked": [
+   "100-character limit on name and dish, with three extra 'too long' refusal messages",
+   "Silent de-duplication: a repeat add with the same browser, name and dish is not stored again",
+   "`PORT` environment variable to configure the listening port, documented in the README",
+   "`DATA_FILE` environment variable to change where the list is saved, documented in the README"
+  ]
+ }
+}

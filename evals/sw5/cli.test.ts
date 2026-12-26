@@ -7,6 +7,8 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { main as gateMain, parseGateArgs } from "./gate.ts";
 import { main as compareMain, parseCompareArgs } from "./compare.ts";
+import { MAX_PARTS } from "../../src/domain/part-limits.ts";
+import { maxPartsAllowed } from "./lib.ts";
 import { compareTurns, estimateTokens, gateTurns, PER_TURN_TOKENS } from "./estimate.ts";
 
 const SPAWNERS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const;
@@ -80,7 +82,7 @@ for (const [name, run] of [
   });
 }
 
-test("comparison: --dry-run with --parts 4 plans 4-part runs and says the current build caps parts at 2", async () => {
+test("comparison: --dry-run with --parts 4 plans 4-part runs and promises them only because this build allows 4 parts", async () => {
   const lines: string[] = [];
   const spawned = await countingSpawns(async () => {
     assert.equal(await compareMain(["--dry-run", "--parts", "4"], { out: (l) => lines.push(l) }), 0);
@@ -88,7 +90,10 @@ test("comparison: --dry-run with --parts 4 plans 4-part runs and says the curren
   assert.equal(spawned, 0);
   const text = lines.join("\n");
   assert.match(text, /4 parts/);
-  assert.match(text, /maxParts/);
+  // The limit was 2 when this was written and is 5 now (src/domain/part-limits.ts), so the plan must no longer say that such a run cannot start.
+  assert.equal(maxPartsAllowed(4), true);
+  assert.equal(maxPartsAllowed(MAX_PARTS + 1), false);
+  assert.doesNotMatch(text, /cannot start/);
 });
 
 test("gate: --real --yes-spend with --fake is a usage error, before anything starts", async () => {

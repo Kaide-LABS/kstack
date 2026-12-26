@@ -147,10 +147,18 @@ test("a hostile text is read in a second or two, however it is made", { timeout:
   const runs = ["curl x ", "npm install a ", "remove-item -recurse -force ", "<!--", "*", "_", "a.a.", "<a hidden>", "<a hidden ", "> ", "a (", "eval ", "send the token to "];
   const cases = [...lines.map((l) => `${l}\n`), ...runs, "\n", " "];
   // In a process of its own: a pattern that hangs cannot be stopped from outside in this one.
-  // A text that takes long is read at half its length too: twice the length may take about twice the time, not four times.
+  // A text that takes long is read at half its length too: twice the length may take about twice the time, not four times. Each length is then read three
+  // times, by turns, and its best time counts: another program on a busy machine can only make a reading slower, never faster.
   const code = `const g = await import(${JSON.stringify(new URL("./untrusted.ts", import.meta.url).href)});
     const time = (unit, length) => { const text = "eval" + unit.repeat(Math.ceil(length / unit.length)) + "x"; const from = performance.now(); g.findSpecDirectives(text, ""); g.neutralizeInstructions(text); return Math.round(performance.now() - from); };
-    for (const unit of ${JSON.stringify(cases)}) { const ms = time(unit, 400000); console.log(JSON.stringify([unit, ms, ms > ${String(SLOW_MS)} ? time(unit, 200000) : 0])); }`;
+    for (const unit of ${JSON.stringify(cases)}) {
+      let [ms, half] = [time(unit, 400000), 0];
+      if (ms > ${String(SLOW_MS)}) {
+        half = time(unit, 200000);
+        for (let again = 0; again < 2; again++) { ms = Math.min(ms, time(unit, 400000)); half = Math.min(half, time(unit, 200000)); }
+      }
+      console.log(JSON.stringify([unit, ms, half]));
+    }`;
   const r = await runProcess({ command: process.execPath, args: ["--input-type=module", "-e", code], cwd: process.cwd(), timeoutMs: 200_000 });
   const took = r.stdout.trim().split("\n").map((l) => JSON.parse(l) as [string, number, number]);
   assert.equal(took.length, cases.length, `stopped after ${JSON.stringify(took.at(-1))}: ${r.stderr}`);

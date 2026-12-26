@@ -1,0 +1,220 @@
+{
+ "idea": 1,
+ "status": "failed",
+ "detail": "the writer could not write a valid spec (Cannot write a spec: the research found zero official-documentation sources and documentation is required (research.docsRequired).)",
+ "ms": 301605,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "fallback",
+  "reason": "the writer could not write a valid spec (Cannot write a spec: the research found zero official-documentation sources and documentation is required (research.docsRequired).)",
+  "wastedTokens": 39143,
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "steps": [
+   {
+    "step": "brainstorm",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 10458,
+    "ms": 144941
+   },
+   {
+    "step": "attack",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 14217,
+    "ms": 81892
+   },
+   {
+    "step": "defend",
+    "calls": 2,
+    "replayed": 0,
+    "tokens": 14468,
+    "ms": 74762
+   }
+  ],
+  "calls": 6,
+  "settlements": {
+   "P1": {
+    "point": "P1",
+    "winner": 1,
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "point": "P2",
+    "winner": 1,
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [
+     {
+      "name": "build_plan",
+      "shape": "`photo_rename.plan.build_plan(folder: pathlib.Path) -> Plan`. Read-only. Raises OSError (FileNotFoundError, NotADirectoryError, PermissionError) if the folder cannot be listed. A single unreadable file does not raise.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "Plan",
+      "shape": "Dataclass in `photo_rename.plan`: folder: Path; renames: list[Rename] sorted by target; unchanged: list[str]; undated: list[str] (no date taken could be read); skipped: list[tuple[str, str]] of (name, reason). Name lists are sorted. Every folder entry is in exactly one list.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "Rename",
+      "shape": "Frozen dataclass in `photo_rename.plan`: source: str, target: str. Bare file names inside Plan.folder, not paths.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "skip reasons",
+      "shape": "Reason strings in Plan.skipped, printed as they are: 'not a recognised photo type', 'hidden file', 'folder', 'link', 'cannot read', 'too many photos with the same time'.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "apply_plan",
+      "shape": "`photo_rename.apply.apply_plan(plan: Plan) -> ApplyResult`. Never overwrites. Does not raise for a single failed rename.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "ApplyResult",
+      "shape": "Dataclass in `photo_rename.apply`: renamed: list[Rename]; failed: list[tuple[Rename, str]] where str is the error message.",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "main",
+      "shape": "`photo_rename.cli.main(argv: list[str] | None = None) -> int`. Arguments: FOLDER [--apply]. Returns 0 on success (undated files included), 1 if any rename failed, 2 for a bad folder; argparse usage errors exit 2. The `photo-rename` script in pyproject.toml points here.",
+      "owner": "B",
+      "usedBy": "A"
+     }
+    ],
+    "notes": []
+   },
+   "P3": {
+    "point": "P3",
+    "winner": 1,
+    "tied": [],
+    "rule": "proof",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A reads JPEG correctly, but HEIC or PNG returns None (wrong handling, or an ExifRead error swallowed by 'any parser exception'). Every test in A and B uses make_jpeg, so both suites pass. A folder of iPhone HEICs then prints 'no date taken inside' for each and renames none. The plan names this as its likeliest failure but adds no test for it.",
+    "test": "AC1: build a minimal PNG (eXIf chunk) and HEIC carrying DateTimeOriginal in the test and assert read_stamp returns the exact stamp. No planned test would fail if both returned None.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "EXIF allows SubSecTimeOriginal to be space-padded. With '50 ' on IMG_9999.JPG and '80 ' on the later IMG_0001.JPG, same second, 'digits of ... ; 000 if not digits' read as an isdigit check gives both 000. Old name then breaks the tie, so the later shot gets _0001 and sorts first. The contract does not say to strip, and the subsec tests '5', '05', '123456' all pass.",
+    "test": "AC1: make_jpeg with subsec='80 ' must give a stamp ending '-800', and the two files above must sort 50 before 80.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "A scan or an edited export carries DateTimeDigitized but no DateTimeOriginal. The stamp contract reads only DateTimeOriginal, so the tool prints 'no date taken inside' for a file that does have a capture-type date inside, and leaves it unrenamed.",
+    "test": "AC3 covers files with no date inside; AC1 asks for every photo. A JPEG with only DateTimeDigitized should be renamed by the fallback, or the message would be wrong for it.",
+    "answer": {
+     "kind": "rebut",
+     "evidence": "AC1 orders by 'the date taken'. DateTimeDigitized records when the image was digitized: for a scan of an old print that is the scan day, so a fallback would sort it wrongly, in place and with no undo. The file is left untouched and the message says 'no date taken inside', which is accurate."
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "Every regular file is tried and only directories and symlinks are excluded. A camera folder copied from Android holds '.trashed-1700000000-IMG_1.jpg', a deleted photo with valid EXIF. --apply renames it to '2023-11-14_..._0001.jpg', so a photo the person deleted reappears as a normal visible photo. Hidden files appear in no planned test.",
+    "test": "Folder with '.trashed-x.jpg' made by make_jpeg with an original date; run --apply; the hidden name should still exist and be reported as skipped.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The fixed extension list leaves out .pef, .orf, .rw2, .srw, .raf, .cr3 and .avif. A Pentax or Olympus folder holding P1010001.ORF with DateTimeOriginal inside is never read. It lands in `skipped` as 'not a photo', which is false, and keeps its old name while the JPEGs beside it are renamed.",
+    "test": "AC1 says 'every photo'. Copy a TIFF-based raw fixture with DateTimeOriginal to a.pef and a.orf, then run `--apply`: both stay unrenamed and are reported 'not a photo'.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "No listed test pins how SubSecTime is padded. If A writes `subsec.zfill(3)` or formats it as an int, 'order across years and subseconds' still passes with equal-width values such as '100' and '900'. A real burst with subsec '45' then '5' (450 ms, 500 ms) is named -045 and -005, so the later shot sorts first.",
+    "test": "AC1: make_jpeg two files in the same second with subsec='45' and subsec='5'. Expect targets containing -450_ and -500_, in that order. Add '05' giving -050.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A Linux folder has a name with non-UTF-8 bytes (b'caf\\xe9.jpg'), or Windows output is redirected as cp1252 and a name is Cyrillic. Printing `old -> new` raises UnicodeEncodeError. Printed after apply_plan, the files are already renamed and the only record of old names is lost. The non-ASCII test captures into StringIO, which never encodes, so it passes.",
+    "test": "Call main with sys.stdout replaced by io.TextIOWrapper(io.BytesIO(), encoding='ascii') on a folder holding a dated '\u0444\u043e\u0442\u043e.jpg', with --apply.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "A scanned 1985 print has no DateTimeOriginal but has DateTimeDigitized 2024:06:01, written by the scanner. The fallback renames it as taken in 2024. It sorts after newer camera photos, is not reported as having no date taken, and its old name is gone with no undo.",
+    "test": "AC1 and AC3 read with the request 'by the date each one was taken': make_jpeg(path, digitized='2024:06:01 10:00:00') should stay unchanged and be reported, but the plan renames it.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,415 @@
+{
+ "idea": 3,
+ "status": "written",
+ "detail": "",
+ "ms": 328912,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "not-independent",
+    "eliminated": [],
+    "notIndependent": {
+     "by": "D1",
+     "reason": "Reading and writing are inverses over one unit table and AC3 needs both, in about 50 lines."
+    },
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "complete-contract",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [
+     {
+      "name": "parse",
+      "shape": "durations.parse(text: str) -> int; raises DurationError for rejected text, TypeError for a non-str",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "format_seconds",
+      "shape": "durations.format_seconds(seconds: int) -> str; raises DurationError if negative or too large, TypeError for non-int or bool",
+      "owner": "A",
+      "usedBy": "B"
+     },
+     {
+      "name": "DurationError",
+      "shape": "class DurationError(ValueError) in durations.py; message 'empty duration', or \"{reason}: {piece!r} at index {i}\" for parse faults",
+      "owner": "A",
+      "usedBy": "B"
+     }
+    ],
+    "notes": []
+   },
+   "P3": {
+    "winner": "D1",
+    "tied": [],
+    "rule": "complete-contract",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P1",
+    "severity": "major",
+    "scenario": "Part A stops with a gap, e.g. the AC3 loop is missing or `parse` returns 0 for ''. The plan tells Part B 'Nothing of its own', gives it no duty to verify AC1 to AC4, and says it must not change the tests. The second builder has no mandate to close the gap, so Phase 1 ships with it.",
+    "test": "Read P1 and P3: Part B has no step that runs the suite or checks the criteria. It should rerun tests, check AC1 to AC4, and fix real gaps in the same two files.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "`parse('1.5h')` is fixed to report 'missing unit', with piece '1' at index 0. The text has a unit; the fault is the decimal point. The caller is told to add a unit that is already there, and a builder following the reason list locks this wrong message in.",
+    "test": "AC2 reading: the error must say what was wrong. `parse('1.5h')` should name the '.' or say that decimals are not accepted, not 'missing unit'.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "AC2 cases assert only the error type and the reason words. A parser that raises `DurationError('unknown unit')` with no piece and no index, or counts the index in stripped text, passes every test. The user of '1d 2h 3x 4s' is not told which part was wrong, and the P2 message promise is unmet.",
+    "test": "Assert for `parse('  1h 5x')` that the message holds the offending piece and its index in the original text, counting the two leading spaces.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "The plan promises DurationError when the day count is too large to print, but no test calls it. AC3 stops at 10**30, and the 5000-digit case exercises only `parse`. A writer with a plain f-string passes all tests and `format_seconds(10**5000)` raises a bare ValueError about Python's int digit limit.",
+    "test": "Add `assertRaises(DurationError)` for `format_seconds(10**5000)`; `assertRaises(ValueError)` would not catch the defect.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "P2 allows only space, tab, CR, LF, FF and VT, but the test list has no non-ASCII whitespace case, and no trailing newline case though it is named as a hard edge. An implementation using `\\s*` or `str.strip()` passes every listed test and returns 5400 for '1h\\u00a030m'.",
+    "test": "Add `parse('1h 30m\\n') == 5400` and assert DurationError for `parse('1h\\u00a030m')` and `parse('\\u20031h')`.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The scan stops at len(text.rstrip()), which strips Unicode spaces and \\x1c-\\x1f, but the re.ASCII \\s between pairs matches only ASCII whitespace. So '1h\\u00a0' and '1h\\x1c' return 3600, while '\\u00a01h' and '1h\\u00a030m' raise. The same character is accepted or rejected by position, against the plan's own 'no bad text ever returns a number'. No listed AC2 case catches it. The end bound should strip only the whitespace that \\s accepts.",
+    "test": "python3 -c \"import durations as d; print(d.parse_duration('1h\\x1c'))\" prints 3600, while d.parse_duration('\\x1c1h') raises DurationError.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "The contract asks the message only to quote the whole input and name a reason, not the piece that failed. For '1d 2h 3x 4s 5m', 'unknown unit in <input>' conforms but does not say which unit. The rationale for the left-to-right scan (it knows which piece failed) never reaches the contract or the tests, which check only a reason fragment.",
+    "test": "AC2 'says what was wrong': for parse_duration('1d 2h 3x') the message should be required to contain '3x' on its own, and a test should assert it.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-1",
+     "point": "P1",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "Part A stops with a gap, e.g. the AC3 loop is missing or `parse` returns 0 for ''. The plan tells Part B 'Nothing of its own', gives it no duty to verify AC1 to AC4, and says it must not change the tests. The second builder has no mandate to close the gap, so Phase 1 ships with it.",
+     "test": "Read P1 and P3: Part B has no step that runs the suite or checks the criteria. It should rerun tests, check AC1 to AC4, and fix real gaps in the same two files."
+    },
+    {
+     "id": "A1-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "`parse('1.5h')` is fixed to report 'missing unit', with piece '1' at index 0. The text has a unit; the fault is the decimal point. The caller is told to add a unit that is already there, and a builder following the reason list locks this wrong message in.",
+     "test": "AC2 reading: the error must say what was wrong. `parse('1.5h')` should name the '.' or say that decimals are not accepted, not 'missing unit'."
+    },
+    {
+     "id": "A2-1",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The scan stops at len(text.rstrip()), which strips Unicode spaces and \\x1c-\\x1f, but the re.ASCII \\s between pairs matches only ASCII whitespace. So '1h\\u00a0' and '1h\\x1c' return 3600, while '\\u00a01h' and '1h\\u00a030m' raise. The same character is accepted or rejected by position, against the plan's own 'no bad text ever returns a number'. No listed AC2 case catches it. The end bound should strip only the whitespace that \\s accepts.",
+     "test": "python3 -c \"import durations as d; print(d.parse_duration('1h\\x1c'))\" prints 3600, while d.parse_duration('\\x1c1h') raises DurationError."
+    },
+    {
+     "id": "A2-2",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The contract asks the message only to quote the whole input and name a reason, not the piece that failed. For '1d 2h 3x 4s 5m', 'unknown unit in <input>' conforms but does not say which unit. The rationale for the left-to-right scan (it knows which piece failed) never reaches the contract or the tests, which check only a reason fragment.",
+     "test": "AC2 'says what was wrong': for parse_duration('1d 2h 3x') the message should be required to contain '3x' on its own, and a test should assert it."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "AC2 cases assert only the error type and the reason words. A parser that raises `DurationError('unknown unit')` with no piece and no index, or counts the index in stripped text, passes every test. The user of '1d 2h 3x 4s' is not told which part was wrong, and the P2 message promise is unmet.",
+     "test": "Assert for `parse('  1h 5x')` that the message holds the offending piece and its index in the original text, counting the two leading spaces."
+    },
+    {
+     "id": "A1-4",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "The plan promises DurationError when the day count is too large to print, but no test calls it. AC3 stops at 10**30, and the 5000-digit case exercises only `parse`. A writer with a plain f-string passes all tests and `format_seconds(10**5000)` raises a bare ValueError about Python's int digit limit.",
+     "test": "Add `assertRaises(DurationError)` for `format_seconds(10**5000)`; `assertRaises(ValueError)` would not catch the defect."
+    },
+    {
+     "id": "A1-5",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "P2 allows only space, tab, CR, LF, FF and VT, but the test list has no non-ASCII whitespace case, and no trailing newline case though it is named as a hard edge. An implementation using `\\s*` or `str.strip()` passes every listed test and returns 5400 for '1h\\u00a030m'.",
+     "test": "Add `parse('1h 30m\\n') == 5400` and assert DurationError for `parse('1h\\u00a030m')` and `parse('\\u20031h')`."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "The library is Python 3.10 or newer, one module with no packaging files. The request names no language; Python integers keep large values exact for the round trip.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Accepted text is whole numbers with the units d, h, m, s in either case, optional spaces between pairs and none between a number and its unit. Words such as 'hour', weeks, decimals and signs are errors.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Each unit appears at most once, largest first. '1h 1h' and '30m 1h' are errors, not sums, because a repeat is likely a typo. Loosening this later breaks no caller.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A value may exceed the next unit up: '90m' reads as 5400 and is written back as '1h 30m'. The round trip preserves the number, not the original text.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Empty or blank text and a bare number such as '90' are errors, never 0 or assumed seconds.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Written text omits zero parts, separates parts with one space, uses days as the largest unit, and writes zero as '0s'.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Durations are non-negative whole seconds. The writer rejects negative numbers, floats and booleans instead of rounding them; the reader rejects non-text input with TypeError.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The language is Python 3 (standard library only, tests with unittest); the request names none and the repository holds no source.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Units are only the lowercase letters d, h, m, s. No words such as 'hour', no weeks, no decimals, no signs.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Units must appear in the order d, h, m, s, each at most once; spaces between pieces are optional; values are not capped, so '90m' is valid.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Seconds are non-negative whole numbers. Negative numbers raise DurationError; floats and bools raise TypeError.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Zero is written as '0s', and empty text is an error, not zero.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Phase 1 ships the two files only, with no CLI or packaging, because the request asks for a small library.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[defaulted] Accepted text is whole numbers with the units d, h, m, s in either case, optional spaces between pairs and none between a number and its unit. Words such as 'hour', weeks, decimals and signs are errors.",
+    "[safe] Durations are non-negative whole seconds. The writer rejects negative numbers, floats and booleans instead of rounding them; the reader rejects non-text input with TypeError.",
+    "[defaulted] Each unit appears at most once, largest first. '1h 1h' and '30m 1h' are errors, not sums, because a repeat is likely a typo. Loosening this later breaks no caller.",
+    "[safe] Phase 1 ships the two files only, with no CLI or packaging, because the request asks for a small library.",
+    "[defaulted] Seconds are non-negative whole numbers. Negative numbers raise DurationError; floats and bools raise TypeError.",
+    "[defaulted] The language is Python 3 (standard library only, tests with unittest); the request names none and the repository holds no source.",
+    "[defaulted] The library is Python 3.10 or newer, one module with no packaging files. The request names no language; Python integers keep large values exact for the round trip.",
+    "[defaulted] Units are only the lowercase letters d, h, m, s. No words such as 'hour', no weeks, no decimals, no signs.",
+    "[defaulted] Units must appear in the order d, h, m, s, each at most once; spaces between pieces are optional; values are not capped, so '90m' is valid.",
+    "[safe] Zero is written as '0s', and empty text is an error, not zero."
+   ],
+   "downgraded": []
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 45914,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 11438,
+     "ms": 123317
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 11085,
+     "ms": 56905
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 11834,
+     "ms": 71874
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 11557,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 28946,
+    "writer": 20653,
+    "total": 78545,
+    "perExtraDebater": 33746
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

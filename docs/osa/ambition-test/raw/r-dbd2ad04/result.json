@@ -1,0 +1,504 @@
+{
+ "idea": 5,
+ "status": "written",
+ "detail": "",
+ "ms": 420937,
+ "pushDropped": 0,
+ "ledger": {
+  "outcome": "written",
+  "debaters": [
+   {
+    "debater": "D1",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   },
+   {
+    "debater": "D2",
+    "seat": "claude-code (claude-sonnet-5-6)",
+    "active": true
+   }
+  ],
+  "writer": "claude-code (claude-sonnet-5-6)",
+  "dropped": [],
+  "refusals": [],
+  "ignoredFields": [],
+  "stoppedEarly": null,
+  "points": {
+   "P1": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P2": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   },
+   "P3": {
+    "winner": null,
+    "tied": [
+     "D1",
+     "D2"
+    ],
+    "rule": "tie",
+    "eliminated": [],
+    "notIndependent": null,
+    "alsoRaised": [],
+    "notes": []
+   }
+  },
+  "attacks": [
+   {
+    "id": "A1-1",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The banks.json contract names only `debit_column` for bank two, yet A must raise on a row with neither debit nor credit, and the fixture's REFUND row has only Credit. A must hardcode `Credit` or invent a field. A real 'Money Out / Money In' export then cannot be configured, and B's README cannot document a field it was never told.",
+    "test": "Edit banks.json for header `Date,Details,Money Out,Money In` with one refund row. No contracted field names `Money In`, so the refund row looks like it has neither value and stops the run.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-2",
+    "from": 0,
+    "to": 1,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "A card export headed `Date,Description,Amount` shows purchases as positive. It matches bank_one (`money_out: negative`), so A drops every purchase as money in and keeps the card payments and refunds as spending. `load_spending` returns only money-out rows, so B cannot say anything was left out. The totals look plausible and are wrong.",
+    "test": "Rows `01/05/2026,TESCO,40.00` and `01/20/2026,PAYMENT RECEIVED,-500.00` print January total 500.00, with no error and no note (AC2).",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-3",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The only overlap test shares one row once. An A that skips rows whose key appeared in an earlier file passes every listed test: same path twice, renamed copy, shared row, two cafes in one file. With file X holding one coffee and file Y two identical coffees, X Y gives 1 and Y X gives 2, so a real purchase is lost depending on argument order (AC4).",
+    "test": "X = one `CORNER CAFE -3.50` row, Y = that row twice. Assert `load_spending([X,Y]) == load_spending([Y,X])` and its length is 2.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-4",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "Every test uses `tests/fixtures/banks.json` through `--banks`; none loads the shipped root `banks.json` or `categories.json` or runs without the flags. A typo or different key in the root file, or a broken default path, passes all tests while the plain command `python3 -m spending file.csv` fails on its first run.",
+    "test": "Put invalid JSON in the root banks.json and run `python3 -m unittest`: it still passes. No test runs `python3 -m spending tests/fixtures/bank_one.csv` with default flags.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A1-5",
+    "from": 0,
+    "to": 1,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "The spec says amounts accept thousands commas, so a builder will simply strip commas. A quoted amount `\"-12,50\"` from a bank using a decimal comma is read as 1250.00 with no error. The tests only feed `$1,234.56`, so all pass while the month total is 100 times too high (AC2).",
+    "test": "Row `01/05/2026,CAFE,\"-12,50\"` must raise StatementError (grouping is not three digits), not return Decimal('1250.00').",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-1",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "A debit/credit download is cut off and ends `15/01/2026,TESCO STO`, or a purchase's figure sits in a column the profile does not name. Every named amount cell reads as empty, so 'rows with every amount cell empty are skipped' drops the row silently and the month total is too low. This contradicts P2's own invariant, 'A file is read completely or the call raises'.",
+    "test": "With the Money Out / Money In profile, load a file whose last row is `15/01/2026,TESCO STO`. The plan returns the other rows with no error.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-2",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "major",
+    "scenario": "The real banks are `Date,Description,Amount` and `Date,Description,Amount,Balance` (dd/mm, money out positive). Their columns differ (AC1), but both profiles must name the same three. A header matches when it holds a profile's columns, so both banks' files match both profiles and stop as 'ambiguous'. banks.json has no field to require `Balance` or otherwise tell them apart.",
+    "test": "AC1: two profiles naming Date/Description/Amount; load the four-column file. It raises ambiguous, and no allowed banks.json field fixes it.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-3",
+    "from": 1,
+    "to": 0,
+    "point": "P2",
+    "severity": "minor",
+    "scenario": "A real export starts with `Account: 12345678` and a blank line, then a header with names no profile has. The contract says the unknown-header message shows the file and the first row, so the person sees the account line, not the column names to copy into banks.json. P1 says that fix only works if the error shows the header found.",
+    "test": "Load a file with one preamble line and header `Posted,Memo,Value`; str(StatementError) does not contain `Posted`.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-4",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "major",
+    "scenario": "A debit/credit bank shows a 25.00 purchase, then its reversal as Money Out = -25.00. The rule `spent = abs(out) - abs(in)` turns the reversal into another +25.00 of spending, so the month shows 50.00. No listed test has a negative cell in an out or in column, so the whole suite passes.",
+    "test": "AC2: rows `...,SHOP,25.00,` and `...,SHOP REVERSAL,-25.00,` under the out/in profile; the month total comes out 50.00.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   },
+   {
+    "id": "A2-5",
+    "from": 1,
+    "to": 0,
+    "point": "P3",
+    "severity": "minor",
+    "scenario": "On a fresh clone `statements/` is git-ignored and absent. `python3 -m spending` passes it to load_transactions, which raises 'missing path'. P1 promises a message saying where to put the files, but A's message does not know that, and no listed CLI test runs with no arguments. B can print the raw error and still pass.",
+    "test": "Run `python3 -m spending` in a clean checkout with no statements/ folder and check that the output says where to put the downloads.",
+    "answer": {
+     "kind": "accept",
+     "evidence": ""
+    }
+   }
+  ],
+  "criteria": {
+   "lines": [],
+   "risks": [
+    {
+     "id": "A1-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The banks.json contract names only `debit_column` for bank two, yet A must raise on a row with neither debit nor credit, and the fixture's REFUND row has only Credit. A must hardcode `Credit` or invent a field. A real 'Money Out / Money In' export then cannot be configured, and B's README cannot document a field it was never told.",
+     "test": "Edit banks.json for header `Date,Details,Money Out,Money In` with one refund row. No contracted field names `Money In`, so the refund row looks like it has neither value and stops the run."
+    },
+    {
+     "id": "A1-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "A card export headed `Date,Description,Amount` shows purchases as positive. It matches bank_one (`money_out: negative`), so A drops every purchase as money in and keeps the card payments and refunds as spending. `load_spending` returns only money-out rows, so B cannot say anything was left out. The totals look plausible and are wrong.",
+     "test": "Rows `01/05/2026,TESCO,40.00` and `01/20/2026,PAYMENT RECEIVED,-500.00` print January total 500.00, with no error and no note (AC2)."
+    },
+    {
+     "id": "A2-1",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "A debit/credit download is cut off and ends `15/01/2026,TESCO STO`, or a purchase's figure sits in a column the profile does not name. Every named amount cell reads as empty, so 'rows with every amount cell empty are skipped' drops the row silently and the month total is too low. This contradicts P2's own invariant, 'A file is read completely or the call raises'.",
+     "test": "With the Money Out / Money In profile, load a file whose last row is `15/01/2026,TESCO STO`. The plan returns the other rows with no error."
+    },
+    {
+     "id": "A2-2",
+     "point": "P2",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The real banks are `Date,Description,Amount` and `Date,Description,Amount,Balance` (dd/mm, money out positive). Their columns differ (AC1), but both profiles must name the same three. A header matches when it holds a profile's columns, so both banks' files match both profiles and stop as 'ambiguous'. banks.json has no field to require `Balance` or otherwise tell them apart.",
+     "test": "AC1: two profiles naming Date/Description/Amount; load the four-column file. It raises ambiguous, and no allowed banks.json field fixes it."
+    },
+    {
+     "id": "A2-3",
+     "point": "P2",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "A real export starts with `Account: 12345678` and a blank line, then a header with names no profile has. The contract says the unknown-header message shows the file and the first row, so the person sees the account line, not the column names to copy into banks.json. P1 says that fix only works if the error shows the header found.",
+     "test": "Load a file with one preamble line and header `Posted,Memo,Value`; str(StatementError) does not contain `Posted`."
+    },
+    {
+     "id": "A1-3",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The only overlap test shares one row once. An A that skips rows whose key appeared in an earlier file passes every listed test: same path twice, renamed copy, shared row, two cafes in one file. With file X holding one coffee and file Y two identical coffees, X Y gives 1 and Y X gives 2, so a real purchase is lost depending on argument order (AC4).",
+     "test": "X = one `CORNER CAFE -3.50` row, Y = that row twice. Assert `load_spending([X,Y]) == load_spending([Y,X])` and its length is 2."
+    },
+    {
+     "id": "A1-4",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "Every test uses `tests/fixtures/banks.json` through `--banks`; none loads the shipped root `banks.json` or `categories.json` or runs without the flags. A typo or different key in the root file, or a broken default path, passes all tests while the plain command `python3 -m spending file.csv` fails on its first run.",
+     "test": "Put invalid JSON in the root banks.json and run `python3 -m unittest`: it still passes. No test runs `python3 -m spending tests/fixtures/bank_one.csv` with default flags."
+    },
+    {
+     "id": "A1-5",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "The spec says amounts accept thousands commas, so a builder will simply strip commas. A quoted amount `\"-12,50\"` from a bank using a decimal comma is read as 1250.00 with no error. The tests only feed `$1,234.56`, so all pass while the month total is 100 times too high (AC2).",
+     "test": "Row `01/05/2026,CAFE,\"-12,50\"` must raise StatementError (grouping is not three digits), not return Decimal('1250.00')."
+    },
+    {
+     "id": "A2-4",
+     "point": "P3",
+     "severity": "major",
+     "why": "major, not a blocker",
+     "scenario": "A debit/credit bank shows a 25.00 purchase, then its reversal as Money Out = -25.00. The rule `spent = abs(out) - abs(in)` turns the reversal into another +25.00 of spending, so the month shows 50.00. No listed test has a negative cell in an out or in column, so the whole suite passes.",
+     "test": "AC2: rows `...,SHOP,25.00,` and `...,SHOP REVERSAL,-25.00,` under the out/in profile; the month total comes out 50.00."
+    },
+    {
+     "id": "A2-5",
+     "point": "P3",
+     "severity": "minor",
+     "why": "minor, not a blocker",
+     "scenario": "On a fresh clone `statements/` is git-ignored and absent. `python3 -m spending` passes it to load_transactions, which raises 'missing path'. P1 promises a message saying where to put the files, but A's message does not know that, and no listed CLI test runs with no arguments. B can print the raw error and still pass.",
+     "test": "Run `python3 -m spending` in a clean checkout with no statements/ folder and check that the output says where to put the downloads."
+    }
+   ]
+  },
+  "assumptions": {
+   "fromDebaters": [
+    {
+     "text": "The two banks and their columns are not named, so the program ships two example layouts in `banks.json`, picked by header row. For real banks the person will likely have to edit column names, date format and sign there.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Duplicates: identical rows (bank, account, date, amount, description) are counted as many times as they appear in the single file that has most of them. Two real identical purchases that only ever appear in separate files, e.g. from two accounts with no account column, count once.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Only money out is spending. Salary and refunds are not subtracted; the report notes how many money-in rows were left out. A rule with category `ignore` removes transfers between own accounts and card payments, which would otherwise be counted as spending.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Nothing is stored between runs. The person keeps all downloads in `statements/` (or names files or folders on the command line); removing a file removes its rows from the report.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "An unknown header or unreadable row stops the whole run with the file and line, rather than skipping it and showing totals that are too low.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "Sorting means editing `rules.csv` (`keyword,category`, case-insensitive substring of the description, first match wins) and running again. A starter file has a few examples; with no matching rules, everything is listed as Uncategorized and still counted in the month's Total.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "A command-line program in Python 3 with only the standard library, printing plain text to the terminal; run from the repository root as `python3 -m spending`.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "All amounts are in one currency. `statements/` is git-ignored so bank data is not committed, and the program sends nothing over the network.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      0
+     ]
+    },
+    {
+     "text": "The request names neither bank nor its columns. Two layouts are assumed (signed Amount; separate Debit/Credit) and kept in an editable banks.json; a file matching neither stops with an error instead of being guessed at.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "A repeat is the same bank, date, amount and description across files; the highest count within any single file is kept. Identical real purchases split across files or across two accounts at one bank would be merged.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Spending means money out. Money-in rows, including refunds, are left out and do not reduce a category.",
+     "tag": "risky",
+     "riskClass": "against-the-ask",
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Transfers between own accounts and card payments are not spending: the person lists their keywords under the reserved category ignore. Until then they show as Uncategorized.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "A command-line program in Python 3 using only the standard library, printing a plain text report.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Nothing is stored between runs and no file is modified; the person passes all the statements they want summarised each time.",
+     "tag": "safe",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Both banks use the same currency; no conversion is done.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    },
+    {
+     "text": "Categories are keyword matches on the description, held in an editable categories.json; the first matching category wins.",
+     "tag": "defaulted",
+     "riskClass": null,
+     "raisedBy": [
+      1
+     ]
+    }
+   ],
+   "refused": [],
+   "added": [
+    "[defaulted] was risky (against-the-ask): A repeat is the same bank, date, amount and description across files; the highest count within any single file is kept. Identical real purchases split across files or across two accounts at one bank would be merged.",
+    "[defaulted] was risky (against-the-ask): Duplicates: identical rows (bank, account, date, amount, description) are counted as many times as they appear in the single file that has most of them. Two real identical purchases that only ever appear in separate files, e.g. from two accounts with no account column, count once.",
+    "[defaulted] was risky (against-the-ask): Only money out is spending. Salary and refunds are not subtracted; the report notes how many money-in rows were left out. A rule with category `ignore` removes transfers between own accounts and card payments, which would otherwise be counted as spending.",
+    "[defaulted] was risky (against-the-ask): Spending means money out. Money-in rows, including refunds, are left out and do not reduce a category.",
+    "[defaulted] was risky (against-the-ask): The request names neither bank nor its columns. Two layouts are assumed (signed Amount; separate Debit/Credit) and kept in an editable banks.json; a file matching neither stops with an error instead of being guessed at.",
+    "[defaulted] was risky (against-the-ask): The two banks and their columns are not named, so the program ships two example layouts in `banks.json`, picked by header row. For real banks the person will likely have to edit column names, date format and sign there.",
+    "[defaulted] A command-line program in Python 3 using only the standard library, printing a plain text report.",
+    "[defaulted] A command-line program in Python 3 with only the standard library, printing plain text to the terminal; run from the repository root as `python3 -m spending`.",
+    "[safe] All amounts are in one currency. `statements/` is git-ignored so bank data is not committed, and the program sends nothing over the network.",
+    "[defaulted] Both banks use the same currency; no conversion is done.",
+    "[defaulted] Categories are keyword matches on the description, held in an editable categories.json; the first matching category wins.",
+    "[safe] Nothing is stored between runs and no file is modified; the person passes all the statements they want summarised each time.",
+    "[safe] Nothing is stored between runs. The person keeps all downloads in `statements/` (or names files or folders on the command line); removing a file removes its rows from the report.",
+    "[defaulted] Sorting means editing `rules.csv` (`keyword,category`, case-insensitive substring of the description, first match wins) and running again. A starter file has a few examples; with no matching rules, everything is listed as Uncategorized and still counted in the month's Total.",
+    "[defaulted] Transfers between own accounts and card payments are not spending: the person lists their keywords under the reserved category ignore. Until then they show as Uncategorized.",
+    "[defaulted] The debaters tied on Parts (D1, D2); the spec writer chose between their proposals.",
+    "[defaulted] The debaters tied on Seams (D1, D2); the spec writer chose between their proposals.",
+    "[defaulted] The debaters tied on Tests and risks (D1, D2); the spec writer chose between their proposals."
+   ],
+   "downgraded": [
+    "A repeat is the same bank, date, amount and description across files; the highest count within any single file is kept. Identical real purchases split across files or across two accounts at one bank would be merged.",
+    "Duplicates: identical rows (bank, account, date, amount, description) are counted as many times as they appear in the single file that has most of them. Two real identical purchases that only ever appear in separate files, e.g. from two accounts with no account column, count once.",
+    "Only money out is spending. Salary and refunds are not subtracted; the report notes how many money-in rows were left out. A rule with category `ignore` removes transfers between own accounts and card payments, which would otherwise be counted as spending.",
+    "Spending means money out. Money-in rows, including refunds, are left out and do not reduce a category.",
+    "The request names neither bank nor its columns. Two layouts are assumed (signed Amount; separate Debit/Credit) and kept in an editable banks.json; a file matching neither stops with an error instead of being guessed at.",
+    "The two banks and their columns are not named, so the program ships two example layouts in `banks.json`, picked by header row. For real banks the person will likely have to edit column names, date format and sign there."
+   ]
+  },
+  "checks": [
+   {
+    "id": "C1",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C2",
+    "ok": true,
+    "problems": [],
+    "advisory": false
+   },
+   {
+    "id": "C3",
+    "ok": true,
+    "problems": [],
+    "advisory": true
+   }
+  ],
+  "tokens": {
+   "total": 65313,
+   "steps": [
+    {
+     "step": "brainstorm",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 13764,
+     "ms": 151055
+    },
+    {
+     "step": "attack",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 15778,
+     "ms": 76339
+    },
+    {
+     "step": "defend",
+     "calls": 2,
+     "replayed": 0,
+     "tokens": 15875,
+     "ms": 90915
+    },
+    {
+     "step": "write",
+     "calls": 0,
+     "replayed": 0,
+     "tokens": 19896,
+     "ms": 0
+    }
+   ],
+   "estimate": {
+    "perDebater": 28916,
+    "writer": 20641,
+    "total": 78473,
+    "perExtraDebater": 33716
+   }
+  },
+  "calls": 7,
+  "replayedCalls": 0
+ }
+}

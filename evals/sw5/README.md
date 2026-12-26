@@ -47,7 +47,7 @@ node evals/sw5/estimate.ts [--scan]
 ## Fake (free)
 
 ```
-node evals/sw5/gate.ts --fake                     # about 2.5 minutes: 3 runs + kill/resume
+node evals/sw5/gate.ts --fake                     # seconds: 3 runs + kill/resume
 node evals/sw5/compare.ts --fake                  # 30 runs, roughly 10-15 minutes
 node evals/sw5/compare.ts --fake --tasks t3-percent --reps 1
 ```
@@ -67,7 +67,8 @@ node evals/sw5/gate.ts --real --yes-spend --install-gate   # also writes ~/.osa/
 
 Per run the gate checks: parallel parts were used, both parts built, combined without conflict, suite green, review passed, every
 continuity check in the step-14 hand-over CONTINUED, nobody stepped in (any question after the build started, or a run that did not finish).
-It stops at the first failed run. Then part A is killed during its turn 0, its one builder turn (the run's cancel signal; in `--real` 30 s after the turn starts),
+It stops at the first failed run, and then prints one `why:` line for every check that failed (the pipeline's own reason for not building in parts, what the
+reviewer's hand-over record says) and records the same in `problems`, `partsDecision` and `reviewSaid` of the report. Then part A is killed during its turn 0, its one builder turn (the run's cancel signal; in `--real` 30 s after the turn starts),
 the build is carried on, and part A must resume on exactly the slot that was cut off, with no completed slot of either part run again. This
 is read from each part's own turn ledger: OSA reopens a cut-off slot under a new turn index, so the check is by slot, not turn index. Pass = 3/3 and the kill/resume run.
 Only then is the record written, in the format `src/osa/parallel-gate.ts` reads. It goes to `--gate-out` (default
@@ -83,7 +84,7 @@ builder model). `--runs N` changes the run count (a record needs at least 3).
 
 ```
 node evals/sw5/compare.ts --real --yes-spend                  # 2 parts: 5 tasks x (3 sequential + 3 parallel) = 30 runs
-node evals/sw5/compare.ts --real --yes-spend --parts 3        # refused until build.parallel.maxParts allows 3 (plan decision 5)
+node evals/sw5/compare.ts --real --yes-spend --parts 3        # or 4; build.parallel.maxParts allows up to 5
 ```
 
 Report: `out/compare-<parts>p-<mode>-<time>.json` and `.md`. The ratio of a criterion is, per task, median(parallel) / median(sequential),
@@ -100,8 +101,14 @@ Only `--real --yes-spend`. Every build turn (builders, the review, a fix turn) i
 
 ```
 node --test evals/sw5/compare.test.ts evals/sw5/cli.test.ts    # seconds
-node --test evals/sw5/gate.test.ts                              # a few minutes: real pipeline, fake providers
-npx tsc -p evals/sw5/tsconfig.json                               # typecheck of the harness (npm run typecheck covers src/ only)
+node --test evals/sw5/gate.test.ts                              # about 20 seconds: real pipeline, fake providers
+node --test bench/lib/swarm-still-used.test.ts                  # seconds; also part of `npm test`
+npx tsc -p evals/sw5/tsconfig.json                               # typecheck of the harness (npm run typecheck covers src/, bench/ and what bench/ imports from here)
 ```
 
-`npm test` (`src/**/*.test.ts`) and the publish build (`tsconfig.build.json`, `src/**`) do not include `evals/`.
+`npm test` (`src/**` and `bench/**`) and the publish build (`tsconfig.build.json`, `src/**`) do not include `evals/`. So that a change of the
+pipeline cannot make this check fail unnoticed, `bench/lib/swarm-still-used.test.ts`, which is in `npm test`, builds the gate's fixture once in parts
+with fake providers. The kill/resume run is tested only here: run the tests above after a change to the build in parts.
+
+The fixed spec (`renderPhaseSpec` in `lib.ts`) must hold everything the pipeline asks of a spec before it builds in parts: today a `Files:` line per
+part and a `## Contract between parts` section.
