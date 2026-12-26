@@ -15,6 +15,7 @@ import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { hostname, uptime } from "node:os";
 import { InternalError, LockHeldError } from "../domain/errors.ts";
 import { osaDir, runLockPath } from "./paths.ts";
+import { beganAt, ownStart } from "./process-tree.ts";
 
 /** The contents of a held run lock. */
 export interface LockInfo {
@@ -25,6 +26,8 @@ export interface LockInfo {
   /** Which start of the computer the lock is from: Linux's own name for it, and how many seconds the computer had been running. Absent in older locks. */
   readonly bootId?: string;
   readonly uptime?: number;
+  /** When its process began ({@link ownStart}): the system gives the number of a process that is gone to a later one, on Windows within moments. Absent in older locks. */
+  readonly born?: string;
 }
 
 /** Linux names every start of the computer; null elsewhere. */
@@ -94,7 +97,7 @@ function parseLockInfo(raw: string): LockInfo | null {
       typeof d["host"] === "string" &&
       typeof d["acquiredAt"] === "string"
     ) {
-      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}) };
+      return { pid: d["pid"], runId: d["runId"], host: d["host"], acquiredAt: d["acquiredAt"], ...(typeof d["bootId"] === "string" ? { bootId: d["bootId"] } : {}), ...(typeof d["uptime"] === "number" ? { uptime: d["uptime"] } : {}), ...(typeof d["born"] === "string" ? { born: d["born"] } : {}) };
     }
     return null;
   } catch {
@@ -141,7 +144,8 @@ async function tryCreateLockFile(lockPath: string, info: LockInfo): Promise<"cre
  *    report "not found" and steal a lock held by a live process on the other host. Refuse without
  *    probing, and name both hosts so an operator can actually diagnose it.
  * 2. **Alive.** The usual case: the holder's pid answers the probe. When the lock is from another start of the computer that pid is another program's: then
- *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's).
+ *    the lock is held as long as somebody touches it, or when this computer was already running as it was made (so it is another computer's). The same pid can
+ *    also be a later program's within one start: then the lock is held as long as somebody touches it.
  * 3. **Indeterminate.** The probe failed for a reason that is neither "no such process" nor
  *    "exists but not yours" (see {@link processLivenessVerdict}). A failed probe is not evidence of
  *    death, so it must never license a reclaim.
@@ -191,6 +195,9 @@ export async function reclaimIfStaleOrThrow(lockPath: string, killFn: KillProbeF
     const otherStart = fromAnotherStart(parsed);
     const ranBefore = Date.parse(parsed.acquiredAt) > Date.now() - uptime() * 1000;
     if (liveness !== "dead" && otherStart && !ranBefore && (await staysSilent(lockPath, silentMs))) liveness = "dead";
+    // The number belongs to a later program now, and nobody touches the lock: its holder is gone. The silence is asked too, because in another container that
+    // shares this folder the number means another process.
+    if (liveness === "alive" && !otherStart && parsed.born !== undefined && (await beganAt(parsed.pid, parsed.born)) === false && (await staysSilent(lockPath, silentMs))) liveness = "dead";
     if (liveness === "alive") {
       throw new LockHeldError(
         `Run lock at ${lockPath} is held by pid ${parsed.pid} (acquired at ${parsed.acquiredAt}).` +
@@ -266,6 +273,7 @@ export async function acquireRunLock(repoDir: string, runId: string): Promise<Lo
  */
 export async function acquireLockAt(lockPath: string, runId: string): Promise<LockInfo> {
   const boot = currentBootId();
+  const born = await ownStart();
   const info: LockInfo = {
     pid: process.pid,
     runId,
@@ -273,6 +281,7 @@ export async function acquireLockAt(lockPath: string, runId: string): Promise<Lo
     acquiredAt: new Date().toISOString(),
     ...(boot !== null ? { bootId: boot } : {}),
     uptime: uptime(),
+    ...(born !== null ? { born } : {}),
   };
 
   if ((await tryCreateLockFile(lockPath, info)) === "created") {
