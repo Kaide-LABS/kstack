@@ -17,6 +17,8 @@ export type SuiteVerdict =
       readonly flakyTests: readonly string[];
       readonly entryId: string;
       readonly durationMs: number | null;
+      /** Running the failed tests alone gave no answer; the whole suite was run once more and passed. */
+      readonly wholeRerun?: true;
     }
   | {
       readonly kind: "not_passed";
@@ -31,6 +33,8 @@ export type SuiteVerdict =
       readonly newFailures?: readonly string[] | null;
       /** What the re-run of the failed tests did, or why it was skipped; null when no re-run was considered (a timeout, for example). */
       readonly rerunNote?: string | null;
+      /** Running the failed tests alone gave no answer, so the whole suite was run once more; `rerunNote` says how that ended. */
+      readonly wholeRerun?: true;
       /** Failed tests that passed when run again alone, when only some of them did. */
       readonly flakyTests?: readonly string[];
       /** A plain-language note about the run (for a GitHub Actions run: the failed jobs, or why the tests are unverified); null for a local run. */

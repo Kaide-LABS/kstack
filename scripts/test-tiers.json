@@ -1373,6 +1373,11 @@
       "seconds": 9.15,
       "reason": "measured"
     },
+    "src/osa/rerun-hang.test.ts": {
+      "tier": "slow",
+      "seconds": 11.96,
+      "reason": "measured"
+    },
     "src/osa/resume-safety.test.ts": {
       "tier": "fast",
       "seconds": 1.3,
