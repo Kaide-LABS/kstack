@@ -369,7 +369,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Carries on a run through the existing osa_build carry-on (imported, unchanged), in this process. A run started from the terminal has its plan record
  * from the pipeline; one from before that gets it made here from its own files, or is refused with what is missing. The carry-on's own checks all still run.
  */
-export async function defaultResume(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps = {}): Promise<number> {
+export async function defaultResume(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, given: OsaToolDeps = {}): Promise<number> {
+  // What the run says while it works, such as that the final check begins and how long it may take: this window shows nothing else until the end.
+  const toolDeps: OsaToolDeps = { ...given, pipeline: { say: (line) => void err.write(`${line}\n`), ...given.pipeline } };
   if (!UUID_RE.test(runId)) {
     err.write(`error: ${runId} is not a run id the carry-on can use.\n`);
     return 1;

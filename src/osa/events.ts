@@ -24,6 +24,7 @@ export const OSA_EVENT_NAMES = [
   "red_team_done",
   "lateral_arch_done",
   "application_check",
+  "application_check_started",
   "feature_state",
   "seats_resolved",
   "review_independence",

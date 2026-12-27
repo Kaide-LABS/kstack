@@ -97,7 +97,8 @@ import type { ResolvedTrimmer } from "../trim/resolve.ts";
 import { briefOf, runResearchStage } from "../research/stage.ts";
 import { chooseLateralProvider, renderAlternatives, runLateralArchitectureAgent } from "../agents/lateral-architecture.ts";
 import { runImplicationAgent } from "../agents/implication.ts";
-import { applicationNotes, chooseApplicationProvider, runApplicationAgent, writeApplicationReport } from "../agents/application.ts";
+import { dropCheck, keepCheck, passedCheck } from "../agents/application-record.ts";
+import { applicationNotes, chooseApplicationProvider, collectCriteria, runApplicationAgent, writeApplicationReport } from "../agents/application.ts";
 import type { ApplicationVerdict, Sandbox } from "../agents/application.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
@@ -2684,6 +2685,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   };
 
   let driven: Awaited<ReturnType<typeof runDrive>>;
+  // A builder is about to change the project: what an earlier check found does not count any more, nor does anything a builder writes there.
+  if (buildResume?.kind !== "finished") await dropCheck(opts.repoDir, runId);
   try {
     driven =
       buildResume?.kind === "finished"
@@ -2733,10 +2736,18 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const canExecute = deps.canExecute ?? defaultCanExecute;
     const provider = chooseApplicationProvider(config.agents, config.providers.pair, canExecute);
     void measurements.startStage("application");
-    application = await runApplicationAgent({
+    const specMarkdown = await readFile(specAbs, "utf8");
+    // Carried on after the last builder and after the check itself: its result is there, and nothing has changed.
+    const earlier = buildResume?.kind === "finished" ? await passedCheck(opts.repoDir, runId, collectCriteria(outcome.prd, specMarkdown)) : null;
+    if (earlier === null) await dropCheck(opts.repoDir, runId);
+    else await events.emit("application_check", { provider, criteria: earlier.results.length, met: earlier.results.length, unmet: 0, downgraded: [], passed: true, couldNotRun: null, from_earlier_session: true });
+    application = earlier ?? await runApplicationAgent({
       repoDir: opts.repoDir,
       prd: outcome.prd,
-      specMarkdown: await readFile(specAbs, "utf8"),
+      specMarkdown,
+      ...(deps.say !== undefined ? { say: deps.say } : {}),
+      // Only a saving: a check that cannot be kept is made again after a cut-off.
+      onReport: (criteria, report) => keepCheck(opts.repoDir, runId, criteria, report).catch(() => undefined),
       prdPath,
       specPath: carried.spec.specPath,
       contextPath: carried.spec.contextPath,
@@ -2789,7 +2800,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const summaryPath = await writeRunSummary(opts.repoDir, runId, {
     prd: outcome.prd,
     outcome: completed ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? (driven.problems.flatMap((p) => aboutOwnWork("stop", p) ?? [])[0] ?? plainStop(driven.problems, driven.exitCode, driven.stopReason)) : applicationFailed ? "The finished project did not pass the final check against the requirements." : finalCheckNotRun,
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? (driven.problems.flatMap((p) => aboutOwnWork("stop", p) ?? [])[0] ?? plainStop(driven.problems, driven.exitCode, driven.stopReason)) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check against the requirements.") : finalCheckNotRun,
     stages: stageNotes,
     testLines,
     ...(tests !== undefined ? { tests } : {}),
@@ -2824,7 +2835,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // A deliberate pause is not an outcome: recording it as "stopped" would put a planned stop into the project and global memory as a failure.
   if (driven.pausedAfterPhase === null) await recordMemory({
     outcome: driven.ok && !applicationFailed && finalCheckNotRun === null ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? "The finished project did not pass the final check." : finalCheckNotRun,
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check.") : finalCheckNotRun,
     application,
   });
 
@@ -2854,9 +2865,16 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     ...(tests !== undefined ? { tests } : {}),
     summary_path: summaryPath,
     warnings,
-    problems: !driven.ok ? driven.problems : applicationFailed ? applicationNotes(application as ApplicationVerdict) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
+    problems: !driven.ok ? driven.problems : applicationFailed ? (application?.couldNotRun != null ? [checkGotNoAnswer(application.couldNotRun)] : applicationNotes(application as ApplicationVerdict)) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
   };
 }
+
+/** Why a run whose final check gave no result is not finished. The project was not found wanting: nobody looked. */
+const checkGotNoAnswer = (why: string): string =>
+  `The build is finished and kept, but the final check, trying the project against what you asked for, could not be carried out (${why.replace(/[.\s]+$/, "")}). So nobody has checked it, and KStack does not call it finished. Carrying the run on makes only this check again. With a longer providers.textTimeoutMs in osa.config.json the check gets more time.`;
+/** Whether carrying a run on makes only its final check: the token cap or an AI tool that gave no answer left it open. */
+export const finalCheckOpen = (report: Partial<OsaRunReport> | null): boolean =>
+  report?.stage === "verify" && (report.exit_code === ExitCode.RUN_HALTED || report.agents?.application?.could_not_run != null);
 
 /** First bullet of a summary's "What was built" section, trimmed, for one-line phase recaps. Pure. */
 export function firstBullet(summary: string): string {
@@ -2972,6 +2990,7 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
   if (state !== "failed") return null;
   if (report.stage === "build") return `harnessify resume ${report.run_id}`;
   if ((report.stage === "verify" || report.stage === "spec") && report.exit_code === ExitCode.RUN_HALTED) return `raise or remove providers.maxRunTokens, then: harnessify resume ${report.run_id}`;
+  if (finalCheckOpen(report)) return `harnessify resume ${report.run_id} (makes only the final check again)`;
   if (report.stage === "verify") return `read ${report.summary_path ?? "the run summary"}; the build is finished and kept, only the final check failed`;
   return "run harnessify again; this stage left nothing to carry on from";
 }

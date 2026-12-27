@@ -293,6 +293,10 @@ export class RunFollower {
       case "turn_retried":
         await say(`A ${d["role"] === "reviewer" ? "reviewer" : "builder"} turn is tried again (${inline(String(d["reason"]))}).`);
         return;
+      case "application_check_started":
+        await this.moveTo(STAGE.final);
+        await say(inline(String(d["to_person"])));
+        return;
       case "application_check":
         await this.moveTo(STAGE.final);
         return;

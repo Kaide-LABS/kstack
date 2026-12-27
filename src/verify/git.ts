@@ -1003,3 +1003,10 @@ export async function outsideChanges(repoDir: string, before: OutsideState | nul
   const files = [...new Set([...before.files.keys(), ...now.files.keys()])].filter((p) => before.files.get(p) !== now.files.get(p) && !committed.includes(p)).sort();
   return { files, committed };
 }
+
+/** Every file of the project as HEAD holds it: its path from the project's folder, and its mode and content id. */
+export async function committedFiles(repoDir: string): Promise<{ readonly path: string; readonly id: string }[]> {
+  const listed = await gitReadOnly(repoDir, ["ls-tree", "-r", "-z", "HEAD", "--", "."]);
+  if (listed.exitCode !== 0) throw new InternalError(`git ls-tree failed in ${repoDir}: ${listed.stderr.trim()}`, { repoDir, stderr: listed.stderr });
+  return listed.stdout.split("\0").filter((l) => l !== "").map((l) => ({ id: l.slice(0, l.indexOf("\t")), path: l.slice(l.indexOf("\t") + 1) }));
+}

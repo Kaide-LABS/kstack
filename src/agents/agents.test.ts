@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { StageError } from "../domain/errors.ts";
+import { StageError, TurnTimeoutError } from "../domain/errors.ts";
 import { OsaConfig, defaultOsaConfig } from "../domain/osa-config.ts";
 import type { RawInvocationResult } from "../domain/run.ts";
 import { MemoryEventSink } from "../osa/events.ts";
@@ -15,6 +15,7 @@ import { makeTextCall } from "../dispatch/text-call.ts";
 import { AGENT_SPECS } from "./spec.ts";
 import { afterApproval } from "../util/exec.ts";
 import { ApplicationReportSchema, applicationNotes, buildApplicationPrompt, chooseApplicationProvider, collectCriteria, createSandbox, evaluateEvidence, runApplicationAgent, writeApplicationReport } from "./application.ts";
+import { keepCheck, passedCheck } from "./application-record.ts";
 import { ImplicationReportSchema, applyImplications, buildImplicationPrompt, runImplicationAgent } from "./implication.ts";
 import { LateralReportSchema, chooseLateralProvider, extractPlannedArchitecture, renderAlternatives, runLateralArchitectureAgent } from "./lateral-architecture.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -260,6 +261,60 @@ test("application agent: a provider that cannot answer FAILS the check (could no
   assert.equal(cleaned, 1);
   assert.equal(events.events.find((x) => x.event === "application_check")?.data["couldNotRun"], v.couldNotRun);
   assert.match(applicationNotes(v)[0] ?? "", /could NOT be carried out/);
+});
+
+test("application agent: a call that runs into its limit is told to the person, tried once more with that said, and both times the AI knows its time", async () => {
+  const repoDir = await tempGitRepo();
+  const reply = JSON.stringify({ criteria: collectCriteria(samplePrd(), "").map((c) => ({ id: c.id, status: "met", summary: "ok", evidence: ev() })) });
+  const run = async (replies: readonly (string | Error)[]) => {
+    const events = new MemoryEventSink();
+    const said: string[] = [];
+    const s = scriptedTextCall(replies);
+    const v = await runApplicationAgent({ repoDir, prd: samplePrd(), specMarkdown: "", prdPath: "p", specPath: "s", contextPath: "c", provider: "claude-code", textCall: s.call, events, timeoutMs: 900_000, say: (l) => said.push(l), sandboxFactory: () => Promise.resolve({ dir: "/x", cleanup: () => Promise.resolve() }) });
+    assert.deepEqual(events.events.filter((e) => e.event === "application_check_started").map((e) => e.data["to_person"]), said);
+    return { v, said, s };
+  };
+  const slow = await run([new TurnTimeoutError("claude-code turn timed out"), reply]);
+  assert.equal(slow.v.passed, true);
+  assert.match(slow.said[0] ?? "", /claude-code now tries the finished project against the \d+ things it has to do\. This can take up to 15 minutes\./);
+  assert.match(slow.said[1] ?? "", /gave no answer within 15 minutes\. KStack tries it once more, for up to 15 minutes\. What was built is kept/);
+  assert.match(slow.s.requests[0]?.req.prompt ?? "", /You are stopped 15 minutes after the start.*Have it finished after 11 minutes/);
+  assert.match(slow.s.requests[1]?.req.prompt ?? "", /you were stopped after 15 minutes\. Be much quicker now/);
+  assert.match(applicationNotes(slow.v)[0] ?? "", /The first try got no answer within 15 minutes; this is what the second one/);
+  // Twice without an answer is never a pass, and says so in words of every day.
+  const never = await run([new TurnTimeoutError("claude-code turn timed out")]);
+  assert.equal(never.v.passed, false);
+  assert.equal(never.v.couldNotRun, "claude-code gave no answer within 15 minutes, twice");
+  assert.equal(never.s.requests.length, 2);
+  // An ordinary check says one line, and nothing of a second try.
+  const usual = await run([reply]);
+  assert.equal(usual.said.length, 1);
+  assert.doesNotMatch(applicationNotes(usual.v).join(" "), /first try/);
+});
+
+test("a kept check counts only when it passed, for the same files and the same requirements", async () => {
+  const repoDir = await tempGitRepo();
+  const criteria = collectCriteria(samplePrd(), "");
+  const report = ApplicationReportSchema.parse({ criteria: criteria.map((c) => ({ id: c.id, status: "met", summary: "ok", evidence: ev() })) });
+  const commit = async (rel: string): Promise<void> => {
+    await writeFile(`${repoDir}/${rel}`, `${rel}\n`);
+    execFileSync("git", ["add", "-A", "--", rel], { cwd: repoDir });
+    execFileSync("git", ["commit", "-qm", rel], { cwd: repoDir });
+  };
+  assert.equal(await passedCheck(repoDir, "r1", criteria), null, "nothing kept");
+  await keepCheck(repoDir, "r1", criteria, report);
+  const kept = await passedCheck(repoDir, "r1", criteria);
+  assert.equal(kept?.passed, true);
+  assert.match(applicationNotes(kept as NonNullable<typeof kept>)[0] ?? "", /checked before the build was cut off/);
+  // KStack's own marker after the build is no change of the project.
+  await commit("BUILD_COMPLETE.md");
+  assert.notEqual(await passedCheck(repoDir, "r1", criteria), null);
+  assert.equal(await passedCheck(repoDir, "r1", [...criteria, { id: "S1", text: "one more", source: "spec" }]), null, "another requirement");
+  assert.equal(await passedCheck(repoDir, "r2", criteria), null, "another run");
+  await commit("changed.txt");
+  assert.equal(await passedCheck(repoDir, "r1", criteria), null, "a file changed");
+  await keepCheck(repoDir, "r1", criteria, { ...report, criteria: report.criteria.map((c, i) => (i === 0 ? { ...c, evidence: [] } : c)) });
+  assert.equal(await passedCheck(repoDir, "r1", criteria), null, "'met' without evidence is no pass here either");
 });
 
 test("application agent: a sandbox that cannot be deleted (EPERM on a folder the Codex sandbox user created) is logged and left behind, and the verdict still comes back", async () => {

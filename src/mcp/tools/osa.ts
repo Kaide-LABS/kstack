@@ -24,7 +24,7 @@ import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "../../osa/pipelin
 import { capRefusal, readSavedTotals, savedReplyTokens } from "../../osa/token-totals.ts";
 import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-store.ts";
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
-import { SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
+import { finalCheckOpen, SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
 import { ChosenRoles, hasChoice, readChosenRoles } from "../../osa/chosen-roles.ts";
 import { sameBuildSeats, seatKey } from "../../osa/seats.ts";
@@ -1178,7 +1178,7 @@ async function erroredResumableBuild(repoDir: string, runId: string): Promise<{ 
   if (result === null) return null;
   const report = result.report as Partial<OsaRunReport> | null;
   const lastFinished = await lastFinishedPhase(repoDir, runId);
-  const finalCheckNotRun = report?.stage === "verify" && report.exit_code === ExitCode.RUN_HALTED;
+  const finalCheckNotRun = finalCheckOpen(report);
   const verdict = classifyErroredBuild({ cancelled: result.cancelled, reportOk: report?.ok ?? null, stage: report?.stage ?? null, finalState: report?.build?.final_state ?? null, thrownError: result.report === null && result.error !== null, buildStarted: (await readEventNames(repoDir, runId)).includes("build_started"), lastFinishedPhase: lastFinished, resumeRefused: (await readEventNames(repoDir, runId)).at(-1) === "build_resume_refused", finalCheckNotRun });
   if (!verdict.resumable) return null;
   const record = await readJson(specGateRecordPath(repoDir, runId), SpecGateRecord);

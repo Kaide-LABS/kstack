@@ -10,14 +10,14 @@ import { test } from "node:test";
 import { runHarnessify } from "../cli/harnessify/index.ts";
 import type { HarnessifyDeps } from "../cli/harnessify/index.ts";
 import { defaultResume, runForeground } from "../cli/harnessify/control.ts";
-import { ExitCode } from "../domain/errors.ts";
+import { ExitCode, TurnTimeoutError } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { runCancelScope } from "../util/exec.ts";
 import type { runProcess } from "../util/exec.ts";
 import { FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { FakeWorld, fakeSuite, gate, healthyPreflight, opts } from "./legacy-world.test.ts";
-import { renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
+import { finalCheckOpen, renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "./pipeline.ts";
 import { tokenTotalsPath } from "./token-totals.ts";
 
@@ -170,6 +170,42 @@ test("a cap reached by the last turn: the run is not ok, says the check did not 
   assert.equal(w.log.length, turns, "no turn was run again");
   const after = (await saved(repo)).total;
   assert.ok(after - usedBefore < 100_000, `turns recorded before the stop are not counted again (${String(after - usedBefore)})`);
+});
+
+test("a final check that gets no answer: the run is not finished, says so, and carrying it on makes only that check; a check that passed before a cut-off is not made again", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const m = model();
+  const c = config(null, { application: true });
+  let slow = true;
+  const said: string[] = [];
+  const call: TextCall = async (provider, req, purpose) => {
+    const res = await m.call(provider, req, purpose);
+    return slow && purpose === "application" ? { ...res, outcome: { ok: false, text: null, failure: new TurnTimeoutError("turn timed out") } } : res;
+  };
+  const checks = (): number => m.purposes.filter((p) => p === "application").length;
+  const first = await session(opts(repo), deps(w, c, call, { say: (l) => said.push(l) }));
+  assert.equal(first.exit, ExitCode.APPLICATION_CHECK_FAILED);
+  assert.equal(first.report?.build?.ok, true);
+  assert.equal(checks(), 2);
+  assert.match(first.report?.problems[0] ?? "", /The build is finished and kept, but the final check, .*could not be carried out \(\S+ gave no answer within 15 minutes, twice\)\. So nobody has checked it/);
+  assert.equal(finalCheckOpen(first.report), true, "it can be carried on");
+  assert.equal(said.filter((l) => /tries the finished project|tries it once more/.test(l)).length, 2);
+  const summary = await readFile(join(repo, first.report?.summary_path ?? ""), "utf8");
+  assert.match(summary, /## It did not finish\nThe build is finished and kept, but the final check/);
+  assert.doesNotMatch(summary, /did not pass the final check/);
+
+  slow = false;
+  const turns = w.log.length;
+  const again = await session(opts(repo, RESUME), deps(w, c, call));
+  assert.equal(again.ok, true, again.text);
+  assert.equal(checks(), 3);
+  assert.equal(w.log.length, turns, "no builder worked again");
+
+  // As if KStack had been killed between the check and the summary.
+  const cut = await session(opts(repo, RESUME), deps(w, c, call));
+  assert.equal(cut.ok, true, cut.text);
+  assert.equal(cut.report?.agents?.application?.passed, true);
+  assert.equal(checks(), 3, "the same check of the same files is not paid for again");
 });
 
 test("a cap reached in the middle of a build stops it; the resumed build adds only what it runs", { timeout: 360_000 }, async () => {

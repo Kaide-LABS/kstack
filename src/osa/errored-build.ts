@@ -41,7 +41,7 @@ export interface ErroredBuildFacts {
    * because commits of a cut-off turn need a person's acceptance). Nothing was changed, so the build is exactly as resumable as before.
    */
   readonly resumeRefused?: boolean;
-  /** The build finished but the token cap stopped the final application check (report stage "verify", exit RUN_HALTED). Carrying on runs that check. */
+  /** The build finished but its final check gave no result: the token cap stopped it, or the AI tool gave no answer (`finalCheckOpen`, pipeline.ts). Carrying on runs that check. */
   readonly finalCheckNotRun?: boolean;
 }
 

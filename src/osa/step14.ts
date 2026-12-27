@@ -15,7 +15,9 @@
 //   (2) `phase-N-summary.md`  -- a plain-language note for the user: what was built, what was decided,
 //       what is uncertain. Written in layman terms, never trimmed engineering text.
 
-import { isCredentialWarning } from "./plain-warnings.ts";
+import { isCredentialWarning, isOwnReview, saidOnce } from "./plain-warnings.ts";
+import { aboutOwnWork, INTERNAL_MARK } from "./for-a-person.ts";
+import { wordingLimit } from "./plain-choices.ts";
 import { NO_QUESTIONS } from "./prompt-rules.ts";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
@@ -183,8 +185,8 @@ export interface RecordedFacts {
 export function reviewLine(result: RunResult): string {
   const ran = result.turns.some((t) => t.archetype === "reviewer" && t.status === "completed");
   if (!ran) return "Review: the reviewer did not run for this stage, so nothing was reviewed.";
-  const tests = result.tests;
-  return tests !== undefined && tests.state === "not_passed" ? "Review: a different AI reviewed this stage and was told the tests did not pass." : "Review: a different AI reviewed this stage.";
+  const who = result.warnings.some(isOwnReview) ? "the same AI model that wrote it" : "a different AI";
+  return `Review: ${who} reviewed this stage${result.tests?.state === "not_passed" ? " and was told the tests did not pass" : ""}.`;
 }
 
 /** The facts OSA recorded for a stage. Pure. */
@@ -291,6 +293,9 @@ function plainOr(text: string, fallback: string): string {
   return looksTechnical(text) ? fallback : text;
 }
 
+/** A warning with a commit number or an internal mark in it is counted, not shown; the summary has it under "For engineers". Not so what is about the person's own files. */
+const forEngineers = (w: string): boolean => looksTechnical(w) || (INTERNAL_MARK.test(w) && aboutOwnWork("note", w) === null);
+
 /** The deterministic fallback summary (used when the model call fails or ignores the format). Never carries raw technical text. Pure. */
 export function deterministicSummary(f: PhaseFacts, recorded?: RecordedFacts): string {
   const work = f.work.map((w) => plainOr(w.workDone, "")).filter((w) => w !== "");
@@ -302,10 +307,10 @@ export function deterministicSummary(f: PhaseFacts, recorded?: RecordedFacts): s
   // Plain problems ("continuity failed twice") are shown as written; technical ones (paths, JSON errors, hashes) are only COUNTED here.
   const plainProblems = f.problems.filter((p) => !looksTechnical(p));
   for (const p of plainProblems) uncertain.push(`- ${p}`);
-  const technical = f.problems.length - plainProblems.length + f.warnings.filter((w) => looksTechnical(w)).length + (f.haltMessage !== null && halt === "" ? 1 : 0);
+  const technical = f.problems.length - plainProblems.length + f.warnings.filter(forEngineers).length + (f.haltMessage !== null && halt === "" ? 1 : 0);
   if (technical > 0) uncertain.push(`- ${String(technical)} technical problem(s) were recorded; the detail is under "For engineers" at the end of the summary.`);
   for (const q of f.openQuestions) uncertain.push(looksTechnical(q) ? '- An open question was recorded (see "For engineers").' : `- Open question: ${q}`);
-  for (const w of f.warnings) if (!looksTechnical(w)) uncertain.push(`- Note: ${w}`);
+  for (const w of saidOnce(f.warnings.filter((w) => !forEngineers(w)).map((w) => (isOwnReview(w) ? `phase ${String(f.phase)}: ${w}` : w)))) uncertain.push(`- Note: ${w}`);
   if (recorded !== undefined) {
     if (recorded.testsLine !== null && !/^Tests: passed/.test(recorded.testsLine)) uncertain.push(`- ${recorded.testsLine.replace(/ at [0-9a-f]{12}\b/, "")}`);
     if (!recorded.reviewRan) uncertain.push("- The reviewer did not run for this stage, so nobody reviewed it.");
@@ -424,7 +429,7 @@ export async function runStep14(input: Step14Input): Promise<Step14Result> {
     {
       prompt: buildSummaryPrompt(facts, input.prd.tldr, recorded),
       cwd: input.repoDir,
-      timeoutMs: input.config.providers.textTimeoutMs,
+      timeoutMs: wordingLimit(input.config.providers.textTimeoutMs),
       tier: "high-volume-low-effort",
       webSearch: false,
       modelOverride: plannerSeatOf(input.config).model,

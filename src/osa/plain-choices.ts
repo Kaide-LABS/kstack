@@ -36,6 +36,10 @@ export function parsePlainChoices(text: string): string[] {
     .slice(0, MAX_PLAIN_CHOICES);
 }
 
+/** A call that only puts something into plain words has an answer ready without it, so it never holds a build up for longer than this. */
+const WORDING_LIMIT_MS = 300_000;
+export const wordingLimit = (configuredMs: number): number => Math.min(configuredMs, WORDING_LIMIT_MS);
+
 /** The result of {@link plainChoices}. */
 export interface PlainChoices {
   readonly bullets: readonly string[];
@@ -55,7 +59,7 @@ export async function plainChoices(input: {
   if (input.decisions.length === 0) return { bullets: [], rewritten: true };
   const call = await input.textCall(
     input.provider,
-    { prompt: buildPlainChoicesPrompt(input.decisions), cwd: input.cwd, timeoutMs: input.timeoutMs, tier: "high-volume-low-effort", webSearch: false, modelOverride: input.modelOverride ?? null },
+    { prompt: buildPlainChoicesPrompt(input.decisions), cwd: input.cwd, timeoutMs: wordingLimit(input.timeoutMs), tier: "high-volume-low-effort", webSearch: false, modelOverride: input.modelOverride ?? null },
     "plain-choices",
   );
   if (!call.outcome.ok || call.outcome.text === null) return { bullets: [], rewritten: false };
