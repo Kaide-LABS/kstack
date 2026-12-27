@@ -449,6 +449,8 @@ const MAX_NO_PROGRESS_PIDS = 10;
 const SIGKILL_GRACE_MS = 5000;
 /** How long stopping a child waits for the list of processes (normally some milliseconds). */
 const KILL_LIST_WAIT_MS = 1500;
+/** How long the pipes of a child whose tree was killed may take to close. */
+const KILL_DRAIN_MS = 1000;
 
 interface AccumState {
   readonly bytes: number;
@@ -692,9 +694,21 @@ function spawnOnce(
     });
     let aborted = false;
     let sure = true;
+    let drainTimer: NodeJS.Timeout | undefined;
     const terminateTree = (): void => {
       if (o.killTree === true) {
-        void killTreeAndWait(child, led, childClosed).catch(() => undefined);
+        void killLinkedTree(child, led, childClosed)
+          .catch(() => undefined)
+          .then(() => {
+            if (settled) return;
+            // Something that was not reached still holds the pipes: the caller must not wait for it.
+            drainTimer = setTimeout(() => {
+              child.stdout?.destroy();
+              child.stderr?.destroy();
+              sure = false;
+              settle(null, null);
+            }, KILL_DRAIN_MS);
+          });
         return;
       }
       killProcessTree(child, group ? led : null, () => (sure = false));
@@ -741,6 +755,7 @@ function spawnOnce(
       led.leave();
       dismissGuard();
       clearTimeout(killTimer);
+      clearTimeout(drainTimer);
       cancelSignal?.removeEventListener("abort", onAbort);
       if (sigkillTimer !== null) {
         clearTimeout(sigkillTimer);
@@ -928,6 +943,37 @@ async function killTreeAndWait(child: ChildProcess, group: LedGroup, closed: Pro
   clearTimeout(graceTimer);
   // Also when the child has ended: something it started may have ignored the SIGTERM.
   signalGroup("SIGKILL");
+}
+
+/**
+ * {@link killTreeAndWait}, and also what left the child's process group (a server that a test starts detached): it is read from the process table while it is
+ * still linked to the child. Windows ends the tree by these links anyway. Between the two signals each of them is looked after: one that has ended is not
+ * signalled again, because its number may be another program's by then.
+ */
+async function killLinkedTree(child: ChildProcess, group: LedGroup, closed: Promise<void>): Promise<void> {
+  const root = child.pid;
+  if (process.platform === "win32" || root === undefined || hasEnded(child)) return killTreeAndWait(child, group, closed);
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), KILL_LIST_WAIT_MS);
+  });
+  const table = await Promise.race([outsideCancelScope(listProcessTable), late]).catch(() => null);
+  clearTimeout(timer);
+  const linked = new Set(table !== null && "rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []);
+  const signalLinked = (sig: NodeJS.Signals | 0): void => {
+    for (const pid of linked) {
+      try {
+        process.kill(pid, sig);
+      } catch {
+        linked.delete(pid);
+      }
+    }
+  };
+  const stopped = killTreeAndWait(child, group, closed);
+  signalLinked("SIGTERM");
+  const look = setInterval(() => signalLinked(0), GROUP_LOOK_MS);
+  await stopped.finally(() => clearInterval(look));
+  signalLinked("SIGKILL");
 }
 
 /** The probes' own remarks for a stop message: at most {@link MAX_PROBE_NOTES}, never throwing. */
