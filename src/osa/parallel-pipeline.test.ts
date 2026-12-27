@@ -473,6 +473,7 @@ for (const [label, gateRecord, gateText, reason] of [
     assert.ok(decided.length >= 1);
     assert.ok(decided.every((e) => e.data["parallel"] === false));
     // The chat says it while the phase is built.
+    assert.equal(warnings[0], decided[0]?.data["to_person"], "the end of the run says it in the same words as the chat did");
     assert.match(String(decided[0]?.data["to_person"]), /^Phase \d+ is built one part after the other, not two parts at the same time/);
     const said = String(decided[0]?.data["to_person"]);
     assert.ok(said.includes(reason.replace("the parallel-parts gate record", "the record of the safety check for two builders").replace("the parallel-parts gate", "the safety check for two builders")), said);

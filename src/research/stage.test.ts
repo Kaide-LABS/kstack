@@ -84,6 +84,15 @@ test("full stage: outline/fields, one agent per item, academic + prior art, docs
   assert.equal(execFileSync("git", ["ls-files", "runs/33333333-3333-4333-8333-333333333333/research/report.md"], { cwd: repoDir }).toString().trim(), "runs/33333333-3333-4333-8333-333333333333/research/report.md");
 });
 
+test("every topic fails for one reason, such as a usage limit: the message names it, once", async () => {
+  const model = fakeModel();
+  const limited: typeof model = { ...model, call: async (provider, req, purpose) => (purpose.startsWith("research:") ? { provider, durationMs: 1, outcome: { ok: false, text: null, failure: new StageError(`${provider}: The usage limit was reached.`) } } : model.call(provider, req, purpose)) };
+  await assert.rejects(run(limited, defaultOsaConfig()), (e: unknown) => {
+    assert.match((e as Error).message, /^Every research item failed \([^)]*\); there is nothing to build a spec from\. The reason: \S+: The usage limit was reached\.$/);
+    return true;
+  });
+});
+
 test("spec phase FAILS when there are no documentation sources (WS3.5)", async () => {
   const model = fakeModel({ docsType: "article" });
   // Every docs item then fails its own official-docs rule and is reported as not researched...

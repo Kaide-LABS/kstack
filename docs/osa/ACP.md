@@ -233,7 +233,8 @@ The other rules are unchanged: the reviewer's independence (roles you name are u
   files as diffs beside it.
 - Stop: ends the AI processes and what they started, also when the app no longer reads what KStack writes. When KStack cannot be sure that everything has ended, it says so instead of "stopped". It normally takes a second or two; KStack waits 10 seconds at most. The run is kept: reply `continue`. That also holds right
   after your approval, before the first builder has started: the build then begins from the spec you approved, and the plan, research and spec are not paid for again. If KStack had not yet recorded your
-  approval, it shows the same spec and asks for `approve` once more. A build with risky assumptions asks for `continue with risks`.
+  approval, it shows the same spec and asks for `approve` once more. A build whose plan has risky assumptions needs `continue with risks`, and the chat
+  says so at once.
 - A stop that `continue` would only run into again: the last message says so and names what helps instead, a step to do first or a new request. Examples: a builder that failed for good, two builders whose work conflicts, AI tools changed in the settings.
 - Closing the app during a build: the AI processes are stopped and the run is kept. Open the thread again and reply `continue`.
 - A spec waiting for approval survives a restart, also of the computer. In rare cases (another program got the process number KStack had) the first reply then takes up to a minute longer.

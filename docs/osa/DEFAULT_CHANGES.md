@@ -1031,3 +1031,11 @@ While it builds, the chat says once why a phase is built one part after the othe
 - **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. A merge of two builders' work that is made but not yet recorded is not one of them: `continue` takes it up again. When the builders' work is not in the project, the message says that a new build does not begin with it. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
 - **Justification**: a reply that only runs into the same stop wastes time, and half a minute of silence looks like a fault.
 - **Opt-out**: none.
+
+## The "Fix later" list (2026-12-27)
+
+- **Secrets in the log.** Before: `api key: X` with a blank, `token => X`, `:=`, `password: string = "X"`, Markdown, table cells, lists, XML and passphrases without quotes were written as they are. New: they are hidden (`src/util/secret-shapes.ts`). A value without quotes must look made up: letters and digits, and not only everyday words. `design tokens: colors` and `token = tokens[i]` are no longer hidden. Global memory keeps its own rules.
+- **The final check.** Before: the AI was not told its time limit, nobody was told when the check began or got no answer, and a check without an answer ended the run for good. New: the AI is told the limit (`providers.textTimeoutMs`) and what to do with it; the chat, and the terminal at `harnessify resume`, say when the check begins and when it is tried again. A check without an answer still never counts as a pass, but the run can be carried on, and then only the check is made. A check that passed before a cut-off is not made again when no project file and no requirement has changed (`.osa/runs/<id>/application-check.json`).
+- **Calls that only choose words** (the note of a stage, the choices in plain words) are stopped after 5 minutes at most, or after `providers.textTimeoutMs` if that is shorter. Each has an answer ready without the AI.
+- **"Reviewing its own work"** is said about a phase built in parts only when the reviewer's model wrote a part too, not when only the AI tool is the same.
+- **Opt-out**: none.

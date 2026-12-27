@@ -320,7 +320,9 @@ export async function runResearchStage(input: ResearchStageInput): Promise<Resea
     await events.emit("research_reused", { items: reused.length, oldestAgeDays: Math.max(...reused.map((o) => o.reusedFrom?.ageDays ?? 0)), resultCharsEstimate });
   }
   if (done + resumed + reused.length === 0) {
-    throw new StageError(`Every research item failed (${failed.map((f) => f.slug).join(", ")}); there is nothing to build a spec from.`, { failed: failed.map((f) => f.slug) });
+    // A usage limit or a missing sign-in is the same for every item: the person has to read which it was.
+    const said = [...new Set(failed.flatMap((f) => f.problems.slice(0, 1)))].slice(0, 2).map((p) => p.slice(0, 300).replace(/[.\s]+$/, ""));
+    throw new StageError(`Every research item failed (${failed.map((f) => f.slug).join(", ")}); there is nothing to build a spec from.${said.length === 0 ? "" : ` The reason: ${said.join("; ")}.`}`, { failed: failed.map((f) => f.slug) });
   }
   for (const f of failed) warnings.push(`Research item "${f.slug}" could not be completed: ${f.problems.join(" ")}`);
   for (const o of outcomes) {

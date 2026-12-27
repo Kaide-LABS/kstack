@@ -2635,7 +2635,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       if (inParts) return stopInParts(phase, `Phase ${String(phase)} was built in parts, so it cannot go on one part at a time: ${decision.reason}`);
       if (!parallelReasonWarned) {
         parallelReasonWarned = true;
-        warnings.push(decision.toPerson ?? `Parallel parts were not used for phase ${String(phase)}: ${decision.reason}`);
+        warnings.push(oneAfterTheOther(phase, decision));
       }
       return sequentialDispatch(runConfig, phaseDeps);
     }
