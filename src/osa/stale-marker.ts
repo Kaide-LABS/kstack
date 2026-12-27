@@ -7,7 +7,7 @@
 
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
-import { blobContentAt, commitPaths, revParse } from "../verify/git.ts";
+import { blobContentAt, commitPaths, revParse, unstagePaths } from "../verify/git.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 
 export type StaleMarkerOutcome =
@@ -47,7 +47,7 @@ async function moveCommittedMarker(input: { readonly repoDir: string; readonly m
   try {
     onDisk = await readFile(abs, "utf8");
   } catch {
-    return { kind: "none" };
+    return finishCutOffMove(input, to, message);
   }
   const head = await revParse(input.repoDir, "HEAD");
   const committed = await blobContentAt(input.repoDir, head, input.markerRel);
@@ -59,6 +59,18 @@ async function moveCommittedMarker(input: { readonly repoDir: string; readonly m
   }
   await mkdir(dirname(repoRelToAbs(input.repoDir, to)), { recursive: true });
   await rename(abs, repoRelToAbs(input.repoDir, to));
+  await commitPaths(input.repoDir, message, [input.markerRel, to]);
+  return { kind: "archived", from: input.markerRel, to };
+}
+
+/** Commits a move that was killed between the move and its commit: the last commit still has the marker, and the new place holds the same text. */
+async function finishCutOffMove(input: { readonly repoDir: string; readonly markerRel: string }, to: string, message: string): Promise<StaleMarkerOutcome> {
+  const moved = await readFile(repoRelToAbs(input.repoDir, to), "utf8").catch(() => null);
+  if (moved === null) return { kind: "none" };
+  const committed = await blobContentAt(input.repoDir, "HEAD", input.markerRel);
+  if (committed === null || lf(committed) !== lf(moved)) return { kind: "none" };
+  // Part of the move may be staged already, and git adds no file that neither the folder nor its index has.
+  await unstagePaths(input.repoDir, [input.markerRel, to]);
   await commitPaths(input.repoDir, message, [input.markerRel, to]);
   return { kind: "archived", from: input.markerRel, to };
 }
