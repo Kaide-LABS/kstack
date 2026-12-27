@@ -39,7 +39,7 @@ import { nextPhaseSpecPath } from "../dispatch/artifacts.ts";
 import { runParts, type PartsRunPart, type PartsRunResult } from "../dispatch/parts-swarm.ts";
 import { noProgressEventData, noProgressNote } from "../dispatch/no-progress.ts";
 import { runCombinedReview } from "../dispatch/parts-review.ts";
-import type { RunDispatchDeps, RunResult, TurnAttemptSummary } from "../dispatch/run-loop.ts";
+import type { RunDispatchDeps, RunResult, TurnAttemptSummary, WriterModels } from "../dispatch/run-loop.ts";
 import { readTurnLedger, writeDurably } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry, type WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { currentRunCancelled, currentRunSignal, runProcess } from "../util/exec.ts";
@@ -94,7 +94,7 @@ export interface ParallelPhaseInput {
   /** Dispatch deps for the combined review, with the phase's suite gate. */
   readonly review: {
     readonly suiteGate: PhaseSuiteGate;
-    readonly dispatchDeps: Omit<RunDispatchDeps, "suiteGate" | "combineSeed" | "extraWriterProviders" | "turnResume">;
+    readonly dispatchDeps: Omit<RunDispatchDeps, "suiteGate" | "combineSeed" | "extraWriterProviders" | "extraWriterModels" | "turnResume">;
   };
   readonly events: EventSink;
 }
@@ -528,12 +528,12 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     const reviewDeps = handoverApplies
       ? { ...baseReviewDeps, ...(retryNote !== null ? { turnNote: retryNote } : {}), onHandover, ...(handoverFacts !== null ? { handover: { facts: handoverFacts } } : {}), ...(deps.handoverHooks !== undefined ? { handoverHooks: deps.handoverHooks } : {}) }
       : { ...baseReviewDeps, ...(retryNote !== null ? { turnNote: retryNote } : {}) };
-    const extraWriterProviders = await partWriterProviders(input.osaRunId, built, ids, partTurns);
+    const writers = await partWriters(input.osaRunId, built, ids, partTurns);
     let review: Awaited<ReturnType<typeof runCombinedReview>>;
     const reviewStartedAt = Date.now();
     try {
       review = await (deps.runCombinedReviewFn ?? runCombinedReview)(
-        { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders, attemptRunIds: attempt.runIds },
+        { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders: writers.providers, ...(writers.models !== null ? { extraWriterModels: writers.models } : {}), attemptRunIds: attempt.runIds },
         { suiteGate: reviewGate, dispatchDeps: reviewDeps },
       );
     } catch (error) {
@@ -720,19 +720,25 @@ export function partReviewersReviewFor(outcomes: readonly PartReviewOutcome[], p
 
 /**
  * The providers that wrote the parts: this run's builder turns, and every builder attempt each part's own ledger holds. A part built in an earlier
- * run has no turns in this one, and with one turn per part its writer would otherwise be missed. An unreadable ledger adds nothing.
+ * run has no turns in this one, and with one turn per part its writer would otherwise be missed. An unreadable ledger adds nothing. `models`: what they
+ * wrote with, or null when that is not known for every part.
  */
-async function partWriterProviders(osaRunId: string, built: PartsRunResult, ids: readonly PartsRunPart[], partTurns: readonly TurnAttemptSummary[]): Promise<ProviderId[]> {
+async function partWriters(osaRunId: string, built: PartsRunResult, ids: readonly PartsRunPart[], partTurns: readonly TurnAttemptSummary[]): Promise<{ readonly providers: ProviderId[]; readonly models: WriterModels | null }> {
   const writers = new Set<ProviderId>(partTurns.filter((t) => t.archetype === "executor").map((t) => t.provider));
+  const models: Partial<Record<ProviderId, (string | null)[]>> = {};
+  let known = true;
   for (const part of built.parts) {
-    if (part.worktreePath === null) continue;
     const phaseRunId = ids.find((p) => p.letter === part.letter)?.phaseRunId;
-    const ledger = await readTurnLedger(part.worktreePath, osaRunId).catch(() => null);
-    for (const entry of ledger?.entries ?? []) {
-      if (entry.phase_run_id === phaseRunId && entry.archetype === "executor") writers.add(entry.provider);
+    const ledger = part.worktreePath === null ? null : await readTurnLedger(part.worktreePath, osaRunId).catch(() => null);
+    const turns = (ledger?.entries ?? []).filter((e) => e.phase_run_id === phaseRunId && e.archetype === "executor");
+    if (turns.length === 0) known = false;
+    for (const entry of turns) {
+      writers.add(entry.provider);
+      if (entry.model === undefined) known = false;
+      else (models[entry.provider] ??= []).push(entry.model);
     }
   }
-  return [...writers];
+  return { providers: [...writers], models: known ? models : null };
 }
 
 type CombineOutcome = { readonly record: HandoffRecord } | { readonly stop: string };

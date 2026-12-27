@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import type { BabyPrd } from "../domain/intake.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import { aboutOwnWork, INTERNAL_MARK, testsSentence } from "./for-a-person.ts";
+import { isCredentialWarning, isOwnReview } from "./plain-warnings.ts";
 import { MAX_PLAIN_CHOICES } from "./plain-choices.ts";
 import { looksTechnical } from "./step14.ts";
 import type { HowToTry } from "./how-to-try.ts";
@@ -80,14 +81,28 @@ const RECORDED = /^(?:Tests|Review): /;
 const MAX_UNCERTAIN = 6;
 const MAX_BUILT_LINES = 4;
 
-/** What the notes of the stages call uncertain, without what is said above it already. */
-function uncertainOf(i: RunSummaryInput): string[] {
+/** The short or whole number of a commit: letters and digits, so that `1000000 rows` is none. */
+const COMMIT = String.raw`\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}\b`;
+/** `... at commit 1a2b3c4`, `(1a2b3c4)`: the sentence stands without it. */
+const COMMIT_AT = new RegExp(String.raw`,? (?:(?:at|in|on|as|with|since|after|from) )?(?:(?:the )?commit )?(?:\(|${"`"})?(?:commit )?${"`"}?${COMMIT}(?:\)|${"`"})*(?=[\s.,;:)]|$)`, "gi");
+/** A line of a stage's note as the person reads it, or null when it is a line of the log or still holds an internal mark: that is for an engineer. */
+function forPerson(line: string): string | null {
+  if (isCredentialWarning(line) || isOwnReview(line)) return null;
+  if (!INTERNAL_MARK.test(line) || aboutOwnWork("note", line.replace(/^Note: /, "")) !== null) return line;
+  const without = line.replace(COMMIT_AT, "");
+  // A plain number of seven digits is no mark.
+  return INTERNAL_MARK.test(without.replace(/\b\d{7,}\b/g, "")) ? null : without;
+}
+
+/** What the notes of the stages call uncertain, without what is said above it already; `raw`: the lines that are for an engineer. */
+function uncertainOf(i: RunSummaryInput): { readonly shown: string[]; readonly raw: string[] } {
   const said = new Set(i.warnings);
   const all = i.stages.flatMap((s) => (s.file === undefined ? [] : linesOf(sectionsOf(s.summary).get("What is uncertain")).map((line) => ({ phase: s.phase, line }))));
-  const open = all.filter(({ line }) => !NOTHING_UNCERTAIN.test(line) && !said.has(line.replace(/^Note: /, "")) && !RECORDED.test(line));
+  const raw = all.filter(({ line }) => forPerson(line) === null);
+  const open = all.flatMap(({ phase, line }) => (forPerson(line) === null ? [] : [{ phase, line: forPerson(line) as string }])).filter(({ line }) => !NOTHING_UNCERTAIN.test(line) && !said.has(line.replace(/^Note: /, "")) && !RECORDED.test(line));
   const out = open.slice(0, MAX_UNCERTAIN).map(({ phase, line }) => `- Stage ${String(phase)}: ${line}`);
   if (open.length > MAX_UNCERTAIN) out.push(`- ${String(open.length - MAX_UNCERTAIN)} more, in the notes of the stages named below.`);
-  return out;
+  return { shown: out, raw: raw.map(({ phase, line }) => `stage ${String(phase)}: ${line}`) };
 }
 
 function stageText(s: StageNote): string[] {
@@ -141,7 +156,8 @@ export function renderRunSummary(i: RunSummaryInput, choicesFile = "choices.md")
   const technicalOnly = (w: string): boolean => INTERNAL_MARK.test(w) && aboutOwnWork("note", w) === null;
   const plain = i.warnings.filter((w) => !technicalOnly(w));
   const internal = i.warnings.filter(technicalOnly);
-  const technical = [...internal, ...(i.testLines ?? []).filter((t) => INTERNAL_MARK.test(t.line)).map((t) => `stage ${String(t.phase)}: ${t.line}`), ...(i.technicalDetail ?? [])];
+  const uncertain = uncertainOf(i);
+  const technical = [...internal, ...uncertain.raw, ...(i.testLines ?? []).filter((t) => INTERNAL_MARK.test(t.line)).map((t) => `stage ${String(t.phase)}: ${t.line}`), ...(i.technicalDetail ?? [])];
   const L: string[] = [
     `# ${i.outcome === "finished" ? "What KStack built" : "What KStack got done before it stopped"}`,
     "",
@@ -156,9 +172,8 @@ export function renderRunSummary(i: RunSummaryInput, choicesFile = "choices.md")
     L.push("", "## It did not finish", i.stoppedBecause ?? "The run stopped before the project was complete.");
   }
   L.push("", "## What to look at", ...(i.warnings.length === 0 ? ["- Nothing was flagged."] : plain.map((w) => `- ${w}`)));
-  if (internal.length > 0) L.push(`- ${String(internal.length)} technical note(s) are under "For engineers" at the end.`);
-  const uncertain = uncertainOf(i);
-  if (uncertain.length > 0) L.push("", "## What is uncertain", ...uncertain);
+  if (internal.length + uncertain.raw.length > 0) L.push(`- ${String(internal.length + uncertain.raw.length)} technical note(s) are under "For engineers" at the end.`);
+  if (uncertain.shown.length > 0) L.push("", "## What is uncertain", ...uncertain.shown);
   if (i.applicationNotes !== undefined && i.applicationNotes.length > 0) L.push("", "## Does it actually work?", ...i.applicationNotes.map((n) => `- ${n}`));
   L.push("", "## Choices made for you", ...choicesSection(i, choicesFile));
   L.push("", "## Stage by stage");
@@ -202,11 +217,11 @@ export function renderRunSummary(i: RunSummaryInput, choicesFile = "choices.md")
           : "- The research was NOT independently checked (that check was switched off).",
       );
     }
-    const reviewed = i.reviewLines === undefined ? null : i.reviewLines.filter((r) => !/did not run/.test(r.line)).length;
+    const reviewed = i.reviewLines === undefined ? null : i.reviewLines.filter((r) => !/did not run|the same AI model/.test(r.line)).length;
     L.push(
       reviewed === null || (reviewed === i.reviewLines?.length && reviewed > 0)
         ? "- Every build stage was written by one AI and reviewed by a different one, and every change was recorded in git."
-        : `- A different AI reviewed ${String(reviewed)} of ${String(i.reviewLines?.length ?? 0)} build stage(s); the others were not reviewed. Every change was recorded in git.`,
+        : `- A different AI reviewed ${String(reviewed)} of ${String(i.reviewLines?.length ?? 0)} build stage(s); the others were ${(i.reviewLines ?? []).some((r) => r.line.includes("the same AI model")) ? "not reviewed, or only by the model that wrote them" : "not reviewed"}. Every change was recorded in git.`,
     );
   }
   if (technical.length > 0) {

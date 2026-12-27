@@ -7,6 +7,7 @@ import { buildResponseEntry, credentialWarningFor } from "../dispatch/chat-log.t
 import { samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { MAX_PLAIN_CHOICES } from "./plain-choices.ts";
 import { saidOnce } from "./plain-warnings.ts";
+import { deterministicSummary, reviewLine, type PhaseFacts } from "./step14.ts";
 import { renderRunSummary, writeRunSummary, type RunSummaryInput } from "./summary.ts";
 
 const some = (n: number, what: string): string[] => Array.from({ length: n }, (_, k) => `${what} number ${String(k + 1)}, told in a sentence of about fifteen words so that it is as long as a real one.`);
@@ -68,6 +69,37 @@ test("what is uncertain: a warning that begins with 'Nothing' or 'None' stays, '
   for (const line of ["Nothing was flagged as uncertain.", "None.", "Nothing uncertain", "Nothing to report."]) assert.deepEqual(uncertain(`- ${line}`), [], line);
   // As a carried-on run reads the note of an earlier stage from its file.
   assert.deepEqual(uncertain("- Nothing was flagged as uncertain.", "", "Tests: passed.", "Review: a different AI reviewed this stage."), []);
+});
+
+test("what is uncertain holds no line of the log and no commit number: said in plain words, or under 'For engineers'", () => {
+  // The two lines of a real build of 26 December, as the note of its first stage kept them.
+  const log = "phase 1: chat log: credential-shaped content detected in phase 1 turn 0 (reviewer/claude-code, response entry). The matching text was replaced with a [redacted:...] marker in the log file.";
+  const own = "Turn 0 (reviewer/claude-code) is reviewing its own prior work: the reviewer seat and the seat whose diff it reviews are the same provider and the same model (role_pins left no other seat eligible, or no second model was set).";
+  const lines = [log, `Note: ${own}`, "The page was not opened on a phone (3f9c2ab).", "One test failed at commit 3f9c2ab1 and passed later.", "It slows down at 1000000 rows.", "State D1_RUN_ERRORED was seen."];
+  const summary = `## What was built\n- The page.\n\n## What is uncertain\n${lines.map((l) => `- ${l}`).join("\n")}`;
+  const text = renderRunSummary({ ...input, stages: [{ phase: 1, ok: true, summary, file: "runs/x/step14/phase-1-summary.md" }] });
+  const uncertain = text.split("## What is uncertain\n")[1]?.split("\n\n")[0];
+  assert.equal(uncertain, "- Stage 1: The page was not opened on a phone.\n- Stage 1: One test failed and passed later.\n- Stage 1: It slows down at 1000000 rows.");
+  assert.match(text, /3 technical note\(s\) are under "For engineers"/);
+  const engineers = text.split("## For engineers")[1] ?? "";
+  for (const raw of ["credential-shaped content", "is reviewing its own prior work", "D1_RUN_ERRORED"]) assert.ok(engineers.includes(raw) && !(text.split("## For engineers")[0] ?? "").includes(raw), raw);
+  // The same two as warnings of the run, with the words the loop around the phases puts before them.
+  const said = saidOnce([log, log.replace("phase 1: ", ""), `phase 2: ${own}`]);
+  assert.equal(said.length, 2, said.join("\n"));
+  assert.match(said[0] ?? "", /^Stage 2 was checked by the same AI model that wrote it \(claude-code\), so no second model has looked at it\./);
+  assert.match(said[1] ?? "", /^Something that looks like a password or key showed up in what was written by claude-code in phase 1 \(2 times\)\./);
+});
+
+test("a stage note KStack writes itself says it in plain words, once, and its review line does not call the same model a different AI", () => {
+  const own = "Turn 0 (reviewer/claude-code) is reviewing its own prior work: the same provider and the same model.";
+  const facts: PhaseFacts = { phase: 1, ok: true, exitCode: 0, turns: [], work: [], nextSteps: [], openQuestions: [], haltMessage: null, changedFiles: [], commitSubjects: [], problems: [], warnings: [own, own, "The tests were checked at 3f9c2ab1."] };
+  const note = deterministicSummary(facts);
+  assert.match(note, /- Note: Stage 1 was checked by the same AI model that wrote it \(claude-code\)[^\n]* \(2 times\)/);
+  assert.match(note, /1 technical problem\(s\) were recorded/);
+  assert.doesNotMatch(note, /prior work|3f9c2ab1/);
+  const result = { ok: true, exitCode: 0, halt: null, problems: [], turns: [{ turnIndex: 0, archetype: "reviewer", provider: "claude-code", status: "completed", continuityVerdict: null, retried: false }] } as const;
+  assert.equal(reviewLine({ ...result, warnings: [own] } as never), "Review: the same AI model that wrote it reviewed this stage.");
+  assert.equal(reviewLine({ ...result, warnings: [] } as never), "Review: a different AI reviewed this stage.");
 });
 
 test("with no choices the text is what it was, and no file is named", () => {

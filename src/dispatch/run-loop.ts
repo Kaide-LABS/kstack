@@ -96,6 +96,9 @@ export interface TurnAttemptSummary {
   readonly retried: boolean;
 }
 
+/** Per provider, every model it wrote with; null is the tool's own default. */
+export type WriterModels = Readonly<Partial<Record<ProviderId, readonly (string | null)[]>>>;
+
 /** The result of {@link runDispatch}. */
 export interface RunResult {
   readonly ok: boolean;
@@ -307,6 +310,11 @@ export interface RunDispatchDeps {
    * reviewer fallback never lands on one of them, and a reviewer on one of them is warned as reviewing its own work. Absent or empty = no change.
    */
   readonly extraWriterProviders?: readonly ProviderId[];
+  /**
+   * The models those providers wrote the parts with (null: the tool's own default). A reviewer on another model of the same provider does not review its own
+   * work, so it is not warned. Absent, or absent for a provider: not known, and the warning stays.
+   */
+  readonly extraWriterModels?: WriterModels;
   /**
    * SW5 parts: the part this run builds and its worktree, named in the takeover note of a fallback (`takeover-note.ts`). Absent = the note is
    * exactly as before.
@@ -822,6 +830,9 @@ export function nextPhaseShapeOf(config: RunConfig): Pick<PhaseShape, "parts" | 
   };
 }
 
+/** The model a turn on this seat is started with; null is the tool's own default. */
+const modelOfSlot = (config: RunConfig, slot: TurnPlan): string | null => slot.model ?? config.model_overrides?.[slot.provider] ?? null;
+
 async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
   const { config, slot, turnIndex } = input;
   const resolved = resolveTurnLimits({ timeoutMs: config.turn_timeout_ms, stallMs: config.turn_stall_ms });
@@ -834,7 +845,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
   // Only a window the config (or a test) sets is passed on: absent, the turn resolves the default itself (see `resolveNoProgressWindows`).
   const noProgress = noProgressSettings(config, o);
   const tier = getRole(slot.archetype).tier;
-  const modelOverride = slot.model ?? config.model_overrides?.[slot.provider] ?? null;
+  const modelOverride = modelOfSlot(config, slot);
   const handoffAbsPath = handoffPath(config.repo_dir, config.run_id, config.phase, turnIndex, slot.archetype, slot.provider);
   // A light phase has one builder turn (a part's worktree is never light), so that turn is assigned the whole phase, on retries and fixes too.
   const sole = config.process_level === "light" && input.part === undefined;
@@ -2081,8 +2092,9 @@ async function runTurnLoop(
 
     // Checked once the seats are known: a reviewer is warned when its provider wrote any builder attempt on a slot it reviews. A fallback does not
     // clear that: the attempt it replaced still wrote the work, so the warning covers every provider that ran there.
-    // A combined review's reviewer also counts as reviewing its own work when its provider wrote a part (`extraWriterProviders`).
-    const ownWorkSeat = slot.reviewerReviewedOwnWork || (deps?.extraWriterProviders ?? []).includes(slot.provider);
+    // A combined review's reviewer also counts as reviewing its own work when its provider wrote a part (`extraWriterProviders`) with the same model.
+    const partModels = deps?.extraWriterModels?.[slot.provider];
+    const ownWorkSeat = partModels !== undefined ? partModels.includes(modelOfSlot(config, slot)) : slot.reviewerReviewedOwnWork || (deps?.extraWriterProviders ?? []).includes(slot.provider);
     if (slot.archetype === "reviewer" && ownWorkSeat && handoverUsed !== "code" && (await reviewedWriterProviders(slotIndex)).has(slot.provider)) {
       warnings.push(
         `Turn ${String(firstTurnIndex)} (reviewer/${slot.provider}) is reviewing its own prior work: ` +

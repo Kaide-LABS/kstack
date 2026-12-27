@@ -15,7 +15,7 @@ import type { NoProgressStop, ProviderId, RunConfig } from "../domain/run.ts";
 import { combinePath } from "../util/paths.ts";
 import { revParse } from "../verify/git.ts";
 import { sealCombineSeed, type VerifiedCombineRecord } from "./combine-record.ts";
-import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
+import { runDispatch, type RunDispatchDeps, type RunResult, type WriterModels } from "./run-loop.ts";
 import type { PhaseSuiteGate, SuiteVerdict } from "./suite-gate-types.ts";
 
 export interface CombinedReviewInput {
@@ -29,6 +29,8 @@ export interface CombinedReviewInput {
   readonly mergeSha: string;
   /** The providers that wrote parts of this phase in their own worktrees (`RunDispatchDeps.extraWriterProviders`). Empty when there are none. */
   readonly extraWriterProviders: readonly ProviderId[];
+  /** The models they wrote with (`RunDispatchDeps.extraWriterModels`). Absent when not known. */
+  readonly extraWriterModels?: WriterModels;
   /**
    * The run ids of this combine's review attempts, when the caller runs a later attempt: `config.run_id` must be one of them (the first attempt's is the
    * record's own run id). Absent = `config.run_id` must be the record's run id, as before.
@@ -42,7 +44,7 @@ export interface CombinedReviewDeps {
   /** Tests only: replaces runDispatch. */
   readonly runDispatchFn?: typeof runDispatch;
   /** Passed to runDispatch. The suite gate, the combine record and the writer providers are set here, never by the caller. */
-  readonly dispatchDeps?: Omit<RunDispatchDeps, "suiteGate" | "combineSeed" | "extraWriterProviders">;
+  readonly dispatchDeps?: Omit<RunDispatchDeps, "suiteGate" | "combineSeed" | "extraWriterProviders" | "extraWriterModels">;
 }
 
 export interface CombinedReviewResult {
@@ -100,7 +102,7 @@ export async function runCombinedReview(input: CombinedReviewInput, deps: Combin
   const runFn = deps.runDispatchFn ?? runDispatch;
   const result = await runFn(
     { ...config, reviewer_only: true },
-    { ...deps.dispatchDeps, suiteGate, combineSeed: record, extraWriterProviders },
+    { ...deps.dispatchDeps, suiteGate, combineSeed: record, extraWriterProviders, ...(input.extraWriterModels !== undefined ? { extraWriterModels: input.extraWriterModels } : {}) },
   );
   return {
     ok: result.ok,

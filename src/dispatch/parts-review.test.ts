@@ -495,6 +495,28 @@ test("runCombinedReview passes extraWriterProviders on: a reviewer whose provide
   }
 });
 
+test("a reviewer whose provider wrote a part with ANOTHER model does not review its own work, and is not warned; on the same model it is", async () => {
+  for (const [wrote, warned] of [["model-that-builds", false], ["model-that-reviews", true]] as const) {
+    const f = await mergedRepo();
+    try {
+      const order: string[] = [];
+      const given = input(f, { extraWriterProviders: ["claude-code"], extraWriterModels: { "claude-code": [wrote] } });
+      const result = await runCombinedReview({ ...given, config: { ...given.config, reviewer_model: "model-that-reviews" } }, {
+        suiteGate: suiteGate(f.dir, order, () => passed(f.merge)),
+        dispatchDeps: {
+          adapters: { "claude-code": new RecordingFakeAdapter("claude-code") },
+          runProcessFn: scripted(order, [{ name: "review", run: () => reviewerWrites(f, f.parts, 0, 1) }]),
+          preflightFn: fakeHealthyPreflight,
+        },
+      });
+      assert.equal(result.ok, true, result.reason ?? "");
+      assert.equal(result.review?.warnings.some((w) => w.includes("is reviewing its own prior work")), warned, wrote);
+    } finally {
+      await cleanup(f.dir);
+    }
+  }
+});
+
 test("one-turn parts written by two providers: the review runs once, and either writer reviewing is warned", async () => {
   const f = await mergedRepo();
   try {
