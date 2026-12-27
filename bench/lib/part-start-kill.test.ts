@@ -9,7 +9,7 @@ import { readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectMeeting } from "../../evals/sw5/gate.ts";
-import { BuildSession, DEFAULT_SEATS, git, loadMeetingTask, SW5_DIR, type BuildOutcome, type BuildPlace } from "../../evals/sw5/lib.ts";
+import { BuildSession, git, killedBuildSpec, SW5_DIR, type BuildOutcome, type BuildPlace } from "../../evals/sw5/lib.ts";
 import { readPartsIndex } from "../../src/dispatch/parts-index.ts";
 
 const LONG = { timeout: 300_000 };
@@ -19,10 +19,10 @@ after(async () => {
 });
 
 /** Runs a build in a process of its own. `ended`: it never came to that write and finished. */
-async function killedAt(write: string): Promise<{ readonly place: BuildPlace; readonly ended: boolean }> {
+async function killedAt(write: string, reviewers = false): Promise<{ readonly place: BuildPlace; readonly ended: boolean }> {
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
   const preload = pathToFileURL(join(SW5_DIR, "kill-at-write.ts")).href;
-  const child = spawn(process.execPath, ["--import", preload, join(SW5_DIR, "kill-child.ts"), "at-write"], { env: { ...env, KSTACK_KILL_AT: write }, stdio: ["ignore", "pipe", "ignore"] });
+  const child = spawn(process.execPath, ["--import", preload, join(SW5_DIR, "kill-child.ts"), "at-write", ...(reviewers ? ["reviewers"] : [])], { env: { ...env, KSTACK_KILL_AT: write }, stdio: ["ignore", "pipe", "ignore"] });
   let text = "";
   child.stdout.on("data", (d) => (text += String(d)));
   const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
@@ -33,8 +33,8 @@ async function killedAt(write: string): Promise<{ readonly place: BuildPlace; re
   return { place, ended: code === 9 };
 }
 
-async function carryOn(place: BuildPlace): Promise<{ readonly outcome: BuildOutcome; readonly session: BuildSession }> {
-  const session = new BuildSession({ task: await loadMeetingTask(), parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS, oneProvider: true, eventsFile: true }, place);
+async function carryOn(place: BuildPlace, reviewers = false): Promise<{ readonly outcome: BuildOutcome; readonly session: BuildSession }> {
+  const session = new BuildSession({ ...(await killedBuildSpec(reviewers)), eventsFile: true }, place);
   await session.prepare();
   await session.invoke();
   return { outcome: await session.outcome(), session };
@@ -89,3 +89,12 @@ for (const file of ["combine/phase-1.json", "combine/phase-1.sha256", "parts/p1-
     assert.deepEqual(await inspectMeeting(place.repo), []);
   });
 }
+
+test("killed when KStack had written the completion file itself and not committed it: the file does not stop the build, and no builder runs again", LONG, async () => {
+  const { place, ended } = await killedAt('before git commit "chore: write BUILD_COMPLETE.md for phase 1 from the build record"#1', true);
+  assert.equal(ended, false);
+  assert.equal(git(place.repo, "status", "--porcelain", "--", "BUILD_COMPLETE.md"), "A  BUILD_COMPLETE.md");
+  const { outcome, session } = await carryOn(place, true);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
+  assert.equal(session.turnCalls().filter((c) => c.archetype === "executor").length, 0);
+});

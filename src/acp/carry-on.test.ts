@@ -113,7 +113,7 @@ for (const how of ["stop", "kill"] as const) {
 }
 
 test("a stop while the last reviewer has written its result, but has not ended, can be carried on", { timeout: TEST_MS }, async () => {
-  await each<[Scenario, string]>([[{}, "^writeFile .*/BUILD_COMPLETE\\.md$"], [{}, "^writeFile .*reviewer-codex-cli\\.json"], [{ parts: true }, "^writeFile .*/BUILD_COMPLETE\\.md$"]], ([scenario, step]) => interruptAt("stop", scenario, step));
+  await each<[Scenario, string]>([[{}, "^writeFile .*/BUILD_COMPLETE\\.md$"], [{}, "^rename .*reviewer-codex-cli\\.json"], [{ parts: true }, "^writeFile .*/BUILD_COMPLETE\\.md$"]], ([scenario, step]) => interruptAt("stop", scenario, step));
 });
 
 test("a stop that comes as the build ends by itself still shows its result", { timeout: TEST_MS }, async () => {

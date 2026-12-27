@@ -167,6 +167,13 @@ export function loadMeetingTask(): Promise<TaskDef> {
   return loadTask(MEETING_FIXTURE_DIR);
 }
 
+/** The build of `kill-child.ts`: the meeting task on one provider or, with `reviewers`, a task with nothing to repair, on two, with a reviewer for each part. */
+export async function killedBuildSpec(reviewers: boolean): Promise<BuildSpec> {
+  const base = { parts: 2, parallel: true, mode: "fake", seats: DEFAULT_SEATS } as const;
+  if (!reviewers) return { ...base, task: await loadMeetingTask(), oneProvider: true };
+  return { ...base, task: await loadTask(join(TASKS_DIR, "t1-strings.json")), parallelSettings: { partReviewers: true } };
+}
+
 /** The comparison tasks, in id order. */
 export async function loadTasks(dir = TASKS_DIR): Promise<TaskDef[]> {
   const names = (await readdir(dir)).filter((n) => n.endsWith(".json")).sort();
