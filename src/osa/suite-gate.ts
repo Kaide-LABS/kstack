@@ -78,6 +78,8 @@ export function compareWithBaseline(
   return { label: fresh.length === 0 ? "pre_existing" : "new", newFailures: fresh };
 }
 
+const wholeRerunOf = (run: SuiteRunEntry): { readonly wholeRerun?: true } => (run.rerun?.whole_suite === true ? { wholeRerun: true } : {});
+
 function notPassedVerdict(run: SuiteRunEntry, allRuns: readonly SuiteRunEntry[], commandSha256: string | null): Extract<SuiteVerdict, { kind: "not_passed" }> {
   const compared = compareWithBaseline(allRuns, commandSha256, { failedTests: run.failed_tests });
   return {
@@ -90,6 +92,7 @@ function notPassedVerdict(run: SuiteRunEntry, allRuns: readonly SuiteRunEntry[],
     failedTests: run.failed_tests ?? null,
     newFailures: compared.newFailures,
     rerunNote: run.rerun?.note ?? null,
+    ...wholeRerunOf(run),
     flakyTests: run.flaky_tests ?? [],
     note: run.note ?? null,
   };
@@ -164,7 +167,7 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
         const reusablePass = [...phaseRuns].reverse().find((run) => (run.result === "passed" || run.result === "flaky") && run.tested_commit !== null && (gateInput.ownRunOnly !== true || run.result === "flaky" || cleanPassIds.has(run.id)));
         if (reusablePass !== undefined && reusablePass.tested_commit !== null && (await sameCodeState(repoDir, reusablePass.tested_commit, head))) {
           await markStale(head, phaseRuns);
-          if (reusablePass.result === "flaky") return { kind: "flaky", testedCommit: reusablePass.tested_commit, flakyTests: reusablePass.flaky_tests ?? [], entryId: reusablePass.id, durationMs: reusablePass.duration_ms };
+          if (reusablePass.result === "flaky") return { kind: "flaky", testedCommit: reusablePass.tested_commit, flakyTests: reusablePass.flaky_tests ?? [], entryId: reusablePass.id, durationMs: reusablePass.duration_ms, ...wholeRerunOf(reusablePass) };
           return {
             kind: "passed",
             testedCommit: reusablePass.tested_commit,
@@ -191,6 +194,7 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
           kind: "phase",
           phase: gateInput.phase,
           phaseRunId: gateInput.phaseRunId,
+          onRerun: (step, text) => events.emit("test_rerun", { phase: gateInput.phase, step, to_person: text }),
         });
       let outcome: TestSuiteOutcome;
       try {
@@ -224,8 +228,8 @@ export function createSuiteGate(input: CreateSuiteGateInput): SuiteGate {
       if (run.result === "could_not_start") return { kind: "unverified", reason: "could_not_start", ...(run.note !== undefined ? { note: run.note } : {}) };
       if (run.result === "flaky") {
         if (run.tested_commit === null) return { kind: "unverified", reason: "store_unreadable" };
-        warnings.push(`Flaky tests in phase ${String(gateInput.phase)}: ${(run.flaky_tests ?? []).join(", ") || "(names not readable)"} failed once and passed when run again alone. They were not counted as a pass; the build carried on.`);
-        return { kind: "flaky", testedCommit: run.tested_commit, flakyTests: run.flaky_tests ?? [], entryId: run.id, durationMs: run.duration_ms };
+        warnings.push(`Flaky tests in phase ${String(gateInput.phase)}: ${(run.flaky_tests ?? []).join(", ") || "(names not readable)"} failed once and passed when ${run.rerun?.whole_suite === true ? "the whole suite was run once more (running them alone gave no answer)" : "run again alone"}. They were not counted as a pass; the build carried on.`);
+        return { kind: "flaky", testedCommit: run.tested_commit, flakyTests: run.flaky_tests ?? [], entryId: run.id, durationMs: run.duration_ms, ...wholeRerunOf(run) };
       }
       return notPassedVerdict(run, allRuns, pin.command_sha256);
     },

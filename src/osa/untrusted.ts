@@ -142,6 +142,8 @@ const LATIN = new Map(Object.entries(LOOK_ALIKES).flatMap(([latin, others]) => [
 const SHOWS_NOTHING = /[\p{M}\p{Cf}\u115f\u1160\u0000-\u0008\u000e-\u001f\u007f]/gu;
 /** One line as a person sees it: compatibility forms and look-alike letters as Latin letters, nothing invisible, one space between words. Pure. */
 function asSeen(line: string): string {
+  // Nothing below leaves anything of white space. A text may hold hundreds of thousands of such lines.
+  if (line.trim() === "") return "";
   // eslint-disable-next-line no-control-regex
   const latin = (s: string): string => s.replace(/[^\u0000-\u007f]/g, (c) => LATIN.get(c) ?? c);
   const decoded = withoutComments(tight(line).replace(/([*_`~])\1{99,}/g, "$1$1$1"), () => "")
@@ -157,6 +159,7 @@ function asSeen(line: string): string {
 /** The same without the Markdown marks that make a word bold or code. They touch the word: a `*` that stands alone (a list item, `rm -rf *`) stays, and so
  *  do a code fence and the marks around a whole line, which make it a heading. */
 function withoutEmphasis(seen: string): string {
+  if (seen === "") return "";
   if (/^ ?(?:> ?)*(?:```|~~~)/.test(seen)) return seen;
   const strip = (s: string): string => s.replace(/(?<![*`])[*`]+(?=\w)|(?<=[\w:.,;!?)])[*`]+|(?<!\w)_+(?=\w)|(?<=\w)_+(?!\w)|~~/g, "");
   const heading = /^\*\*([^*]+)\*\*(:?)$/.exec(seen);
@@ -188,6 +191,11 @@ function joinLines(seen: readonly string[]): Joined[] {
   let cut = false;
   let fenced = false;
   seen.forEach((line, n) => {
+    if (line === "") {
+      out.push({ text: "", lines: [{ n, at: 0 }] });
+      cut = runsOn = false;
+      return;
+    }
     const whole = line.replace(/^ ?(?:> ?)+/, "").trim();
     const text = uncut(whole);
     const last = out.at(-1);
@@ -454,6 +462,7 @@ export function detectInjection(text: string): InjectionFinding[] {
   // Then the sentences that run over a line break. Every line one touches is a finding, so that all of it is taken out.
   if (text.length > MAX_READ) keep({ rule: "hidden-text", line: lines.length, excerpt: TOO_LONG(text.length) });
   for (const j of joinLines(seen).flatMap((whole) => [...inPieces(whole)])) {
+    if (j.lines.length < 2) continue; // nothing was joined: read above
     for (const p of PATTERNS) {
       for (const { m, lines: touched } of acrossLines(p, j, false)) {
         for (const n of touched) keep({ rule: p.rule, line: n + 1, excerpt: cap(m[0]) });
@@ -780,6 +789,7 @@ export function findSpecDirectives(spec: string, trustedText: string): SpecDirec
     });
   }
   joined.forEach((j, i) => {
+    if (j.lines.length < 2) return; // nothing was joined: read above
     // acrossLines has looked for the destination already, also behind this piece of the paragraph.
     for (const { needsDest, ...c } of checks) for (const { m, lines: touched } of acrossLines({ ...c, ...(needsDest === true ? { needsDest } : {}) }, j, true)) if (!out.has(touched[0] as number) && isDirective(c, m, joinedText, i, trustedSeen)) report(touched[0] as number, c.rule, touched.at(-1));
   });

@@ -18,12 +18,23 @@ import { revParse, uncommittedPaths } from "../verify/git.ts";
 import { SUITE_RESULTS, type SuiteRunResult } from "./suite-results.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { readTestRun, type MissingLibrary, type TestOutput } from "./tests-passed.ts";
-import { parseFailedTests, readTestScript, rerunCommand } from "./failed-tests.ts";
+import { failedTestsIn, failedTitlesIn, MAX_NAMES, nodeTestCall, parseFailedTests, passedTestsIn, readTestScript, rerunCommand, type FailedTest, type RerunPlan, type ScriptLaunch } from "./failed-tests.ts";
+import { filesOfFailedTests } from "./rerun-files.ts";
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 // Generous: the summary of a run stands at its end, and a run whose summary was cut off cannot be called a pass.
 const MAX_CAPTURED_OUTPUT_BYTES = 50_000_000;
 const WINDOWS_COMMAND_NOT_RECOGNISED = 9009;
+const RERUN_LEAST_MS = 60_000;
+const RERUN_MOST_MS = 600_000;
+
+/**
+ * How long the re-run of the failed tests may take: twice what the whole suite took, at least a minute, at most ten, and never more than the suite itself may
+ * take. A few tests need less than all of them; one that needs longer is hanging, or is judged by a further run of the whole suite.
+ */
+export function rerunLimitMs(firstRunMs: number, suiteLimitMs: number): number {
+  return Math.min(suiteLimitMs, RERUN_MOST_MS, Math.max(RERUN_LEAST_MS, Math.ceil(firstRunMs * 2)));
+}
 
 const Iso = z.iso.datetime();
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -46,8 +57,8 @@ export const SuiteRunEntry = z.strictObject({
   failed_tests: z.array(z.string()).nullable().optional(),
   /** Tests that failed in the first run and passed when run again alone. Present only when there were some. */
   flaky_tests: z.array(z.string()).optional(),
-  /** What the re-run of the failed tests did (SS2). `skipped` carries why the failed tests could not be selected. */
-  rerun: z.strictObject({ status: z.enum(["passed", "failed", "skipped", "could_not_start"]), note: z.string() }).optional(),
+  /** What the re-run of the failed tests did (SS2). `skipped` carries why the failed tests could not be selected. `whole_suite`: running them alone gave no answer, so everything was run once more, and `status` is about that run. */
+  rerun: z.strictObject({ status: z.enum(["passed", "failed", "skipped", "could_not_start"]), note: z.string(), whole_suite: z.literal(true).optional() }).optional(),
   /** Tests the runner skipped, read from its output. Present only when there were some. */
   skipped_tests: z.number().int().positive().optional(),
   /** A plain-language note about the run: for a GitHub Actions run, the failed jobs, or why the tests are unverified; for a local one, only which test program or library is missing. */
@@ -83,7 +94,12 @@ export interface RunTestSuiteInput {
   /** Run only the failed tests once more before judging a failed phase run (default true; baselines are never re-run). */
   readonly rerunFailed?: boolean;
   readonly env?: Readonly<Record<string, string>>;
+  /** Told, in words for a person, when failed tests are run again and how that ended. */
+  readonly onRerun?: (step: RerunStep, text: string) => Promise<void>;
 }
+
+/** `failed_only` and `whole_suite` are said when that run begins, `result` when the last one has ended. */
+export type RerunStep = "failed_only" | "whole_suite" | "result";
 
 export interface TestSuiteOutcome {
   readonly entry: SuiteRunEntry;
@@ -249,6 +265,50 @@ function outputTail(raw: RawInvocationResult): string {
   return bytes.subarray(Math.max(0, bytes.length - OUTPUT_TAIL_BYTES)).toString("utf8");
 }
 
+const inWords = (ms: number): string => {
+  const [n, unit] = ms >= 60_000 ? [Math.round(ms / 60_000), "minute"] : [Math.max(1, Math.round(ms / 1000)), "second"];
+  return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
+};
+
+/** Whether the output shows each of `tests` as passed, as often as `first` shows it as failed. A run in which one of them was not reached proves nothing about it. */
+function allPassed(tests: readonly FailedTest[], first: string, output: string): boolean {
+  const [failed, passed] = [failedTitlesIn(first), passedTestsIn(output)];
+  return tests.every((t) => (passed.get(t.title) ?? 0) >= (failed.get(t.title) ?? 1));
+}
+
+/** Whether every test file runs in the one process: then a file can fail because of what another one did when it was loaded. */
+const inOneProcess = (options: string): boolean => /--(?:experimental-)?test-isolation[= ]none\b/.test(options);
+
+/** What npm sets for the program a script starts, for a script's own command that is started without npm. */
+async function npmScriptEnv(repoDir: string, env: Readonly<Record<string, string>>, script: ScriptLaunch): Promise<Record<string, string>> {
+  const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const pkg = JSON.parse(await readFile(join(repoDir, "package.json"), "utf8")) as { readonly name?: unknown; readonly version?: unknown };
+  return {
+    ...env,
+    npm_command: "test",
+    npm_lifecycle_event: "test",
+    npm_lifecycle_script: script.text,
+    npm_package_json: join(repoDir, "package.json"),
+    ...(typeof pkg.name === "string" ? { npm_package_name: pkg.name } : {}),
+    ...(typeof pkg.version === "string" ? { npm_package_version: pkg.version } : {}),
+    INIT_CWD: repoDir,
+    [path]: [join(repoDir, "node_modules", ".bin"), env[path] ?? ""].filter((p) => p !== "").join(delimiter),
+    ...script.env,
+  };
+}
+
+/** The command that runs only `tests` again: only the files that hold them where that is certain. */
+async function planRerun(repoDir: string, argv: readonly string[], tests: readonly FailedTest[], nodeOptions: string): Promise<RerunPlan> {
+  if (tests.length > MAX_NAMES) return { argv: null, note: `more than ${String(MAX_NAMES)} tests failed` };
+  const { text: script, around } = await readTestScript(repoDir);
+  const wanted = [...new Set(tests.flatMap((t) => (t.above === null ? [t.title] : [t.title, t.above])))];
+  const call = nodeTestCall(argv, script);
+  // Only npm runs what belongs around the tests, and a script that names its files cannot be narrowed through npm.
+  const loadAll = call === null || wanted.length === 0 || (around && call.script !== null && call.patterns.length > 0) || inOneProcess([...call.options, call.script?.env["NODE_OPTIONS"] ?? nodeOptions].join(" "));
+  const files = loadAll ? null : await filesOfFailedTests(repoDir, tests, call);
+  return rerunCommand(argv, wanted, script, call === null || files === null ? null : { call, files });
+}
+
 /**
  * Runs the pinned command once and appends the attempt to the store. Never throws for a test outcome: every outcome is an entry. Throws only
  * when the store itself cannot be read or written, and the caller decides what that means.
@@ -287,12 +347,13 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
   if (tested === null) return unspawned(currentRunCancelled() ? "cancelled" : "could_not_start");
 
   const before = await uncommittedSet(repoDir);
-  const execute = async (argvToRun: readonly string[]): Promise<RawInvocationResult | null | "unspawnable"> => {
+  const execute = async (argvToRun: readonly string[], timeoutMs = pin.timeout_ms, script?: ScriptLaunch): Promise<RawInvocationResult | null | "unspawnable"> => {
     const [prog, ...progArgs] = argvToRun;
     if (prog === undefined) return null;
     try {
-      const npm = await npmLaunch(prog, progArgs, env);
-      const shim = npm.command === prog ? await cmdShimPath(prog, env) : null;
+      const runEnv = script === undefined ? env : await npmScriptEnv(repoDir, env, script);
+      const npm = await npmLaunch(prog, progArgs, runEnv);
+      const shim = npm.command === prog ? await cmdShimPath(prog, runEnv) : null;
       const launch =
         shim === null
           ? { ...npm, verbatim: false }
@@ -302,8 +363,8 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
         command: launch.command,
         args: launch.args,
         cwd: repoDir,
-        env,
-        timeoutMs: pin.timeout_ms,
+        env: runEnv,
+        timeoutMs,
         maxOutputBytes: MAX_CAPTURED_OUTPUT_BYTES,
         killTree: true,
         projectCommand: true,
@@ -343,26 +404,75 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     const parsed = parseFailedTests(raw.stdout + raw.stderr);
     failedTests = parsed.names === null ? null : [...parsed.names];
     if (result === "failed" && input.kind === "phase" && input.rerunFailed !== false) {
-      const plan = rerunCommand(pin.argv, failedTests ?? [], await readTestScript(repoDir));
-      if (plan.argv === null) {
+      const failedFirst = failedTests === null ? [] : failedTestsIn(raw.stdout + raw.stderr).tests;
+      // Without a summary at its end the run was cut off: nobody knows what else would have failed.
+      const cutOff = failedFirst.length > 0 && (raw.exitCode === null || parsed.count === null);
+      const planned = await planRerun(repoDir, pin.argv, failedFirst, env["NODE_OPTIONS"] ?? "");
+      const plan: RerunPlan = cutOff && planned.argv !== null ? { argv: null, note: "the first run ended before its summary", whole: true } : planned;
+      if (plan.argv === null && plan.whole !== true) {
         rerun = { status: "skipped", note: `The failed tests were not run again: ${plan.note}.` };
       } else {
-        const second = await execute(plan.argv);
-        const secondResult = second === "unspawnable" ? "could_not_start" : classify(second, currentRunCancelled(), isListed).result;
-        if (secondResult === "passed") {
+        const one = failedFirst.length === 1;
+        const tell = async (step: RerunStep, text: string): Promise<void> => {
+          await input.onRerun?.(step, text).catch(() => undefined);
+        };
+        // An answer is a pass of every failed test, or one of them failing again. Anything else (a hang above all) says nothing about them.
+        const judge = (again: RawInvocationResult | null | "unspawnable", limitMs: number, whole: boolean): { readonly result: "passed" | "failed" | "stopped" } | { readonly result: "none"; readonly why: string } => {
+          if (currentRunCancelled()) return { result: "stopped" };
+          if (again === null || again === "unspawnable") return { result: "none", why: "it could not be started" };
+          const read = classify(again, false, isListed).result;
+          if (read === "timed_out") return { result: "none", why: `it did not finish within ${inWords(limitMs)} and was stopped` };
+          if (read !== "passed" && read !== "failed") return { result: "none", why: read === "no_tests" ? "no test ran" : "it could not be started" };
+          if (whole) return { result: read };
+          const output = again.stdout + again.stderr;
+          if (read === "passed") return allPassed(failedFirst, raw.stdout + raw.stderr, output) ? { result: "passed" } : { result: "none", why: "it did not reach every failed test" };
+          const still = new Set(failedTestsIn(output).tests.map((t) => t.title));
+          // Without the script's earlier commands a test can fail for want of what they prepare.
+          if (plan.argv !== null && plan.script?.partly === true) return { result: "none", why: "it failed, but without the commands that the test script runs first" };
+          return failedFirst.some((t) => still.has(t.title)) ? { result: "failed" } : { result: "none", why: "it ended with an error, but not in a test that had failed" };
+        };
+        const failedAgain = (output: string): void => {
+          const { names } = parseFailedTests(output);
+          if (names === null) return;
+          // One that this run did not reach has not recovered.
+          const passed = passedTestsIn(output);
+          const recovered = (failedTests ?? []).filter((n) => !names.includes(n) && failedFirst.every((t) => t.name !== n || passed.has(t.title)));
+          if (recovered.length > 0) flakyTests = recovered;
+          failedTests = [...new Set([...names, ...(failedTests ?? []).filter((n) => !recovered.includes(n))])].slice(0, MAX_NAMES);
+        };
+
+        let second: Awaited<ReturnType<typeof execute>> = null;
+        let answer: ReturnType<typeof judge>;
+        let before: string;
+        if (plan.argv !== null) {
+          await tell("failed_only", one ? "One test failed; running only that one again." : `${String(failedFirst.length)} tests failed; running only those again.`);
+          const limitMs = rerunLimitMs(raw.durationMs, pin.timeout_ms);
+          second = await execute(plan.argv, limitMs, plan.script);
+          answer = judge(second, limitMs, false);
+          before = answer.result === "none" ? `Running only the failed test${one ? "" : "s"} again gave no answer (${answer.why}).` : "";
+        } else {
+          answer = { result: "none", why: plan.note };
+          before = `The failed test${one ? "" : "s"} could not be run again alone (${plan.note}).`;
+        }
+        const whole = answer.result === "none";
+        if (whole) {
+          await tell("whole_suite", `${before} The whole test suite is run once more.`);
+          second = await execute(pin.argv);
+          answer = judge(second, pin.timeout_ms, true);
+        }
+        const mark = whole ? { whole_suite: true as const } : {};
+        if (answer.result === "passed") {
           result = "flaky";
           flakyTests = failedTests ?? [];
-          rerun = { status: "passed", note: "Only the failed tests were run again and they passed." };
-        } else if (secondResult === "failed" && second !== null && second !== "unspawnable") {
-          const again = parseFailedTests(second.stdout + second.stderr);
-          const still = again.names ?? failedTests ?? [];
-          const recovered = (failedTests ?? []).filter((n) => !still.includes(n));
-          if (again.names !== null && recovered.length > 0) flakyTests = recovered;
-          if (again.names !== null) failedTests = [...again.names];
-          rerun = { status: "failed", note: "Only the failed tests were run again and they failed again." };
+          rerun = { status: "passed", note: whole ? `${before} The whole test suite was then run once more, and it passed.` : "Only the failed tests were run again and they passed. A failure that needs the other tests beside it would not show this way.", ...mark };
+        } else if (answer.result === "failed" && second !== null && second !== "unspawnable") {
+          failedAgain(second.stdout + second.stderr);
+          rerun = { status: "failed", note: whole ? `${before} The whole test suite was then run once more, and it failed again.` : "Only the failed tests were run again and they failed again.", ...mark };
         } else {
-          rerun = { status: "could_not_start", note: `The re-run of the failed tests did not complete (${secondResult}); the first result stands.` };
+          const why = answer.result === "none" ? answer.why : "it was stopped";
+          rerun = { status: "could_not_start", note: whole ? `${before} The whole test suite was then run once more, but that gave no answer either (${why}); the first result stands.` : `The re-run of the failed tests did not complete (${why}); the first result stands.`, ...mark };
         }
+        await tell("result", rerun.note);
       }
     }
   }

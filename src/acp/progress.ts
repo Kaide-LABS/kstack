@@ -375,6 +375,9 @@ export class RunFollower {
         this.buildNote = `phase ${phase} ${d["ok"] === true ? "finished" : "did not finish"}`;
         await this.showPlan();
         return;
+      case "test_rerun":
+        await say(`Phase ${phase}: ${inline(String(d["to_person"]))}`);
+        return;
       case "test_suite_run":
         await say(`${d["kind"] === "baseline" ? "Tests before the build" : `Tests after phase ${phase}`}: ${testsWords(String(d["result"]), d["skipped"])}.`);
         return;

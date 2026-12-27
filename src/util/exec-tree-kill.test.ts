@@ -149,6 +149,23 @@ test("a stop does not wait for a process list that hangs", { timeout: 60_000, sk
   });
 });
 
+test("at a time limit a program that has ended is not signalled again: its number may be another program's by then", { timeout: 60_000, skip: process.platform === "win32" ? "Windows stops a tree with taskkill" : false }, async (t) => {
+  await withTmp(async (dir) => {
+    const file = join(dir, "pid");
+    const script = await writeScript(dir, "stays.mjs", [
+      'import { spawn } from "node:child_process";', 'import { writeFileSync } from "node:fs";', "process.on('SIGTERM', () => {});",
+      'const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });',
+      `writeFileSync(${JSON.stringify(file)}, String(c.pid));`, "setInterval(() => {}, 1000);",
+    ].join("\n"));
+    const kill = t.mock.method(process, "kill");
+    const raw = await runProcess({ command: process.execPath, args: [script], cwd: dir, env: fakeEnv(), timeoutMs: 2000, killTree: true });
+    assert.equal(raw.timedOut, true);
+    const pid = Number(await readFile(file, "utf8"));
+    const sent = kill.mock.calls.filter((c) => c.arguments[0] === pid).map((c) => c.arguments[1]).filter((sig) => sig !== 0);
+    assert.deepEqual(sent, ["SIGTERM"], "it ended at the first signal, seconds before the second");
+  });
+});
+
 // ---- a stop of an AI call that is not a build turn (`ownGroup`), on Mac and Linux ----
 
 const POSIX_ONLY = process.platform === "win32" ? "Windows stops a tree with taskkill" : false;
@@ -370,6 +387,22 @@ test("a stop looks for nothing below a tool that has ended: its number, and what
       assert.deepEqual([other.exitCode, other.signalCode], [null, null], "the other program still runs");
     } finally {
       other.kill("SIGKILL");
+    }
+  });
+});
+
+test("a time limit with killTree also ends what left the process group and holds the output, and the call returns", { timeout: 30_000 }, async () => {
+  await withTmp(async (dir) => {
+    const script = join(dir, "detached.mjs");
+    await writeFile(script, 'import { spawn } from "node:child_process";\nconst c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });\nconsole.log(c.pid);\nsetInterval(() => {}, 1000);\n');
+    const raw = await runProcess({ command: process.execPath, args: [script], cwd: dir, env: fakeEnv(), timeoutMs: 2000, killTree: true });
+    assert.equal(raw.timedOut, true);
+    const pid = Number(raw.stdout.trim());
+    assert.ok(pid > 0, raw.stdout);
+    try {
+      assert.deepEqual(await waitDead([pid], 5000), []);
+    } finally {
+      killQuietly(pid);
     }
   });
 });
