@@ -99,7 +99,7 @@ import type { ResolvedTrimmer } from "../trim/resolve.ts";
 import { briefOf, runResearchStage } from "../research/stage.ts";
 import { chooseLateralProvider, renderAlternatives, runLateralArchitectureAgent } from "../agents/lateral-architecture.ts";
 import { runImplicationAgent } from "../agents/implication.ts";
-import { dropCheck, earlierCheck, keepCheck, passedCheck } from "../agents/application-record.ts";
+import { dropCheck, earlierCheck, keepCheck, passedCheck, projectHash } from "../agents/application-record.ts";
 import { applicationNotes, chooseApplicationProvider, collectCriteria, runApplicationAgent, seenFailing, writeApplicationReport } from "../agents/application.ts";
 import type { ApplicationVerdict, Sandbox } from "../agents/application.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
@@ -2749,8 +2749,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const capStoppedCheck = (): string =>
     `The final application check did not run: the token cap of ${String(config.providers.maxRunTokens)} (providers.maxRunTokens) was reached (about ${String(tokenLedger.earlier + acct.breakdown(null).total)} tokens used), so nobody ran the finished project against the acceptance criteria. All the work is kept. To finish, raise or remove providers.maxRunTokens and carry the run on (\`harnessify resume ${runId}\`, or osa_build with decision "lock"); only the check and the summary are then run.`;
   const NO_ANSWERS = { criteria: [], notes: "" };
+  const keepAnswers = async (report: Parameters<typeof keepCheck>[3], project: string | null): Promise<void> => {
+    if (project !== null) await keepCheck(opts.repoDir, runId, checkCriteria, report, project);
+  };
   const checkCriteria = config.agents.application && driven.ok && driven.pausedAfterPhase === null ? collectCriteria(outcome.prd, await readFile(specAbs, "utf8")) : [];
   // Only the check is left of this run. It is made of the project as it is now, so what is not as the run left it is told, and no earlier answer counts for it.
+  const checkedProject = checkCriteria.length > 0 ? await projectHash(opts.repoDir).catch(() => null) : null;
   const checkBefore = buildResume?.kind === "finished" && checkCriteria.length > 0 ? await earlierCheck(opts.repoDir, runId, checkCriteria) : null;
   if (checkBefore !== null) {
     const loose = await workingTreeChanges(opts.repoDir, [".osa", "runs"]).catch(() => null);
@@ -2767,7 +2771,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   if (driven.ok && driven.pausedAfterPhase === null && config.agents.application && (limitGate.hit !== null || (scheduler.capReached() && config.providers.maxRunTokens !== undefined))) {
     finalCheckNotRun = limitGate.hit !== null ? limitStoppedCheck(limitGate.hit) : capStoppedCheck();
     // What the run leaves is noted, so that carrying it on can tell whether the project is still that.
-    if (checkBefore?.kind !== "same") await keepCheck(opts.repoDir, runId, checkCriteria, NO_ANSWERS).catch(() => undefined);
+    if (checkBefore?.kind !== "same") await keepAnswers(NO_ANSWERS, checkedProject).catch(() => undefined);
   } else if (driven.ok && driven.pausedAfterPhase === null && config.agents.application) {
     const canExecute = deps.canExecute ?? defaultCanExecute;
     const provider = chooseApplicationProvider(config.agents, config.providers.pair, canExecute);
@@ -2775,7 +2779,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const specMarkdown = await readFile(specAbs, "utf8");
     // Carried on after the last builder and after the check itself: its result is there, and nothing has changed.
     const earlier = checkBefore?.kind === "same" ? await passedCheck(opts.repoDir, runId, checkCriteria) : null;
-    if (checkBefore?.kind !== "same") await keepCheck(opts.repoDir, runId, checkCriteria, NO_ANSWERS).catch(() => dropCheck(opts.repoDir, runId));
+    if (checkBefore?.kind !== "same") await keepAnswers(NO_ANSWERS, checkedProject).catch(() => dropCheck(opts.repoDir, runId));
     if (earlier !== null) await events.emit("application_check", { provider, criteria: earlier.results.length, met: earlier.results.length, unmet: 0, downgraded: [], passed: true, couldNotRun: null, from_earlier_session: true });
     application = earlier ?? await runApplicationAgent({
       repoDir: opts.repoDir,
@@ -2784,7 +2788,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       ...(deps.say !== undefined ? { say: deps.say } : {}),
       ...(checkBefore?.kind === "same" ? { earlier: checkBefore.report } : {}),
       // Only a saving: a check that cannot be kept is made again after a cut-off.
-      onReport: (criteria, report) => keepCheck(opts.repoDir, runId, criteria, report).catch(() => undefined),
+      onReport: (_criteria, report) => keepAnswers(report, checkedProject).catch(() => undefined),
       prdPath,
       specPath: carried.spec.specPath,
       contextPath: carried.spec.contextPath,

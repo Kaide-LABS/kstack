@@ -16,8 +16,8 @@ const CheckRecord = z.strictObject({ schema_version: z.literal(1), project_sha25
 const recordPath = (repoDir: string, runId: string): string => `${osaDir(repoDir)}/runs/${runId}/application-check.json`;
 const criteriaHash = (criteria: readonly Criterion[]): string => sha256String(JSON.stringify(criteria.map((c) => [c.id, c.text])));
 /** The committed files of the project, by content, without what KStack itself writes after a build. */
-async function projectHash(repoDir: string): Promise<string> {
-  return sha256String((await committedFiles(repoDir)).filter((f) => !/^(?:runs|\.osa)\//.test(f.path) && f.path !== "BUILD_COMPLETE.md").map((f) => `${f.id} ${f.path}`).sort().join("\n"));
+export async function projectHash(repoDir: string): Promise<string> {
+  return sha256String((await committedFiles(repoDir)).filter((f) => !/^(?:runs\/[0-9a-f]{8}-[0-9a-f-]{27}|\.osa)\//.test(f.path) && f.path !== "BUILD_COMPLETE.md").map((f) => `${f.id} ${f.path}`).sort().join("\n"));
 }
 
 /** Before any builder starts: what an earlier check found does not count any more. */
@@ -25,10 +25,11 @@ export async function dropCheck(repoDir: string, runId: string): Promise<void> {
   await rm(recordPath(repoDir, runId), { force: true });
 }
 
-export async function keepCheck(repoDir: string, runId: string, criteria: readonly Criterion[], report: ApplicationReport): Promise<void> {
+/** `project`: the {@link projectHash} of what the check was given, taken before its copy was made. Files saved while it runs are not in that copy. */
+export async function keepCheck(repoDir: string, runId: string, criteria: readonly Criterion[], report: ApplicationReport, project: string): Promise<void> {
   const path = recordPath(repoDir, runId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(redactJson({ schema_version: 1, project_sha256: await projectHash(repoDir), criteria_sha256: criteriaHash(criteria), report }), null, 2) + "\n", "utf8");
+  await writeFile(path, JSON.stringify(redactJson({ schema_version: 1, project_sha256: project, criteria_sha256: criteriaHash(criteria), report }), null, 2) + "\n", "utf8");
 }
 
 /** What an earlier session left: nothing, the answers for this very project, or that the project is not the one the run left (then no answer counts). */

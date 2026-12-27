@@ -15,7 +15,7 @@ import { makeTextCall } from "../dispatch/text-call.ts";
 import { AGENT_SPECS } from "./spec.ts";
 import { afterApproval } from "../util/exec.ts";
 import { ApplicationReportSchema, applicationNotes, buildApplicationPrompt, chooseApplicationProvider, collectCriteria, createSandbox, evaluateEvidence, runApplicationAgent, writeApplicationReport } from "./application.ts";
-import { keepCheck, passedCheck } from "./application-record.ts";
+import { keepCheck, passedCheck, projectHash } from "./application-record.ts";
 import { ImplicationReportSchema, applyImplications, buildImplicationPrompt, runImplicationAgent } from "./implication.ts";
 import { LateralReportSchema, chooseLateralProvider, extractPlannedArchitecture, renderAlternatives, runLateralArchitectureAgent } from "./lateral-architecture.ts";
 import { InternalError } from "../domain/errors.ts";
@@ -302,7 +302,7 @@ test("a kept check counts only when it passed, for the same files and the same r
     execFileSync("git", ["commit", "-qm", rel], { cwd: repoDir });
   };
   assert.equal(await passedCheck(repoDir, "r1", criteria), null, "nothing kept");
-  await keepCheck(repoDir, "r1", criteria, report);
+  await keepCheck(repoDir, "r1", criteria, report, await projectHash(repoDir));
   const kept = await passedCheck(repoDir, "r1", criteria);
   assert.equal(kept?.passed, true);
   assert.match(applicationNotes(kept as NonNullable<typeof kept>)[0] ?? "", /checked before the build was cut off/);
@@ -313,7 +313,7 @@ test("a kept check counts only when it passed, for the same files and the same r
   assert.equal(await passedCheck(repoDir, "r2", criteria), null, "another run");
   await commit("changed.txt");
   assert.equal(await passedCheck(repoDir, "r1", criteria), null, "a file changed");
-  await keepCheck(repoDir, "r1", criteria, { ...report, criteria: report.criteria.map((c, i) => (i === 0 ? { ...c, evidence: [] } : c)) });
+  await keepCheck(repoDir, "r1", criteria, { ...report, criteria: report.criteria.map((c, i) => (i === 0 ? { ...c, evidence: [] } : c)) }, await projectHash(repoDir));
   assert.equal(await passedCheck(repoDir, "r1", criteria), null, "'met' without evidence is no pass here either");
 });
 
@@ -338,6 +338,15 @@ test("the sandbox is a real git clone of the COMMITTED state only, and is remove
   await assert.rejects(stat(`${sb.dir}/untracked.txt`), "uncommitted files are not in the copy");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.dir }).toString().trim();
   assert.equal(head, execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString().trim());
+  // Between two groups the project's files are put back; what git ignores, such as installed packages, stays.
+  await writeFile(`${sb.dir}/README.md`, "changed by a tester", "utf8");
+  await writeFile(`${sb.dir}/todo.json`, "[1]", "utf8");
+  await writeFile(`${sb.dir}/.git/info/exclude`, "packages\n", "utf8");
+  await writeFile(`${sb.dir}/packages`, "x", "utf8");
+  await afterApproval(() => (sb.restore as () => Promise<void>)());
+  assert.equal(await readFile(`${sb.dir}/README.md`, "utf8"), await readFile(`${repoDir}/README.md`, "utf8"));
+  await assert.rejects(stat(`${sb.dir}/todo.json`));
+  assert.ok((await stat(`${sb.dir}/packages`)).isFile());
   await sb.cleanup();
   await sb.cleanup(); // idempotent
   await assert.rejects(stat(sb.dir));

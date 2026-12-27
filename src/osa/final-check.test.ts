@@ -4,11 +4,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stoppedMessage } from "../acp/end-message.ts";
-import { evaluateEvidence, groupCriteria, runApplicationAgent, seenFailing, type ApplicationReport, type Criterion } from "../agents/application.ts";
+import { collectCriteria, evaluateEvidence, groupCriteria, runApplicationAgent, seenFailing, type ApplicationReport, type Criterion } from "../agents/application.ts";
 import { runHarnessify, type HarnessifyDeps } from "../cli/harnessify/index.ts";
 import { defaultResume, runForeground } from "../cli/harnessify/control.ts";
 import { ExitCode, InternalError, TurnTimeoutError } from "../domain/errors.ts";
@@ -88,6 +89,35 @@ test("blocked, missing and evidence-free are no pass and no failure; one seen fa
     assert.equal(v.couldNotRun, "1 of 2 requirements could not be checked");
   }
   assert.equal(judge({ id: "AC1", status: "unmet", summary: "u", evidence: [] }).couldNotRun, null);
+});
+
+test("a requirement answered twice with different verdicts has no answer; one that was left out or invented changes nothing", async () => {
+  const unmet = (id: string) => ({ id, status: "unmet", summary: "broken", evidence: [seen] });
+  const r = await check(2, (ids, call) => (call === 1 ? [unmet("AC1"), met("AC1"), met("AC2"), met("AC9")] : [unmet("AC1"), met("AC1")]));
+  assert.deepEqual(r.asked, [["AC1", "AC2"], ["AC1"]], "asked again");
+  assert.equal(r.v.passed, false);
+  assert.equal(r.v.couldNotRun, "1 of 2 requirements could not be checked");
+  assert.equal((await check(2, () => [met("AC1"), met("AC1"), met("AC2")])).v.passed, true, "the same answer twice is one answer");
+});
+
+test("two requirements of the spec with one number are two requirements, also in different groups", async () => {
+  const spec = `R1. A rule of the spec itself.\n${Array.from({ length: 9 }, (_, n) => `S${String(n + 1)}. Point ${String(n + 1)}.`).join("\n")}\nR1. What the red team asked for.\nS1. Point 1.`;
+  const criteria = collectCriteria({ ...samplePrd(), acceptanceCriteria: [] }, spec);
+  assert.equal(criteria.length, 11, "a line that stands there twice is one");
+  assert.equal(new Set(criteria.map((c) => c.id)).size, 11);
+  const only = (n: number) => evaluateEvidence(criteria, { criteria: criteria.filter((_, i) => i !== n).map((c) => met(c.id)), notes: "" } as unknown as ApplicationReport);
+  assert.ok(criteria.every((_, n) => !only(n).passed), "each needs its own answer");
+});
+
+test("each group finds the project as it was built, and is told that its copy was used before", async () => {
+  const did: string[] = [];
+  const call: TextCall = (provider, req) => {
+    did.push(/used this copy before you/.test(req.prompt) ? "told" : "first");
+    return Promise.resolve({ provider, durationMs: 1, outcome: { ok: true, text: JSON.stringify({ criteria: askedFor(req.prompt).map(met) }), failure: null } });
+  };
+  const prd = { ...samplePrd(), acceptanceCriteria: Array.from({ length: 17 }, (_, n) => `requirement ${String(n + 1)}`) };
+  await runApplicationAgent({ repoDir: "/nowhere", prd, specMarkdown: "", prdPath: "p", specPath: "s", contextPath: "c", provider: "claude-code", textCall: call, events: new MemoryEventSink(), timeoutMs: 900_000, sandboxFactory: () => Promise.resolve({ dir: "/x", restore: () => Promise.resolve(void did.push("put back")), cleanup: () => Promise.resolve() }) });
+  assert.deepEqual(did, ["first", "put back", "told", "put back", "told"]);
 });
 
 // ---- the whole run, its status, and carrying it on in a terminal ----
@@ -170,4 +200,25 @@ test("a project that is not as the run left it is told, and is checked whole", {
   assert.match(done.text, /The project is not as this run left it/);
   assert.match(done.text, /not saved in git/);
   assert.deepEqual(t.asked.slice(calls), [t.asked[0]], "no earlier answer counts for another project");
+});
+
+test("a file saved while the check runs is not in the copy it tries, so what it found does not count for that file", { timeout: 360_000 }, async () => {
+  const t = await builtUnchecked();
+  let saved = false;
+  t.answerWith((ids) => {
+    if (!saved) {
+      writeFileSync(join(t.repo, "mine.txt"), "changed by a person\n");
+      execFileSync("git", ["add", "mine.txt"], { cwd: t.repo });
+      execFileSync("git", ["commit", "-qm", "mine"], { cwd: t.repo });
+      saved = true;
+    }
+    return ids.length > 1 ? [met(ids[0] as string)] : [];
+  });
+  await t.harnessify("resume", RUN);
+  t.answerWith((ids) => ids.map(met));
+  const calls = t.asked.length;
+  const done = await t.harnessify("resume", RUN);
+  assert.match(done.text, /The project is not as this run left it/);
+  assert.deepEqual(t.asked.slice(calls), [t.asked[0]], "every requirement is asked again");
+  assert.equal(done.code, 0, done.text);
 });

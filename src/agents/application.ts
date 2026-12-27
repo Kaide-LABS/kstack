@@ -39,9 +39,16 @@ export interface Criterion {
 export function collectCriteria(prd: BabyPrd, specMarkdown: string): Criterion[] {
   const fromPrd = prd.acceptanceCriteria.map((text, i): Criterion => ({ id: `AC${String(i + 1)}`, text, source: "prd" }));
   const fromSpec: Criterion[] = [];
+  const taken = new Map<string, string[]>();
   for (const line of specMarkdown.split(/\r?\n/)) {
     const m = line.match(/^([SR])(\d+)\.\s+(.+?)\s*(?:_\(.*\)_)?\s*$/);
-    if (m?.[1] !== undefined && m[2] !== undefined && m[3] !== undefined) fromSpec.push({ id: `${m[1]}${m[2]}`, text: m[3], source: "spec" });
+    if (m?.[1] === undefined || m[2] === undefined || m[3] === undefined) continue;
+    // A spec can number rules of its own `R1.` beside the reviewers' `R1.`: an answer to one must never count for the other.
+    const id = `${m[1]}${m[2]}`;
+    const texts = taken.get(id) ?? [];
+    if (texts.includes(m[3])) continue;
+    taken.set(id, [...texts, m[3]]);
+    fromSpec.push({ id: texts.length === 0 ? id : `${id}-${String(texts.length + 1)}`, text: m[3], source: "spec" });
   }
   return [...fromPrd, ...fromSpec];
 }
@@ -102,6 +109,13 @@ type Reported = ApplicationReport["criteria"][number];
 const hasEvidence = (v: Reported): boolean => v.evidence.some((e) => e.command.trim() !== "" && (e.output_excerpt.trim() !== "" || (e.note ?? "").trim() !== ""));
 /** Whether a reported verdict is an answer: seen working with evidence, or seen failing. Blocked, or met without evidence, is not. */
 const isAnswer = (v: Reported | undefined): boolean => v !== undefined && (v.status === "unmet" || (v.status === "met" && hasEvidence(v)));
+/** What a reply says about one criterion. Named more than once with different verdicts, it is no answer, whichever stands last. */
+function reportedOn(reply: ApplicationReport, id: string): Reported | undefined {
+  const all = reply.criteria.filter((x) => x.id === id);
+  const last = all.findLast(isAnswer) ?? all.at(-1);
+  if (last === undefined || all.every((v) => v.status === last.status)) return last;
+  return { id, status: "blocked", summary: "The check gave different verdicts on this requirement in one reply.", evidence: [] };
+}
 /** Whether the check saw this requirement fail, as opposed to having no answer for it. */
 export const seenFailing = (r: CriterionResult): boolean => r.status === "unmet" && r.reason === null;
 
@@ -142,7 +156,7 @@ export function groupCriteria(criteria: readonly Criterion[]): (readonly Criteri
 }
 
 /** Builds the prompt. Pure. The built project's output is untrusted data. */
-export function buildApplicationPrompt(input: { criteria: readonly Criterion[]; contextPath: string; specPath: string; prdPath: string }, retryNote: string | null = null, timeoutMs: number | null = null): string {
+export function buildApplicationPrompt(input: { criteria: readonly Criterion[]; contextPath: string; specPath: string; prdPath: string }, retryNote: string | null = null, timeoutMs: number | null = null, usedBefore = false): string {
   const lines = [
     NO_QUESTIONS,
     "You are the application tester for OSA (One-Shot Anything). A project was just built from the locked PRD. Your working directory is a",
@@ -158,6 +172,7 @@ export function buildApplicationPrompt(input: { criteria: readonly Criterion[]; 
     ...(timeoutMs === null
       ? []
       : [`- You are stopped ${plainMinutes(timeoutMs)} after the start, and a reply that is not finished then is lost. Have it finished after ${plainMinutes(timeoutMs * 0.7)}: test several criteria with one command where you can, never wait long for one command, and report what you did not get to as blocked.`]),
+    ...(usedBefore ? ["- Another tester used this copy before you. Its files are as they were built, but what git ignores (a database, saved data, a log) can be left from that test: remove such data before you test a fresh start."] : []),
     `- To learn how to run it, read ${input.contextPath} and ${input.specPath} (and the README); the locked PRD is ${input.prdPath}.`,
     "",
     "Criteria (id: text):",
@@ -174,6 +189,8 @@ export function buildApplicationPrompt(input: { criteria: readonly Criterion[]; 
 /** A disposable clone of the repository. `cleanup` is idempotent. */
 export interface Sandbox {
   readonly dir: string;
+  /** Puts the files of the project back as they were cloned; what git ignores (installed packages) stays. */
+  restore?(): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -191,9 +208,14 @@ export async function createSandbox(repoDir: string, spawn: typeof runProcess = 
     await rm(dir, { recursive: true, force: true });
     throw new StageError(`Could not create the application-check sandbox: removing its origin remote failed: ${unlink.stderr.trim()}`, { repoDir });
   }
+  const head = (await spawn({ command: "git", args: ["rev-parse", "HEAD"], cwd: cloneDir, timeoutMs: 60_000 })).stdout.trim();
   let cleaned = false;
   return {
     dir: await projectIn(cloneDir, repoDir),
+    restore: async () => {
+      await spawn({ command: "git", args: ["reset", "--quiet", "--hard", head], cwd: cloneDir, timeoutMs: 120_000 });
+      await spawn({ command: "git", args: ["clean", "-fdq"], cwd: cloneDir, timeoutMs: 120_000 });
+    },
     cleanup: async () => {
       if (cleaned) return;
       cleaned = true;
@@ -283,12 +305,14 @@ export async function runApplicationAgent(i: ApplicationInput): Promise<Applicat
       let note: string | null = null;
       let failure: string | null = null;
       let slow = false;
+      // What the group before left behind (saved data, a changed file) must not decide about this one.
+      if (g > 0) await sandbox.restore?.().catch(() => undefined);
       for (let attempt = 1; attempt <= 2; attempt++) {
         const asked = unanswered(group);
         const call = await i.textCall(
           i.provider,
           {
-            prompt: buildApplicationPrompt({ criteria: asked, contextPath: i.contextPath, specPath: i.specPath, prdPath: i.prdPath }, note, i.timeoutMs),
+            prompt: buildApplicationPrompt({ criteria: asked, contextPath: i.contextPath, specPath: i.specPath, prdPath: i.prdPath }, note, i.timeoutMs, g > 0),
             cwd: sandbox.dir,
             timeoutMs: i.timeoutMs,
             tier: "verification-grade",
@@ -316,7 +340,7 @@ export async function runApplicationAgent(i: ApplicationInput): Promise<Applicat
           const reply = ApplicationReportSchema.parse(extractJsonObject(call.outcome.text));
           // A reply speaks only for what it was asked, and one without an answer never takes the place of one with an answer.
           for (const c of asked) {
-            const v = reply.criteria.findLast((x) => x.id === c.id);
+            const v = reportedOn(reply, c.id);
             if (v !== undefined && (isAnswer(v) || !answers.has(c.id))) answers.set(c.id, v);
           }
           if (reply.notes !== "") notes.push(reply.notes);
