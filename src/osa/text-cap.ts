@@ -59,13 +59,16 @@ export function endedBeforeAnyModelAnswer(end: { readonly report: { readonly ok?
   return end.report !== null && end.report.ok !== true && !declined.includes(end.report.exit_code);
 }
 
+/** How the message of a run without a plan begins its last sentence; the status of the run is read from it. */
+export const NO_PLAN_YET = "There is no plan yet";
+
 /**
  * {@link capStopFor} for the account's usage limit: a stage that failed because of it did not fail on its own, and neither did the run. Before the plan is
  * locked there is no run to carry on yet.
  */
 export function limitStopFor(err: unknown, limit: UsageLimit | null, carryOnRunId: string | null): unknown {
   if (limit === null || !(err instanceof StageError || err instanceof IntakeError)) return err;
-  const next = carryOnRunId === null ? "There is no plan yet, so nothing is lost: send the same request again then." : carryOnAfterLimit(carryOnRunId);
+  const next = carryOnRunId === null ? `${NO_PLAN_YET}, so nothing is lost: send the same request again then.` : carryOnAfterLimit(carryOnRunId);
   return new RunHaltedError(`${usageLimitMessage(limit)} ${next}`, { stageFailure: err.message, usageLimit: limit, ...(carryOnRunId === null ? {} : { tokenCapStop: true }) });
 }
 

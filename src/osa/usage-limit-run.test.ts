@@ -147,3 +147,12 @@ test("in the research, on every topic: the run can be carried on, and is", { tim
   assert.equal(on.code, 0, on.text);
   assert.equal(t.calls.filter((p) => p === "intake").length, 1);
 });
+
+test("before there is a plan: the status does not name a command that would be refused", { timeout: 360_000 }, async () => {
+  const t = await terminal({});
+  t.state.limit = (p) => p === "intake";
+  await assert.rejects(t.start(), /There is no plan yet, so nothing is lost: send the same request again then/);
+  const status = await t.harnessify("status", RUN);
+  assert.match(status.text, /next: send the same request again when the limit has lifted \(the provider says at 3:10am\)/);
+  assert.doesNotMatch(status.text, /harnessify resume/);
+});

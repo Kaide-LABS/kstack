@@ -13,7 +13,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { usageLimitTold } from "../../dispatch/usage-limit.ts";
 import { finalCheckOpen } from "../../osa/errored-build.ts";
-import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
+import { NO_PLAN_YET, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { isValidRunId } from "./route.ts";
 import { readLiveTurns } from "./live-view.ts";
 import type { TestsState } from "../../osa/tests-passed.ts";
@@ -162,7 +162,10 @@ export async function finalStatusOf(folder: string): Promise<RunStatus> {
 function openEnd(runId: string, final: Record<string, unknown> | null): NonNullable<RunSnapshot["open"]> | null {
   const report = asObject(final?.["report"]);
   const problems = Array.isArray(report?.["problems"]) ? report["problems"] : [final?.["error"]];
-  const limit = usageLimitTold(problems.filter((p) => typeof p === "string").join("\n"));
+  const stopped = problems.filter((p) => typeof p === "string").join("\n");
+  const limit = usageLimitTold(stopped);
+  // Before the plan was locked there is no run to carry on, and `resume` refuses it.
+  if (limit !== null && stopped.includes(NO_PLAN_YET)) return { what: "stopped at the usage limit of the AI provider before there was a plan, so nothing is lost", next: `send the same request again when the limit has lifted${limit.resets === null ? "" : ` (the provider says ${limit.resets})`}` };
   if (limit !== null) return { what: "stopped at the usage limit of the AI provider; what is finished is kept", next: `harnessify resume ${runId} (when the limit has lifted${limit.resets === null ? "" : `, the provider says ${limit.resets}`})` };
   if (!finalCheckOpen(report)) return null;
   return { what: "built, but the final check could not be carried out, so nothing is confirmed", next: `harnessify resume ${runId} (makes only the final check)` };
