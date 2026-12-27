@@ -323,3 +323,15 @@ for (const [what, all] of [
 test("a script that changes the shell before its tests is not started without npm", () => {
   for (const before of ["export MODE=strict", "cd app", ". ./env.sh", "set MODE=strict"]) assert.equal(nodeTestCall(["npm", "test"], `${before} && node --test "*.test.mjs"`, false), null, before);
 });
+
+test("a test program that is not Node's, whose output has marks like Node's but no such summary, is not run again", { timeout: 60_000 }, async (t) => {
+  const dir = await project(t, { "package.json": scripts({ test: "vitest run" }) });
+  let calls = 0;
+  const { entry } = await runTestSuite({
+    repoDir: dir, osaRunId: RUN_ID, pin: pinOf(["npm", "test"]), kind: "phase", phase: 1, phaseRunId: null,
+    runProcessFn: async () => { calls++; return { exitCode: 1, signal: null, stdout: " \u00d7 adds two numbers 3ms\n Tests  1 failed | 2 passed (3)\n", stderr: "", durationMs: 5, timedOut: false }; },
+  });
+  assert.equal(calls, 1);
+  assert.equal(entry.result, "failed");
+  assert.equal(entry.rerun?.status, "skipped");
+});

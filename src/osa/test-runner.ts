@@ -407,9 +407,8 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
       const failedFirst = failedTests === null ? [] : failedTestsIn(raw.stdout + raw.stderr).tests;
       // Without a summary at its end the run was cut off: nobody knows what else would have failed.
       const cutOff = failedFirst.length > 0 && (raw.exitCode === null || parsed.count === null);
-      const plan: RerunPlan = cutOff
-        ? { argv: null, note: "the first run ended before its summary", whole: true }
-        : await planRerun(repoDir, pin.argv, failedFirst, env["NODE_OPTIONS"] ?? "");
+      const planned = await planRerun(repoDir, pin.argv, failedFirst, env["NODE_OPTIONS"] ?? "");
+      const plan: RerunPlan = cutOff && planned.argv !== null ? { argv: null, note: "the first run ended before its summary", whole: true } : planned;
       if (plan.argv === null && plan.whole !== true) {
         rerun = { status: "skipped", note: `The failed tests were not run again: ${plan.note}.` };
       } else {
