@@ -2,10 +2,11 @@
 // way `runTurn` does (`{ ...process.env, ...invocation.env }`), spawn through the one sanctioned
 // `runProcess`, interpret. A provider that cannot do text calls is a modelled failure, not a throw.
 
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { InternalError } from "../domain/errors.ts";
-import type { ProviderId } from "../domain/run.ts";
+import type { ProviderId, RawInvocationResult } from "../domain/run.ts";
 import type { AdapterRegistry } from "../ports/provider-adapter.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
@@ -15,6 +16,7 @@ import { withoutCredentials, withoutOsaSecrets } from "../util/safe-env.ts";
 import { findSecret } from "../memory/secrets.ts";
 import { redactText } from "../util/redact.ts";
 import { labelFailure } from "./failure-kind.ts";
+import { startLiveTurnFromContext } from "./live-turn.ts";
 import { isolateInvocation } from "./provider-isolation.ts";
 import type { EventSink } from "../osa/events.ts";
 
@@ -77,9 +79,12 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
     const invocation = await isolateInvocation(provider, adapter.buildTextInvocation(effective));
     const started = Date.now();
     const baseEnv = req.webSearch || req.execute === true ? withoutCredentials(filteredProcessEnv()) : withoutOsaSecrets(filteredProcessEnv());
-    let raw;
+    // What the AI does while it works, for whoever watches the run (read-only, see live-turn.ts).
+    const live = startLiveTurnFromContext({ turnId: `call/${randomUUID()}`, role: "call", part: null, provider, repoDir: effective.cwd, model: effective.modelOverride, purpose, ...(req.about !== undefined ? { about: req.about } : {}) });
+    let raw: RawInvocationResult | null = null;
     try {
       raw = await spawn({
+        ...(live !== null ? { onStdout: (chunk: Buffer) => live.onStdout(chunk) } : {}),
         command: invocation.command,
         args: invocation.args,
         cwd: invocation.cwd,
@@ -87,14 +92,17 @@ export function makeTextCall(deps: TextCallDeps = {}): TextCall {
         // Only the checks of the finished work may run commands, and they come after the approval.
         ...(req.execute === true ? { keepProjectPath: true } : approvalGiven() ? {} : { guardGit: true }),
         stdin: invocation.stdin,
+        ...(invocation.news !== undefined ? { news: invocation.news } : {}),
         timeoutMs: req.timeoutMs,
         ownGroup: true,
       });
     } finally {
+      if (raw === null) live?.finish(false);
       if (scratch !== null) await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);
     }
     const interpreted = adapter.interpretTextResult(raw);
     const outcome = interpreted.ok || interpreted.failure === null ? interpreted : { ...interpreted, failure: labelFailure(provider, interpreted.failure, raw) };
+    live?.finish(outcome.ok, outcome.failure?.message ?? null);
     const durationMs = Date.now() - started;
     await deps.events?.emit("text_call", {
       provider,

@@ -5,7 +5,7 @@
 // Phase 1 is a scope violation (PHASE_1_SPEC.md §9, non-goal #1).
 
 import type { ModelTier } from "../domain/tiers.ts";
-import type { AuthProbeState, ProviderId, RawInvocationResult, TurnOutcome, TurnRequest } from "../domain/run.ts";
+import type { AuthProbeState, NewsForm, ProviderId, RawInvocationResult, TurnOutcome, TurnRequest } from "../domain/run.ts";
 
 /**
  * A fully-specified child-process invocation, ready to hand to `runProcess()`
@@ -29,6 +29,8 @@ export interface Invocation {
   readonly cwd: string;
   /** `null` => stdin is closed immediately, never inherited from the parent TTY (PRD §9 FM7). */
   readonly stdin: string | null;
+  /** Set when `args` ask the program to report while it works in a form that must be taken out of its output again. Handed to `runProcess()` as it is. */
+  readonly news?: NewsForm;
 }
 
 /** The result of a single provider's health check (toolchain presence, version, auth state). */

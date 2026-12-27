@@ -371,6 +371,25 @@ export interface RawInvocationResult {
   readonly stop?: ProcessStop;
 }
 
+/** Reads a process's stdout as it arrives and lets go of what is only news, so what is left is what the program would have printed without it. */
+export interface OutputKeeper {
+  /** Takes a chunk; true when something in it is kept, so when it is output as it was before there were news. */
+  push(chunk: Buffer): boolean;
+  /** The stream is over: everything that was kept. */
+  end(): Buffer;
+  /** Whether any news were seen. */
+  sawStream(): boolean;
+}
+
+/** How a provider CLI is asked to report while it works, and how that is taken back out of its output (src/adapters/claude-stream.ts). */
+export interface NewsForm {
+  keeper(): OutputKeeper;
+  /** The same arguments without the request for news: for a version of the program that does not know it. */
+  plainArgs(args: readonly string[]): readonly string[];
+  /** Whether the program refused the request for news, before it did anything. `raw.stdout` is what was kept. */
+  refused(raw: RawInvocationResult, sawStream: boolean): boolean;
+}
+
 /** The kinds of sign of life the build-turn watchdog recognises. */
 export const ACTIVITY_KINDS = ["output", "file_change", "commit", "session_log", "child_process"] as const;
 /** A member of {@link ACTIVITY_KINDS}. */

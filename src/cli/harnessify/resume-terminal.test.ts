@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { OsaConfig } from "../../domain/osa-config.ts";
 import { MinIntervalLimiter } from "../../research/net/http.ts";
@@ -19,7 +20,10 @@ import { labelFailure } from "../../dispatch/failure-kind.ts";
 import { InternalError } from "../../domain/errors.ts";
 import type { RawInvocationResult } from "../../domain/run.ts";
 import type { TextCall } from "../../ports/text-provider.ts";
-import { defaultResume, runForegroundCommand } from "./control.ts";
+import { defaultResume, runForeground, runForegroundCommand } from "./control.ts";
+import { runHarnessify } from "./index.ts";
+import { liveTurnsWritten, startLiveTurnFromContext } from "../../dispatch/live-turn.ts";
+import { upsertTurnLedgerEntry } from "../../dispatch/turn-ledger.ts";
 
 const RUN_ID = "5e5e5e5e-5e5e-4e5e-8e5e-5e5e5e5e5e5e";
 
@@ -85,6 +89,40 @@ test("a terminal run that fails in phase 2 keeps a plan record, then `resume` ca
   const done = await osaRunStatus({ repo_dir: t.repoDir, run_id: RUN_ID });
   assert.ok(!("refusal" in done) && done.state === "finished", JSON.stringify(done));
   assert.doesNotMatch(err.out.join(""), /original prompt was not saved/, "nothing was backfilled");
+});
+
+test("while `resume` builds on after a failed terminal run, `status` says running and its phase, and the end replaces the old result", { timeout: 120_000 }, async () => {
+  const t = await terminalRunThatFails();
+  const err = sink();
+  // The terminal's own record of the failure, as main.ts writes it. `resume` leaves it where it is.
+  await runForeground({ runsDir: t.runsDir, runId: RUN_ID, pid: process.pid, host: "h", pollIntervalMs: 50, err, now: () => new Date(), run: () => Promise.resolve(t.report) });
+  const status = async (): Promise<string> => {
+    const out = sink();
+    const never = (): Promise<never> => Promise.reject(new Error("not called"));
+    await runHarnessify(["status", RUN_ID], { runsDir: t.runsDir, pollIntervalMs: 20, now: () => Date.now(), out, err: out, runFlow: never, resume: never, cancel: never, hostName: () => "h", notify: never, notifyConfig: false });
+    return out.out.join("");
+  };
+  assert.match(await status(), /^status: failed$/m);
+
+  t.failPhase2.value = false;
+  const drive = t.toolDeps.pipeline?.drive as { runDispatchFn: (rc: { phase: number }) => Promise<unknown> };
+  const build = drive.runDispatchFn;
+  let during = "";
+  const phase = randomUUID();
+  drive.runDispatchFn = async (rc) => {
+    await upsertTurnLedgerEntry(t.repoDir, RUN_ID, { phase: rc.phase, phase_run_id: phase, turn_index: 0, slot_index: 0, archetype: "executor", provider: "codex-cli", session: { support: "none", id: null, mode: "none" }, state: "started", head_before: "a".repeat(40), commits: [], handoff_path: "h.json", failure_kind: null, started_at: new Date().toISOString(), ended_at: null });
+    const live = startLiveTurnFromContext({ turnId: `${phase}/t0`, role: "executor", part: null, provider: "codex-cli", repoDir: t.repoDir });
+    await liveTurnsWritten();
+    during = await status();
+    live?.finish();
+    return build(rc);
+  };
+  assert.equal(await defaultResume(t.repoDir, t.runsDir, RUN_ID, { acceptRisky: false }, err, t.toolDeps), 0, err.out.join(""));
+  assert.match(during, /^status: running$/m);
+  assert.match(during, /^stage: build$/m);
+  assert.match(during, /^phase: 2 of 2$/m);
+  assert.match(during, /running turns:\n {2}codex-cli \| executor \| /);
+  assert.match(await status(), /^status: completed$/m);
 });
 
 test("a terminal run from before the plan record existed is backfilled from its own files, says so, and resumes", async () => {

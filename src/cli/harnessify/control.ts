@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { isValidRunId } from "./route.ts";
-import { CANCEL_REQUEST, CLI_FINAL_STATE, FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
+import { CANCEL_REQUEST, CLI_FINAL_STATE, FINAL_STATE, FOREGROUND_RECORD, finalStateOfThisAttempt, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
 import type { NotifyMessage } from "./notify.ts";
 import { recordRunLocation } from "./run-index.ts";
@@ -385,7 +385,7 @@ export async function defaultResume(repoDir: string, runsDir: string, runId: str
   const final = await readFinalState(folder);
   if (!(await hasEvent(folder, "build_started"))) {
     // Also a run whose window was closed before its approval. If another process has taken it since the look above, takeRun refuses.
-    const closed = final === null && (await hasEvent(folder, "prd_locked"));
+    const closed = (await finalStateOfThisAttempt(folder)) === null && (await hasEvent(folder, "prd_locked"));
     if (closed || stoppedByCapState(final)) return resumeAfterCap(repoDir, runsDir, runId, opts, err, toolDeps, look, closed);
   }
   const filled = await backfillPlanRequest(repoDir, runId);

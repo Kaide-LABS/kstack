@@ -43,7 +43,8 @@ import type { RoleSettings } from "./role-settings.ts";
 import { resumingModelOf } from "../dispatch/turn-resume.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
-import { enterLiveContext } from "../dispatch/live-turn.ts";
+import { enterLiveContext, withLiveContext } from "../dispatch/live-turn.ts";
+import { liveSuite } from "./live-suite.ts";
 import type { RunDispatchDeps, RunResult } from "../dispatch/run-loop.ts";
 import { readHandoffRecord } from "../domain/relay.ts";
 import { repositoryHasSubmodules, resolveWorktreeRoot, type RootResolution } from "../verify/worktree.ts";
@@ -1242,8 +1243,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const keep = keptToolsOf(earlier);
   const chosen = deps.chosenRoles ?? (await readChosenRoles(opts.repoDir, runId));
   if (deps.chosenRoles !== undefined && hasChoice(chosen)) await writeChosenRoles(opts.repoDir, runId, chosen);
+  // The short trial calls come before the run has an event log; who watches sees them all the same. Such a call writes no event of its own.
+  const trying = { repoDir: opts.repoDir, osaRunId: runId, events: { emit: () => Promise.resolve() }, stallSeconds: baseConfig.monitor.stallSeconds };
   const choice =
-    saved === null ? await planChosenSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps, chosen, keep === null ? {} : { keep }) : saved.kind === "full" ? await pinnedSeatChoice(opts.repoDir, runId, baseConfig, saved.seats, deps, hasChoice(chosen)) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
+    saved === null ? await withLiveContext(trying, () => planChosenSeats(opts.repoDir, baseConfig, loaded.pairSet, seatDeps, chosen, keep === null ? {} : { keep })) : saved.kind === "full" ? await pinnedSeatChoice(opts.repoDir, runId, baseConfig, saved.seats, deps, hasChoice(chosen)) : await pairPinnedSeatChoice(opts.repoDir, baseConfig, saved.saved, deps);
 
   const seatPlan: SeatPlan = choice.seatPlan;
   let config = choice.config;
@@ -2164,7 +2167,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     testPin = await approvePin(opts.repoDir, testPin, new Date());
     await events.emit("test_command_approved", { status: testPin.status });
   }
-  const runSuite = deps.runTestSuiteFn ?? selectSuiteRunner(config.tests, { onWarning: (message) => void warnings.push(message), ...(deps.remoteSuite !== undefined ? { overrides: deps.remoteSuite } : {}) });
+  const runSuite = liveSuite(deps.runTestSuiteFn ?? selectSuiteRunner(config.tests, { onWarning: (message) => void warnings.push(message), ...(deps.remoteSuite !== undefined ? { overrides: deps.remoteSuite } : {}) }), config.tests.runner === "github-actions");
   if (testPin !== null && testPin.approved) {
     await runBaseline(opts.repoDir, runId, testPin, config, events, measurements, warnings, (suiteInput) => scheduler.runTests(() => runSuite(suiteInput), config.tests.queueWaitMs));
     await noteScaledLimit(opts.repoDir, runId, testPin, warnings);

@@ -103,6 +103,16 @@ async function readOwner(path: string): Promise<{ readonly pid: number; readonly
 }
 
 /**
+ * The process that took the run last and has not given it free, and since when. It may be gone by now: only {@link lookAtRun} tells. Null when the run was
+ * given free, or its files do not say. Reads two things and does not wait, so it can be asked again and again.
+ */
+export async function lastTaker(folder: string): Promise<{ readonly pid: number; readonly since: string } | null> {
+  const number = await highestNumber(folder).catch(() => 0);
+  const owner = number === 0 ? null : await readOwner(ownerPath(folder, number));
+  return owner === null || owner === "released" ? null : { pid: owner.pid, since: owner.since };
+}
+
+/**
  * Whether another process works on the run in `folder`. Changes nothing. Answers at once for a free run and for an owner whose process is gone, within a beat
  * for a living one, and after the silence above for one that cannot be asked. `silentLooks` is for tests; `onSlow` is called once when the answer takes long.
  */

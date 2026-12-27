@@ -186,7 +186,7 @@ test("watch ends with exit 1 and says how to carry on when nobody works on the r
   const j = capturingDeps(run.runsDir, 20);
   assert.equal(await runHarnessify(["watch", run.runId, "--json"], j), 1);
   const said = JSON.parse(j.outText()) as Record<string, unknown>;
-  assert.equal(said["status"], "running");
+  assert.equal(said["status"], "stopped");
   assert.match(String(said["note"]), /Nobody works on this run now/);
 });
 
