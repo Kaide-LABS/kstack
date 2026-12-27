@@ -67,6 +67,8 @@ test("while it builds, the chat says once why it builds one part after the other
   assert.deepEqual(await told("combine_done", { phase: 1 }), ["Phase 1: the parts were combined. An independent reviewer checks the result."]);
   assert.deepEqual(await why(2, "because a token limit is set."), [], "said once");
   assert.equal((await why(3, "because this is a light run.")).length, 1, "another reason is news");
+  assert.match((await told("review_carried_on", { phase: 1, passed: true }))[0] ?? "", /joint review had already ended when the build stopped, and nothing changed since\. It is not done again/);
+  assert.match((await told("review_restarted_from_join", { phase: 1, join: "x", branch: "osa/x/repair-1", commits: 1, cut_off: "review" }))[0] ?? "", /while the joined work was being reviewed\. .*the test run and the review again\. What the earlier attempt had changed is kept on the branch `osa\/x\/repair-1`/);
   assert.match((await told("review_restarted_from_join", { phase: 1, join: "x", branch: "osa/x/repair-1", commits: 1 }))[0] ?? "", /does the test run, the repair and the review again\. The earlier repair is kept on the branch `osa\/x\/repair-1`/);
   assert.match((await told("part_waits_for_provider", { phase: 1, provider: "claude-code", limited: true }))[0] ?? "", /^Phase 1: claude-code is limiting requests right now \(a usage limit, or it is busy\)\. One of the two builders waits/);
   assert.match((await told("part_waits_for_provider", { phase: 1, provider: "claude-code", limited: false }))[0] ?? "", /^Phase 1: claude-code did not let two builders work at the same time/);
