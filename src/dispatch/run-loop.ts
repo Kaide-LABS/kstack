@@ -19,6 +19,7 @@
 // against the last-good record, so the retry must actually *start* from that same commit, exactly
 // as a normal turn does. The retry call site carries the full derivation.
 
+import { UsageLimitGate, usageLimitMessage, type UsageLimit } from "./usage-limit.ts";
 import type { AdapterRegistry, ProviderAdapter } from "../ports/provider-adapter.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import type { FileRef, HaltSignal, HandoffRecord } from "../domain/relay.ts";
@@ -298,6 +299,11 @@ export interface RunDispatchDeps {
    */
   readonly maxRunTokens?: number;
   /**
+   * The run's usage-limit gate. A turn that meets the limit of the account ends the run as the token cap does (RUN_HALTED, a reason of its own), and no new
+   * turn starts once the gate has a limit. Absent = only this run's own turns are looked at.
+   */
+  readonly limitGate?: UsageLimitGate;
+  /**
    * SW5 combine review (`RunConfig.reviewer_only`): the verified combine record of the merge commit. It is the reviewer's `prev` record (the
    * continuity checks run against it) and the base of the reviewer's diff. Required for a reviewer_only run, refused without it; ignored when
    * `reviewer_only` is not set. Only `sealCombineSeed` (`combine-record.ts`) makes one.
@@ -362,9 +368,11 @@ export interface RunDispatchDeps {
  */
 class TokenCapStop extends Error {
   readonly result: RunResult;
-  constructor(message: string, result: RunResult) {
+  readonly kind: "token_cap" | "usage_limit";
+  constructor(message: string, result: RunResult, kind: "token_cap" | "usage_limit" = "token_cap") {
     super(message);
     this.result = result;
+    this.kind = kind;
   }
 }
 
@@ -639,7 +647,7 @@ interface DispatchOneAttemptInput {
   /** SW5 parts: the part this worktree builds (letter and declared files). Absent = the first/second-builder prompt wording, unchanged. */
   readonly part?: BuilderPart;
   /**
-   * Present only when the run has a token cap: called once the provider slot is granted, before the turn runs. It throws `TokenCapStop` when the cap
+   * Called once the provider slot is granted, before the turn runs. It throws `TokenCapStop` when a usage limit stopped the run, or when the cap
    * was reached while the turn waited; the slot is then released as not run and the entry is written `stopped`. Absent = no check.
    */
   readonly refuseAfterAcquire?: () => void;
@@ -1021,7 +1029,7 @@ async function dispatchOneAttempt(input: DispatchOneAttemptInput) {
       // A turn refused after its slot was granted never ran: it is `stopped` with no session, so a resume starts it in a new one.
       const notRun = err instanceof TokenCapStop;
       const closing: Pick<TurnLedgerEntry, "state" | "failure_kind" | "session"> = notRun
-        ? { state: "stopped", failure_kind: "token_cap", session: { support: support.kind, id: null, mode: "none" } }
+        ? { state: "stopped", failure_kind: err.kind, session: { support: support.kind, id: null, mode: "none" } }
         : { state: "failed", failure_kind: failureKindOf(err), session: entry.session };
       await upsertTurnLedgerEntry(config.repo_dir, ledgerRunId, {
         ...entry,
@@ -1310,7 +1318,20 @@ async function runTurnLoop(
   const scheduler = deps?.scheduler;
   const builderPart = builderPartOf(deps?.partLabel);
   // Checked before every NEW turn (a fix, a retry or a fallback included), before its ledger entry and its provider slot. Turns already running are never stopped.
+  const limitGate = deps?.limitGate ?? new UsageLimitGate();
+  const limitStop = (l: UsageLimit): TokenCapStop => {
+    const message = usageLimitMessage(l);
+    return new TokenCapStop(message, { ok: false, exitCode: ExitCode.RUN_HALTED, turns: [...turns], halt: null, problems: [message], stopReason: message, warnings: [...warnings] }, "usage_limit");
+  };
+  /** A turn that met the usage limit, and that nobody takes over: the run ends here. Its entry in the ledger and its work stay, so it goes on from there. */
+  const stopAtUsageLimit = (failure: unknown, index: number, slot: TurnPlan): void => {
+    const l = limitGate.note(failure, true);
+    if (l === null) return;
+    turns.push(nonCompleteSummary(index, slot, "failed", false));
+    throw limitStop(l);
+  };
   const refuseIfCapReached = (index: number): void => {
+    if (limitGate.hit !== null) throw limitStop(limitGate.hit);
     if (tokenCap === undefined || scheduler === undefined || !scheduler.capReached()) return;
     const message = `The run stopped before turn ${String(index)}: the token cap of ${String(tokenCap)} was reached.`;
     throw new TokenCapStop(message, { ok: false, exitCode: ExitCode.RUN_HALTED, turns: [...turns], halt: null, problems: [message], stopReason: message, warnings: [...warnings] });
@@ -1407,7 +1428,8 @@ async function runTurnLoop(
       ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
       ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
       ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
-      ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(args.index) } : {}),
+      ...(tokenCap !== undefined ? { tokenWarnings: warnings } : {}),
+      refuseAfterAcquire: () => refuseIfCapReached(args.index),
       ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
       ...(builderPart !== undefined ? { part: builderPart } : {}),
       ...(args.purpose !== undefined ? { purpose: args.purpose } : {}),
@@ -1473,6 +1495,7 @@ async function runTurnLoop(
     const first = await dispatchAttempt(args);
     const kind = first.result.outcome.ok ? null : failureKindOf(first.result.outcome.failure);
     const backup = await fallbackFor({ slotIndex: args.slotIndex, archetype: args.slot.archetype, purpose, provider: args.slot.provider, kind });
+    if (backup === null) stopAtUsageLimit(first.result.outcome.failure, args.index, args.slot);
     if (backup === null) return { attempt: first, turnIndex: args.index, slot: args.slot };
     warnings.push(...first.result.chatLogWarnings);
     const failedProvider = args.slot.provider;
@@ -1484,6 +1507,7 @@ async function runTurnLoop(
     const slot = backupSlot(args.slot.archetype, backup);
     await resetSoft(config.repo_dir, first.headBefore, { branch: startedOn });
     const second = await dispatchAttempt({ ...args, index, slot, note: joinNotes(args.note, takeover) });
+    stopAtUsageLimit(second.result.outcome.failure, index, slot);
     warnings.push(
       `Turn ${String(args.index)} (${args.slot.archetype}/${failedProvider}) failed (${kind ?? "unknown"}), so it was run again on ${backup}${slot.model !== undefined ? ` (${slot.model})` : ""} as turn ${String(index)}; the failed attempt is kept in the build-turn ledger.`,
     );
@@ -1925,7 +1949,8 @@ async function runTurnLoop(
         ...(deps?.sessionIdFn !== undefined ? { sessionIdFn: deps.sessionIdFn } : {}),
         ...(deps?.scheduler !== undefined ? { scheduler: deps.scheduler } : {}),
         ...(deps?.projectNote !== undefined ? { projectNote: deps.projectNote } : {}),
-        ...(tokenCap !== undefined ? { tokenWarnings: warnings, refuseAfterAcquire: () => refuseIfCapReached(index) } : {}),
+        ...(tokenCap !== undefined ? { tokenWarnings: warnings } : {}),
+        refuseAfterAcquire: () => refuseIfCapReached(index),
         ...(deps?.partLabel !== undefined ? { partName: deps.partLabel.name } : {}),
         ...(builderPart !== undefined ? { part: builderPart } : {}),
         ...(deps?.partReview !== undefined ? { partReviewLetter: deps.partReview.letter } : {}),
@@ -2115,6 +2140,7 @@ async function runTurnLoop(
     }
 
     if (!result.outcome.ok) {
+      stopAtUsageLimit(result.outcome.failure, turnIndex, slot);
       turns.push(nonCompleteSummary(turnIndex, slot, "failed", retriedForMissingHandoff));
       const refusal = deps?.partLabel !== undefined ? refusedByProvider(result.outcome.failure) : null;
       return {

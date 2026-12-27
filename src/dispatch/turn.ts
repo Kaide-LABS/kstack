@@ -19,7 +19,7 @@ import { OSA_DIR_NAME, chatLogPath, handoffPath } from "../util/paths.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
 import { branchOn, commitEmpty, commitLeftovers, isAncestor, outsideChanges, outsideState, revParse, workingTreeChanges } from "../verify/git.ts";
 import { withoutOsaSecrets } from "../util/safe-env.ts";
-import { labelFailure } from "./failure-kind.ts";
+import { labelFailure, usageLimitIn } from "./failure-kind.ts";
 import { liveEmit, startLiveTurnFromContext } from "./live-turn.ts";
 import { reviewerScratchDir, setAsideScratchFiles } from "./scratch-guard.ts";
 import { isolateInvocation } from "./provider-isolation.ts";
@@ -353,7 +353,9 @@ async function runTurnInProject(req: TurnRequest, deps: RunTurnDeps): Promise<Ru
     live?.finish();
   }
 
-  const interpreted = deps.adapter.interpretResult(raw);
+  const read = deps.adapter.interpretResult(raw);
+  // Claude Code can end with exit code 0 and an object that says it met the usage limit. That is no turn that forgot its hand-over: asking again is no use.
+  const interpreted = read.ok && usageLimitIn(deps.adapter.id, { ...raw, stderr: "" }) !== null ? { ok: false, record: null, failure: new InternalError(`${deps.adapter.id} met its usage limit`, { exitCode: raw.exitCode }) } : read;
   const outcome = interpreted.ok || interpreted.failure === null ? interpreted : { ...interpreted, failure: labelFailure(deps.adapter.id, interpreted.failure, raw) };
 
   // ---- CAPTURE POINT 2 [DET, FM15]: immediately after interpretation, before ANY return

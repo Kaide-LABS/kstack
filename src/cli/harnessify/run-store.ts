@@ -11,6 +11,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { usageLimitTold } from "../../dispatch/usage-limit.ts";
 import { finalCheckOpen } from "../../osa/errored-build.ts";
 import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { isValidRunId } from "./route.ts";
@@ -157,8 +158,12 @@ export async function finalStatusOf(folder: string): Promise<RunStatus> {
   return statusFromFinal(await readFinalState(folder));
 }
 
-/** What a run that ended without a result is told as, where nothing of it failed: only its final check has no answer. Null for every other end. */
-function openEnd(runId: string, report: Record<string, unknown> | null): NonNullable<RunSnapshot["open"]> | null {
+/** What a run that ended without a result is told as, where nothing of it failed: an AI provider's usage limit stopped it, or only its final check has no answer. Null for every other end. */
+function openEnd(runId: string, final: Record<string, unknown> | null): NonNullable<RunSnapshot["open"]> | null {
+  const report = asObject(final?.["report"]);
+  const problems = Array.isArray(report?.["problems"]) ? report["problems"] : [final?.["error"]];
+  const limit = usageLimitTold(problems.filter((p) => typeof p === "string").join("\n"));
+  if (limit !== null) return { what: "stopped at the usage limit of the AI provider; what is finished is kept", next: `harnessify resume ${runId} (when the limit has lifted${limit.resets === null ? "" : `, the provider says ${limit.resets}`})` };
   if (!finalCheckOpen(report)) return null;
   return { what: "built, but the final check could not be carried out, so nothing is confirmed", next: `harnessify resume ${runId} (makes only the final check)` };
 }
@@ -184,6 +189,21 @@ export async function readForegroundRecord(folder: string, runId: string): Promi
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
   if (typeof r["host"] !== "string" || typeof r["startedAt"] !== "string") return null;
   return { runId, pid, host: r["host"], startedAt: r["startedAt"] };
+}
+
+/** Whether the run was started to end at its spec (`--spec-only`): then carrying it on asks for no approval, because nothing is built. */
+export async function startedSpecOnly(folder: string): Promise<boolean> {
+  for (const raw of ((await readText(eventLogPath(folder))) ?? "").split("\n")) {
+    if (!raw.includes('"run_started"')) continue;
+    try {
+      const e = asObject(JSON.parse(raw));
+      // The first session decides: it is the one the person started with their words.
+      if (e?.["event"] === "run_started") return asObject(e["data"])?.["spec_only"] === true;
+    } catch {
+      // ignore malformed lines
+    }
+  }
+  return false;
 }
 
 /** True when the event log has an event with this name. */
@@ -215,7 +235,7 @@ export async function readRunSnapshot(runsDir: string, runId: string): Promise<R
   const cancelRequested = await hasCancelRequest(folder, runId);
   const status: RunStatus = finalStatus === "completed" ? "completed" : cancelRequested ? "cancelled" : finalStatus;
   const report = finalStatus === "running" ? null : asObject(final?.["report"]);
-  const open = status === "failed" ? openEnd(runId, report) : null;
+  const open = status === "failed" ? openEnd(runId, final) : null;
   const review = asObject(report?.["review"]);
   const verdict = review?.["level"];
   const events = countEvents(await readText(eventLogPath(folder)));

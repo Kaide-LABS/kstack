@@ -21,6 +21,7 @@ import type { RunConfig, TestScope } from "../domain/run.ts";
 import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
 import { runDispatch } from "./run-loop.ts";
 import type { Scheduler } from "./scheduler.ts";
+import type { UsageLimitGate } from "./usage-limit.ts";
 import { runPreflight } from "../verify/preflight.ts";
 import { afterApproval, runProcess } from "../util/exec.ts";
 import { driverLogPath, repoRelToAbs } from "../util/paths.ts";
@@ -129,6 +130,8 @@ export interface DriveDispatchDeps {
   readonly fallback?: "off" | "auto";
   /** `providers.maxRunTokens`, forwarded unchanged to every phase's `runDispatch` (see `RunDispatchDeps.maxRunTokens`). Absent => no cap. */
   readonly maxRunTokens?: number;
+  /** The run's usage-limit gate, forwarded unchanged to every phase's `runDispatch` (see `RunDispatchDeps.limitGate`). */
+  readonly limitGate?: UsageLimitGate;
   /**
    * Resume only: the level the interrupted phase started under, when the person has since chosen another for the rest of the build. That phase
    * keeps its own slot plan; every other phase follows `DriveConfig.process_level`. Absent = the resumed phase uses the drive's level.

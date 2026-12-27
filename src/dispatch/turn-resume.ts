@@ -88,6 +88,7 @@ export function buildResumeNote(kind: ResumeNoteKind, turn: UnfinishedTurn, reas
 function cutOffReasonOf(entry: TurnLedgerEntry | null): string {
   if (entry === null) return "KStack stopped before the turn finished (for example a crash or a server restart)";
   if (entry.state === "stopped" && entry.failure_kind === "token_cap") return "the run's token cap was reached before it started";
+  if (entry.state === "stopped" && entry.failure_kind === "usage_limit") return "the AI provider's usage limit was reached before it started";
   if (entry.state === "stopped") return entry.failure_kind === "ceiling" ? "it hit the hard ceiling" : "it stalled";
   if (entry.state === "failed" && (entry.failure_kind === "blocked" || entry.failure_kind === "halted")) return `it reported itself ${entry.failure_kind}`;
   if (entry.state === "failed") return `the provider failed (${entry.failure_kind ?? "unknown"})`;

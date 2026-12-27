@@ -12,6 +12,7 @@
 //   - if the discussion cannot give a spec (fewer than two usable debaters, a refused seat set, a writer that fails), it says so and the caller runs the one-agent
 //     spec: the same code path as with the setting off. The tokens spent are reported.
 
+import { usageLimitMessage, type UsageLimitGate } from "../dispatch/usage-limit.ts";
 import { RunCancelledError, StageError } from "../domain/errors.ts";
 import type { Seat } from "../domain/independence.ts";
 import type { ProviderId } from "../domain/run.ts";
@@ -77,6 +78,8 @@ export const DEBATE_PURPOSES = { brainstorm: "spec-debate:brainstorm", attack: "
 
 /** What the discussion needs beyond what the one-agent spec stage is given. */
 export interface SpecDiscussionInput extends SpecStageInput {
+  /** The run's usage-limit gate: once it has a limit, the debate stops instead of dropping debaters. Absent = every failed call is the debater's own. */
+  readonly limitGate?: UsageLimitGate;
   /** The run's scheduler: one lease per call, and the token cap check. */
   readonly scheduler: SwarmScheduler;
   /** The run's token total so far (`acct.breakdown(null).total` in the pipeline), read at the start and end of each step. */
@@ -200,7 +203,7 @@ function boardOf(debater: number, reply: Brainstorm): DebaterBoard {
 
 /**
  * Runs the discussion and the writer. Never throws for a modelled failure (a failed call, a refused reply, a failed writer): it returns `fallback` and the
- * caller writes the one-agent spec. It throws {@link RunCancelledError} when the run was cancelled, and nothing is turned into a dropped debater first.
+ * caller writes the one-agent spec. It throws a {@link StageError} when the account's usage limit stopped the run, and {@link RunCancelledError} when the run was cancelled, and nothing is turned into a dropped debater first.
  */
 export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDiscussionOutcome> {
   const cfg = i.config.spec?.discussion;
@@ -282,6 +285,10 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   });
 
   // ---- one model call, with a lease, a cancel check and a hard time limit ----
+  /** The account's usage limit is no fault of a debater: nobody is dropped and no other spec is written. What was answered is kept and used again when the run goes on. */
+  const stopAtLimit = (): void => {
+    if (i.limitGate !== undefined && i.limitGate.hit !== null) throw new StageError(`The debate stopped: ${usageLimitMessage(i.limitGate.hit)}`);
+  };
   const cancelled = (): RunCancelledError => new RunCancelledError("The run was cancelled; the spec discussion made no further call.");
   const modelCall = async (seat: Seat, prompt: string, purpose: string): Promise<{ readonly ok: true; readonly text: string; readonly durationMs: number } | { readonly ok: false; readonly reason: string }> => {
     if (currentRunCancelled()) throw cancelled();
@@ -370,6 +377,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
     const replayedBefore = stats.replayed;
     const settled = await Promise.allSettled(jobs.map((j) => j.call()));
     if (currentRunCancelled()) throw cancelled();
+    stopAtLimit();
     const out = new Map<number, Called<T>>();
     settled.forEach((s, n) => {
       const debater = (jobs[n] as { debater: number }).debater;
@@ -600,6 +608,7 @@ export async function runSpecDiscussion(i: SpecDiscussionInput): Promise<SpecDis
   } catch (err) {
     if (err instanceof RunCancelledError) throw err;
     if (!(err instanceof StageError)) throw err;
+    stopAtLimit();
     return fallbackWith(`the writer could not write a valid spec (${err.message})`, { settlements, attacks });
   }
   stats.meter += Math.max(0, i.usageTotal() - tokensBeforeWriter);

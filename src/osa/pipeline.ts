@@ -68,7 +68,8 @@ import { isRefusal } from "../util/program-path.ts";
 import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall } from "./tokens.ts";
 import { osaDir } from "../util/paths.ts";
 import { finalCheckOpen } from "./errored-build.ts";
-import { capGuardedTextCall, capStopFor, carryOnAfterCap } from "./text-cap.ts";
+import { limitGuardedTextCall, UsageLimitGate, usageLimitMessage, usageLimitTold, type UsageLimit } from "../dispatch/usage-limit.ts";
+import { capGuardedTextCall, capStopFor, carryOnAfterCap, carryOnAfterLimit, limitStopFor } from "./text-cap.ts";
 import { screenHits } from "../code-index/guard.ts";
 import { runIntake } from "./intake.ts";
 import type { IntakeFile } from "./intake.ts";
@@ -341,6 +342,8 @@ export interface OsaRunReport {
   readonly spec: { readonly spec_path: string; readonly context_path: string; readonly total_phases: number; readonly assumptions: number } | null;
   /** Spec gate record: holds prd_sha256 and spec_gate_sha256, null until the spec gate is written. */
   readonly spec_gate: { readonly spec_gate_sha256: string; readonly prd_sha256: string } | null;
+  /** Set when the run stopped because an AI provider answered that the account's usage limit is reached: which one, and when it lifts, if it said so. */
+  readonly usage_limit?: UsageLimit;
   /** Set only on a run with a token cap: about how many tokens all its sessions have used, and the cap. */
   readonly tokens?: { readonly used: number; readonly cap: number };
   /** Deterministic TL;DR assembled for the post-spec approval gate, null until assembled. */
@@ -371,23 +374,24 @@ export interface OsaRunReport {
   readonly problems: readonly string[];
 }
 
-/** The warnings for phases whose pre-mortem the token cap skipped and that no later session ran, leaving out those `said` already holds. */
+/** The warnings for phases whose pre-mortem the token cap or a usage limit skipped and that no later session ran, leaving out those `said` already holds. */
 async function skippedPremortems(repoDir: string, runId: string, said: readonly string[]): Promise<string[]> {
   const log = await readFile(`${osaDir(repoDir)}/runs/${runId}/events.jsonl`, "utf8").catch(() => "");
-  const skipped = new Set<number>();
+  const skipped = new Map<number, string>();
   for (const line of log.split("\n")) {
     try {
       const e = JSON.parse(line) as { event?: unknown; data?: { phase?: unknown; reason?: unknown } };
       if (typeof e.data?.phase !== "number") continue;
-      if (e.event === "premortem_skipped" && e.data.reason === "token_cap") skipped.add(e.data.phase);
+      if (e.event === "premortem_skipped" && e.data.reason === "token_cap") skipped.set(e.data.phase, "the run's token cap (providers.maxRunTokens)");
+      else if (e.event === "premortem_skipped" && e.data.reason === "usage_limit") skipped.set(e.data.phase, "the AI provider's usage limit");
       else if (e.event === "premortem_check") skipped.delete(e.data.phase);
     } catch {
       // a damaged or empty line says nothing
     }
   }
   return [...skipped]
-    .filter((phase) => !said.some((w) => w.startsWith(`The pre-mortem of stage ${String(phase)} was not run`)))
-    .map((phase) => `The pre-mortem of stage ${String(phase)} was not run: the run's token cap (providers.maxRunTokens) had been reached in an earlier session, and it has not been run since.`);
+    .filter(([phase]) => !said.some((w) => w.startsWith(`The pre-mortem of stage ${String(phase)} was not run`)))
+    .map(([phase, what]) => `The pre-mortem of stage ${String(phase)} was not run: ${what} had been reached in an earlier session, and it has not been run since.`);
 }
 
 /** Repo-relative directory holding one run's tracked artifacts. */
@@ -442,6 +446,7 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     warnings: null,
     flushWaitMs: deps.measurements?.flushWaitMs ?? MEASUREMENT_FLUSH_WAIT_MS,
     capMessage: null,
+    limitGate: null,
     tokenUse: null,
   };
   try {
@@ -455,7 +460,10 @@ export async function runOsaCommand(opts: OsaCommandOptions, deps: OsaDeps = {})
     // so it is captured too -- fail-soft, and the original error is what the caller sees.
     await captureThrownStop(opts.repoDir, track, err).catch(() => undefined);
     await closeMeasurements(track);
-    throw capStopFor(err, track.capMessage?.() ?? null, track.prdLocked !== null && track.stage !== "build" ? track.runId : null);
+    const carryOn = track.prdLocked !== null && track.stage !== "build" ? track.runId : null;
+    const limit = track.limitGate?.hit ?? (err instanceof Error && usageLimitTold(err.message) !== null ? (track.limitGate?.met ?? null) : null);
+    const stop = limitStopFor(err, limit, carryOn);
+    throw stop === err ? capStopFor(err, track.capMessage?.() ?? null, carryOn) : stop;
   }
 }
 
@@ -475,6 +483,8 @@ interface StopTracker {
   flushWaitMs: number;
   /** Set when the run has a token cap: the sentence a stage that failed because the cap refused its calls stops the run with, or null. */
   capMessage: (() => string | null) | null;
+  /** Whether a provider answered with the account's usage limit in this session. */
+  limitGate: UsageLimitGate | null;
   /** Saves this session's token estimate one last time (every way out calls it) and, with a cap, gives the run's use for the report. */
   tokenUse: (() => Promise<NonNullable<OsaRunReport["tokens"]> | null>) | null;
 }
@@ -1254,7 +1264,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // One dispatch scheduler per run: every provider attempt takes a slot of its provider, and the test runs share one queue.
   const limits = schedulerLimitsFor(config, seatPlan);
   const builderLimits = builderLimitsFor(config, seatPlan);
-  let scheduler = deps.scheduler ?? createScheduler({ limits, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
+  // Only `providers.fallback: "auto"` lets another provider go on when one has reached the account's usage limit; otherwise the run stops there.
+  const limitGate = new UsageLimitGate(config.providers.fallback === "auto" && Object.keys(limits).length > 1);
+  track.limitGate = limitGate;
+  let scheduler = deps.scheduler ?? createScheduler({ limits, limitGate, ...(config.providers.maxRunTokens !== undefined ? { tokenCap: config.providers.maxRunTokens } : {}) });
   // The cap is over the whole run: what the earlier sessions used, and this session's probes, are already spent.
   scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
   const seatCandidates = seatPlan.candidates;
@@ -1315,7 +1328,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   };
   if (acct.breakdown(null).total > 0) await acct.onRecorded();
 
-  await events.emit("run_started", { prompt_chars: opts.prompt.length, files: opts.files.length, unattended: opts.yes });
+  await events.emit("run_started", { prompt_chars: opts.prompt.length, files: opts.files.length, unattended: opts.yes, ...(opts.build === false && opts.stopAfterPlan !== true && opts.stopAfterSpec !== true ? { spec_only: true } : {}) });
   await events.emit("config_loaded", { source: loaded.source, warnings: loaded.warnings });
   // A build carried on from its gate that now has other seats or roles (the config changed since the spec was written) says so, with both sets.
   const before = savedViewOf(opts.fromSpec === true || saved !== null ? earlier : null);
@@ -1346,10 +1359,11 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const rawTextCall = deps.textCall ?? makeTextCall({ events, runProcessFn: accountedRunProcess(runProcess, acct), ...(config.providers.modelOverrides !== undefined ? { modelOverrides: config.providers.modelOverrides } : {}) });
   // With a run token cap, every text call counts toward it and none starts once it is reached (src/osa/text-cap.ts). Without one, nothing changes.
   let textGuard = config.providers.maxRunTokens !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, config.providers.maxRunTokens, (m) => warnings.push(m)) : null;
-  let textCall = textGuard?.textCall ?? accountedTextCall(rawTextCall, acct);
+  // Outermost, so that a call the usage limit keeps from starting counts nothing.
+  let textCall = limitGuardedTextCall(textGuard?.textCall ?? accountedTextCall(rawTextCall, acct), limitGate);
   track.capMessage = textGuard === null ? null : textGuard.stopMessage;
   // The pre-mortem records its own usage from the run total (usageTotal below), so it gets the call that does not also record it.
-  let premortemTextCall = textGuard === null ? textCall : accountedTextCall(rawTextCall, acct);
+  let premortemTextCall = textGuard === null ? textCall : limitGuardedTextCall(accountedTextCall(rawTextCall, acct), limitGate);
   const files = await readAttachments(opts.repoDir, opts.files);
   // Project memory (WS8): read at intake so assumptions follow what this project has already decided.
   const readMemory = deps.readMemory ?? ((dir: string) => readMemoryForPrompt(dir, config.memory.readBudgetChars));
@@ -1582,8 +1596,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     warnings,
     problems,
   });
-  /** A stage boundary: if the token cap refused a call in this stage, stop here (the stage is not marked complete, so a rerun redoes it). */
+  /** A stage boundary: if the token cap refused a call in this stage, or the account's usage limit is reached, stop here (the stage is not marked complete, so a rerun redoes it). */
   const stoppedAtCap = (): OsaRunReport | null => {
+    if (limitGate.hit !== null) return { ...stoppedAtSpec([`${usageLimitMessage(limitGate.hit)} ${carryOnAfterLimit(runId)}`]), exit_code: ExitCode.RUN_HALTED, usage_limit: limitGate.hit };
     const m = textGuard?.stopMessage() ?? null;
     return m === null ? null : { ...stoppedAtSpec([`${m} ${carryOnAfterCap(runId)}`]), exit_code: ExitCode.RUN_HALTED };
   };
@@ -1679,7 +1694,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     // through the same spec stage. When it cannot give a spec, the one-agent spec is written below, exactly as with the setting off.
     const discussion =
       discussionPlan.answer === "held" || (discussionPlan.answer === "no_seats" && processRecord?.discussion_choice === undefined && config.spec?.discussion.enabled === true)
-        ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), researchKey: sha256String(JSON.stringify(research.outcomes.map((o) => [o.slug, o.result]))), scheduler, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
+        ? await runSpecDiscussion({ ...specInput, config: heldDiscussionConfig(config), researchKey: sha256String(JSON.stringify(research.outcomes.map((o) => [o.slug, o.result]))), scheduler, limitGate, usageTotal: () => tokenLedger.earlier + acct.breakdown(null).total, limits })
         : null;
     // With no second model nothing was tried, and the line about the task's size has said why: once is enough.
     if (discussion !== null && discussionPlan.answer === "held") warnings.push(...discussion.warnings);
@@ -2134,12 +2149,12 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     config = { ...config, providers: { ...providers, ...(cap !== undefined ? { maxRunTokens: cap } : {}) } };
     track.config = config;
     if (deps.scheduler === undefined) {
-      scheduler = createScheduler({ limits, ...(cap !== undefined ? { tokenCap: cap } : {}) });
+      scheduler = createScheduler({ limits, limitGate, ...(cap !== undefined ? { tokenCap: cap } : {}) });
       scheduler.recordUsage(tokenLedger.earlier + acct.breakdown(null).total);
     }
     textGuard = cap !== undefined ? capGuardedTextCall(rawTextCall, acct, scheduler, cap, (m) => warnings.push(m)) : null;
-    textCall = textGuard?.textCall ?? accountedTextCall(rawTextCall, acct);
-    premortemTextCall = textGuard === null ? textCall : accountedTextCall(rawTextCall, acct);
+    textCall = limitGuardedTextCall(textGuard?.textCall ?? accountedTextCall(rawTextCall, acct), limitGate);
+    premortemTextCall = textGuard === null ? textCall : limitGuardedTextCall(accountedTextCall(rawTextCall, acct), limitGate);
     track.capMessage = textGuard === null ? null : textGuard.stopMessage;
     warnings.push(`providers.maxRunTokens changed while the run waited for approval: the build ${cap === undefined ? "runs with no token cap" : `runs under a cap of ${String(cap)}`}.`);
   }
@@ -2326,6 +2341,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           textCall: premortemTextCall,
           events,
           scheduler,
+          limitGate,
           usageTotal: () => acct.breakdown(null).total,
           testQueueWaitMs: config.tests.queueWaitMs,
           testScopeFor,
@@ -2699,6 +2715,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
             ...(specCheck !== null ? { specCheck } : {}),
             ...(riskCheck !== null ? { riskCheck } : {}),
             scheduler,
+            limitGate,
             fallback: config.providers.fallback,
             ...(config.providers.maxRunTokens !== undefined ? { maxRunTokens: config.providers.maxRunTokens } : {}),
             ...(carriedFrom === "light" ? { resumedPhaseProcessLevel: "light" as const } : {}),
@@ -2746,8 +2763,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       deps.say?.(line);
     }
   }
-  if (driven.ok && driven.pausedAfterPhase === null && config.agents.application && scheduler.capReached() && config.providers.maxRunTokens !== undefined) {
-    finalCheckNotRun = capStoppedCheck();
+  const limitStoppedCheck = (l: UsageLimit): string => `${usageLimitMessage(l)} The build itself is finished; only the final check, trying the project against what you asked for, is left. ${carryOnAfterLimit(runId)}`;
+  if (driven.ok && driven.pausedAfterPhase === null && config.agents.application && (limitGate.hit !== null || (scheduler.capReached() && config.providers.maxRunTokens !== undefined))) {
+    finalCheckNotRun = limitGate.hit !== null ? limitStoppedCheck(limitGate.hit) : capStoppedCheck();
     // What the run leaves is noted, so that carrying it on can tell whether the project is still that.
     if (checkBefore?.kind !== "same") await keepCheck(opts.repoDir, runId, checkCriteria, NO_ANSWERS).catch(() => undefined);
   } else if (driven.ok && driven.pausedAfterPhase === null && config.agents.application) {
@@ -2780,11 +2798,16 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     const appDir = await writeApplicationReport(opts.repoDir, runId, application);
     await commitPaths(opts.repoDir, `chore: application check for OSA run ${runId}`, [appDir]);
     void measurements.endStage("application", "ok");
-    // The cap can also be reached inside the check (a later call of it is refused).
-    if (!application.passed && (textGuard?.stopMessage() ?? null) !== null) finalCheckNotRun = capStoppedCheck();
+    // The cap or the usage limit can also be reached inside the check. A requirement that was seen failing stays what the check found.
+    const checkLimit = application.couldNotRun === null ? null : (limitGate.hit ?? (usageLimitTold(application.couldNotRun) !== null ? limitGate.met : null));
+    if (checkLimit !== null) finalCheckNotRun = limitStoppedCheck(checkLimit);
+    else if (application.couldNotRun !== null && (textGuard?.stopMessage() ?? null) !== null) finalCheckNotRun = capStoppedCheck();
   } else if (driven.ok && driven.pausedAfterPhase === null) {
     warnings.push("The application check is switched off (agents.application is false): nobody ran the finished project against the acceptance criteria.");
   }
+  // Set when the account's usage limit is what kept the run from its end; the reason with the way on is the first thing the person reads.
+  const limitStop = (!driven.ok && usageLimitTold(driven.stopReason ?? "") !== null) || (driven.ok && driven.pausedAfterPhase === null && finalCheckNotRun !== null && usageLimitTold(finalCheckNotRun) !== null) ? limitGate.met : null;
+  const limitReason = limitStop !== null && !driven.ok ? `${usageLimitMessage(limitStop)} ${carryOnAfterLimit(runId)}` : null;
   const applicationFailed = application !== null && !application.passed && finalCheckNotRun === null;
   const completed = driven.ok && driven.pausedAfterPhase === null && !applicationFailed && finalCheckNotRun === null;
 
@@ -2819,7 +2842,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   const summaryPath = await writeRunSummary(opts.repoDir, runId, {
     prd: outcome.prd,
     outcome: completed ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? (driven.problems.flatMap((p) => aboutOwnWork("stop", p) ?? [])[0] ?? plainStop(driven.problems, driven.exitCode, driven.stopReason)) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check against the requirements.") : finalCheckNotRun,
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? (driven.problems.flatMap((p) => aboutOwnWork("stop", p) ?? [])[0] ?? plainStop(driven.problems, driven.exitCode, limitReason ?? driven.stopReason)) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check against the requirements.") : finalCheckNotRun,
     stages: stageNotes,
     testLines,
     ...(tests !== undefined ? { tests } : {}),
@@ -2854,7 +2877,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // A deliberate pause is not an outcome: recording it as "stopped" would put a planned stop into the project and global memory as a failure.
   if (driven.pausedAfterPhase === null) await recordMemory({
     outcome: driven.ok && !applicationFailed && finalCheckNotRun === null ? "finished" : "stopped",
-    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, driven.stopReason) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check.") : finalCheckNotRun,
+    stoppedBecause: driven.pausedAfterPhase !== null ? `The build paused after phase ${String(driven.pausedAfterPhase)}.` : !driven.ok ? plainStop(driven.problems, driven.exitCode, limitReason ?? driven.stopReason) : applicationFailed ? (application?.couldNotRun != null ? checkGotNoAnswer(application.couldNotRun) : "The finished project did not pass the final check.") : finalCheckNotRun,
     application,
   });
 
@@ -2882,9 +2905,10 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: application.unmet.length, could_not_run: application.couldNotRun },
     },
     ...(tests !== undefined ? { tests } : {}),
+    ...(limitStop !== null ? { usage_limit: limitStop } : {}),
     summary_path: summaryPath,
     warnings,
-    problems: !driven.ok ? driven.problems : applicationFailed ? (application?.couldNotRun != null ? [checkGotNoAnswer(application.couldNotRun)] : applicationNotes(application as ApplicationVerdict)) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
+    problems: !driven.ok ? [...(limitReason !== null ? [limitReason] : []), ...driven.problems] : applicationFailed ? (application?.couldNotRun != null ? [checkGotNoAnswer(application.couldNotRun)] : applicationNotes(application as ApplicationVerdict)) : finalCheckNotRun !== null ? [finalCheckNotRun] : [],
   };
 }
 
@@ -2991,6 +3015,9 @@ export function plainStop(problems: readonly string[], exitCode: number, stopRea
   }
 }
 
+/** `at 3:10am`, for a line about a run the usage limit stopped. */
+const whenLifted = (l: { readonly resets: string | null }): string => `when the usage limit has lifted${l.resets === null ? "" : ` (the provider says ${l.resets})`}`;
+
 /** The end state of a run, as the terminal names it. Pure. */
 export type OsaEndState = "finished" | "unverified" | "gate" | "cancelled" | "failed";
 
@@ -3004,6 +3031,7 @@ function nextCommandFor(report: OsaRunReport, state: OsaEndState): string | null
   if (state === "gate") return report.exit_code === ExitCode.PRD_LOCK_REFUSED ? "run again in a terminal to approve the risky items, or add --yes --accept-risky to accept them without being asked" : null;
   if (state === "cancelled") return report.build !== null || report.stage === "build" ? `harnessify resume ${report.run_id}` : "run harnessify again with your prompt";
   if (state !== "failed") return null;
+  if (report.usage_limit !== undefined) return `${whenLifted(report.usage_limit)}: harnessify resume ${report.run_id}`;
   if (report.stage === "build") return `harnessify resume ${report.run_id}`;
   if ((report.stage === "verify" || report.stage === "spec") && report.exit_code === ExitCode.RUN_HALTED) return `raise or remove providers.maxRunTokens, then: harnessify resume ${report.run_id}`;
   if (finalCheckOpen(report)) return `harnessify resume ${report.run_id} (makes only the final check again)`;
@@ -3022,10 +3050,10 @@ export function renderOsaRunReport(report: OsaRunReport): string {
     unverified: `harnessify run -- FINISHED, TESTS NOT VERIFIED (run ${report.run_id})`,
     gate: `harnessify run -- STOPPED AT THE APPROVAL GATE, nothing was built (exit ${String(report.exit_code)}, run ${report.run_id})`,
     cancelled: `harnessify run -- CANCELLED (exit ${String(report.exit_code)}, run ${report.run_id})`,
-    failed: `harnessify run -- ${finalCheckOpen(report) ? "BUILT, BUT THE FINAL CHECK COULD NOT BE CARRIED OUT" : `FAILED ${where}`} (exit ${String(report.exit_code)}, run ${report.run_id})`,
+    failed: `harnessify run -- ${report.usage_limit !== undefined ? "STOPPED AT THE USAGE LIMIT OF THE AI PROVIDER" : finalCheckOpen(report) ? "BUILT, BUT THE FINAL CHECK COULD NOT BE CARRIED OUT" : `FAILED ${where}`} (exit ${String(report.exit_code)}, run ${report.run_id})`,
   }[end];
   lines.push(head);
-  if (end === "failed" || end === "gate") lines.push(`${finalCheckOpen(report) ? "Why" : "First problem"}: ${first ?? "none was recorded; see the summary"}`);
+  if (end === "failed" || end === "gate") lines.push(`${report.usage_limit !== undefined || finalCheckOpen(report) ? "Why" : "First problem"}: ${first ?? "none was recorded; see the summary"}`);
   if (end === "unverified") lines.push(`Tests: ${report.tests?.state === "failed" ? "did NOT pass" : "NOT verified"} (${report.tests?.reason ?? (report.tests?.state === "failed" ? "at least one test fails on the finished files" : "no test result was recorded for this run")}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
   if (end === "finished" && report.tests?.skipped !== undefined) lines.push(`Tests: passed, but ${String(report.tests.skipped)} test(s) were skipped, so what they check is not tested.`);
   const next = nextCommandFor(report, end);

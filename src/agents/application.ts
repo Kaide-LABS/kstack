@@ -19,6 +19,7 @@ import { StageError, TurnTimeoutError } from "../domain/errors.ts";
 import type { BabyPrd } from "../domain/intake.ts";
 import type { OsaConfig } from "../domain/osa-config.ts";
 import type { ProviderId } from "../domain/run.ts";
+import { usageLimitOf } from "../dispatch/usage-limit.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import type { EventSink } from "../osa/events.ts";
 import { extractJsonObject } from "../osa/intake.ts";
@@ -302,6 +303,8 @@ export async function runApplicationAgent(i: ApplicationInput): Promise<Applicat
           slow = call.outcome.failure instanceof TurnTimeoutError;
           failure = slow ? `${i.provider} gave no answer within ${limit}${before ? ", twice" : ""}` : (call.outcome.failure?.message ?? "the provider returned no text");
           note = slow ? `It did not come in time: you were stopped after ${limit}. Be much quicker now: one short command for several criteria at once, and reply as soon as you have seen enough.` : null;
+          // Neither the second try nor another group can go better.
+          if (usageLimitOf(call.outcome.failure) !== null) break;
           if (attempt === 1) {
             if (slow && !many) slowFirstTryMs = i.timeoutMs;
             await tell(2, asked.length, `The final check${name} did not work: ${slow ? failure : `${i.provider} did not answer`}. KStack tries it once more, for up to ${limit}. What was built is kept in any case.`);

@@ -3,6 +3,7 @@
 // only: no files, no processes, and no import from the provider adapters.
 
 import type { ProviderId } from "../domain/run.ts";
+import type { UsageLimitGate } from "./usage-limit.ts";
 
 export interface Lease {
   /** `notRun` is true when the turn that held the slot was refused after the grant and never ran (the run's token cap). Absent = the turn ran. */
@@ -18,6 +19,8 @@ interface SchedulerOptions {
   /** Max concurrent leases per provider. A provider not listed gets 1. */
   readonly limits: Partial<Record<ProviderId, number>>;
   readonly tokenCap?: number;
+  /** The run's usage-limit gate: once a provider's usage limit stops the run, no new call starts, exactly as with the cap. */
+  readonly limitGate?: UsageLimitGate;
   readonly signal?: AbortSignal;
 }
 
@@ -25,6 +28,7 @@ export interface Scheduler {
   acquire(provider: ProviderId, opts?: { signal?: AbortSignal }): Promise<Lease>;
   runTests<T>(fn: () => Promise<T>, waitMs: number, opts?: { signal?: AbortSignal }): Promise<T>;
   recordUsage(tokens: number): void;
+  /** No new call may start: the token cap is reached, or a provider's usage limit stopped the run. */
   capReached(): boolean;
   pickBackup(failed: ProviderId, kind: string | null, health: ProviderHealth): ProviderId | null;
 }
@@ -105,7 +109,7 @@ function lease(gate: Gate): Lease {
   };
 }
 
-export function createScheduler({ limits, tokenCap, signal }: SchedulerOptions): NarrowableScheduler {
+export function createScheduler({ limits, tokenCap, limitGate, signal }: SchedulerOptions): NarrowableScheduler {
   for (const limit of Object.values(limits)) {
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new RangeError(`scheduler limits must be positive integers, got ${String(limit)}`);
   }
@@ -147,7 +151,7 @@ export function createScheduler({ limits, tokenCap, signal }: SchedulerOptions):
       used += tokens;
     },
     capReached() {
-      return tokenCap !== undefined && used >= tokenCap;
+      return (tokenCap !== undefined && used >= tokenCap) || (limitGate !== undefined && limitGate.hit !== null);
     },
     /**
      * The provider to hand a failed turn to. Pure: it reads no config, so the caller decides whether fallback is on (`providers.fallback`, which

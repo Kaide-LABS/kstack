@@ -217,19 +217,22 @@ test("the planner's model is gone when the spec is written: the message and `con
 
 
 for (const [what, said, told, parts] of [
-  ["the usage limit is reached", "You've hit your usage limit. Try again at 5pm.", /The AI provider is limiting requests right now \(a usage limit/],
-  ["the usage limit is reached, in two parts,", "You've hit your usage limit. Try again at 5pm.", /The AI provider is limiting requests right now \(a usage limit/, true],
+  ["the usage limit is reached", "You've hit your usage limit. Try again at 5pm.", /The usage limit of your account with (?:codex-cli|claude-code) is reached, so KStack stopped and starts no further AI call\. The provider says it lifts at 5pm\. Nothing is wrong with your project/],
+  ["the usage limit is reached, in two parts,", "You've hit your usage limit. Try again at 5pm.", /The usage limit of your account with (?:codex-cli|claude-code) is reached, so KStack stopped and starts no further AI call\. The provider says it lifts at 5pm\. Nothing is wrong with your project/, true],
   ["the sign-in is missing", "Error: Not logged in. Please run /login", /The AI provider isn't signed in on this computer/],
 ] as const) {
   test(`${what} in a build turn: the chat's last message says so, and the run can be carried on`, { timeout: TEST_MS }, async () => {
     const dir = await repo();
-    const h = await startAgent({ turnsFail: said, parts: parts === true });
+    let h: Harness = await startAgent({ turnsFail: said, parts: parts === true });
     try {
-      const { text } = await approve(h, await atGate(h, dir));
+      const id = await atGate(h, dir);
+      const { text } = await approve(h, id);
       assert.match(text, /## Stopped before the end/);
       assert.match(text, told);
-      assert.match(text, /codex-cli: The AI provider/, "which of the tools it was");
-      assert.match(text, /Reply `continue` to carry this build on/);
+      assert.match(text, /codex-cli|claude-code/, "which of the tools it was");
+      assert.match(text, /limit/.test(said) ? /When the limit has lifted \(the provider says at 5pm\), reply `continue` to carry this run on from where it stopped/ : /Reply `continue` to carry this build on/);
+      h = await killAndReopen(h, id, dir, { parts: parts === true });
+      assert.match((await say(h, id, "continue")).text, /## Finished/, "and it is finished once the tool answers again");
     } finally {
       await h.stop();
     }
@@ -237,7 +240,7 @@ for (const [what, said, told, parts] of [
 }
 
 for (const [what, said, told] of [
-  ["the usage limit is reached", "You've hit your usage limit. Try again at 5pm.", /The AI provider is limiting requests right now/],
+  ["the usage limit is reached", "You've hit your usage limit. Try again at 5pm.", /The usage limit of your account with \S+ is reached[^\n]*lifts at 5pm/],
   ["the sign-in is missing", "Error: Not logged in. Please run /login", /The AI provider isn't signed in on this computer/],
 ] as const) {
   test(`${what} when the spec is written: the run is carried on afterwards, and no research topic is read again`, { timeout: TEST_MS }, async () => {
@@ -248,7 +251,7 @@ for (const [what, said, told] of [
       await say(h, id, "make me a word counter");
       const stopped = (await go(h, id)).text;
       assert.match(stopped, told);
-      assert.match(stopped, /Reply `continue`/);
+      assert.match(stopped, /[Rr]eply `continue`/);
       const read = async (): Promise<string[]> => (await lines(h, "calls.txt")).filter((c) => c.startsWith("research:"));
       const before = await read();
       assert.ok(before.length > 0, "the research was paid for");

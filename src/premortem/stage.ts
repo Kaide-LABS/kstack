@@ -2,6 +2,7 @@
 // built on feat/premortem). Ported commits: 8ec36b8, 0014d3a, a0dd41f, 564082c, 315eb70, f72dada, 5332870, 789517f, 887b433. See NOTICE.
 // Changed for Harnessify: provider lease, test queue and token cap, the per-run suite gate for closing findings, the build swarm, resume.
 
+import type { UsageLimitGate } from "../dispatch/usage-limit.ts";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { OsaConfig } from "../domain/osa-config.ts";
@@ -63,6 +64,8 @@ export interface PremortemStageInput {
    * shared test queue, its usage is recorded against the token cap, and a call is not started once the cap is reached. Absent: none of that, as in the source.
    */
   readonly scheduler?: Pick<Scheduler, "acquire" | "runTests" | "recordUsage" | "capReached">;
+  /** The run's usage-limit gate: once it has a limit, no pre-mortem starts. */
+  readonly limitGate?: UsageLimitGate;
   /** The run's token total so far (the accountant's); the difference across the pre-mortem's call is what is recorded against the cap. */
   readonly usageTotal?: () => number;
   /** How long a suite run waits for the test queue. */
@@ -156,6 +159,11 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
 
   const check = async (ctx: PhaseHookContext): Promise<PremortemPhaseResult> => {
     if (i.scheduler?.capReached() === true) {
+      if (i.limitGate !== undefined && i.limitGate.hit !== null) {
+        warnings.push(`The pre-mortem of stage ${String(ctx.phase)} was not run: the AI provider's usage limit was reached.`);
+        await i.events.emit("premortem_skipped", { phase: ctx.phase, reason: "usage_limit" });
+        return { contextBlock: premortemContextBlock(open), outcome: undefined, verdict: null };
+      }
       warnings.push(`The pre-mortem of stage ${String(ctx.phase)} was not run: the run's token cap (providers.maxRunTokens) was already reached. The build goes on without it.`);
       await i.events.emit("premortem_skipped", { phase: ctx.phase, reason: "token_cap" });
       return { contextBlock: premortemContextBlock(open), outcome: undefined, verdict: null };

@@ -19,6 +19,7 @@
 // Other clients hold such messages back and send them when the build has ended, in their own time. No clock can tell those from a new request, so once a
 // chat has had a build, every message that is not a reply is answered with a code, and only `new 4c1e` makes a plan of it.
 
+import { usageLimitTold } from "../dispatch/usage-limit.ts";
 import { finalCheckOpen } from "../osa/errored-build.ts";
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
@@ -973,6 +974,8 @@ export class AcpSession {
     const out = await wayOutOf(this.cwd, status.run_id, why);
     if (out !== null) return out;
     if ((await recordedRiskStop(this.cwd, status.run_id)) !== null) return "Reply `continue` to accept that phase and build the rest with KStack's full process, or start your message with `new:` to ask for something else.";
+    const limit = usageLimitTold(why);
+    if (limit !== null) return `When the limit has lifted${limit.resets === null ? "" : ` (the provider says ${limit.resets})`}, reply \`continue\` to carry this run on from where it stopped.`;
     if (why.includes("providers.maxRunTokens")) return "Raise or remove `providers.maxRunTokens` in every config that sets it (yours, `~/.osa/config.json`, and the project's: the lower one counts), then reply `continue` to carry this run on from where it stopped.";
     if (why.includes("the person approved changed since the approval")) return "Undo the change in the spec files, then reply `continue`. Or start your message with `new:` to ask for something else.";
     const report = status.report as Partial<OsaRunReport> | null;

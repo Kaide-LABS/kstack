@@ -843,6 +843,11 @@
       "seconds": 7.97,
       "reason": "measured"
     },
+    "src/dispatch/usage-limit.test.ts": {
+      "tier": "fast",
+      "seconds": 0.4,
+      "reason": "measured"
+    },
     "src/domain/chat-log.test.ts": {
       "tier": "fast",
       "seconds": 0.2,
@@ -1676,6 +1681,11 @@
     "src/osa/untrusted.test.ts": {
       "tier": "fast",
       "seconds": 0.17,
+      "reason": "measured"
+    },
+    "src/osa/usage-limit-run.test.ts": {
+      "tier": "slow",
+      "seconds": 7.3,
       "reason": "measured"
     },
     "src/osa/websearch-live.test.ts": {

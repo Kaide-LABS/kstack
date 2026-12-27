@@ -278,7 +278,8 @@ function clause(text: string): string {
 export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promise<PartsRunResult> {
   checkInput(input);
   const signal = deps.signal ?? new AbortController().signal;
-  const created = createScheduler({ limits: deps.limits, ...(deps.maxRunTokens !== undefined ? { tokenCap: deps.maxRunTokens } : {}), signal });
+  const limitGate = deps.dispatchDeps?.limitGate;
+  const created = createScheduler({ limits: deps.limits, ...(deps.maxRunTokens !== undefined ? { tokenCap: deps.maxRunTokens } : {}), ...(limitGate !== undefined ? { limitGate } : {}), signal });
   const inner = deps.wrapScheduler !== undefined ? deps.wrapScheduler(created) : created;
   const { scheduler, counts } = metered(inner, signal);
   const serialize = inOrder();
@@ -447,7 +448,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     const own = input.parts.find((p) => p.letter === outcome.letter);
     if (own === undefined || outcome.worktreePath === null) return skip("the part has no worktree");
     if (signal.aborted) return skip("the run was cancelled");
-    if (inner.capReached()) return skip("the token cap was reached");
+    if (inner.capReached()) return skip(limitGate !== undefined && limitGate.hit !== null ? "the AI provider's usage limit was reached" : "the token cap was reached");
     const secondPass = input.secondPass ?? "when-blocked";
     const buildingNow = others.flatMap((letter) => partTurnPlan(input.baseConfig, letter, secondPass).filter((slot) => slot.onlyWhenBlocked !== true).map((slot) => slot.provider));
     const conflict = earlyReviewConflict(earlyReviewerProvider(input.baseConfig), buildingNow, deps.limits);
@@ -483,7 +484,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     if (own === undefined || outcome.worktreePath === null) return skip("the part has no worktree");
     if (own.files === undefined || own.files.length === 0) return skip("the part's declared files are not known");
     if (signal.aborted) return skip("the run was cancelled");
-    if (inner.capReached()) return skip("the token cap was reached");
+    if (inner.capReached()) return skip(limitGate !== undefined && limitGate.hit !== null ? "the AI provider's usage limit was reached" : "the token cap was reached");
     const secondPass = input.secondPass ?? "when-blocked";
     const wrote = (outcome.runResult?.turns ?? []).filter((t) => t.archetype === "executor").map((t) => t.provider);
     const builders = wrote.length > 0 ? wrote : partTurnPlan(input.baseConfig, outcome.letter, secondPass).filter((slot) => slot.onlyWhenBlocked !== true).map((slot) => slot.provider);
@@ -543,7 +544,7 @@ export async function runParts(input: PartsRunInput, deps: PartsRunDeps): Promis
     return sum + Math.max(0, Math.min(e.endedAt, lastOther) - e.startedAt);
   }, 0);
   const cap = deps.maxRunTokens ?? null;
-  const capReached = inner.capReached();
+  const capReached = cap !== null && counts.used >= cap;
   const tokens: PartsTokenReport = {
     cap,
     used: counts.used,

@@ -44,6 +44,7 @@ import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { SpecGateRecord, buildSpecManifest, changedApprovedSpecFiles, specGateRecordPath } from "../../osa/spec-gate.ts";
 import { sha256File, sha256String } from "../../util/hash.ts";
 import { isReusableSpec } from "../../osa/progress.ts";
+import { usageLimitMessage, usageLimitTold } from "../../dispatch/usage-limit.ts";
 import { NOT_STARTED_FINAL_STATE, classifyErroredBuild, finalCheckOpen } from "../../osa/errored-build.ts";
 import { resolveAssumptions } from "../../osa/assumptions.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines, withoutSpecApprovalLines } from "../../osa/spec-risky.ts";
@@ -1365,7 +1366,7 @@ async function startOsaSpecUnlocked(input: SpecInput, deps: OsaToolDeps): Promis
     run_id: input.run_id,
     status: "started",
     spec_reused: specReused,
-    message: (specReused ? "The existing matching spec was reused; the run is going straight to the approval gate. " : (carryingOn ? "The cancelled run is carried on; research that finished before the cancel is kept. " : afterCap ? "The run the token cap stopped is carried on; its plan and the research that finished are kept, and the tokens already used still count. " : "")) + debate + "Research and spec are running in the background (typically 15 to 20 minutes). Follow progress with osa_status, and once the spec is ready, call osa_build. The providers and models it resolved are shown by osa_status (seats) as soon as the job starts.",
+    message: (specReused ? "The existing matching spec was reused; the run is going straight to the approval gate. " : (carryingOn ? "The cancelled run is carried on; research that finished before the cancel is kept. " : afterCap ? "The stopped run is carried on; its plan and the research that finished are kept, and the tokens already used still count. " : "")) + debate + "Research and spec are running in the background (typically 15 to 20 minutes). Follow progress with osa_status, and once the spec is ready, call osa_build. The providers and models it resolved are shown by osa_status (seats) as soon as the job starts.",
   };
 }
 
@@ -1416,6 +1417,8 @@ async function startOsaBuildUnlocked(input: BuildInput, deps: OsaToolDeps): Prom
   const erroredBuild = gate === undefined && resumed === null && resumedBuild === null ? await erroredResumableBuild(input.repo_dir, input.run_id) : null;
   const pausedBuild = gate === undefined && resumed === null && resumedBuild === null && erroredBuild === null ? await pausedResumableBuild(input.repo_dir, input.run_id) : null;
   if (gate === undefined && resumed === null && resumedBuild === null && erroredBuild === null && pausedBuild === null) {
+    const stop = (await stoppedByCap(input.repo_dir, input.run_id)) ? await readFinalState(runDir(input.repo_dir, input.run_id)) : null;
+    if (stop !== null && usageLimitTold(JSON.stringify(stop)) !== null) return { refusal: `Run ${input.run_id} was stopped by the AI provider's usage limit before its spec was ready, so there is nothing to build yet. When the limit has lifted, call osa_spec again with the same run_id and plan_sha256. Nothing was built.` };
     if (await stoppedByCap(input.repo_dir, input.run_id)) return { refusal: `Run ${input.run_id} was stopped by its token cap before its spec was ready, so there is nothing to build yet. Raise or remove providers.maxRunTokens, then call osa_spec again with the same run_id and plan_sha256. Nothing was built.` };
     if (cancelledRun.kind === "final" && cancelledRun.settling) return { refusal: `Run ${input.run_id} was stopped, but ${cancelledRun.because}. Nothing was built.` };
     if (cancelledRun.kind === "final") return { refusal: `No spec is waiting for a decision for run ${input.run_id}. The run was stopped or its spec declined, but it is now final and cannot be built from its saved spec: ${cancelledRun.because}. Start again with osa_plan.` };
@@ -1816,6 +1819,10 @@ async function runStatusWithoutSeats(input: StatusInput, deps: OsaToolDeps): Pro
       const why = ((result.report as Partial<OsaRunReport> | null)?.problems ?? [])[0] ?? "the build driver stopped before it began";
       return { run_id: runId, state: "stopped", stage: "build", message: `The build did not start: no phase was dispatched, so nothing was built (${why}) Once that is dealt with, it can be carried on from phase 1 with the person's go-ahead by calling osa_build with decision "lock" and the spec_sha256 below.`, recent_events: recent, report: result.report, summary_markdown: null, tldr: null, spec_sha256: erroredBuild.specSha256, risky_assumptions: [], defaulted_assumptions: [] };
     }
+    const limited = (result.report as Partial<OsaRunReport> | null)?.usage_limit;
+    if (limited !== undefined) {
+      return { run_id: runId, state: "stopped", stage: "build", message: `${usageLimitMessage(limited)} ${erroredBuild.lastFinished === 0 ? `It was in phase 1 of ${String(total)}.` : `Phases 1 to ${String(erroredBuild.lastFinished)} of ${String(total)} are finished.`} When the limit has lifted, the build goes on at the turn that did not finish, with the person's go-ahead: call osa_build with decision "lock" and the spec_sha256 below.`, recent_events: recent, report: result.report, summary_markdown: null, tldr: null, spec_sha256: erroredBuild.specSha256, risky_assumptions: [], defaulted_assumptions: [] };
+    }
     const refusedReport = result.report as (Partial<OsaRunReport> & { problems?: string[] }) | null;
     const refusedWhy = (await readEventNames(input.repo_dir, runId)).at(-1) === "build_resume_refused" && refusedReport?.build === null ? `\n\nThe last attempt to carry it on was refused before anything ran:\n${(refusedReport.problems ?? []).join("\n")}\n\n` : "";
     return { run_id: runId, state: "stopped", stage: "build", message: refusedWhy + `${erroredBuild.lastFinished === 0 ? `The build stopped with an error during phase 1 (no phase had finished, ${String(total)} planned)` : `The build stopped with an error after phase ${String(erroredBuild.lastFinished)} of ${String(total)}`}${result.report === null && result.error !== null ? ` (${result.error})` : ""}; it can be carried on with the person's go-ahead by calling osa_build with decision "lock" and the spec_sha256 below. ${erroredBuild.lastFinished === 0 ? "Whatever phase 1 had already committed is folded back and kept, and phase 1 is redone on top of it. If the build recorded its turns, it instead carries on at the turn that did not finish and nothing of the interrupted phase is reset." : "Finished phases are kept and the errored phase is folded back and redone."}`, recent_events: recent, report: result.report, summary_markdown: null, tldr: null, spec_sha256: erroredBuild.specSha256, risky_assumptions: [], defaulted_assumptions: [] };
@@ -1848,7 +1855,8 @@ async function runStatusWithoutSeats(input: StatusInput, deps: OsaToolDeps): Pro
       const cancelledSha = buildableSha;
       return { run_id: runId, state: "cancelled", stage: startedWork ? stage : "plan", message: startedWork ? `The run was cancelled during the ${stage} stage. Work already committed stays in the repository; research and spec files are kept under runs/.${carryOn}${finalNote}` : "The plan was discarded; nothing was built.", recent_events: recent, report: null, summary_markdown: null, tldr: null, spec_sha256: cancelledSha, risky_assumptions: [], defaulted_assumptions: [] };
     }
-    const capHash = request !== null && (await stoppedByCap(input.repo_dir, runId)) ? ` The plan_sha256 is ${request.plan_sha256}.` : "";
+    const limited = usageLimitTold([result.error ?? "", ...(report?.problems ?? [])].join("\n")) !== null;
+    const capHash = request === null || !(await stoppedByCap(input.repo_dir, runId)) ? "" : limited ? ` When the limit has lifted, call osa_spec again with run_id ${runId} and plan_sha256 ${request.plan_sha256}: what is finished is not repeated.` : ` The plan_sha256 is ${request.plan_sha256}.`;
     if (result.error !== null) return { run_id: runId, state: "stopped", stage, message: `The run stopped with an error: ${result.error}${carryOn}${capHash}`, recent_events: recent, report: null, summary_markdown: null, tldr: null, spec_sha256: buildableSha, risky_assumptions: [], defaulted_assumptions: [] };
     const good = report?.ok === true;
     // A spec declined at the gate is not final: say so, and give the spec hash osa_build needs to build it from the saved spec.

@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { isValidRunId } from "./route.ts";
-import { CANCEL_REQUEST, CLI_FINAL_STATE, FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, stoppedByCapState } from "./run-store.ts";
+import { CANCEL_REQUEST, CLI_FINAL_STATE, FINAL_STATE, FOREGROUND_RECORD, finalStatusOf, hasEvent, readFinalState, readRunSnapshot, startedSpecOnly, stoppedByCapState } from "./run-store.ts";
 import { notifyMessageFor, sendNotification } from "./notify.ts";
 import type { NotifyMessage } from "./notify.ts";
 import { recordRunLocation } from "./run-index.ts";
@@ -436,8 +436,8 @@ async function putBackCapStop(folder: string, cli: string | null, mcpRecord: str
 }
 
 /**
- * Carries on a run that the token cap stopped before its build, or whose window was `closed` before it: the pipeline runs here from the saved plan (research that finished is reused), and the person
- * is asked at the approval gate in this terminal. Every refusal comes before anything is changed.
+ * Carries on a run that the token cap or a usage limit stopped before its build, or whose window was `closed` before it: the pipeline runs here from the saved plan (research that finished is reused), and the person
+ * is asked at the approval gate in this terminal. A run started with `--spec-only` ends at its spec again, before the gate. Every refusal comes before anything is changed.
  */
 async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, look: RunLook, closed: boolean): Promise<number> {
   const refuse = (why: string): number => {
@@ -450,7 +450,8 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
   } catch {
     return refuse(`the plan record of run ${runId} (.osa/runs/${runId}/plan-request.json) is missing or unreadable, so it cannot be carried on. Nothing was changed.`);
   }
-  if (!(toolDeps.pipeline?.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) {
+  const specOnly = await startedSpecOnly(runFolder(runsDir, runId));
+  if (!specOnly && !(toolDeps.pipeline?.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) {
     return refuse(`carrying run ${runId} on reaches the approval gate, which asks you. Run \`harnessify resume ${runId}\` in an interactive terminal, or call osa_spec again for it from your AI tool. Nothing was changed.`);
   }
   const mcp = await import("../../mcp/tools/osa.ts");
@@ -462,14 +463,14 @@ async function resumeAfterCap(repoDir: string, runsDir: string, runId: string, o
   const owner = await takeRun(folder, look);
   if (owner === null) return refuse(`run ${runId} is already being carried on. Nothing was started.`);
   try {
-    return await carryOnAfterCap(repoDir, runsDir, runId, request, opts, err, toolDeps, owner, refuse, closed);
+    return await carryOnAfterCap(repoDir, runsDir, runId, request, opts, err, toolDeps, owner, refuse, closed, specOnly);
   } finally {
     await owner.release();
   }
 }
 
 /** {@link resumeAfterCap} once this process owns the run. */
-async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, request: PlanRequestFile, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, owner: RunOwner, refuse: (why: string) => number, closed: boolean): Promise<number> {
+async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, request: PlanRequestFile, opts: { acceptRisky: boolean }, err: Writer, toolDeps: OsaToolDeps, owner: RunOwner, refuse: (why: string) => number, closed: boolean, specOnly: boolean): Promise<number> {
   const mcp = await import("../../mcp/tools/osa.ts");
   const folder = runFolder(runsDir, runId);
   // The record of the stop is kept under another name. A run stopped over MCP is decided by its MCP record, which osa_spec moves aside too.
@@ -490,7 +491,8 @@ async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, 
     await putBackCapStop(folder, cliRecord, mcpRecord);
     err.write(`No AI model answered, so the run can still be carried on: correct the problem, then run \`harnessify resume ${runId}\` again.\n`);
   };
-  if (opts.acceptRisky) err.write("--accept-risky is not used here: you are asked at the approval gate.\n");
+  if (specOnly) err.write("This run was started with --spec-only, so it goes on up to its spec and ends there: nothing is approved and nothing is built.\n");
+  if (opts.acceptRisky) err.write(specOnly ? "--accept-risky is not used here: there is no approval in such a run.\n" : "--accept-risky is not used here: you are asked at the approval gate.\n");
 
   const { runOsaCommand, renderOsaRunReport } = await import("../../osa/pipeline.ts");
   try {
@@ -506,8 +508,9 @@ async function carryOnAfterCap(repoDir: string, runsDir: string, runId: string, 
       run: (abort) =>
         runCancelScope(abort.signal, () =>
           runOsaCommand(
-            { prompt: request.prompt, files: request.files, repoDir, yes: false, json: false, build: true, fromDraft: true, ...(Object.keys(request.answers).length > 0 ? { answers: request.answers } : {}) },
-            { ...toolDeps.pipeline, runId },
+            { prompt: request.prompt, files: request.files, repoDir, yes: false, json: false, build: !specOnly, fromDraft: true, ...(Object.keys(request.answers).length > 0 ? { answers: request.answers } : {}) },
+            // Without a build nobody is asked, so no terminal is needed; a question that came all the same would find none and stop the run.
+            { ...toolDeps.pipeline, ...(specOnly ? { interactive: true } : {}), runId },
           ),
         ),
     });

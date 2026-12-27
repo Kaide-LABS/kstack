@@ -5,6 +5,7 @@
 // not rate limits, and calling them that sends the operator off to wait for something that will never clear.
 
 import type { OsaError } from "../domain/errors.ts";
+import { resetTimeIn, saysUsageLimit, usageLimitFailure, type UsageLimit } from "./usage-limit.ts";
 import type { ActivityKind, NoProgressStop, ProcessStop, ProviderId, RawInvocationResult } from "../domain/run.ts";
 
 export type FailureKind = "timeout" | "stalled" | "ceiling" | "cli_missing" | "auth" | "network" | "rate_limit" | "model_missing" | "malformed_output" | "nonzero_exit";
@@ -192,6 +193,30 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
   return { kind: "nonzero_exit", plain: `The AI provider stopped with an error (it ${how}).` };
 }
 
+/**
+ * What Claude Code says when a call ended in an error: with `--output-format json` its message is one field of the object it prints, followed by more than
+ * the end of stdout that is read for limits. Null for any other output.
+ */
+function errorResultOf(stdout: string): string | null {
+  if (!stdout.trimStart().startsWith("{")) return null;
+  try {
+    const o = JSON.parse(stdout) as { readonly is_error?: unknown; readonly result?: unknown };
+    return o.is_error === true && typeof o.result === "string" ? o.result.slice(-LIMIT_STDOUT_TAIL) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The usage limit of the account a failed process ran into, or null: also when the provider is only busy. `failedRun` as in {@link classifyFailure}. A
+ * reply that ended well is never read, whatever it quotes. Pure.
+ */
+export function usageLimitIn(provider: ProviderId, raw: RawInvocationResult, failedRun = false): UsageLimit | null {
+  if (raw.stop !== undefined || raw.timedOut) return null;
+  const said = [raw.stderr.slice(-4000), errorResultOf(raw.stdout) ?? (raw.exitCode !== 0 || failedRun ? raw.stdout.slice(-LIMIT_STDOUT_TAIL) : "")].filter(saysUsageLimit).join("\n");
+  return said === "" ? null : { provider, resets: resetTimeIn(said) };
+}
+
 export type ProviderRefusal = "second_session" | "limit";
 
 /** How a provider says that it does not let a second session run beside the first. */
@@ -221,11 +246,15 @@ export function refusedByProvider(failure: unknown): ProviderRefusal | null {
  */
 export function labelFailure(provider: ProviderId, original: OsaError, raw: RawInvocationResult): OsaError {
   const failedRun = provider === "kiro-cli" && raw.exitCode === 0 && original.details["status"] !== undefined;
-  const c = classifyFailure(raw, { malformed: raw.exitCode === 0 && !raw.timedOut, failedRun });
+  const limit = usageLimitIn(provider, raw, failedRun);
+  const read = classifyFailure(raw, { malformed: raw.exitCode === 0 && !raw.timedOut, failedRun });
+  // Its own message at the end of what it printed says more than a word such as "unauthorized" or "connection reset" in the work before it.
+  const c: Classified = limit !== null && read.kind !== "cli_missing" ? { kind: "rate_limit", plain: usageLimitFailure(limit) } : read;
   const Ctor = original.constructor as new (message: string, details?: Record<string, unknown>) => OsaError;
   return new Ctor(`${provider}: ${c.plain}`, {
     ...original.details,
     failureKind: c.kind,
+    ...(limit !== null && c.kind === "rate_limit" ? { usageLimit: limit } : {}),
     original: original.message,
     ...(raw.stop !== undefined ? { stop: raw.stop } : {}),
   });

@@ -7,7 +7,8 @@
 // merely failed. That is why the guard also remembers that it refused something: the pipeline asks `stopMessage()` at each stage boundary and stops
 // there instead of marking the stage complete.
 
-import { ExitCode, InternalError, RunHaltedError, StageError } from "../domain/errors.ts";
+import { ExitCode, IntakeError, InternalError, RunHaltedError, StageError } from "../domain/errors.ts";
+import { usageLimitMessage, type UsageLimit } from "../dispatch/usage-limit.ts";
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import { accountedTextCall } from "./tokens.ts";
@@ -33,8 +34,13 @@ export function carryOnAfterCap(runId: string): string {
   return `The run stopped before the build. To carry this run on, raise or remove providers.maxRunTokens in every config that sets it (yours, ~/.osa/config.json, and the project's: the lower one counts), then run \`harnessify resume ${runId}\` in a terminal, or call osa_spec again with run_id ${runId} and the same plan_sha256. The plan and the research items already finished are kept, and the tokens already used still count.`;
 }
 
+/** What a run stopped by the account's usage limit says at the end of its sentence: the one command that carries it on, wherever it was. */
+export function carryOnAfterLimit(runId: string): string {
+  return `When the limit has lifted, \`harnessify resume ${runId}\` in a terminal carries this run on from where it stopped.`;
+}
+
 /**
- * Whether a run ended because the cap stopped it before its build: the report of a stopped research or spec stage, or the thrown error of one (see
+ * Whether a run ended because the cap (or the account's usage limit) stopped it before its build: the report of a stopped research or spec stage, or the thrown error of one (see
  * capStopFor and the refusal at the start of a session). The result files record it, so the run can be told apart from one that failed for another reason.
  */
 export function stoppedByCapBeforeBuild(report: { readonly stage?: string | undefined; readonly exit_code?: number | undefined } | null | undefined, err?: unknown): boolean {
@@ -51,6 +57,16 @@ export function endedBeforeAnyModelAnswer(end: { readonly report: { readonly ok?
   if (end.error !== null) return true;
   const declined: readonly (number | undefined)[] = [ExitCode.LOCK_CANCELLED, ExitCode.PRD_LOCK_REFUSED];
   return end.report !== null && end.report.ok !== true && !declined.includes(end.report.exit_code);
+}
+
+/**
+ * {@link capStopFor} for the account's usage limit: a stage that failed because of it did not fail on its own, and neither did the run. Before the plan is
+ * locked there is no run to carry on yet.
+ */
+export function limitStopFor(err: unknown, limit: UsageLimit | null, carryOnRunId: string | null): unknown {
+  if (limit === null || !(err instanceof StageError || err instanceof IntakeError)) return err;
+  const next = carryOnRunId === null ? "There is no plan yet, so nothing is lost: send the same request again then." : carryOnAfterLimit(carryOnRunId);
+  return new RunHaltedError(`${usageLimitMessage(limit)} ${next}`, { stageFailure: err.message, usageLimit: limit, ...(carryOnRunId === null ? {} : { tokenCapStop: true }) });
 }
 
 /** Whether a result carries a call that ran: a refusal made before anything was sent (no time spent, not ok) sent no prompt, so it counts nothing. */
