@@ -1,8 +1,11 @@
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { loadOsaConfig } from "../../util/config-file.ts";
-import { lookAtRun } from "../../osa/run-owner.ts";
+import { lastTaker, lookAtRun } from "../../osa/run-owner.ts";
 import type { RunLook } from "../../osa/run-owner.ts";
+import { readPartsIndex } from "../../dispatch/parts-index.ts";
+import { readTurnLedger } from "../../dispatch/turn-ledger.ts";
+import { readResumeState } from "../../osa/resume-state.ts";
 import { readSavedTotals, totalOf } from "../../osa/token-totals.ts";
 import { isVerb, parseVerb } from "./route.ts";
 import { eventLogPath, hasEvent, readFinalState, stoppedByCapState, readForegroundRecord, readRunSnapshot } from "./run-store.ts";
@@ -78,12 +81,44 @@ async function whoWorks(snap: RunSnapshot, deps: HarnessifyDeps, look?: RunLook)
   return { stopped: true, note: `Nobody works on this run now: its window or program was closed, or the computer was restarted, before it ended. ${how}` };
 }
 
+/** Nobody works on the run: it does not run, and what its last process left as running turns is over too. */
+function markStopped(snap: RunSnapshot): void {
+  snap.status = "stopped";
+  delete snap.liveTurns;
+}
+
+/** The phase a build is in and, when no turn is live, how long ago something happened. A record that cannot be read adds nothing. */
+async function addProgress(snap: RunSnapshot): Promise<void> {
+  if (snap.liveTurns === undefined) {
+    const at = await stat(eventLogPath(snap.folder)).then((s) => s.mtime.toISOString(), () => null);
+    if (at !== null && snap.eventCount > 0) snap.lastEventAt = at;
+  }
+  if (!(await hasEvent(snap.folder, "build_started"))) return;
+  snap.stage = "build";
+  const repoDir = repoOf(snap);
+  const turns = (await readTurnLedger(repoDir, snap.runId).catch(() => null))?.entries ?? [];
+  const parts = (await readPartsIndex(repoDir, snap.runId).catch(() => null))?.entries ?? [];
+  const now = Math.max(0, ...turns.map((t) => t.phase), ...parts.map((p) => p.phase));
+  const of = (await readResumeState(repoDir, snap.runId).catch(() => null))?.spec.totalPhases ?? null;
+  // The pre-mortem can add phases after the last one of the spec.
+  if (now > 0) snap.phase = { now, of: of === null ? null : Math.max(of, now) };
+}
+
 async function status(runId: string, json: boolean, deps: HarnessifyDeps): Promise<number> {
-  const snap = await readRunSnapshot(deps.runsDir, runId);
+  let snap = await readRunSnapshot(deps.runsDir, runId);
   if (snap === null) return unknown(runId, json, deps);
   await addTokenUse(snap);
-  const note = snap.status === "running" ? (await whoWorks(snap, deps)).note : null;
-  if (note !== null) snap.note = note;
+  if (snap.status === "running") {
+    const works = await whoWorks(snap, deps);
+    // The look takes seconds: a run that ended meanwhile is told by what it wrote.
+    const now = await readRunSnapshot(deps.runsDir, runId);
+    if (now !== null) snap = { ...now, ...(snap.tokens === undefined ? {} : { tokens: snap.tokens }) };
+    if (snap.status === "running") {
+      if (works.note !== null) snap.note = works.note;
+      if (works.stopped) markStopped(snap);
+      else if (works.note !== null) await addProgress(snap);
+    }
+  }
   deps.out.write(json ? renderSnapshotJson(snap) : renderStatus(snap, deps.now()));
   return 0;
 }
@@ -138,7 +173,10 @@ async function watch(runId: string, json: boolean, notify: boolean, deps: Harnes
     if (next === null) return unknown(runId, json, deps);
     snap = next;
   }
-  if (snap.status === "running" && nobody !== null) snap.note = nobody;
+  if (snap.status === "running" && nobody !== null) {
+    snap.note = nobody;
+    markStopped(snap);
+  }
   deps.out.write(json ? renderWatchJson(snap) : `${snap.note ?? renderFinalLine(snap)}\n`);
   if (notify || deps.notifyConfig) await sendNotification(deps.notify, notifyMessageFor(snap));
   return exitFor(snap);
@@ -195,6 +233,13 @@ async function cancel(runId: string, deps: HarnessifyDeps): Promise<number> {
     return 1;
   }
   const record = await readForegroundRecord(snap.folder, runId);
+  // Carried on by another process than the one the terminal's record names: that one is gone, and the new one does not read a cancel request.
+  const taker = await lastTaker(snap.folder);
+  if (record !== null && taker !== null && taker.pid !== record.pid) {
+    const works = await whoWorks(snap, deps);
+    deps.err.write(works.stopped ? `error: ${works.note ?? ""} There is nothing to cancel.\n` : `error: run ${runId} was carried on after it had stopped, so it cannot be cancelled from here. ${works.note ?? ""} In a terminal, Ctrl+C there stops it; in an AI tool, osa_cancel does.\n`);
+    return 1;
+  }
   if (record === null) {
     deps.err.write(`error: run ${runId} was not started from a terminal. Stop it with osa_cancel in the tool that started it.\n`);
     return 1;

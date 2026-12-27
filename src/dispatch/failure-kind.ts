@@ -4,6 +4,7 @@
 // rate-limit wording; "context length limit", "file size limit", "too many open files" and a stray "429" inside an unrelated number are
 // not rate limits, and calling them that sends the operator off to wait for something that will never clear.
 
+import { claudeResult } from "../adapters/claude-stream.ts";
 import type { OsaError } from "../domain/errors.ts";
 import { resetTimeIn, saysUsageLimit, usageLimitFailure, type UsageLimit } from "./usage-limit.ts";
 import type { ActivityKind, NoProgressStop, ProcessStop, ProviderId, RawInvocationResult } from "../domain/run.ts";
@@ -198,13 +199,9 @@ export function classifyFailure(raw: RawInvocationResult, opts: { readonly malfo
  * the end of stdout that is read for limits. Null for any other output.
  */
 function errorResultOf(stdout: string): string | null {
-  if (!stdout.trimStart().startsWith("{")) return null;
-  try {
-    const o = JSON.parse(stdout) as { readonly is_error?: unknown; readonly result?: unknown };
-    return o.is_error === true && typeof o.result === "string" ? o.result.slice(-LIMIT_STDOUT_TAIL) : null;
-  } catch {
-    return null;
-  }
+  // A warning can stand before the object.
+  const o = claudeResult(stdout) as { readonly is_error?: unknown; readonly result?: unknown } | null;
+  return o !== null && typeof o === "object" && o.is_error === true && typeof o.result === "string" ? o.result.slice(-LIMIT_STDOUT_TAIL) : null;
 }
 
 /** Codex CLI and OpenCode print one object a line. What the AI said and what its commands printed are lines of their own there, and never the tool's own message. */

@@ -4,6 +4,9 @@
 // cli-result.json (same shape, written by the foreground wrapper in main.ts); when both parse, the later finished_at wins.
 // FOREGROUND_RECORD = cli-run.json {runId, pid, host, startedAt}; CANCEL_REQUEST = cancel-request.json {runId, requestedAt}.
 // Status: a completed final state wins; else a cancel request for this run gives cancelled; else the final state's status, or running.
+// A final state and a cancel request belong to the attempt they were written in. `resume` starts another one and leaves the older files where they are, so
+// both count only when they are newer than the moment the run was last taken (owner.<n>.json, src/osa/run-owner.ts). "running" here means that this attempt
+// has no recorded end; whether its process still lives is asked by the verbs (whoWorks in index.ts), which then say "stopped".
 // VERIFICATION.tests = report.tests.state of the final state, else the last phase entry of suite-runs.json, never as a pass (see testsState); typecheck has no existing record.
 // VERIFICATION.reviewVerdict = report.review.level from mcp-result.json, verbatim.
 // stage = report.stage from mcp-result.json, else the latest stage in progress.json.
@@ -15,11 +18,13 @@ import { usageLimitTold } from "../../dispatch/usage-limit.ts";
 import { finalCheckOpen } from "../../osa/errored-build.ts";
 import { NO_PLAN_YET, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { isValidRunId } from "./route.ts";
-import { readLiveTurns } from "./live-view.ts";
+import { readLiveFile } from "./live-view.ts";
+import { lastTaker } from "../../osa/run-owner.ts";
 import type { TestsState } from "../../osa/tests-passed.ts";
 import type { LiveTurnView } from "./live-view.ts";
 
-export type RunStatus = "running" | "completed" | "failed" | "cancelled";
+/** `stopped`: no recorded end, and nobody works on it any more. Only the verbs find that out; {@link readRunSnapshot} says `running`. */
+export type RunStatus = "running" | "completed" | "failed" | "cancelled" | "stopped";
 export type CheckState = TestsState;
 
 export interface VerificationView {
@@ -35,6 +40,10 @@ export interface RunSnapshot {
   stage: string | null;
   eventCount: number;
   lastEventType: string | null;
+  /** Present only on a status of a build that somebody works on: the phase it is in, and how many the spec has (null when its record cannot be read). */
+  phase?: { now: number; of: number | null };
+  /** Present only on a status of a run that somebody works on while no turn is live: when the last event was written. */
+  lastEventAt?: string;
   verification: VerificationView;
   /** Present only on a status of a run with a token cap: the run's estimate over all sessions (null when its totals file cannot be read) and the cap. */
   tokens?: { used: number | null; cap: number };
@@ -153,6 +162,20 @@ export function stoppedByCapState(final: Record<string, unknown> | null): boolea
   return final["cap_stopped"] === true || stoppedByCapBeforeBuild(asObject(final["report"]) as { stage?: string; exit_code?: number } | null);
 }
 
+const newer = (a: unknown, b: string): boolean => typeof a === "string" && Date.parse(a) > Date.parse(b);
+
+/** True for the final state of an attempt that is over: the run was taken again since. A run that is finished stays finished; one paused after a phase is not. */
+function ofEarlierAttempt(final: Record<string, unknown> | null, taken: { readonly since: string } | null): boolean {
+  if (final === null || taken === null || !newer(taken.since, String(final["finished_at"]))) return false;
+  return statusFromFinal(final) !== "completed" || asObject(asObject(final["report"])?.["build"])?.["final_state"] === "D6_PAUSED_AFTER_PHASE";
+}
+
+/** {@link readFinalState}, or null when it is the word of an earlier attempt. */
+export async function finalStateOfThisAttempt(folder: string): Promise<Record<string, unknown> | null> {
+  const final = await readFinalState(folder);
+  return ofEarlierAttempt(final, await lastTaker(folder)) ? null : final;
+}
+
 /** The status the final state alone gives (running when there is none). */
 export async function finalStatusOf(folder: string): Promise<RunStatus> {
   return statusFromFinal(await readFinalState(folder));
@@ -171,10 +194,10 @@ function openEnd(runId: string, final: Record<string, unknown> | null): NonNulla
   return { what: "built, but the final check could not be carried out, so nothing is confirmed", next: `harnessify resume ${runId} (makes only the final check)` };
 }
 
-/** True when cancel-request.json parses and names this run. */
-export async function hasCancelRequest(folder: string, runId: string): Promise<boolean> {
+/** True when cancel-request.json parses, names this run and was not meant for an earlier attempt. */
+async function hasCancelRequest(folder: string, runId: string, taken: { readonly since: string } | null): Promise<boolean> {
   const req = await readJsonObject(join(folder, CANCEL_REQUEST));
-  return req !== null && req["runId"] === runId;
+  return req !== null && req["runId"] === runId && !(taken !== null && newer(taken.since, String(req["requestedAt"])));
 }
 
 export interface ForegroundRecordView {
@@ -233,9 +256,12 @@ export async function readRunSnapshot(runsDir: string, runId: string): Promise<R
   } catch {
     return null;
   }
-  const final = await readFinalState(folder);
+  // Read first: a run that is taken while the files are read is shown as it was before.
+  const taken = await lastTaker(folder);
+  const last = await readFinalState(folder);
+  const final = ofEarlierAttempt(last, taken) ? null : last;
   const finalStatus = statusFromFinal(final);
-  const cancelRequested = await hasCancelRequest(folder, runId);
+  const cancelRequested = await hasCancelRequest(folder, runId, taken);
   const status: RunStatus = finalStatus === "completed" ? "completed" : cancelRequested ? "cancelled" : finalStatus;
   const report = finalStatus === "running" ? null : asObject(final?.["report"]);
   const open = status === "failed" ? openEnd(runId, final) : null;
@@ -243,7 +269,9 @@ export async function readRunSnapshot(runsDir: string, runId: string): Promise<R
   const verdict = review?.["level"];
   const events = countEvents(await readText(eventLogPath(folder)));
   const reportStage = report?.["stage"];
-  const liveTurns = status === "running" ? await readLiveTurns(folder) : [];
+  const live = status === "running" ? await readLiveFile(folder) : null;
+  // A process that was killed leaves its turns "running" in the file; the one that carries the run on replaces the file with its own first turn.
+  const liveTurns = live === null || (taken !== null && live.pid !== null && live.pid !== taken.pid) ? [] : live.turns;
   return {
     ...(liveTurns.length > 0 ? { liveTurns } : {}),
     ...(open !== null ? { open } : {}),

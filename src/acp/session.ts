@@ -68,6 +68,8 @@ import type { SessionRecord } from "./session-store.ts";
 /** Starts a message that leaves an unfinished run behind. */
 const NEW = /^new:\s*/i;
 const POLL_MS = 400;
+/** How long the end of the plan's entries may take to be told. */
+const LAST_WORD_MS = 2_000;
 /** How long after the whole plan, or spec, was sent a plain `go`, or `approve`, counts. */
 export const PLAN_WAIT_MS = 5_000;
 export const SPEC_WAIT_MS = 10_000;
@@ -463,7 +465,8 @@ export class AcpSession {
     if (!input.success) throw new PromptProblem("That message is too long, or has too many files, for one request (40,000 characters and 20 files at most). Nothing was started.");
     await this.send(planUpdate(STAGE.plan));
     await this.say("Reading your request and writing a plan. This takes about a minute.");
-    const plan = await runCancelScope(turn.abort.signal, () => planOsaRun(input.data, { ...this.deps, pipeline: { ...this.deps.pipeline, chosenRoles: chosen } }));
+    const runId = this.deps.pipeline?.runId ?? randomUUID();
+    const plan = await this.followPlan(turn, runId, runCancelScope(turn.abort.signal, () => planOsaRun(input.data, { ...this.deps, pipeline: { ...this.deps.pipeline, chosenRoles: chosen, runId } })));
     if (turn.abort.signal.aborted) return { stopReason: "cancelled" };
     await this.save({ run_id: plan.run_id, plan_sha256: plan.plan_sha256, request, files: [...files], questions: plan.recommended_questions.map((q) => q.question), answers: { ...answers }, plan_code: null, plan_shown_at: null, spec_shown_at: null, chosen_roles: chosen, roles_changed: false, shown_spec_sha256: null, approved_spec_sha256: null, rejected: false, end_told: true });
     this.offers.clear();
@@ -895,6 +898,24 @@ export class AcpSession {
     const f = new RunFollower({ repoDir: this.cwd, runId, stage, send: this.send });
     await f.start();
     return f;
+  }
+
+  /** Shows what the AI does while it makes the plan; resolves and rejects as `plan` does. */
+  private async followPlan(turn: Turn, runId: string, plan: Promise<PlanOutput>): Promise<PlanOutput> {
+    const f = new RunFollower({ repoDir: this.cwd, runId, stage: STAGE.plan, send: this.send, planning: true });
+    let over = false;
+    const settled = plan.then(() => undefined, () => undefined).then(() => void (over = true));
+    try {
+      while (!over) {
+        // An app that no longer reads keeps a message waiting; the plan, and a stop, do not wait for it.
+        await Promise.race([settled, f.poll().then(() => new Promise((r) => setTimeout(r, POLL_MS)))]);
+      }
+      const made = await plan.then(() => true, () => false);
+      await Promise.race([f.finish(made ? "done" : "stopped", turn.abort.signal.aborted ? "Cancelled." : "This did not work."), new Promise((r) => setTimeout(r, LAST_WORD_MS))]);
+    } catch {
+      // Showing progress is a courtesy.
+    }
+    return plan;
   }
 
   /** Shows the run's progress until it needs a decision, ends or is stopped. */

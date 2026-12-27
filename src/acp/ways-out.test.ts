@@ -150,7 +150,7 @@ test("several builders in a folder of a larger repository: a builder that had st
     await writeFile(join(top, "beside.txt"), "my edit beside\n");
     const refused = (await say(h, id, "continue")).text;
     assert.deepEqual((await readdir(join(h.dir, "parts"))).filter((n) => n.includes("unused")), [], "a builder that was paid for is not thrown away");
-    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part (?:A · codex-cli|B · claude-code)$/.test(t)).length, 1, "the chat says which AI tool builds the part that was cut off");
+    assert.deepEqual(h.seen(id).tools().map((t) => t.title).filter((t) => /^Phase 1 · Part (?:A · codex-cli|B · claude-code)(?: · .*)?$/.test(t)).length, 1, "the chat says which AI tool builds the part that was cut off");
     const [aside, back] = [...refused.matchAll(/^git -C .* stash .*$/gm)].map((m) => m[0]);
     assert.ok(aside !== undefined && back !== undefined, refused);
     execSync(aside, { stdio: "ignore" });

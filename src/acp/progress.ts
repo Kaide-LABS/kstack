@@ -1,20 +1,27 @@
 // What a running KStack run looks like in an ACP client. Reads the files the run already writes (events.jsonl, build-turns.json, parts.json,
 // live-turns.json: the same ones `harnessify watch` reads) and turns them into session updates: the stages as a plan, each builder and reviewer turn as a
 // tool call, one tool call per part when several builders work at once, and the files each of them changed as diffs. Read-only: it never touches the run.
+//
+// What an AI does now stands in the TITLE of its entry: T3 Code shows an entry as one line, its title, and the content only when a person opens it (read in
+// its source, December 2026: apps/web TimelineWorkEntryRow, packages/client-runtime work-log). There an entry of the kind `search`, `read`, `edit` or `execute`
+// gets a title of T3 Code's own instead ("Searched files"), so an AI's turn is of the kind `think` or `other`. While several entries are under way it shows
+// the one that started last; so what the others do is told in the plan as well.
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { PlanEntryStatus, SessionUpdate, ToolCallContent, ToolCallStatus, ToolKind } from "@agentclientprotocol/sdk";
 import { eventLogPath } from "../cli/harnessify/run-store.ts";
-import { readLiveTurns, renderLiveLine } from "../cli/harnessify/live-view.ts";
-import type { LiveTurnView } from "../cli/harnessify/live-view.ts";
+import { readLiveFile } from "../cli/harnessify/live-view.ts";
+import type { EndedTurnView, LiveFile, LiveTurnView } from "../cli/harnessify/live-view.ts";
 import { EventTailer } from "../cli/harnessify/tailer.ts";
+import { nowWords, purposeWords, secondsSince, spell } from "../cli/harnessify/turn-words.ts";
+import { liveTurnsWritten } from "../dispatch/live-turn.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import type { TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { osaDir } from "../util/paths.ts";
-import { inline, quoteList } from "./quote.ts";
+import { inline, plainPart, quote, quoteList } from "./quote.ts";
 import { blobContentAt, changedPathsNoRenames, isOsaPath, projectIn } from "../verify/git.ts";
 
 /** Sends one update; false when the client could not be reached. */
@@ -24,12 +31,12 @@ export type SendUpdate = (update: SessionUpdate) => Promise<boolean>;
 export const STAGES = ["Understand the request and write a plan", "Research", "Write and check the spec", "Your approval", "Build, with an independent review", "Final check and summary"] as const;
 export const STAGE = { plan: 0, research: 1, spec: 2, approval: 3, build: 4, final: 5 } as const;
 
-/** The plan update when `current` is the stage under way; `STAGES.length` means everything is done. Pure. */
-export function planUpdate(current: number, buildNote = ""): SessionUpdate {
+/** The plan update when `current` is the stage under way; `STAGES.length` means everything is done. `now`: what several AIs do in that stage at once. Pure. */
+export function planUpdate(current: number, buildNote = "", now = ""): SessionUpdate {
   return {
     sessionUpdate: "plan",
     entries: STAGES.map((content, i) => ({
-      content: i === STAGE.build && buildNote !== "" ? `${content} (${buildNote})` : content,
+      content: `${content}${i === STAGE.build && buildNote !== "" ? ` (${buildNote})` : ""}${i === current && now !== "" ? ` · now ${now}` : ""}`,
       priority: "medium" as const,
       status: (i < current ? "completed" : i === current ? "in_progress" : "pending") satisfies PlanEntryStatus,
     })),
@@ -121,8 +128,16 @@ interface Item {
   readonly title: string;
   readonly kind: ToolKind;
   readonly status: ToolCallStatus;
-  /** What it is doing now, or how it ended. */
+  /** How it stands, in the entry's content. */
   readonly line: string;
+  /** What it does now, or how it ended and how long it took, behind the title. */
+  readonly now?: string;
+  /** The rest of the content: its last steps and what the AI wrote between them, quoted. */
+  readonly more?: string;
+  /** An AI's turn or a test run that works now, in a few words, for the plan when it is not the only one. */
+  readonly beside?: string;
+  /** When it started: entries that are new at the same moment are announced in that order. */
+  readonly started?: string;
   /** The commits it made, once it has ended. */
   readonly range: { readonly from: string; readonly to: string } | null;
 }
@@ -135,6 +150,11 @@ const letterOf = (part: string): string => part.slice(-1).toUpperCase();
 function turnTitle(e: TurnLedgerEntry): string {
   const role = e.archetype === "reviewer" ? (e.purpose === "spec_fix" ? "Reviewer, correction" : "Reviewer") : e.purpose === "fix" ? "Builder, fixing the tests" : "Builder";
   return `Phase ${String(e.phase)} · ${e.part !== undefined ? `Part ${letterOf(e.part)} · ` : ""}${role} (${e.provider})`;
+}
+
+/** A turn whose KStack was killed stays `started` in the ledger. The turns of one ledger, and part, come one after the other: once there is a later one, it is over. */
+function endedByLater(turns: readonly TurnLedgerEntry[]): readonly TurnLedgerEntry[] {
+  return turns.map((t, i) => (t.state === "started" && turns.slice(i + 1).some((l) => l.part === t.part) ? { ...t, state: "stopped" as const } : t));
 }
 
 /** The commits of a turn (or of a part's turns, in order), when all of them have ended. */
@@ -151,6 +171,34 @@ function testsWords(result: string, skipped: unknown): string {
   return `${inline(result)}${typeof skipped === "number" ? `, ${String(skipped)} skipped` : ""}`;
 }
 
+/** Least time between two updates of one entry that only tell what it does now. */
+const SAY_AGAIN_MS = 800;
+/** The same for the plan. */
+const PLAN_AGAIN_MS = 2000;
+/** An app keeps every update, and a turn can take hours: what has been told that often already is told less often. */
+const pause = (first: number, told: number): number => (told < 100 ? first : told < 300 ? Math.max(first, 3000) : 10_000);
+const NOTE_IN_TITLE = 70;
+
+/** Something an AI did, for a title: without what could be taken for KStack's own voice. The steps are in KStack's words but for the names in them. */
+const stepWords = (text: string): string => plainPart(text) ?? "working";
+
+/** What the turn does now, for its title: the step, and the last short text of the AI. */
+function nowOf(t: LiveTurnView): string {
+  const note = t.note === null ? null : plainPart(t.note, NOTE_IN_TITLE);
+  return `${stepWords(nowWords(t, Date.now()))}${note === null || note === "" ? "" : ` · “${note.replace(/[“”"]/g, "'")}”`}`;
+}
+
+/** Which AI it is, its last steps and its last text. The names, and all the AI wrote, stand in quote bars. */
+function detailsOf(t: LiveTurnView): string {
+  const L: string[] = [];
+  if (t.steps.length > 0) L.push(`Last steps:\n${quoteList(t.steps)}`);
+  if (t.note !== null) L.push(`The AI writes:\n${quote(t.note)}`);
+  return L.join("\n\n");
+}
+
+const toolOf = (t: LiveTurnView): string => (t.provider === "" ? "" : `${inline(t.provider)}${t.model === null ? "" : ` (${inline(t.model)})`}`);
+const took = (from: string, to: string | null): string | null => (to === null || Number.isNaN(Date.parse(to)) || Number.isNaN(Date.parse(from)) ? null : spell(secondsSince(from, Date.parse(to))));
+
 export class RunFollower {
   readonly runId: string;
   private readonly repoDir: string;
@@ -158,9 +206,11 @@ export class RunFollower {
   private readonly send: SendUpdate;
   private readonly tailer: EventTailer;
   /** Per tool call: what the client was last told. */
-  private readonly sent = new Map<string, { item: Item; key: string }>();
+  private readonly sent = new Map<string, { item: Item; key: string; at: number; told: number }>();
   /** Turns and parts that had already ended when following began: an earlier turn of this chat showed them. */
   private readonly before = new Set<string>();
+  /** Calls of a process that is gone. */
+  private readonly stale = new Set<string>();
   private readonly shownRanges = new Set<string>();
   private readonly stages = new Map<string, Item>();
   /** The turns of each part, by its name. */
@@ -169,14 +219,23 @@ export class RunFollower {
   private buildNote = "";
   private researched = 0;
   private lastSaid = "";
+  /** What several AIs do at once, as the plan says it now. */
+  private together = "";
+  private togetherAt = 0;
+  private togetherTold = 0;
+  /** The look at the files that is under way, if any. */
+  private looking: Promise<void> = Promise.resolve();
+  private readonly planning: boolean;
   /** The reasons for building one part after the other that were said already. */
   private readonly saidOneAfterTheOther = new Set<string>();
   usage: AcpUsage | null = null;
 
-  constructor(input: { readonly repoDir: string; readonly runId: string; readonly stage: number; readonly send: SendUpdate }) {
+  /** `planning`: only the plan is being made. The entries of the AI's turns are shown; the stages, and what the run's events mean for them, are not touched. */
+  constructor(input: { readonly repoDir: string; readonly runId: string; readonly stage: number; readonly send: SendUpdate; readonly planning?: boolean }) {
     this.repoDir = input.repoDir;
     this.runId = input.runId;
     this.stage = input.stage;
+    this.planning = input.planning === true;
     this.send = input.send;
     this.folder = join(osaDir(input.repoDir), "runs", input.runId);
     this.tailer = new EventTailer(eventLogPath(this.folder));
@@ -185,23 +244,33 @@ export class RunFollower {
   /** Notes what has already happened, so only what is new is shown. Call it before the run is started or released. */
   async start(): Promise<void> {
     await this.tailer.poll();
-    for (const item of await this.buildItems()) if (item.status === "completed" || item.status === "failed") this.before.add(item.id);
+    const live = await readLiveFile(this.folder);
+    for (const item of [...(await this.buildItems(live)), ...callItems(this.runId, live)]) if (item.status === "completed" || item.status === "failed") this.before.add(item.id);
+    // A process that was killed left its calls "running": nobody ends them any more.
+    if (live.pid !== process.pid) for (const t of live.turns) this.stale.add(t.turn_id);
     await this.showPlan();
   }
 
   private async showPlan(): Promise<void> {
-    await this.send(planUpdate(this.stage, this.buildNote));
+    if (!this.planning) await this.send(planUpdate(this.stage, this.buildNote, this.together));
   }
 
   private async moveTo(stage: number): Promise<void> {
     if (stage <= this.stage) return;
     this.stage = stage;
+    this.together = "";
     await this.showPlan();
   }
 
-  /** Shows everything that changed since the last call. */
-  async poll(): Promise<void> {
-    for (const line of await this.tailer.poll()) {
+  /** Shows everything that changed since the last call. One look at a time: an older one that waits for the app must not reopen what a newer one has closed. */
+  poll(): Promise<void> {
+    const look = this.looking.then(() => this.look());
+    this.looking = look.catch(() => undefined);
+    return look;
+  }
+
+  private async look(): Promise<void> {
+    for (const line of this.planning ? [] : await this.tailer.poll()) {
       let event: unknown;
       let data: Record<string, unknown> = {};
       try {
@@ -213,23 +282,42 @@ export class RunFollower {
       }
       if (typeof event === "string") await this.onEvent(event, data);
     }
-    for (const item of [...this.stages.values(), ...(await this.buildItems())]) await this.show(item);
+    const read = await readLiveFile(this.folder);
+    const live = { ...read, turns: read.turns.filter((t) => !this.stale.has(t.turn_id)) };
+    const items = [...(await this.buildItems(live)), ...callItems(this.runId, live)].sort((x, y) => (x.started ?? "").localeCompare(y.started ?? ""));
+    for (const item of [...this.stages.values(), ...items]) await this.show(item);
+    await this.showTogether(items);
+  }
+
+  /** With several AIs at work, the plan says what each of them does: an app may show only one of the entries. */
+  private async showTogether(items: readonly Item[]): Promise<void> {
+    const working = items.flatMap((i) => (i.status === "in_progress" && i.beside !== undefined ? [i.beside] : []));
+    const now = working.length < 2 ? "" : `${working.slice(0, 5).join(" | ")}${working.length > 5 ? ` | and ${String(working.length - 5)} more` : ""}`;
+    if (now === this.together || (now !== "" && Date.now() - this.togetherAt < pause(PLAN_AGAIN_MS, this.togetherTold))) return;
+    this.together = now;
+    this.togetherAt = Date.now();
+    this.togetherTold += 1;
+    await this.showPlan();
   }
 
   /** The run has ended or stopped being followed: nothing is left "in progress" in the client. */
   async finish(outcome: "done" | "gate" | "stopped", why = "The run stopped."): Promise<void> {
+    // How the last turn ended may still be on its way into the file.
+    await liveTurnsWritten();
     await this.poll();
     for (const { item } of [...this.sent.values()]) {
       if (item.status !== "in_progress" && item.status !== "pending") continue;
-      await this.show(outcome === "stopped" ? { ...item, status: "failed", line: why } : { ...item, status: "completed", line: "Done." });
+      const { now: _now, beside: _beside, ...rest } = item;
+      await this.show(outcome === "stopped" ? { ...rest, status: "failed", line: why } : { ...rest, status: "completed", line: "Done." });
     }
+    this.together = "";
     if (outcome === "done") this.stage = STAGES.length;
     if (outcome === "gate") this.stage = STAGE.approval;
     await this.showPlan();
   }
 
   private setStage(name: "research" | "spec", status: ToolCallStatus, line: string): void {
-    this.stages.set(name, { id: `${this.runId}:${name}`, title: name === "research" ? "Research" : "Write and check the spec", kind: name === "research" ? "search" : "think", status, line, range: null });
+    this.stages.set(name, { id: `${this.runId}:${name}`, title: name === "research" ? "Research" : "Write and check the spec", kind: "think", status, line, range: null });
   }
 
   private async onEvent(event: string, d: Record<string, unknown>): Promise<void> {
@@ -315,8 +403,8 @@ export class RunFollower {
   }
 
   /** The builder and reviewer turns, and the parts, as the run's own records show them now. A record that cannot be read shows nothing. */
-  private async buildItems(): Promise<Item[]> {
-    const turns = (await readTurnLedger(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
+  private async buildItems(file: LiveFile): Promise<Item[]> {
+    const turns = endedByLater((await readTurnLedger(this.repoDir, this.runId).catch(() => null))?.entries ?? []);
     const parts = (await readPartsIndex(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
     if (turns.length === 0 && parts.length === 0) return [];
     // Each part keeps the ledger of its own turns in its worktree, which is removed at some point after the parts are combined: what was read last is kept.
@@ -324,17 +412,26 @@ export class RunFollower {
       const worktrees = (await readWorktreeRegistry(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
       for (const w of worktrees) {
         const own = await projectIn(w.path, this.repoDir).then((dir) => readTurnLedger(dir, this.runId)).catch(() => null);
-        if (own !== null) this.partTurns.set(w.part, own.entries);
+        if (own !== null) this.partTurns.set(w.part, endedByLater(own.entries));
       }
     }
-    const live = new Map<string, LiveTurnView>((await readLiveTurns(this.folder)).map((t) => [t.turn_id, t]));
+    const live = new Map<string, LiveTurnView>([...file.ended, ...file.turns].map((t) => [t.turn_id, t]));
     const lineFor = (last: TurnLedgerEntry | undefined): string => {
       if (last === undefined) return "Waiting to start.";
-      if (last.state === "started") {
-        const t = live.get(turnKey(last));
-        return t === undefined ? "Working." : renderLiveLine(t, Date.now());
-      }
+      if (last.state === "started") return "Working.";
       return last.state === "completed" ? "Done." : `Stopped${last.failure_kind === null ? "" : ` (${last.failure_kind})`}.`;
+    };
+    /** What the entry of these turns, the last of them the one that counts, says beyond its state. `own`: its short name. */
+    const newsOf = (own: readonly TurnLedgerEntry[], status: ToolCallStatus, name: string): Pick<Item, "now" | "more" | "beside"> => {
+      const last = own.at(-1);
+      if (last === undefined) return {};
+      const t = live.get(turnKey(last));
+      const more = t === undefined ? "" : detailsOf(t);
+      const rest = more === "" ? {} : { more };
+      if (status === "in_progress" && last.state === "started" && t !== undefined && !("ended_at" in t)) return { ...rest, now: nowOf(t), beside: `${name}: ${stepWords(t.last_action ?? "at work")}` };
+      if (status !== "completed" && status !== "failed") return rest;
+      const time = took((own[0] as TurnLedgerEntry).started_at, last.ended_at);
+      return time === null ? rest : { ...rest, now: `${status === "completed" ? "done" : "stopped"} after ${time}` };
     };
     const items: Item[] = [];
     for (const p of [...parts].sort((x, y) => x.phase - y.phase || x.part.localeCompare(y.part))) {
@@ -348,10 +445,12 @@ export class RunFollower {
         status,
         line: status === "completed" ? "Built." : lineFor(own.at(-1)),
         range: status === "completed" || status === "failed" ? rangeOf(own) : null,
+        ...(own[0] !== undefined ? { started: own[0].started_at } : {}),
+        ...newsOf(own, status, `Part ${p.part}`),
       });
     }
     for (const t of [...turns, ...[...this.partTurns].flatMap(([part, own]) => own.filter((t) => t.archetype === "reviewer").map((t) => ({ ...t, part })))]) {
-      items.push({ id: turnKey(t), title: turnTitle(t), kind: "other", status: TURN_STATUS[t.state], line: lineFor(t), range: t.state === "started" ? null : rangeOf([t]) });
+      items.push({ id: turnKey(t), title: turnTitle(t), kind: "other", status: TURN_STATUS[t.state], line: lineFor(t), range: t.state === "started" ? null : rangeOf([t]), started: t.started_at, ...newsOf([t], TURN_STATUS[t.state], `${t.part !== undefined ? `Part ${letterOf(t.part)}, ` : ""}${t.archetype === "reviewer" ? "reviewer" : "builder"}`) });
     }
     return items;
   }
@@ -363,10 +462,12 @@ export class RunFollower {
       this.before.delete(item.id);
     }
     const last = this.sent.get(item.id);
-    const key = [item.title, item.status, stableLine(item.line)].join("\u0001");
-    if (last?.key === key) return;
-    this.sent.set(item.id, { item, key });
-    const body = { title: item.title, kind: item.kind, status: item.status, content: [textContent(inline(item.line))] };
+    const title = item.now === undefined || item.now === "" ? item.title : `${item.title} · ${item.now}`;
+    const text = [inline(item.line), item.more ?? ""].filter((t) => t !== "").join("\n\n");
+    const key = [title, item.status, text].join("\u0001");
+    if (last?.key === key || (last !== undefined && last.item.status === item.status && Date.now() - last.at < pause(SAY_AGAIN_MS, last.told))) return;
+    this.sent.set(item.id, { item, key, at: Date.now(), told: (last?.told ?? 0) + 1 });
+    const body = { title, kind: item.kind, status: item.status, content: [textContent(text)] };
     await this.send(last === undefined ? { sessionUpdate: "tool_call", toolCallId: item.id, ...body } : { sessionUpdate: "tool_call_update", toolCallId: item.id, ...body });
     // The files are an entry of their own: T3 Code names any entry with a diff "Changed files", which would hide whose turn, or which part, it was.
     if ((item.status !== "completed" && item.status !== "failed") || item.range === null || this.shownRanges.has(`${item.id} ${item.range.to}`)) return;
@@ -376,7 +477,25 @@ export class RunFollower {
   }
 }
 
-/** A live line without its clock, so a turn is not resent every poll merely because time passed. */
-function stableLine(line: string): string {
-  return line.split(" | ").filter((p) => !/^(?:\d+m )?\d+s$/.test(p)).map((p) => p.replace(/\(?\d+ (?:bytes\)|s$)/, "")).join(" | ");
+/** The calls outside the build (the plan, research, the spec, its checks, the final check) and the test runs, each an entry of its own. Pure but for the clock. */
+function callItems(runId: string, live: LiveFile): Item[] {
+  const items: Item[] = [];
+  for (const t of [...live.ended, ...live.turns]) {
+    const what = purposeWords(t);
+    if (what === null) continue;
+    const title = plainPart(what) ?? "Working";
+    const ended = "ended_at" in t ? (t as EndedTurnView) : null;
+    const tests = t.purpose === "tests";
+    const more = detailsOf(t);
+    const common = { id: `${runId}:${t.turn_id}`, title, kind: tests ? ("other" as const) : ("think" as const), range: null, started: t.started_at, ...(more === "" ? {} : { more }) };
+    if (ended === null) {
+      items.push({ ...common, status: "in_progress", line: tests ? "Working." : `Working: ${toolOf(t)}.`, now: nowOf(t), beside: `${title.replace(/^Researching: (?:reads the )?/, "")}: ${stepWords(t.last_action ?? "at work")}` });
+      continue;
+    }
+    const time = took(ended.started_at, ended.ended_at);
+    const result = ended.result === null ? "" : (plainPart(ended.result) ?? "");
+    const how = tests && result !== "" ? result : ended.ok ? "done" : "failed";
+    items.push({ ...common, status: ended.ok ? "completed" : "failed", line: `${ended.ok ? "Done" : `Failed${tests || result === "" ? "" : ` (${result})`}`}${tests ? "" : `: ${toolOf(t)}`}.`, now: `${how}${time === null ? "" : ` after ${time}`}` });
+  }
+  return items;
 }

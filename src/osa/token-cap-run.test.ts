@@ -12,6 +12,11 @@ import type { HarnessifyDeps } from "../cli/harnessify/index.ts";
 import { defaultResume, runForeground } from "../cli/harnessify/control.ts";
 import { ExitCode, TurnTimeoutError } from "../domain/errors.ts";
 import { OsaConfig } from "../domain/osa-config.ts";
+import { ClaudeCodeAdapter } from "../adapters/claude-code.ts";
+import { purposeWords } from "../cli/harnessify/turn-words.ts";
+import { readLiveFile } from "../cli/harnessify/live-view.ts";
+import { liveTurnsWritten } from "../dispatch/live-turn.ts";
+import { makeTextCall } from "../dispatch/text-call.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { runCancelScope } from "../util/exec.ts";
 import type { runProcess } from "../util/exec.ts";
@@ -344,6 +349,21 @@ test("the live provider probes count toward the run", { timeout: 360_000 }, asyn
   await session(opts(repo, PLAN), d);
   assert.ok(probes > 0);
   assert.ok((await saved(repo)).total >= probes * 100_000 + m.tokens());
+});
+
+test("the trial calls before the plan are shown to who watches the run", { timeout: 360_000 }, async () => {
+  const { repo, w } = await world();
+  const claude = new ClaudeCodeAdapter();
+  const answer = { exitCode: 0, signal: null, stdout: JSON.stringify({ type: "result", is_error: false, result: "OK" }), stderr: "", durationMs: 1, timedOut: false };
+  const probeTextCall = makeTextCall({ adapters: { "claude-code": claude, "codex-cli": claude }, runProcessFn: () => Promise.resolve(answer) });
+  const d: OsaDeps = { ...deps(w, config(HUGE), model().call), preflightFn: healthyPreflight, probeTextCall };
+  delete (d as { config?: unknown }).config;
+  await writeFile(join(repo, "osa.config.json"), JSON.stringify({ agents: { application: false }, memory: { global: { capture: false, reuse: { enabled: false } } } }), "utf8");
+  await session(opts(repo, PLAN), d);
+  await liveTurnsWritten();
+  const file = await readLiveFile(join(repo, ".osa", "runs", RUN));
+  assert.deepEqual(file.turns, [], "none of them is left running");
+  assert.deepEqual(file.ended.filter((t) => t.purpose === "provider-probe").map(purposeWords).filter((w) => w === "Trying out claude-code" || w === "Trying out codex-cli").sort(), ["Trying out claude-code", "Trying out codex-cli"]);
 });
 
 test("status shows the usage against the cap, and nothing about it without one", { timeout: 360_000 }, async () => {

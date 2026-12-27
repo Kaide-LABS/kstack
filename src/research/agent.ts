@@ -242,7 +242,7 @@ async function researchItem(ctx: ResearchRunContext, item: OutlineItem): Promise
   for (let attempt = 1; attempt <= 2; attempt++) {
     const call = await ctx.textCall(
       ctx.researcher,
-      { prompt: buildItemPrompt(ctx, item, repairNote), cwd: ctx.cwd, timeoutMs: ctx.timeoutMs, tier: "research-grade", webSearch: true, modelOverride: ctx.modelOverride ?? null },
+      { prompt: buildItemPrompt(ctx, item, repairNote), cwd: ctx.cwd, timeoutMs: ctx.timeoutMs, tier: "research-grade", webSearch: true, modelOverride: ctx.modelOverride ?? null, about: item.title },
       `research:${item.slug}`,
     );
     if (!call.outcome.ok || call.outcome.text === null) {

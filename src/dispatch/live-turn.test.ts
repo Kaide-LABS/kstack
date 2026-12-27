@@ -94,11 +94,11 @@ test("the live file is written throttled, holds the common record, and drops the
   await s.done();
 });
 
-test("no prompt text, file contents, command output or secrets reach the live file or the events", async () => {
+test("no file contents, command output, answer for machines or secrets reach the live file or the events", async () => {
   const s = await setup({ stallSeconds: 10 });
   const h = startLiveTurn(s.ctx, INFO);
   h.onStdout(J({ type: "item.completed", item: { type: "command_execution", command: "curl -H 'Authorization: Bearer SECRETTOKEN123' https://x", aggregated_output: "OUTPUT-LEAK" } }));
-  h.onStdout(J({ type: "item.completed", item: { type: "agent_message", text: "PROMPT-LEAK and FILE-CONTENT-LEAK" } }));
+  h.onStdout(J({ type: "item.completed", item: { type: "agent_message", text: '{"answer": "PROMPT-LEAK and FILE-CONTENT-LEAK"}' } }));
   h.onStdout(J({ type: "item.completed", item: { type: "file_change", changes: [{ path: "a.js", diff: "FILE-CONTENT-LEAK" }] } }));
   s.clock.t += 5000;
   h.onStdout(Buffer.from(`${"y".repeat(100)}-PLAIN-LEAK\n`));
@@ -164,5 +164,24 @@ test("a provider event name that carries a secret is redacted in the live file (
   const turns = (JSON.parse(text) as { turns: { turn_id: string; tool_calls: number }[] }).turns;
   assert.equal(turns[0]?.turn_id, "p1/t0", "the file is still valid JSON with its ids");
   h.finish();
+  await s.done();
+});
+
+test("a turn that ended leaves how it ended, only the last ones are kept, and a second end changes nothing", async () => {
+  const s = await setup();
+  for (let i = 0; i < 60; i++) {
+    const h = startLiveTurn(s.ctx, { ...INFO, turnId: `call/${String(i)}`, provider: "claude-code", part: null, purpose: "spec" });
+    h.onStdout(J({ type: "assistant", message: { content: [{ type: "text", text: "A word on the way." }] } }));
+    s.clock.t += 5000;
+    h.finish(i % 2 === 0, i % 2 === 0 ? null : `it failed with ghp_${"aB3".repeat(12)}\nand more`);
+    h.finish(true);
+  }
+  await flushLiveTurns();
+  const file = JSON.parse(await readFile(liveTurnsPath(s.dir, "run-x"), "utf8")) as { turns: unknown[]; ended: Record<string, unknown>[] };
+  assert.deepEqual([file.turns.length, file.ended.length], [0, 40]);
+  const last = file.ended.at(-1) ?? {};
+  assert.deepEqual([last["turn_id"], last["ok"], last["note"], last["purpose"]], ["call/59", false, "A word on the way.", "spec"]);
+  assert.match(String(last["result"]), /^it failed with \[redacted/);
+  assert.equal(s.events.names().length, 0, "a call outside the build has its own event in the log");
   await s.done();
 });

@@ -3,28 +3,32 @@
 // swallowed: a monitor must never break a run.
 //
 // Where things go:
-//   * `.osa/runs/<osa-run-id>/live-turns.json`  the records of the turns running now (written at most once a second, and once more when a turn ends).
+//   * `.osa/runs/<osa-run-id>/live-turns.json`  the records of the turns running now, and of the last few that ended (written at most twice a second, and once
+//     more when a turn ends). Calls outside the build (the plan, research, the spec, its checks) and test runs have a record of the same kind.
 //   * `events.jsonl`  sparse events only: `turn_activity` (at most every 15 s per turn), `turn_quiet` (once per quiet spell), `turn_failed`, `turn_retried`.
 // The run it belongs to comes from an ambient context the pipeline sets once (`enterLiveContext`), so no dispatch signature has to change.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { LiveCounters, LiveTurnRecord } from "../adapters/live-activity.ts";
+import type { EndedTurnRecord, LiveCounters, LiveTurnRecord } from "../adapters/live-activity.ts";
 import { LineSplitter, applyLiveEvent, liveParserFor, newCounters } from "../adapters/live-activity.ts";
 import type { ProviderId } from "../domain/run.ts";
 import type { EventSink, OsaEventName } from "../osa/events.ts";
+import { currentRunCancelled } from "../util/exec.ts";
 import { osaDir } from "../util/paths.ts";
-import { redactJson } from "../util/redact.ts";
+import { redactJson, redactText } from "../util/redact.ts";
 
 /** The file of the running turns of one OSA run, inside its run folder. */
 export const LIVE_TURNS_FILE = "live-turns.json";
 /** Default seconds without provider output before a turn is marked quiet (`monitor.stallSeconds`). */
 export const DEFAULT_STALL_SECONDS = 120;
-const WRITE_EVERY_MS = 1000;
+const WRITE_EVERY_MS = 500;
 const ACTIVITY_EVENT_EVERY_MS = 15_000;
 const TICK_MS = 5000;
 const REASON_CHARS = 160;
+/** Ended turns that stay in the live file, so that who looks now and then still learns how they ended. */
+const MAX_ENDED = 40;
 
 /** The path of the live file for an OSA run. */
 export function liveTurnsPath(repoDir: string, osaRunId: string): string {
@@ -80,6 +84,7 @@ export function liveEmit(event: OsaEventName, data: Readonly<Record<string, unkn
 interface Registry {
   readonly path: string;
   readonly turns: Map<string, LiveTurnRecord>;
+  readonly ended: EndedTurnRecord[];
   lastWriteAt: number;
   timer: NodeJS.Timeout | undefined;
   writing: Promise<void>;
@@ -88,7 +93,7 @@ const registries = new Map<string, Registry>();
 
 async function writeRegistry(reg: Registry): Promise<void> {
   // The record is built from counters and short summaries; redaction here is a second guard in case a summary ever carries provider text.
-  const body = JSON.stringify(redactJson({ schema_version: 1, updated_at: new Date().toISOString(), turns: [...reg.turns.values()] }));
+  const body = JSON.stringify({ schema_version: 1, updated_at: new Date().toISOString(), pid: process.pid, turns: redactJson([...reg.turns.values()]), ended: reg.ended });
   try {
     await mkdir(dirname(reg.path), { recursive: true });
     const tmp = `${reg.path}.${String(process.pid)}.tmp`;
@@ -130,13 +135,23 @@ export async function flushLiveTurns(): Promise<void> {
   }
 }
 
+/** Waits until what is being written is there; the writes that still wait for their time stay as they are. Never throws. */
+export async function liveTurnsWritten(): Promise<void> {
+  await Promise.all([...registries.values()].map((reg) => reg.writing));
+}
+
 /** The turn facts the monitor shows. */
 export interface LiveTurnInfo {
   readonly turnId: string;
   readonly role: string;
   readonly part: string | null;
-  readonly provider: ProviderId;
+  /** Null for a test run. */
+  readonly provider: ProviderId | null;
   readonly repoDir: string;
+  readonly model?: string | null;
+  /** See `LiveTurnRecord`. */
+  readonly purpose?: string;
+  readonly about?: string;
 }
 
 /** The handle of one monitored turn. */
@@ -145,8 +160,10 @@ export interface LiveTurnHandle {
   onStdout(chunk: Buffer): void;
   /** Checks for a quiet spell now (the timer calls this; tests call it with their own clock). Never throws. */
   tick(): void;
-  /** The turn ended: its record leaves the live file. Never throws. */
-  finish(): void;
+  /** A test run: what is known of it now. Never throws. */
+  tell(now: string): void;
+  /** The turn ended: its record leaves the running ones. `result`: why it failed, or what came out, in a few words. Never throws. */
+  finish(ok?: boolean, result?: string | null): void;
   /** The current record (tests). */
   snapshot(): LiveTurnRecord;
 }
@@ -157,11 +174,11 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
   const path = liveTurnsPath(ctx.repoDir, ctx.osaRunId);
   let reg = registries.get(path);
   if (reg === undefined) {
-    reg = { path, turns: new Map(), lastWriteAt: 0, timer: undefined, writing: Promise.resolve() };
+    reg = { path, turns: new Map(), ended: [], lastWriteAt: 0, timer: undefined, writing: Promise.resolve() };
     registries.set(path, reg);
   }
   const registry = reg;
-  const parser = liveParserFor(info.provider, info.repoDir);
+  const parser = info.provider === null ? null : liveParserFor(info.provider, info.repoDir);
   const splitter = new LineSplitter();
   const counters: LiveCounters = newCounters();
   const startedAt = now();
@@ -169,12 +186,16 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
   let quiet = false;
   let lastActivityEventAt = startedAt;
   let ended = false;
+  let doingSince = startedAt;
 
   const record = (): LiveTurnRecord => ({
     turn_id: info.turnId,
     role: info.role,
     part: info.part,
     provider: info.provider,
+    ...(info.model !== undefined ? { model: info.model } : {}),
+    ...(info.purpose !== undefined ? { purpose: info.purpose } : {}),
+    ...(info.about !== undefined ? { about: info.about } : {}),
     started_at: new Date(startedAt).toISOString(),
     last_activity_at: new Date(lastActivityAt).toISOString(),
     tool_calls: counters.toolCalls,
@@ -183,6 +204,11 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
     bytes_received: splitter.bytes,
     quiet,
     last_event: counters.lastEvent,
+    doing: counters.doing,
+    doing_since: new Date(doingSince).toISOString(),
+    written: counters.written,
+    steps: [...counters.steps],
+    note: counters.note,
   });
   const publish = (immediate: boolean): void => {
     registry.turns.set(info.turnId, record());
@@ -202,7 +228,8 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
     void ctx.events.emit(event, data).catch(() => undefined);
   };
   const maybeActivityEvent = (at: number): void => {
-    if (at - lastActivityEventAt < ACTIVITY_EVENT_EVERY_MS) return;
+    // The events of the log are about AI turns of the build, as before: a call outside it has its own event when it ends.
+    if (info.purpose !== undefined || at - lastActivityEventAt < ACTIVITY_EVENT_EVERY_MS) return;
     lastActivityEventAt = at;
     emit("turn_activity", counterData());
   };
@@ -216,8 +243,8 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
         lastActivityAt = at;
         quiet = false;
         splitter.push(chunk, (line) => {
-          const ev = parser.parse(line);
-          if (ev !== null) applyLiveEvent(counters, ev);
+          const ev = parser?.parse(line) ?? null;
+          if (ev !== null && applyLiveEvent(counters, ev)) doingSince = at;
         });
         publish(false);
         maybeActivityEvent(at);
@@ -232,7 +259,7 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
         if (!quiet && at - lastActivityAt >= ctx.stallSeconds * 1000) {
           quiet = true;
           // Worded as an observation, not a verdict: a turn may think for a long time.
-          emit("turn_quiet", { ...counterData(), quiet_s: Math.round((at - lastActivityAt) / 1000), message: `no output for ${String(ctx.stallSeconds)} s` });
+          if (info.purpose === undefined) emit("turn_quiet", { ...counterData(), quiet_s: Math.round((at - lastActivityAt) / 1000), message: `no output for ${String(ctx.stallSeconds)} s` });
           publish(true);
         } else {
           publish(false);
@@ -242,11 +269,26 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
         // never breaks a run
       }
     },
-    finish(): void {
+    tell(text: string): void {
       try {
+        if (ended || text === counters.lastAction) return;
+        counters.lastAction = text;
+        counters.doing = "tool";
+        lastActivityAt = now();
+        publish(false);
+      } catch {
+        // never breaks a run
+      }
+    },
+    finish(ok = true, result = null): void {
+      try {
+        if (ended) return;
         ended = true;
         if (timer !== undefined) clearInterval(timer);
         registry.turns.delete(info.turnId);
+        // Redacted here, once: the ended ones are written again and again.
+        registry.ended.push(redactJson({ ...record(), ended_at: new Date(now()).toISOString(), ok, result: result === null ? null : firstLine(redactText(result)) }));
+        if (registry.ended.length > MAX_ENDED) registry.ended.shift();
         scheduleWrite(registry, now(), true, ctx.noTimers === true);
       } catch {
         // never breaks a run
@@ -266,7 +308,8 @@ export function startLiveTurn(ctx: LiveContext, info: LiveTurnInfo): LiveTurnHan
 export function startLiveTurnFromContext(info: LiveTurnInfo): LiveTurnHandle | null {
   try {
     const ctx = store.getStore();
-    return ctx === undefined ? null : startLiveTurn(ctx, info);
+    // After a stop nothing starts any more (src/util/exec.ts), so there is nothing to show either.
+    return ctx === undefined || currentRunCancelled() ? null : startLiveTurn(ctx, info);
   } catch {
     return null;
   }

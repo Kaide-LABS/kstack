@@ -1,5 +1,6 @@
 import type { RunSnapshot } from "./run-store.ts";
 import { renderLiveLine } from "./live-view.ts";
+import { secondsSince, spell } from "./turn-words.ts";
 
 export const SUMMARY_MAX = 160;
 
@@ -32,6 +33,7 @@ export function renderStatus(s: RunSnapshot, nowMs: number = Date.now()): string
     `status: ${s.open?.what ?? s.status}`,
     ...(s.open === undefined ? [] : [`next: ${s.open.next}`]),
     `stage: ${s.stage ?? "not recorded"}`,
+    ...(s.phase === undefined ? [] : [`phase: ${String(s.phase.now)}${s.phase.of === null ? "" : ` of ${String(s.phase.of)}`}`]),
     `events: ${String(s.eventCount)}${s.lastEventType !== null ? ` (last: ${s.lastEventType})` : ""}`,
     `tests: ${s.verification.tests}`,
     `typecheck: ${s.verification.typecheck}`,
@@ -39,6 +41,7 @@ export function renderStatus(s: RunSnapshot, nowMs: number = Date.now()): string
     ...(s.tokens === undefined ? [] : [`tokens: ${s.tokens.used === null ? "unknown (token-totals.json cannot be read)" : `about ${String(s.tokens.used)}`} of the run's cap of ${String(s.tokens.cap)} (providers.maxRunTokens)`]),
     `folder: ${s.folder}`,
     ...running,
+    ...(s.lastEventAt === undefined ? [] : [`now: no AI turn is running; the last event was written ${spell(secondsSince(s.lastEventAt, nowMs))} ago`]),
     ...(s.note === undefined ? [] : [`note: ${s.note}`]),
   ].join("\n") + "\n";
 }

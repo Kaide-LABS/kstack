@@ -17,6 +17,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { claudeResult } from "../adapters/claude-stream.ts";
 import type { RawInvocationResult } from "../domain/run.ts";
 import type { TextCall, TextCallResult } from "../ports/text-provider.ts";
 import type { runProcess } from "../util/exec.ts";
@@ -358,7 +359,7 @@ export class TokenAccountant {
         provider = "claude-code";
         let sessionId = "";
         try {
-          sessionId = String((JSON.parse(raw.stdout) as { session_id?: unknown }).session_id ?? "");
+          sessionId = String((claudeResult(raw.stdout) as { session_id?: unknown } | null)?.session_id ?? "");
         } catch {
           sessionId = "";
         }

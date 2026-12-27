@@ -64,7 +64,7 @@ import { stat } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { descendantsOf, listProcessTable } from "./process-tree.ts";
-import type { ActivityEvent, ActivityKind, NoProgressStop, ProcessStop, RawInvocationResult } from "../domain/run.ts";
+import type { ActivityEvent, ActivityKind, NewsForm, NoProgressStop, OutputKeeper, ProcessStop, RawInvocationResult } from "../domain/run.ts";
 import { markedForBuild, NO_FETCHING, NO_MONITOR, missingHistory, switchesFor, withGitSettings, withSafeOptions } from "./git-switches.ts";
 import type { GitSwitches } from "./git-switches.ts";
 import { childEnvironment, findProgram, isFullPath, trustedFolders, windowsProgram } from "./program-path.ts";
@@ -351,6 +351,13 @@ export interface RunProcessOptions {
   readonly binaryStdout?: boolean;
   /** Told each chunk of stdout as it arrives (read-only; the live turn monitor). A throw is swallowed and never affects the process or its result. */
   readonly onStdout?: (chunk: Buffer) => void;
+  /** The same for stderr. */
+  readonly onStderr?: (chunk: Buffer) => void;
+  /**
+   * `args` ask the program to report while it works. {@link onStdout} gets all of it; the result's `stdout`, the output limit and the activity watchdog see only
+   * what the program would have printed without that. A program that refuses to report is started once more without being asked to.
+   */
+  readonly news?: NewsForm;
 }
 
 /** What a probe is told about the monitored process. */
@@ -451,6 +458,17 @@ const SIGKILL_GRACE_MS = 5000;
 const KILL_LIST_WAIT_MS = 1500;
 /** How long the pipes of a child whose tree was killed may take to close. */
 const KILL_DRAIN_MS = 1000;
+
+/** What the two ways to start a process take: the caller's options, and what takes the news out of its output. */
+type SpawnOptions = RunProcessOptions & { readonly keeper?: OutputKeeper };
+
+/** The output of a process: all of it, or what its keeper kept, held to the same limit. */
+function keptOf(keeper: OutputKeeper | undefined, chunks: readonly Buffer[], maxOutputBytes: number): Buffer {
+  if (keeper === undefined) return Buffer.concat(chunks);
+  const kept: Buffer[] = [];
+  appendChunk(kept, keeper.end(), { bytes: 0, truncated: false }, maxOutputBytes, "stdout");
+  return Buffer.concat(kept);
+}
 
 interface AccumState {
   readonly bytes: number;
@@ -624,7 +642,7 @@ function isEnoent(err: Error): boolean {
  * instead.
  */
 function spawnOnce(
-  o: RunProcessOptions,
+  o: SpawnOptions,
   command: string,
   args: readonly string[],
   allowWindowsCmdFallback: boolean,
@@ -671,11 +689,13 @@ function spawnOnce(
     let stderrState: AccumState = { bytes: 0, truncated: false };
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutState = appendChunk(stdoutChunks, chunk, stdoutState, maxOutputBytes, "stdout");
+      if (o.keeper === undefined) stdoutState = appendChunk(stdoutChunks, chunk, stdoutState, maxOutputBytes, "stdout");
+      else o.keeper.push(chunk);
       notifyStdout(o.onStdout, chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderrState = appendChunk(stderrChunks, chunk, stderrState, maxOutputBytes, "stderr");
+      notifyStdout(o.onStderr, chunk);
     });
 
     // A child that exits before it reads its input (a failing binary) makes the write fail with EPIPE; that arrives as an 'error' event and would
@@ -763,7 +783,7 @@ function spawnOnce(
       resolve({
         exitCode,
         signal,
-        stdout: Buffer.concat(stdoutChunks).toString(o.binaryStdout === true ? "latin1" : "utf8"),
+        stdout: keptOf(o.keeper, stdoutChunks, maxOutputBytes).toString(o.binaryStdout === true ? "latin1" : "utf8"),
         stderr: stderrOverride ?? Buffer.concat(stderrChunks).toString("utf8"),
         durationMs: Date.now() - start,
         timedOut,
@@ -811,6 +831,25 @@ function spawnOnce(
  * regardless of what exit code the process eventually reports.
  */
 export function runProcess(o: RunProcessOptions): Promise<RawInvocationResult> {
+  return o.news === undefined ? runOnce(o) : runWithNews(o, o.news);
+}
+
+/** Programs that refused to report while they work: they are not asked again. */
+const withoutNews = new Set<string>();
+
+async function runWithNews(o: RunProcessOptions, news: NewsForm): Promise<RawInvocationResult> {
+  const plain = { ...o, args: news.plainArgs(o.args) };
+  const program = JSON.stringify([o.command, (o.env ?? process.env)["PATH"] ?? ""]);
+  if (withoutNews.has(program)) return runOnce(plain);
+  const keeper = news.keeper();
+  const startedAt = Date.now();
+  const raw = await runOnce({ ...o, keeper });
+  if (currentRunCancelled() || !news.refused(raw, keeper.sawStream())) return raw;
+  withoutNews.add(program);
+  return runOnce({ ...plain, timeoutMs: Math.max(1, o.timeoutMs - (Date.now() - startedAt)) });
+}
+
+function runOnce(o: SpawnOptions): Promise<RawInvocationResult> {
   if (cancelScope.getStore()?.aborted === true) {
     return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
   }
@@ -854,7 +893,7 @@ export async function repositorySwitches(cwd: string, env: Readonly<Record<strin
   return switches;
 }
 
-async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> {
+async function startGuarded(o: SpawnOptions): Promise<RawInvocationResult> {
   const switches = await repositorySwitches(o.cwd, o.env);
   if (typeof switches === "string" && o.command === "git") return failed(switches);
   const env = { ...withGitSettings(o.env ?? process.env, typeof switches === "string" ? switchesFor("").settings : switches.settings), ...NO_FETCHING };
@@ -863,14 +902,14 @@ async function startGuarded(o: RunProcessOptions): Promise<RawInvocationResult> 
   return missing === null ? result : { ...result, stderr: `${missing}\n${result.stderr}` };
 }
 
-function start(o: RunProcessOptions): Promise<RawInvocationResult> {
+function start(o: SpawnOptions): Promise<RawInvocationResult> {
   if (cancelScope.getStore()?.aborted === true) {
     return Promise.reject(new RunCancelledError("The run was cancelled; no further process was started."));
   }
   const plan = planStart(o);
   if (typeof plan === "string") return Promise.resolve(failed(plan));
   const { env, ...rest } = o;
-  const planned: RunProcessOptions = plan.env === undefined ? rest : { ...rest, env: plan.env };
+  const planned: SpawnOptions = plan.env === undefined ? rest : { ...rest, env: plan.env };
   const fallback = o.noShellFallback !== true && !plan.viaCmdShim;
   if (o.activity !== undefined) {
     const now = o.activity.now ?? Date.now;
@@ -1029,7 +1068,7 @@ async function killTrackedPids(probes: readonly ActivityProbe[]): Promise<void> 
  * detected. A slow probe can therefore delay such a stop by up to one round, but its answer time never counts as silence. `startedAt` and the ceiling carry over to the relaunch.
  */
 function spawnMonitored(
-  o: RunProcessOptions,
+  o: SpawnOptions,
   a: ActivityMonitorOptions,
   command: string,
   args: readonly string[],
@@ -1105,9 +1144,12 @@ function spawnMonitored(
     };
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutState = appendChunk(stdoutChunks, chunk, stdoutState, maxOutputBytes, "stdout");
+      let counts = true;
+      if (o.keeper === undefined) stdoutState = appendChunk(stdoutChunks, chunk, stdoutState, maxOutputBytes, "stdout");
+      else counts = o.keeper.push(chunk);
       notifyStdout(o.onStdout, chunk);
-      recordActivity({ kind: "output", at: now(), detail: `stdout (+${String(chunk.length)} bytes)` });
+      // News are no sign of life: when a turn is stopped must not depend on whether the program tells what it does (a retry it reports for ever is none).
+      if (counts) recordActivity({ kind: "output", at: now(), detail: `stdout (+${String(chunk.length)} bytes)` });
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderrState = appendChunk(stderrChunks, chunk, stderrState, maxOutputBytes, "stderr");
@@ -1314,7 +1356,7 @@ function spawnMonitored(
       resolve({
         exitCode,
         signal,
-        stdout: Buffer.concat(stdoutChunks).toString(o.binaryStdout === true ? "latin1" : "utf8"),
+        stdout: keptOf(o.keeper, stdoutChunks, maxOutputBytes).toString(o.binaryStdout === true ? "latin1" : "utf8"),
         stderr: stderrOverride ?? Buffer.concat(stderrChunks).toString("utf8"),
         durationMs: Date.now() - start,
         timedOut,

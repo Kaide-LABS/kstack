@@ -27,6 +27,8 @@ export interface TextRequest {
    * `cwd` at a disposable copy of the repository. Callers must check {@link TextCapabilities.execute} first.
    */
   readonly execute?: boolean;
+  /** What the call is about, in a few words, shown to who watches the run (the topic of a research, which debater). Never sent to the provider. */
+  readonly about?: string;
 }
 
 /** The result of interpreting a text call. `ok` iff `text` is non-null. */

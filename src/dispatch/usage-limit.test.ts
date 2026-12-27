@@ -42,6 +42,7 @@ test("a busy provider, a finished reply and a program that talks about limits ar
 test("Claude Code's object with an error in it is read whatever follows the message, and whatever the exit code", () => {
   const stdout = JSON.stringify({ type: "result", is_error: true, result: "You've hit your 5-hour limit · resets 3:10am", usage: { filler: "x".repeat(2000) } });
   for (const exitCode of [0, 1]) assert.equal(limitOf({ exitCode, stdout })?.resets, "at 3:10am");
+  assert.equal(limitOf({ exitCode: 1, stdout: `Warning: an old setting was ignored\n${stdout}\n` })?.resets, "at 3:10am", "a warning before it");
   assert.equal(limitOf({ exitCode: 0, stdout: JSON.stringify({ is_error: false, result: "You've hit your 5-hour limit" }) }), null, "an answer that quotes it");
 });
 

@@ -113,6 +113,11 @@
       "seconds": 3.44,
       "reason": "measured"
     },
+    "src/acp/live-progress.test.ts": {
+      "tier": "slow",
+      "seconds": 42,
+      "reason": "measured"
+    },
     "src/acp/lock-wait.test.ts": {
       "tier": "slow",
       "seconds": 35.56,
@@ -136,6 +141,11 @@
     "src/acp/plain-words.test.ts": {
       "tier": "slow",
       "seconds": 118,
+      "reason": "measured"
+    },
+    "src/acp/progress.test.ts": {
+      "tier": "fast",
+      "seconds": 1.5,
       "reason": "measured"
     },
     "src/acp/project-python-acp.test.ts": {
@@ -186,6 +196,11 @@
     "src/adapters/claude-code.test.ts": {
       "tier": "fast",
       "seconds": 0.87,
+      "reason": "measured"
+    },
+    "src/adapters/claude-stream.test.ts": {
+      "tier": "fast",
+      "seconds": 4.84,
       "reason": "measured"
     },
     "src/adapters/codex-cli.test.ts": {
@@ -278,6 +293,11 @@
       "seconds": 5.78,
       "reason": "measured"
     },
+    "src/cli/harnessify/carried-on-status.test.ts": {
+      "tier": "slow",
+      "seconds": 11.49,
+      "reason": "measured"
+    },
     "src/cli/harnessify/control.test.ts": {
       "tier": "fast",
       "seconds": 0.51,
@@ -346,6 +366,11 @@
     "src/cli/harnessify/tailer.test.ts": {
       "tier": "fast",
       "seconds": 0.16,
+      "reason": "measured"
+    },
+    "src/cli/harnessify/turn-words.test.ts": {
+      "tier": "fast",
+      "seconds": 0.34,
       "reason": "measured"
     },
     "src/cli/harnessify/watch-e2e.test.ts": {
@@ -1201,6 +1226,11 @@
     "src/osa/light-risk-polish.test.ts": {
       "tier": "fast",
       "seconds": 0.96,
+      "reason": "measured"
+    },
+    "src/osa/live-suite.test.ts": {
+      "tier": "fast",
+      "seconds": 3.28,
       "reason": "measured"
     },
     "src/osa/lock-hardening.test.ts": {

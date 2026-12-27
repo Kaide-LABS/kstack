@@ -148,3 +148,34 @@ export function codeBlock(text: string): string {
   const fence = "`".repeat(longest + 1);
   return `${fence}\n${text.trim()}\n${fence}`;
 }
+
+/** Words that could be read as KStack asking for the go-ahead, or as its voice. */
+const ASKS = /\bkstack\s*:|\b(?:say|reply|answer|type|write|enter|send|press|click|tap|respond)\b.{0,30}\b(?:approve\w*|go|yes|ok|continue|accept\w*)\b|\bapprove (?:to|the|this|it|now|and|with)\b|\b(?:needs?|waits? for|waiting for|your) approval\b|\bapproval (?:is )?(?:needed|required)\b/i;
+const MAX_TITLE_PART = 100;
+
+/**
+ * Text of an AI, a file name or a command, for the title of an entry. Apps show a title as one line of plain text or as Markdown, so nothing in it may need
+ * escaping: what could be alive is left out or replaced by a plain sign, addresses lose what makes them a link, and it is cut. Null for a text that could be
+ * taken for KStack's question for approval; such a text is shown only inside a quote bar. Pure.
+ */
+export function plainPart(text: string, max: number = MAX_TITLE_PART): string | null {
+  const flat = showHidden(withoutSecrets(text.slice(0, 4000))).replace(/\s+/g, " ").trim();
+  // The signs go first: `Ht*tp://`, `https:\\/\\/` and `**KStack**: ...` are an address, and KStack's voice, only without them.
+  const plain = flat
+    .replace(/\[(?=redacted:|withheld:)/g, "(")
+    .replace(/[[{]/g, "(")
+    .replace(/[\]}]/g, ")")
+    .replace(/\\/g, "/")
+    .replace(/[`*<>|~$]/g, "")
+    .replace(/&(?=#|[A-Za-z])/g, "+")
+    .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "")
+    .replace(/!\(/g, "(")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/+/gi, "")
+    .replace(/\bwww\./gi, "")
+    .replace(/(?<=[\w.+-])@(?=[\w-]+\.)/g, " at ")
+    .replace(/^[#+=\s-]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (ASKS.test(flat) || ASKS.test(plain)) return null;
+  return plain.length > max ? `${plain.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` : plain;
+}

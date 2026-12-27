@@ -339,12 +339,13 @@ test("the sandbox is a real git clone of the COMMITTED state only, and is remove
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.dir }).toString().trim();
   assert.equal(head, execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString().trim());
   // Between two groups the project's files are put back; what git ignores, such as installed packages, stays.
+  const cloned = await readFile(`${sb.dir}/README.md`, "utf8"); // git on Windows writes other line ends into a copy
   await writeFile(`${sb.dir}/README.md`, "changed by a tester", "utf8");
   await writeFile(`${sb.dir}/todo.json`, "[1]", "utf8");
   await writeFile(`${sb.dir}/.git/info/exclude`, "packages\n", "utf8");
   await writeFile(`${sb.dir}/packages`, "x", "utf8");
   await afterApproval(() => (sb.restore as () => Promise<void>)());
-  assert.equal(await readFile(`${sb.dir}/README.md`, "utf8"), await readFile(`${repoDir}/README.md`, "utf8"));
+  assert.equal(await readFile(`${sb.dir}/README.md`, "utf8"), cloned);
   await assert.rejects(stat(`${sb.dir}/todo.json`));
   assert.ok((await stat(`${sb.dir}/packages`)).isFile());
   await sb.cleanup();

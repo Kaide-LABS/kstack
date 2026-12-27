@@ -651,6 +651,13 @@ Paper estimate and limits (not a behaviour change, so not a numbered entry):
 - **Justification**: a turn can run for minutes. People need to see whether it is working, and why a turn failed or was run again, without waiting for it to end.
 - **Opt-out**: none. It only reads data that is already streamed.
 
+### Claude Code is asked to report while it works, and every AI call and test run is shown
+
+- **Previous behaviour**: `claude -p --output-format json`, which prints one object when the turn is over, so nothing could be shown of a Claude Code turn. Calls outside the build (the plan, research, the spec, its checks) and test runs had no live record at all.
+- **New behaviour**: `claude -p --output-format stream-json --verbose --include-partial-messages`. The output is brought back to that one object while it arrives (`src/adapters/claude-stream.ts`), so the answer, the cost and token figures, usage limits, the output limit, the chat log and the stall check read what they read before. A version that refuses one of the options is started again as before, and not asked again by that process. Calls outside the build and test runs have a record in `live-turns.json` too; the file also keeps the last 40 turns that ended. It is written at most twice a second. A record now holds the last 8 steps, with commands cut to 80 characters (without arguments when those may hold a secret), and the last short text (200 characters) the AI wrote between its steps, with secrets removed. `turn_activity` and `turn_quiet` are still about build turns only.
+- **Justification**: a plan, research and a spec take 5 to 20 minutes, in which a person saw nothing.
+- **Opt-out**: none.
+
 ### A turn with no output for `monitor.stallSeconds` is marked quiet
 
 - **Previous behaviour**: not applicable.
