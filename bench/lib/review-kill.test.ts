@@ -18,6 +18,7 @@ const PREMORTEM = 'before git commit "chore: pre-mortem for phase 1 of OSA run I
 const FIX_PHASE = 'after git commit "chore: pre-mortem fix phase 2 for OSA run ID"#1';
 const STEP14 = 'before git commit "chore: step 14 handoff for phase 1 of OSA run ID"#1';
 const FOUND = JSON.stringify({ hypotheses: [{ claim: "an empty name is lost", severity: "high", status: "confirmed", location: "src/index.ts:1", evidence: { command: "node repro.mjs", output: "TypeError" }, regression_test: null }], rechecks: [] });
+const FIXED = JSON.stringify({ hypotheses: [], rechecks: [{ id: "PM1-1", status: "fixed", evidence: { command: "node repro.mjs", output: "ok", exit_code: 0 } }] });
 
 const made: BuildPlace[] = [];
 after(async () => {
@@ -77,9 +78,9 @@ test("the same with a reviewer for each part, whose last turn KStack itself make
 test("killed when the pre-mortem had added its fix phase: the phase is not checked again, and the build goes on with the fix phase", LONG, async () => {
   const place = await killedAt(FIX_PHASE, { replies: [FOUND] });
   assert.equal(existsSync(join(place.repo, "BUILD_COMPLETE.md")), false);
-  const { outcome, session } = await carryOn(place);
+  const { outcome, session } = await carryOn(place, false, [FIXED]);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
   assert.ok(session.turnCalls().length > 0 && session.turnCalls().every((c) => c.part === null && c.repair !== true), JSON.stringify(session.turnCalls()));
-  assert.equal(outcome.problems.some((p) => /passed in an earlier attempt/.test(p)), false, JSON.stringify(outcome.problems));
   assert.equal(git(place.repo, "log", "--format=%s", `--grep=pre-mortem fix phase 2`).split("\n").length, 1);
   assert.equal(git(place.repo, "log", "--format=%s", `--grep=pre-mortem for phase 1 `).split("\n").length, 1, "the first phase was not checked a second time");
 });
