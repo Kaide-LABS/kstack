@@ -207,13 +207,28 @@ function errorResultOf(stdout: string): string | null {
   }
 }
 
+/** Codex CLI and OpenCode print one object a line. What the AI said and what its commands printed are lines of their own there, and never the tool's own message. */
+const WORK_LINE = /^\s*\{"(?:type":"(?:item\.|text"|tool|step|reasoning)|item"|part")/;
+const withoutWork = (provider: ProviderId, stdout: string): string => (provider === "codex-cli" || provider === "opencode-cli" ? stdout.split("\n").filter((l) => !WORK_LINE.test(l)).join("\n") : stdout);
+
+/** A lost connection told after the last word about a limit is why the tool ended, and that is tried again; the limit was then only talked about. */
+function limitWordsOf(said: string): string {
+  const lines = said.split(/\r?\n/);
+  const last = lines.findLastIndex(saysUsageLimit);
+  return last < 0 || lines.slice(last + 1).some((l) => NETWORK_TEXT.some((re) => re.test(l))) ? "" : said;
+}
+
 /**
  * The usage limit of the account a failed process ran into, or null: also when the provider is only busy. `failedRun` as in {@link classifyFailure}. A
  * reply that ended well is never read, whatever it quotes. Pure.
  */
 export function usageLimitIn(provider: ProviderId, raw: RawInvocationResult, failedRun = false): UsageLimit | null {
   if (raw.stop !== undefined || raw.timedOut) return null;
-  const said = [raw.stderr.slice(-4000), errorResultOf(raw.stdout) ?? (raw.exitCode !== 0 || failedRun ? raw.stdout.slice(-LIMIT_STDOUT_TAIL) : "")].filter(saysUsageLimit).join("\n");
+  const inStderr = limitWordsOf(raw.stderr.slice(-4000));
+  // The tool's own last word is in stderr: when that is a lost connection, the end of stdout is the work before it.
+  const stderrIsNetwork = inStderr === "" && NETWORK_TEXT.some((re) => re.test(raw.stderr.slice(-4000)));
+  const own = errorResultOf(raw.stdout) ?? (!stderrIsNetwork && (raw.exitCode !== 0 || failedRun) ? withoutWork(provider, raw.stdout).slice(-LIMIT_STDOUT_TAIL) : "");
+  const said = [inStderr, limitWordsOf(own)].filter((t) => t !== "").join("\n");
   return said === "" ? null : { provider, resets: resetTimeIn(said) };
 }
 

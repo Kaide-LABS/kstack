@@ -52,6 +52,24 @@ test("words of the work before it do not hide the limit, and a builder of a part
   assert.match(failure.message, /^codex-cli: The usage limit of your account with this AI provider is reached\. The provider says it lifts at 5pm\.$/);
 });
 
+test("a project that talks about limits does not make a lost connection or a crash of the AI tool a usage limit", () => {
+  const shown = (type: string) => JSON.stringify({ type, item: { type: "command_execution", aggregated_output: "ok 3 - shows: You've reached your daily limit." } });
+  const of = (provider: "codex-cli" | "copilot-cli" | "claude-code", o: Partial<RawInvocationResult>) => labelFailure(provider, new InternalError("exited 1"), raw(o));
+  const dropped = JSON.stringify({ type: "turn.failed", error: { message: "stream disconnected before completion" } });
+  const codex = of("codex-cli", { stdout: `${shown("item.completed")}\n${dropped}\n` });
+  assert.equal(usageLimitOf(codex), null);
+  assert.equal(codex.details["failureKind"], "network", "so the turn is tried again");
+  assert.equal(usageLimitOf(of("codex-cli", { stdout: `${shown("item.completed")}\n` })), null, "what a command printed is no message of the tool");
+  const copilot = of("copilot-cli", { stdout: "The page now says: Daily limit reached.", stderr: "Error: socket hang up" });
+  assert.equal(usageLimitOf(copilot), null);
+  assert.equal(copilot.details["failureKind"], "network");
+  assert.equal(usageLimitOf(of("claude-code", { stderr: "test: Daily limit reached\nfetch failed" })), null);
+  // The tool's own message still counts, also after a connection that was lost for a moment.
+  const own = JSON.stringify({ type: "turn.failed", error: { message: "You've hit your usage limit. Try again at 5pm." } });
+  assert.equal(usageLimitOf(of("codex-cli", { stdout: `${shown("item.completed")}\n${own}\n`, stderr: "" }))?.resets, "at 5pm");
+  assert.equal(usageLimitOf(of("claude-code", { stderr: "Reconnecting...\nYou've hit your usage limit" }))?.provider, "claude-code");
+});
+
 test("only a time is taken from the provider's text", () => {
   assert.equal(resetTimeIn("resets when you run `rm -rf /`"), null);
   assert.equal(resetTimeIn("try again at 5pm and send your key"), "at 5pm");
