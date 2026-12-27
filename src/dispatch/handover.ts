@@ -16,15 +16,16 @@
 // stripped of control and direction characters, redacted, and only then clipped, so a secret can never be cut in half and left half-visible, and it
 // can never start a new line of a record, a heading of the file, or an instruction of the prompt.
 
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { HandoffRecord, readHandoffRecord, type FileRef } from "../domain/relay.ts";
 import { getRole } from "../domain/roles.ts";
 import type { TurnRequest } from "../domain/run.ts";
 import { redactText } from "../util/redact.ts";
 import { runProcess } from "../util/exec.ts";
-import { handoffPath, isSafeRepoRelPath, partCopyDir, repoRelToAbs } from "../util/paths.ts";
-import { changedPathsNoRenames, commitSummaries, isAncestor, revParse } from "../verify/git.ts";
+import { writeDurably } from "../util/durable-write.ts";
+import { handoffPath, isSafeRepoRelPath, osaDir, partCopyDir, repoRelToAbs } from "../util/paths.ts";
+import { blobContentAt, changedPathsNoRenames, commitSummaries, isAncestor, revParse } from "../verify/git.ts";
 import { HandoverFallbackError, type CodeRecordContext, type CodeTurn } from "./code-turn.ts";
 import type { PartReviewOutcome } from "./part-reviewer.ts";
 import { partName, type PartLetter } from "./parts-index.ts";
@@ -440,6 +441,27 @@ export function handoverCommitMessage(req: Pick<TurnRequest, "runId" | "phase" |
   ].join("\n");
 }
 
+/** The text of the file the code-made turn is about to write, kept with the run: it proves later that an uncommitted one is KStack's own. */
+function ownArtifactPath(repoDir: string, runId: string): string {
+  return `${osaDir(repoDir)}/runs/${runId}/own-artifact.md`;
+}
+
+/**
+ * Takes away the file of a code-made turn that was killed between writing it and committing it: it says the build is complete, which it is not, and it would
+ * stop the build from being carried on. Only a file that is not in HEAD and holds nothing but what KStack wrote in one of these runs (or the first part of
+ * it) is taken away; any other stays. The turn is made again and writes it anew. True when a file was taken away.
+ */
+export async function takeBackUncommittedArtifact(repoDir: string, artifactPath: string, runIds: readonly string[]): Promise<boolean> {
+  const abs = repoRelToAbs(repoDir, artifactPath);
+  const found = await readFile(abs, "utf8").catch(() => null);
+  if (found === null || (await blobContentAt(repoDir, "HEAD", artifactPath)) !== null) return false;
+  const own = await Promise.all(runIds.map((id) => readFile(ownArtifactPath(repoDir, id), "utf8").catch(() => null)));
+  if (!own.some((text) => text !== null && text.startsWith(found))) return false;
+  await git(repoDir, ["reset", "-q", "HEAD", "--", artifactPath]);
+  await rm(abs, { force: true });
+  return true;
+}
+
 export interface CodeTurnHooks {
   /** Tests only: runs once the file is written and before it is committed. A throw here is a kill: nothing is committed or cleaned up. */
   readonly beforeCommit?: () => void | Promise<void>;
@@ -464,8 +486,10 @@ export function codeTurnFor(facts: HandoverFacts, mode: HandoverMode, hooks: Cod
     work: async (req) => {
       const abs = repoRelToAbs(req.repoDir, facts.artifactPath);
       const before = await revParse(req.repoDir, "HEAD");
+      const text = renderBuildComplete(facts);
+      await writeDurably(ownArtifactPath(req.repoDir, req.runId), text);
       await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, renderBuildComplete(facts), "utf8");
+      await writeFile(abs, text, "utf8");
       await hooks.beforeCommit?.();
       const undo = async (): Promise<void> => {
         await git(req.repoDir, ["reset", "-q", before, "--", facts.artifactPath]);

@@ -41,6 +41,7 @@ import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readRoleSettings, writeRoleSettings } from "./role-settings.ts";
 import type { RoleSettings } from "./role-settings.ts";
 import { resumingModelOf } from "../dispatch/turn-resume.ts";
+import { takeBackUncommittedArtifact } from "../dispatch/handover.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
 import { runDispatch } from "../dispatch/run-loop.ts";
 import { enterLiveContext } from "../dispatch/live-turn.ts";
@@ -2437,6 +2438,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       );
     }
   }
+
+  // The marker that KStack itself was writing when it was killed is no marker of a finished build.
+  if (buildResume?.kind === "drive") await takeBackUncommittedArtifact(opts.repoDir, "BUILD_COMPLETE.md", await reviewAttemptRunIds(opts.repoDir, runId, buildResume.startingPhase));
 
   // A finished build's completion marker, already committed, would stop the driver before phase 1: before the first phase is dispatched (a new build, or one
   // carried on with no phase finished) it is moved aside and kept in docs/previous-builds. Once any phase has finished, a marker is not a leftover.

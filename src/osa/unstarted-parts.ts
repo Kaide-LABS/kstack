@@ -18,7 +18,7 @@ import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry, recordWorktreeEntry } from "../dispatch/worktree-registry.ts";
 import type { WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { runProcess } from "../util/exec.ts";
-import { LockHeldError } from "../domain/errors.ts";
+import { LockHeldError, RunCancelledError } from "../domain/errors.ts";
 import { reclaimIfStaleOrThrow } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
 import { projectIn } from "../verify/git.ts";
@@ -126,6 +126,7 @@ export async function clearUnstartedParts(repoDir: string, runId: string, deps: 
         cleared.push(e.part);
         break;
       } catch (err) {
+        if (err instanceof RunCancelledError) throw err;
         const wait = (deps.waitsMs ?? CLEAR_WAITS_MS)[attempt];
         // A try that was slow already waited (a lock from before a restart is watched for half a minute), so it is not repeated.
         if (wait !== undefined && Date.now() - began < SLOW_TRY_MS) {

@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { ExitCode, InternalError, TurnTimeoutError } from "../domain/errors.ts";
 import { HandoffRecord, readHandoffRecord, redactHandoffText, writeHandoffRecord } from "../domain/relay.ts";
 import { RunConfig, type ProviderId, type RawInvocationResult, type TurnOutcome, type TurnRequest } from "../domain/run.ts";
+import { takeBackUncommittedArtifact } from "../dispatch/handover.ts";
 import { partName, type PartLetter } from "../dispatch/parts-index.ts";
 import type { PartOutcome, PartsRunInput, PartsRunResult } from "../dispatch/parts-swarm.ts";
 import type { PartReviewOutcome } from "../dispatch/part-reviewer.ts";
@@ -33,7 +34,7 @@ import { currentRunSignal, runProcess } from "../util/exec.ts";
 import { sha256Bytes, sha256File, sha256String } from "../util/hash.ts";
 import { buildTurnsPath, combinePath, combineReviewPath, handoffPath, partCopyDir } from "../util/paths.ts";
 import { MemoryEventSink } from "./events.ts";
-import { runParallelPhase, type ParallelPhaseDeps, type ParallelPhaseInput } from "./parallel-phase.ts";
+import { reviewAttemptRunIds, runParallelPhase, type ParallelPhaseDeps, type ParallelPhaseInput } from "./parallel-phase.ts";
 
 const OSA_RUN = "6f1c2d3e-4a5b-4c6d-8e7f-901a2b3c4d5e";
 const REVIEW_RUN = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
@@ -754,6 +755,34 @@ test("a kill in the code-made turn before its commit: the file is not committed,
   const record = await lastRecord(h, again);
   assert.deepEqual(HandoffRecord.parse(record), record);
   assert.equal(record.repo.head_before, merge.head);
+});
+
+test("the completion file of a code-made turn that was killed before its commit is taken away, whole or half written, and nobody else's is", async (t) => {
+  const h = await harness(t);
+  const marker = join(h.repo, "BUILD_COMPLETE.md");
+  let written = "";
+  await runTail(h, kit(h, "model", { final: true }), fakeParts(h, [done("A"), done("B")]), {
+    final: true,
+    deps: { handoverHooks: { beforeCommit: async () => { written = await readFile(marker, "utf8"); throw new Error("the process was killed before the commit"); } } },
+  });
+  assert.match(written, /^# Build complete/);
+  const runs = await reviewAttemptRunIds(h.repo, OSA_RUN, 1);
+  const takenAway = async (text: string, ids = runs): Promise<boolean> => {
+    await writeFile(marker, text);
+    git(h.repo, "add", "BUILD_COMPLETE.md");
+    const taken = await takeBackUncommittedArtifact(h.repo, "BUILD_COMPLETE.md", ids);
+    assert.equal(existsSync(marker), !taken);
+    assert.equal(git(h.repo, "status", "--porcelain", "--", "BUILD_COMPLETE.md"), taken ? "" : "A  BUILD_COMPLETE.md");
+    return taken;
+  };
+  assert.equal(await takenAway(written), true);
+  assert.equal(await takenAway(written.slice(0, 100)), true);
+  assert.equal(await takenAway(`${written}and a line of a person\n`), false);
+  assert.equal(await takenAway("# Build complete\n\nby a person\n"), false);
+  assert.equal(await takenAway(written, [OSA_RUN]), false, "written by none of these runs");
+  await writeFile(marker, written);
+  git(h.repo, "commit", "-q", "-m", "a finished build", "--", "BUILD_COMPLETE.md");
+  assert.equal(await takeBackUncommittedArtifact(h.repo, "BUILD_COMPLETE.md", runs), false, "a committed one is not touched");
 });
 
 test("a kill in the code-made turn after its commit and before its record: the resume is refused with what happened, and no turn and no suite run again", async (t) => {

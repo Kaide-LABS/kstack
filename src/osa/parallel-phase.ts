@@ -101,7 +101,7 @@ export interface ParallelPhaseInput {
 }
 
 export interface ParallelPhaseDeps {
-  /** Tests only: replaces the parts run (see `runParts`). */
+  /** Tests only: replaces the parts run (see `runParts`), which then also makes the parts' folders. */
   readonly runPartsFn?: typeof runParts;
   /** Tests only: replaces the combined review (see `runCombinedReview`). */
   readonly runCombinedReviewFn?: typeof runCombinedReview;
@@ -324,14 +324,16 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
   const stored = await storedCombine(input.repoDir, input.osaRunId, phase);
   if (typeof stored === "string") return stop(stored, ExitCode.STAGE_FAILED, []);
   // A part that a kill caught while it was being set up, before anything says how far it was, is cleared away and made again like a new one.
+  // (A test that replaces the parts run makes the parts' folders itself.)
   try {
-    const cleared = stored === null ? await clearUnstartedParts(input.repoDir, input.osaRunId, { onlyUnlisted: names }) : [];
+    const cleared = stored === null && deps.runPartsFn === undefined && !currentRunCancelled() ? await clearUnstartedParts(input.repoDir, input.osaRunId, { onlyUnlisted: names }) : [];
     if (cleared.length > 0) {
       const now = await partRunIds(input);
       if (typeof now === "string") return stop(now, ExitCode.STAGE_FAILED, []);
       known = now;
     }
   } catch (err) {
+    if (err instanceof RunCancelledError) return stop("The run was cancelled before the parts were started. Nothing was built.", ExitCode.RUN_CANCELLED, []);
     if (err instanceof UnclearedPartError) return stop(err.message, haltCode(ExitCode.STAGE_FAILED), []);
     throw err;
   }
