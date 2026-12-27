@@ -20,7 +20,7 @@ import { ModelTierSchema } from "./tiers.ts";
 import { ProviderIdSchema } from "./run.ts";
 import { isSafeRepoRelPath } from "../util/paths.ts";
 import { redactText } from "../util/redact.ts";
-import { writeDurably } from "../util/durable-write.ts";
+import { writeDurablyOrInPlace } from "../util/durable-write.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Primitive sub-schemas (§3.4)
@@ -429,5 +429,5 @@ export function redactHandoffText(rec: HandoffRecord): HandoffRecord {
 
 /** Writes a {@link HandoffRecord} to `absPath`, creating parent directories as needed. A kill leaves the old file or the new one, never half of one. */
 export async function writeHandoffRecord(absPath: string, rec: HandoffRecord): Promise<void> {
-  await writeDurably(absPath, serialiseHandoffRecord(rec));
+  await writeDurablyOrInPlace(absPath, serialiseHandoffRecord(rec));
 }

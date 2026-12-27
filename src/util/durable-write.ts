@@ -1,7 +1,7 @@
 // Writes of files that a later process reads to know where a run stands: a crash or a kill at any moment leaves the old file or the new one, never half of one.
 
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, open, rename, rm } from "node:fs/promises";
+import { appendFile, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -88,6 +88,20 @@ export async function writeDurably(path: string, content: string | Uint8Array, d
     } catch {
       // A directory fsync is best effort: some filesystems do not support it.
     }
+  }
+}
+
+/**
+ * As {@link writeDurably}, for a file that another program may have written and still have open, as an AI tool has its hand-over record. A program that lets
+ * others write to the file but not rename it (many on Windows open files so) would otherwise make a finished turn fail: when every try to rename was refused
+ * for that reason, the text is written into the file as it is.
+ */
+export async function writeDurablyOrInPlace(path: string, content: string, deps: RenameDeps = {}): Promise<void> {
+  try {
+    await writeDurably(path, content, deps);
+  } catch (err) {
+    if (!(deps.retry ?? process.platform === "win32") || !RENAME_RETRY_CODES.has(errCode(err) ?? "")) throw err;
+    await writeFile(path, content, "utf8");
   }
 }
 
