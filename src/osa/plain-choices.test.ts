@@ -7,7 +7,9 @@ import { InternalError } from "../domain/errors.ts";
 import { MinIntervalLimiter } from "../research/net/http.ts";
 import { NoopTrimmer } from "../trim/trimmer.ts";
 import { MemoryEventSink } from "./events.ts";
-import { fakeModel, researchFetch, scriptedTextCall, tempGitRepo } from "./fixtures.test.ts";
+import type { RunResult } from "../dispatch/run-loop.ts";
+import { runStep14 } from "./step14.ts";
+import { fakeModel, researchFetch, samplePrd, scriptedTextCall, tempGitRepo } from "./fixtures.test.ts";
 import { MAX_PLAIN_CHOICES, buildPlainChoicesPrompt, parsePlainChoices, plainChoices } from "./plain-choices.ts";
 import { runOsaCommand } from "./pipeline.ts";
 
@@ -91,4 +93,18 @@ test("if the plain rewrite is unavailable the summary names the file with all th
   const split = md.indexOf("## For engineers (technical detail)");
   assert.match(md.slice(0, split), /## Choices made for you\n(?:- .*\n)*\n?All the choices[^\n]* are in `runs\/[^`]*\/choices\.md`\./);
   assert.ok(!md.slice(0, split).includes("Output uses plain text."));
+});
+
+test("a call that only chooses words never holds a build up for longer than 5 minutes, or than the shorter limit that is set; the end of the run and the stage notes both keep to it", async () => {
+  const repoDir = await tempGitRepo();
+  for (const [set, given] of [[900_000, 300_000], [60_000, 60_000]] as const) {
+    const s = scriptedTextCall(["- One file."]);
+    await plainChoices({ decisions: ["CommonJS"], textCall: s.call, provider: "claude-code", cwd: repoDir, timeoutMs: set });
+    assert.equal(s.requests[0]?.req.timeoutMs, given);
+    const note = scriptedTextCall([new InternalError("down")]);
+    const config = defaultOsaConfig();
+    const result: RunResult = { ok: true, exitCode: 0, turns: [], halt: null, problems: [], warnings: [] };
+    await runStep14({ repoDir, runId: "r", phaseRunId: "p", phase: 1, isFinalPhase: true, result, prd: samplePrd(), config: { ...config, providers: { ...config.providers, textTimeoutMs: set } }, textCall: note.call, events: new MemoryEventSink(), trim: { trimmer: new NoopTrimmer("noop in tests"), events: new MemoryEventSink(), defaultBudgetTokens: 1000, engineNote: null }, commit: false });
+    assert.equal(note.requests[0]?.req.timeoutMs, given);
+  }
 });
