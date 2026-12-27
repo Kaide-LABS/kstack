@@ -955,7 +955,7 @@ export function partReviewParagraph(letter: string): string {
 /** OSA's own test-suite result as the reviewer is told it. Built by OSA from the verdict; test names are the only text that came from test output, and they are cleaned and bounded. */
 export type SuiteReview =
   | { readonly kind: "passed"; readonly commit: string; readonly durationMs: number | null }
-  | { readonly kind: "flaky"; readonly commit: string; readonly flakyTests: readonly string[] }
+  | { readonly kind: "flaky"; readonly commit: string; readonly flakyTests: readonly string[]; readonly wholeRerun?: true }
   | {
       readonly kind: "failed";
       readonly commit: string | null;
@@ -997,7 +997,7 @@ export function suiteReviewParagraph(review: SuiteReview): string {
     return `OSA ran the project's test command on commit ${review.commit}: passed${took}.`;
   }
   if (review.kind === "flaky") {
-    return `OSA ran the project's test command on commit ${review.commit}: it FAILED once, and the failed tests (${namedTests(review.flakyTests)}) passed when run again alone. Treat them as flaky, not as a pass, and say in your review whether they look unrelated to this change.`;
+    return `OSA ran the project's test command on commit ${review.commit}: it FAILED once, and the failed tests (${namedTests(review.flakyTests)}) passed when ${review.wholeRerun === true ? "the whole suite was run once more" : "run again alone"}. Treat them as flaky, not as a pass, and say in your review whether they look unrelated to this change${review.wholeRerun === true ? "" : " and whether they could depend on what another test leaves behind, which a run alone does not show"}.`;
   }
   if (review.kind === "failed") {
     const what = review.result === "timed_out" ? "timed out before it finished" : "did NOT pass";

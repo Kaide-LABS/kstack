@@ -79,6 +79,8 @@ export const OSA_EVENT_NAMES = [
   "test_command_changed",
   "test_limit_changed",
   "test_suite_run",
+  // failed tests are run again: when that begins, when the whole suite has to decide, and how it ended (`to_person` says it)
+  "test_rerun",
   "review_during_suite_started",
   "review_during_suite_rerun",
   "combined_review_suite_rerun",
