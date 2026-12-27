@@ -85,6 +85,15 @@ test("killed when the pre-mortem had added its fix phase: the phase is not check
   assert.equal(git(place.repo, "log", "--format=%s", `--grep=pre-mortem for phase 1 `).split("\n").length, 1, "the first phase was not checked a second time");
 });
 
+test("killed while the fix phase was being closed: it is not taken for finished, but checked and closed like any other", LONG, async () => {
+  const place = await killedAt('before git commit "chore: pre-mortem for phase 2 of OSA run ID"#1', { replies: [FOUND, FIXED] });
+  const { outcome, session } = await carryOn(place, false, [FIXED]);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
+  assert.deepEqual(session.turnCalls(), []);
+  for (const file of ["premortem/phase-2.json", "step14/phase-2-summary.md"]) assert.notEqual(git(place.repo, "ls-files", `runs/${place.runId}/${file}`), "", `${file} is committed`);
+  assert.equal(git(place.repo, "status", "--porcelain", "--", "runs"), "");
+});
+
 test("a person's commit, edit, new file or other branch after the review: it stops as before and says what is there; nothing moves; without it the build ends", LONG, async () => {
   const place = await killedAt(PREMORTEM);
   const head = git(place.repo, "rev-parse", "HEAD");

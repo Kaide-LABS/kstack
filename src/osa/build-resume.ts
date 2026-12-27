@@ -218,8 +218,9 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
   const nextSpecPresent = await exists(repoRelToAbs(repoDir, startingSpecPath));
 
   if (k >= totalPhases) {
-    // A run that finished keeps its marker with its own files.
-    if ((await exists(repoRelToAbs(repoDir, buildComplete))) || (await exists(repoRelToAbs(repoDir, keptMarkerPath(runId))))) return { kind: "finished", lastFinishedPhase: k };
+    // A run that finished keeps its marker with its own files. One in the project beside the spec of a further phase is the work of that phase's reviewer:
+    // that fix phase was stopped before it was closed, so it is not finished.
+    if ((!nextSpecPresent && (await exists(repoRelToAbs(repoDir, buildComplete)))) || (await exists(repoRelToAbs(repoDir, keptMarkerPath(runId))))) return { kind: "finished", lastFinishedPhase: k };
     if (!nextSpecPresent) return { kind: "refused", reason: `All ${String(totalPhases)} phases are recorded as finished, but ${buildComplete} is missing, so the build cannot be told apart from an unfinished one. Nothing was changed.` };
   }
 
