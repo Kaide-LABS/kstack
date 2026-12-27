@@ -11,6 +11,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { finalCheckOpen } from "../../osa/errored-build.ts";
 import { stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
 import { isValidRunId } from "./route.ts";
 import { readLiveTurns } from "./live-view.ts";
@@ -38,6 +39,8 @@ export interface RunSnapshot {
   tokens?: { used: number | null; cap: number };
   /** Present only while the run is running and some turn is live: the running turns (see live-view.ts). */
   liveTurns?: LiveTurnView[];
+  /** Present only when a run is `failed` but nothing of it failed: what kept it from its end, in a few words, and the command that carries it on. */
+  open?: { what: string; next: string };
   /** Present only on a status, or at the end of a watch, of a run without a recorded end: where it is open and what to do there, or that nobody works on it. */
   note?: string;
 }
@@ -154,6 +157,12 @@ export async function finalStatusOf(folder: string): Promise<RunStatus> {
   return statusFromFinal(await readFinalState(folder));
 }
 
+/** What a run that ended without a result is told as, where nothing of it failed: only its final check has no answer. Null for every other end. */
+function openEnd(runId: string, report: Record<string, unknown> | null): NonNullable<RunSnapshot["open"]> | null {
+  if (!finalCheckOpen(report)) return null;
+  return { what: "built, but the final check could not be carried out, so nothing is confirmed", next: `harnessify resume ${runId} (makes only the final check)` };
+}
+
 /** True when cancel-request.json parses and names this run. */
 export async function hasCancelRequest(folder: string, runId: string): Promise<boolean> {
   const req = await readJsonObject(join(folder, CANCEL_REQUEST));
@@ -206,6 +215,7 @@ export async function readRunSnapshot(runsDir: string, runId: string): Promise<R
   const cancelRequested = await hasCancelRequest(folder, runId);
   const status: RunStatus = finalStatus === "completed" ? "completed" : cancelRequested ? "cancelled" : finalStatus;
   const report = finalStatus === "running" ? null : asObject(final?.["report"]);
+  const open = status === "failed" ? openEnd(runId, report) : null;
   const review = asObject(report?.["review"]);
   const verdict = review?.["level"];
   const events = countEvents(await readText(eventLogPath(folder)));
@@ -213,6 +223,7 @@ export async function readRunSnapshot(runsDir: string, runId: string): Promise<R
   const liveTurns = status === "running" ? await readLiveTurns(folder) : [];
   return {
     ...(liveTurns.length > 0 ? { liveTurns } : {}),
+    ...(open !== null ? { open } : {}),
     runId,
     folder,
     status,

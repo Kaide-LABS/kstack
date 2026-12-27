@@ -19,6 +19,7 @@
 // Other clients hold such messages back and send them when the build has ended, in their own time. No clock can tell those from a new request, so once a
 // chat has had a build, every message that is not a reply is answered with a code, and only `new 4c1e` makes a plan of it.
 
+import { finalCheckOpen } from "../osa/errored-build.ts";
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
@@ -977,6 +978,7 @@ export class AcpSession {
     const report = status.report as Partial<OsaRunReport> | null;
     const instead = await pastMending(this.cwd, status.run_id, why, report?.exit_code ?? null);
     if (instead !== null) return instead;
+    if (finalCheckOpen(report)) return "Reply `continue` to make only the final check again. It asks only for what has no answer yet, as long as the project is as this build left it.";
     const built = await hasEvent(`${osaDir(this.cwd)}/runs/${status.run_id}`, "build_started");
     return `Reply \`continue\` to carry this ${built ? "build" : "run"} on from where it stopped.`;
   }

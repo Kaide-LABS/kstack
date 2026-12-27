@@ -11,11 +11,20 @@
 // This module is pure: it performs no I/O, reads no files, and never throws. It only classifies the facts the tool layer hands it. The tool layer
 // (`src/mcp/tools/osa.ts`) gathers the facts and, on `resumable: true`, enters the unchanged resume path.
 
+import { ExitCode } from "../domain/errors.ts";
+
 /** The driver's final-state id for a run a phase dispatch error stopped (`src/domain/driver.ts`, `src/dispatch/driver-state.ts`), matching the value the pipeline records in `report.build.final_state`. */
 export const ERRORED_FINAL_STATE = "D1_RUN_ERRORED";
 
 /** The driver's final-state id for a run that halted before it dispatched any phase (`src/dispatch/driver-loop.ts`, the start-coherence halt). */
 export const NOT_STARTED_FINAL_STATE = "D0_NOT_STARTED";
+
+/**
+ * Whether the run's build is finished and only its final check gave no result: the token cap stopped it, or the AI tool gave no answer for some or all of
+ * the requirements while it saw none fail. Carrying the run on makes only that check. Pure.
+ */
+export const finalCheckOpen = (report: { readonly stage?: string; readonly exit_code?: number; readonly agents?: { readonly application?: { readonly could_not_run?: string | null } | null } | null } | null): boolean =>
+  report?.stage === "verify" && (report.exit_code === ExitCode.RUN_HALTED || report.agents?.application?.could_not_run != null);
 
 /** The already-read run facts the tool layer gathers; this module performs no I/O of its own. */
 export interface ErroredBuildFacts {
@@ -41,7 +50,7 @@ export interface ErroredBuildFacts {
    * because commits of a cut-off turn need a person's acceptance). Nothing was changed, so the build is exactly as resumable as before.
    */
   readonly resumeRefused?: boolean;
-  /** The build finished but its final check gave no result: the token cap stopped it, or the AI tool gave no answer (`finalCheckOpen`, pipeline.ts). Carrying on runs that check. */
+  /** The build finished but its final check gave no result: the token cap stopped it, or the AI tool gave no answer (`finalCheckOpen`). Carrying on runs that check. */
   readonly finalCheckNotRun?: boolean;
 }
 

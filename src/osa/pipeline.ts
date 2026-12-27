@@ -29,7 +29,7 @@ import type { PhaseRiskCheck } from "../dispatch/risk-check-types.ts";
 import type { TextCall } from "../ports/text-provider.ts";
 import { makeTextCall } from "../dispatch/text-call.ts";
 import { toolTrouble } from "../dispatch/failure-kind.ts";
-import { blobContentAt, commitPaths, commitSummaries, gitRefusal, gitVersion, isAncestor, revParse } from "../verify/git.ts";
+import { blobContentAt, commitPaths, commitSummaries, gitRefusal, gitVersion, isAncestor, revParse, workingTreeChanges } from "../verify/git.ts";
 import { packageRoot, type BuildStamp } from "../verify/build-stamp.ts";
 import { cpus } from "node:os";
 import { loadOsaConfig } from "../util/config-file.ts";
@@ -67,6 +67,7 @@ import { beforeApproval, giveApproval, runProcess } from "../util/exec.ts";
 import { isRefusal } from "../util/program-path.ts";
 import { TOKEN_CATEGORIES, TokenAccountant, accountedRunProcess, accountedTextCall } from "./tokens.ts";
 import { osaDir } from "../util/paths.ts";
+import { finalCheckOpen } from "./errored-build.ts";
 import { capGuardedTextCall, capStopFor, carryOnAfterCap } from "./text-cap.ts";
 import { screenHits } from "../code-index/guard.ts";
 import { runIntake } from "./intake.ts";
@@ -97,8 +98,8 @@ import type { ResolvedTrimmer } from "../trim/resolve.ts";
 import { briefOf, runResearchStage } from "../research/stage.ts";
 import { chooseLateralProvider, renderAlternatives, runLateralArchitectureAgent } from "../agents/lateral-architecture.ts";
 import { runImplicationAgent } from "../agents/implication.ts";
-import { dropCheck, keepCheck, passedCheck } from "../agents/application-record.ts";
-import { applicationNotes, chooseApplicationProvider, collectCriteria, runApplicationAgent, writeApplicationReport } from "../agents/application.ts";
+import { dropCheck, earlierCheck, keepCheck, passedCheck } from "../agents/application-record.ts";
+import { applicationNotes, chooseApplicationProvider, collectCriteria, runApplicationAgent, seenFailing, writeApplicationReport } from "../agents/application.ts";
 import type { ApplicationVerdict, Sandbox } from "../agents/application.ts";
 import { ADAPTER_REGISTRY } from "../adapters/registry.ts";
 import { isTextCapable } from "../ports/text-provider.ts";
@@ -1947,7 +1948,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       flaggedClaims: carried.research.flaggedClaims,
       failedResearchItems: carried.research.failedItems,
       phases: phaseRecords,
-      applicationUnmet: end.application?.unmet.map((u) => ({ text: u.text, reason: u.reason })) ?? [],
+      applicationUnmet: end.application?.unmet.filter(seenFailing).map((u) => ({ text: u.text, reason: u.reason })) ?? [],
       applicationCouldNotRun: end.application?.couldNotRun ?? null,
       built: opts.build !== false,
       applicationChecked: end.application !== null,
@@ -2730,22 +2731,40 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   let finalCheckNotRun: string | null = null;
   const capStoppedCheck = (): string =>
     `The final application check did not run: the token cap of ${String(config.providers.maxRunTokens)} (providers.maxRunTokens) was reached (about ${String(tokenLedger.earlier + acct.breakdown(null).total)} tokens used), so nobody ran the finished project against the acceptance criteria. All the work is kept. To finish, raise or remove providers.maxRunTokens and carry the run on (\`harnessify resume ${runId}\`, or osa_build with decision "lock"); only the check and the summary are then run.`;
+  const NO_ANSWERS = { criteria: [], notes: "" };
+  const checkCriteria = config.agents.application && driven.ok && driven.pausedAfterPhase === null ? collectCriteria(outcome.prd, await readFile(specAbs, "utf8")) : [];
+  // Only the check is left of this run. It is made of the project as it is now, so what is not as the run left it is told, and no earlier answer counts for it.
+  const checkBefore = buildResume?.kind === "finished" && checkCriteria.length > 0 ? await earlierCheck(opts.repoDir, runId, checkCriteria) : null;
+  if (checkBefore !== null) {
+    const loose = await workingTreeChanges(opts.repoDir, [".osa", "runs"]).catch(() => null);
+    const told = [
+      ...(checkBefore.kind === "changed" ? ["The project is not as this run left it: files were changed since the build ended. The final check and the tests are made whole, of the project as it is now. No AI reviewed those changes."] : []),
+      ...(loose !== null && (loose.trackedModified || loose.staged || loose.untracked.length > 0) ? ["Some files in the project are not saved in git. The final check does not see them: it tries the project as it is saved."] : []),
+    ];
+    for (const line of told) {
+      warnings.push(line);
+      deps.say?.(line);
+    }
+  }
   if (driven.ok && driven.pausedAfterPhase === null && config.agents.application && scheduler.capReached() && config.providers.maxRunTokens !== undefined) {
     finalCheckNotRun = capStoppedCheck();
+    // What the run leaves is noted, so that carrying it on can tell whether the project is still that.
+    if (checkBefore?.kind !== "same") await keepCheck(opts.repoDir, runId, checkCriteria, NO_ANSWERS).catch(() => undefined);
   } else if (driven.ok && driven.pausedAfterPhase === null && config.agents.application) {
     const canExecute = deps.canExecute ?? defaultCanExecute;
     const provider = chooseApplicationProvider(config.agents, config.providers.pair, canExecute);
     void measurements.startStage("application");
     const specMarkdown = await readFile(specAbs, "utf8");
     // Carried on after the last builder and after the check itself: its result is there, and nothing has changed.
-    const earlier = buildResume?.kind === "finished" ? await passedCheck(opts.repoDir, runId, collectCriteria(outcome.prd, specMarkdown)) : null;
-    if (earlier === null) await dropCheck(opts.repoDir, runId);
-    else await events.emit("application_check", { provider, criteria: earlier.results.length, met: earlier.results.length, unmet: 0, downgraded: [], passed: true, couldNotRun: null, from_earlier_session: true });
+    const earlier = checkBefore?.kind === "same" ? await passedCheck(opts.repoDir, runId, checkCriteria) : null;
+    if (checkBefore?.kind !== "same") await keepCheck(opts.repoDir, runId, checkCriteria, NO_ANSWERS).catch(() => dropCheck(opts.repoDir, runId));
+    if (earlier !== null) await events.emit("application_check", { provider, criteria: earlier.results.length, met: earlier.results.length, unmet: 0, downgraded: [], passed: true, couldNotRun: null, from_earlier_session: true });
     application = earlier ?? await runApplicationAgent({
       repoDir: opts.repoDir,
       prd: outcome.prd,
       specMarkdown,
       ...(deps.say !== undefined ? { say: deps.say } : {}),
+      ...(checkBefore?.kind === "same" ? { earlier: checkBefore.report } : {}),
       // Only a saving: a check that cannot be kept is made again after a cut-off.
       onReport: (criteria, report) => keepCheck(opts.repoDir, runId, criteria, report).catch(() => undefined),
       prdPath,
@@ -2871,10 +2890,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
 
 /** Why a run whose final check gave no result is not finished. The project was not found wanting: nobody looked. */
 const checkGotNoAnswer = (why: string): string =>
-  `The build is finished and kept, but the final check, trying the project against what you asked for, could not be carried out (${why.replace(/[.\s]+$/, "")}). So nobody has checked it, and KStack does not call it finished. Carrying the run on makes only this check again. With a longer providers.textTimeoutMs in osa.config.json the check gets more time.`;
-/** Whether carrying a run on makes only its final check: the token cap or an AI tool that gave no answer left it open. */
-export const finalCheckOpen = (report: Partial<OsaRunReport> | null): boolean =>
-  report?.stage === "verify" && (report.exit_code === ExitCode.RUN_HALTED || report.agents?.application?.could_not_run != null);
+  `The build is finished and kept, but the final check, trying the project against what you asked for, could not be carried out${/^\d+ of \d+ requirements/.test(why) ? " in full" : ""} (${why.replace(/[.\s]+$/, "")}). Nothing was seen failing, but KStack does not call it finished before everything is checked. Carrying the run on makes only this check again${/^\d+ of \d+ requirements/.test(why) ? ", and asks only for what has no answer yet" : ""}. With a longer providers.textTimeoutMs in osa.config.json the check gets more time.`;
 
 /** First bullet of a summary's "What was built" section, trimmed, for one-line phase recaps. Pure. */
 export function firstBullet(summary: string): string {
@@ -3006,10 +3022,10 @@ export function renderOsaRunReport(report: OsaRunReport): string {
     unverified: `harnessify run -- FINISHED, TESTS NOT VERIFIED (run ${report.run_id})`,
     gate: `harnessify run -- STOPPED AT THE APPROVAL GATE, nothing was built (exit ${String(report.exit_code)}, run ${report.run_id})`,
     cancelled: `harnessify run -- CANCELLED (exit ${String(report.exit_code)}, run ${report.run_id})`,
-    failed: `harnessify run -- FAILED ${where} (exit ${String(report.exit_code)}, run ${report.run_id})`,
+    failed: `harnessify run -- ${finalCheckOpen(report) ? "BUILT, BUT THE FINAL CHECK COULD NOT BE CARRIED OUT" : `FAILED ${where}`} (exit ${String(report.exit_code)}, run ${report.run_id})`,
   }[end];
   lines.push(head);
-  if (end === "failed" || end === "gate") lines.push(`First problem: ${first ?? "none was recorded; see the summary"}`);
+  if (end === "failed" || end === "gate") lines.push(`${finalCheckOpen(report) ? "Why" : "First problem"}: ${first ?? "none was recorded; see the summary"}`);
   if (end === "unverified") lines.push(`Tests: ${report.tests?.state === "failed" ? "did NOT pass" : "NOT verified"} (${report.tests?.reason ?? (report.tests?.state === "failed" ? "at least one test fails on the finished files" : "no test result was recorded for this run")}). Do not treat this build as tested; see the Tests section of ${report.summary_path ?? "the run summary"}.`);
   if (end === "finished" && report.tests?.skipped !== undefined) lines.push(`Tests: passed, but ${String(report.tests.skipped)} test(s) were skipped, so what they check is not tested.`);
   const next = nextCommandFor(report, end);
@@ -3038,7 +3054,7 @@ export function renderOsaRunReport(report: OsaRunReport): string {
   if (report.build !== null) lines.push(`Build: ${report.build.ok ? "finished" : "STOPPED"} after ${String(report.build.phases_run)} phase(s) (${report.build.final_state})`);
   if (report.agents?.application != null) {
     const a = report.agents.application;
-    lines.push(a.could_not_run !== null ? `Final check: COULD NOT RUN (${a.could_not_run})` : a.passed ? `Final check: passed (${String(a.met)} requirement(s) seen working)` : `Final check: FAILED (${String(a.unmet)} requirement(s) not met)`);
+    lines.push(a.could_not_run !== null ? `Final check: could not be carried out (${a.could_not_run})` : a.passed ? `Final check: passed (${String(a.met)} requirement(s) seen working)` : `Final check: FAILED (${String(a.unmet)} requirement(s) not met)`);
   }
   if (report.tokens !== undefined) lines.push(`Tokens: about ${String(report.tokens.used)} of the run's cap of ${String(report.tokens.cap)} (providers.maxRunTokens), an estimate over all its sessions`);
   if (report.summary_path !== null) lines.push(`Summary for you: ${report.summary_path}`);

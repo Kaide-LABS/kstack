@@ -1118,6 +1118,11 @@
       "seconds": 0.14,
       "reason": "measured"
     },
+    "src/osa/final-check.test.ts": {
+      "tier": "slow",
+      "seconds": 7.23,
+      "reason": "measured"
+    },
     "src/osa/first-build-summary.test.ts": {
       "tier": "fast",
       "seconds": 0.57,
@@ -1958,14 +1963,14 @@
       "seconds": 0.53,
       "reason": "measured"
     },
-    "src/util/secret-shapes.test.ts": {
-      "tier": "fast",
-      "seconds": 0.6,
-      "reason": "measured"
-    },
     "src/util/repo-template.test.ts": {
       "tier": "fast",
       "seconds": 0.12,
+      "reason": "measured"
+    },
+    "src/util/secret-shapes.test.ts": {
+      "tier": "fast",
+      "seconds": 0.6,
       "reason": "measured"
     },
     "src/verify/boundary.test.ts": {

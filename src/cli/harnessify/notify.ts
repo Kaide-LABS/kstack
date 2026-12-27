@@ -44,9 +44,9 @@ export function realNotifier(): (m: NotifyMessage) => Promise<void> {
 }
 
 export function notifyMessageFor(s: RunSnapshot): NotifyMessage {
-  const word = s.status === "completed" ? "completed" : s.status === "cancelled" ? "cancelled" : s.status === "running" ? "stopped before its end" : "failed";
+  const word = s.status === "completed" ? "completed" : s.status === "cancelled" ? "cancelled" : s.status === "running" ? "stopped before its end" : s.open !== undefined ? "is not finished" : "failed";
   const v = s.verification;
-  return { title: `KStack run ${word}`, body: `${s.runId} | tests: ${v.tests} | typecheck: ${v.typecheck} | review: ${v.reviewVerdict}` };
+  return { title: `KStack run ${word}`, body: `${s.runId} | ${s.open === undefined ? "" : `${s.open.what} | `}tests: ${v.tests} | typecheck: ${v.typecheck} | review: ${v.reviewVerdict}` };
 }
 
 /** Best effort: sends once, never throws, never waits longer than the timeout. */

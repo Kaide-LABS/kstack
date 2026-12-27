@@ -24,7 +24,7 @@ import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "../../osa/pipelin
 import { capRefusal, readSavedTotals, savedReplyTokens } from "../../osa/token-totals.ts";
 import { readFinalState, stoppedByCapState } from "../../cli/harnessify/run-store.ts";
 import { endedBeforeAnyModelAnswer, stoppedByCapBeforeBuild } from "../../osa/text-cap.ts";
-import { finalCheckOpen, SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
+import { SAVED_SEATS_UNREADABLE, planChosenSeats, runOsaCommand, savedSeatsOf } from "../../osa/pipeline.ts";
 import { describeRoleSeats } from "../../osa/roles.ts";
 import { ChosenRoles, hasChoice, readChosenRoles } from "../../osa/chosen-roles.ts";
 import { sameBuildSeats, seatKey } from "../../osa/seats.ts";
@@ -44,7 +44,7 @@ import type { RunLook, RunOwner } from "../../osa/run-owner.ts";
 import { SpecGateRecord, buildSpecManifest, changedApprovedSpecFiles, specGateRecordPath } from "../../osa/spec-gate.ts";
 import { sha256File, sha256String } from "../../util/hash.ts";
 import { isReusableSpec } from "../../osa/progress.ts";
-import { NOT_STARTED_FINAL_STATE, classifyErroredBuild } from "../../osa/errored-build.ts";
+import { NOT_STARTED_FINAL_STATE, classifyErroredBuild, finalCheckOpen } from "../../osa/errored-build.ts";
 import { resolveAssumptions } from "../../osa/assumptions.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines, withoutSpecApprovalLines } from "../../osa/spec-risky.ts";
 import { PrdLockRecord, prdLockRecordPath } from "../../osa/lock.ts";

@@ -125,7 +125,7 @@ test("an application agent that cannot answer fails the run -- 'could not verify
   assert.equal(report.ok, false);
   assert.equal(report.exit_code, ExitCode.APPLICATION_CHECK_FAILED);
   assert.ok(report.agents?.application?.could_not_run !== null);
-  assert.match(renderOsaRunReport(report), /Final check: COULD NOT RUN/);
+  assert.match(renderOsaRunReport(report), /Final check: could not be carried out/);
 });
 
 test("the application check is skipped when the build failed, and when agents.application is false (with a warning)", async () => {

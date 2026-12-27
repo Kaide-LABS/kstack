@@ -17,7 +17,8 @@ import { runCancelScope } from "../util/exec.ts";
 import type { runProcess } from "../util/exec.ts";
 import { FAKE_SPEC_REPLY, fakeModel, samplePrd, tempGitRepo } from "./fixtures.test.ts";
 import { FakeWorld, fakeSuite, gate, healthyPreflight, opts } from "./legacy-world.test.ts";
-import { finalCheckOpen, renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
+import { finalCheckOpen } from "./errored-build.ts";
+import { renderOsaRunReport, runOsaCommand } from "./pipeline.ts";
 import type { OsaCommandOptions, OsaDeps, OsaRunReport } from "./pipeline.ts";
 import { tokenTotalsPath } from "./token-totals.ts";
 
@@ -187,7 +188,7 @@ test("a final check that gets no answer: the run is not finished, says so, and c
   assert.equal(first.exit, ExitCode.APPLICATION_CHECK_FAILED);
   assert.equal(first.report?.build?.ok, true);
   assert.equal(checks(), 2);
-  assert.match(first.report?.problems[0] ?? "", /The build is finished and kept, but the final check, .*could not be carried out \(\S+ gave no answer within 15 minutes, twice\)\. So nobody has checked it/);
+  assert.match(first.report?.problems[0] ?? "", /The build is finished and kept, but the final check, .*could not be carried out \(\S+ gave no answer within 15 minutes, twice\)\. Nothing was seen failing, but KStack does not call it finished/);
   assert.equal(finalCheckOpen(first.report), true, "it can be carried on");
   assert.equal(said.filter((l) => /tries the finished project|tries it once more/.test(l)).length, 2);
   const summary = await readFile(join(repo, first.report?.summary_path ?? ""), "utf8");

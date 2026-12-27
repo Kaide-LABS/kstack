@@ -20,16 +20,17 @@ function truncate(text: string): string {
 }
 
 export function renderFinalLine(s: RunSnapshot): string {
-  const word = s.status === "completed" ? "DONE" : "FAILED";
+  const word = s.status === "completed" ? "DONE" : s.open !== undefined ? "NOT FINISHED" : "FAILED";
   const v = s.verification;
-  return `${word} ${s.runId} | tests: ${v.tests} | typecheck: ${v.typecheck} | review: ${v.reviewVerdict} | folder: ${s.folder}`;
+  return `${word} ${s.runId} | ${s.open === undefined ? "" : `${s.open.what} | next: ${s.open.next} | `}tests: ${v.tests} | typecheck: ${v.typecheck} | review: ${v.reviewVerdict} | folder: ${s.folder}`;
 }
 
 export function renderStatus(s: RunSnapshot, nowMs: number = Date.now()): string {
   const running = s.liveTurns === undefined ? [] : ["running turns:", ...s.liveTurns.map((t) => `  ${renderLiveLine(t, nowMs)}`)];
   return [
     `run: ${s.runId}`,
-    `status: ${s.status}`,
+    `status: ${s.open?.what ?? s.status}`,
+    ...(s.open === undefined ? [] : [`next: ${s.open.next}`]),
     `stage: ${s.stage ?? "not recorded"}`,
     `events: ${String(s.eventCount)}${s.lastEventType !== null ? ` (last: ${s.lastEventType})` : ""}`,
     `tests: ${s.verification.tests}`,
