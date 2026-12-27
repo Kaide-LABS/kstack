@@ -26,7 +26,7 @@ inspected. Without it they are removed after each build.
 | `fixtures/gate/` | The gate fixture: `repo/` (a tiny npm-free TypeScript project, test command `node --test`), `task.json` (Part A: `src/slug.ts` + test, Part B: `src/clamp.ts` + test, each with its `Files:` line), `solution/` (what the fake builders write) |
 | `fixtures/meeting/` | The case in which a test must wait and the first test run after joining is red: `src/round-trip.test.ts` of Part B needs both parts (`After joining:`), and imports them from `src/index.ts`, which the plan gives to neither part. `solution/src/index.ts` is what the fake repair turn writes |
 | `kill-child.ts` | A fake build that kills its own process at one point; `bench/lib/two-builders-kill.test.ts` carries it on |
-| `kill-at-write.ts` | Kills such a build at one named write of a state file or one git command; `bench/lib/part-start-kill.test.ts` carries it on |
+| `kill-at-write.ts` | Kills such a build at one named write of a state file or one git command; `bench/lib/part-start-kill.test.ts` and `bench/lib/review-kill.test.ts` carry it on |
 | `tasks/*.json` | The 5 comparison tasks, 4 parts each (the first `--parts` are used). `t3-percent` and `t5-range` carry a PLANTED defect in the starting repository |
 | `tasks/*.checker.mjs` | The hidden checkers of the planted defects. Never copied into a build's repository |
 | `gate.ts` | The gate runner |

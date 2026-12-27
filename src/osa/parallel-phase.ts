@@ -555,7 +555,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
       await input.events.emit(event, data);
     };
 
-    const givenDeps = { ...input.review.dispatchDeps, ...(afterJoining.length > 0 ? { afterJoining } : {}) };
+    const givenDeps = { ...input.review.dispatchDeps, ...(afterJoining.length > 0 ? { afterJoining } : {}), ...(ended !== undefined ? { turnResume: ended } : {}) };
     const baseReviewDeps =
       perPart !== null
         ? { ...givenDeps, combinedReviewNote: joinedNotes(perPart.note, offNote) as string, ...(seamCheck !== undefined ? { seamCheck } : {}), ...(overlapped ? { tailOverlap: true } : {}) }
@@ -571,7 +571,7 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     try {
       review = await (deps.runCombinedReviewFn ?? runCombinedReview)(
         { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders, attemptRunIds: attempt.runIds },
-        { suiteGate: reviewGate, dispatchDeps: ended !== undefined ? { ...reviewDeps, turnResume: ended } : reviewDeps },
+        { suiteGate: reviewGate, dispatchDeps: reviewDeps },
       );
     } catch (error) {
       // A build outcome is a result, never a throw: the attempt is marked failed, the merge and every part are kept, and the build halts.
