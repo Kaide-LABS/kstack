@@ -18,6 +18,11 @@
       "seconds": 5.5,
       "reason": "measured"
     },
+    "bench/lib/part-start-kill.test.ts": {
+      "tier": "slow",
+      "seconds": 35,
+      "reason": "measured"
+    },
     "bench/lib/results-atomic.test.ts": {
       "tier": "fast",
       "seconds": 0.28,

@@ -77,7 +77,7 @@ import { makeTerminalGateIO, makeTerminalNudgeIO, NUDGE_TEXT } from "./terminal.
 import type { NudgeIO } from "./terminal.ts";
 import { changedApprovedSpecFiles, writeSpecGate, verifyApprovedSpecIntact, verifySpecGate } from "./spec-gate.ts";
 import type { SpecGateRecord } from "./spec-gate.ts";
-import { planBuildResume } from "./build-resume.ts";
+import { planBuildResume, specCommitMessage } from "./build-resume.ts";
 import { archiveStaleBuildMarker, keepMarkerWithRun } from "./stale-marker.ts";
 import { readResumeState, writeResumeState } from "./resume-state.ts";
 import { readApprovedSpecAssumptions, specOnlyRisky, withSpecApprovalLines } from "./spec-risky.ts";
@@ -1799,7 +1799,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
     if (discussion?.kind === "written") await appendDiscussionFindings(opts.repoDir, spec.specPath, discussion.criteriaLines);
     { const capStop = stoppedAtCap(); if (capStop !== null) return capStop; }
     const named = askTestCommand ? await recordNamedTestCommand(opts.repoDir, runId, spec.testCommand) : { argv: null, refused: null };
-    await commitPaths(opts.repoDir, `chore: spec for OSA run ${runId}`, [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : []), ...(discussion?.notesDir != null ? [discussion.notesDir] : [])]);
+    await commitPaths(opts.repoDir, specCommitMessage(runId), [specDirRel(runId), ...(swarmNotesDir !== null ? [swarmNotesDir] : []), ...(discussion?.notesDir != null ? [discussion.notesDir] : [])]);
     await assertPrdUnchanged(opts.repoDir, runId, "after spec", events, pinned);
     try { await markProgress(opts.repoDir, runId, "spec", new Date().toISOString()); await events.emit("progress_marked", { stage: "spec" }); } catch (err) { warnings.push(`Could not persist spec progress: ${err instanceof Error ? err.message : String(err)}`); }
 
@@ -2269,7 +2269,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
         false,
       ),
     );
-  const buildResume =
+  const resumePlan =
     opts.resumeBuild === true
       ? await planBuildResume({
           repoDir: opts.repoDir,
@@ -2283,6 +2283,8 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
           ...(config.build.parallel.enabled ? { partsAllowed: true } : {}),
         })
       : null;
+  const buildResume = resumePlan?.kind === "not_begun" ? null : resumePlan;
+  if (resumePlan?.kind === "not_begun") warnings.push("The build had been stopped before its first builder started, so it was started from the approved spec.");
   let turnResume = buildResume?.kind === "drive" ? buildResume.turnResume : undefined;
   if (opts.resumeSessionId !== undefined && buildResume !== null && buildResume.kind !== "refused" && (turnResume === undefined || turnResume.unfinished === null)) {
     warnings.push("The session id you gave was not used: the build was not carried on at an unfinished turn, so there was no conversation to reopen.");

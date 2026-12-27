@@ -35,6 +35,7 @@ import { repoRelToAbs } from "../util/paths.ts";
 import { commitSummaries, commitsBetween, findCommitByMessage, foreignCommits, isAncestor, resetSoft, revParse } from "../verify/git.ts";
 import type { CutOffWork } from "../dispatch/cut-off-work.ts";
 import { readPartsIndex } from "../dispatch/parts-index.ts";
+import { readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { eventsPath } from "./events.ts";
 import { checkResumeSafety } from "./resume-safety.ts";
 
@@ -66,6 +67,11 @@ export function phaseBoundaryMessage(runId: string, phase: number): string {
   return phase === 0 ? `chore: initial phase context for OSA run ${runId}` : `chore: step 14 handoff for phase ${String(phase)} of OSA run ${runId}`;
 }
 
+/** The message of the commit that holds the spec the person approved. */
+export function specCommitMessage(runId: string): string {
+  return `chore: spec for OSA run ${runId}`;
+}
+
 /** What to do with an interrupted build. */
 export type BuildResumePlan =
   | {
@@ -78,6 +84,8 @@ export type BuildResumePlan =
       readonly turnResume?: TurnResumeStart;
     }
   | { readonly kind: "finished"; readonly lastFinishedPhase: number }
+  /** Stopped before the commit that closes the setup and before any builder: there is nothing to carry on, and the build starts from its approved spec. */
+  | { readonly kind: "not_begun" }
   | { readonly kind: "refused"; readonly reason: string };
 
 export interface BuildResumeInput {
@@ -183,6 +191,16 @@ async function partsRefusalFor(repoDir: string, runId: string, phase: number): P
   return null;
 }
 
+/** Whether the build stopped before its setup was committed: no turn was ever begun, and the branch still holds the run's approved spec. Read-only. */
+async function setupWasCutOff(repoDir: string, runId: string): Promise<boolean> {
+  try {
+    if (((await readTurnLedger(repoDir, runId))?.entries.length ?? 0) > 0) return false;
+    return (await findCommitByMessage(repoDir, specCommitMessage(runId))) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Decides where an interrupted build carries on from, and puts the repository there. A refusal changes nothing. Soft-resets the repository to the commit
  * that closed the last finished phase when the interrupted phase left commits behind.
@@ -210,6 +228,7 @@ export async function planBuildResume(input: BuildResumeInput): Promise<BuildRes
 
   const boundary = await findCommitByMessage(repoDir, phaseBoundaryMessage(runId, k));
   if (boundary === null) {
+    if (k === 0 && !partsPhase && (await setupWasCutOff(repoDir, runId))) return { kind: "not_begun" };
     return { kind: "refused", reason: `The repository history no longer holds the commit that closed ${k === 0 ? "the setup before phase 1" : `phase ${String(k)}`}, so the build cannot be carried on safely. Nothing was changed.` };
   }
   const head = await revParse(repoDir, "HEAD");
