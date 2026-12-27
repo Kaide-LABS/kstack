@@ -16,13 +16,14 @@ export interface ShapeSpan {
 const PLAIN = new Set(`
 password passwords passwd pwd pass passcode passphrase secret secrets api key keys apikey token tokens credential credentials bearer basic digest auth oauth openid oidc saml jwt jwts private public
 signing encryption master account client session refresh access csrf xsrf bot database db env var environment variable variables config settings file path name id ids user users username email login
-logout admin role value values type types string str text number int integer float bool boolean varchar nvarchar timestamp decimal bytes byte bit bits char chars character characters letter letters digit digits symbol symbols
+logout admin role value values type types string str text number int uint integer float bool boolean varchar nvarchar timestamp decimal bytes byte bit bits char chars character characters letter letters digit digits symbol symbols
 null none undefined true false object array list map set any unknown optional required require requires nullable default empty blank missing invalid valid incorrect wrong
 bcrypt scrypt argon argon2 argon2i argon2id pbkdf hmac sha sha1 md aes gcm cbc rsa ecdsa ed curve hs rs es ps uuid ulid nanoid nonce salt pepper pkce totp otp mfa hex base base64 base64url utf ascii url uri http https tls ssl ssh
 hash hashed hashes hashing salted encrypted signed sealed protected masked redacted verified validated confirmed checked stored kept saved loaded read injected provided entered generated created issued derived rotated expired expires expire expiry
 min max minimum maximum length strength strong weak random unique secure opaque long short per between least most than more less up over under about
 second seconds sec minute minutes hour hours day days week weeks month months year years ms s m h d v x k mb kb gb
 phase step part stage version spec section table column row field form page screen button label input output route endpoint header headers cookie cookies request response error errors status code test tests testing example sample demo dummy placeholder
+validate validates validator verify verifies check checks get create make build handle handler component service controller model schema class function method module middleware
 colors colours spacing typography fonts design theme radius shadows sizes
 `.trim().split(/\s+/));
 /** Small words that make a row of words a sentence. A passphrase has none. */
@@ -45,6 +46,14 @@ const isSettingName = (v: string): boolean => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.
 /** `admin123`: the passwords people take are such a word and a number. */
 const WEAK_PASSWORD = /^(?:password|passwort|pass|secret|admin|root|user|test|login|welcome|changeme)[\W_]?\d{3,8}[!.]?$/i;
 
+/** `RFC7519`, `REQ-014`, `AC-12b`: the name of a standard or the number of a requirement. */
+const LABEL = /^(?:(?:RFC|OWASP|ASVS|CWE|CVE|NIST|FIPS|ISO|IEEE|EIP|ERC)[- ]?\d[\d.:-]{0,12}|[A-Z]{1,8}-\d{1,4})[a-z]?$/;
+/** `token`, `design tokens`: what the named values of a design, the words of a language and coins are called too. An `access token` is not one of these. */
+const LOOSE_TOKEN = /^\W*(?:(?:design|theme|css|style|colou?r|spacing|typography|semantic|component|brand)[ _-])?tokens?\W*$/i;
+/** `color-primary-500`, `text-2xl`, `Inter700`, `BTC2024`: words with one short number, at the end or as a piece of its own. */
+const NAMED_VALUE = /^[a-z]+(?:[-_.][a-z]+)*(?:\d{1,4}|(?:[-_.]\d{1,4}(?:\.\d)?[a-z]{0,2}){1,2}(?:[-_.][a-z]+)*)$/i;
+const isNamedValue = (name: string, value: string): boolean => LOOSE_TOKEN.test(name) && value.length <= 40 && NAMED_VALUE.test(trimmed(value));
+
 /** `config.apiKey`: where a value is found. */
 const PROPERTY = /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+,?$/;
 
@@ -55,7 +64,7 @@ const trimmed = (v: string): string => v.replace(/[.,;:)\]}]+$/, "");
 export function looksMadeUp(raw: string): boolean {
   const v = trimmed(raw);
   if (v.length < 6 || PLACEHOLDER.test(v) || v.includes("(") || !/\d/.test(v) || !/\p{L}/u.test(v)) return false;
-  if (FILE_OR_ADDRESS.test(v) || DATE_OR_VERSION.test(v) || isSettingName(v)) return false;
+  if (FILE_OR_ADDRESS.test(v) || DATE_OR_VERSION.test(v) || LABEL.test(v) || isSettingName(v)) return false;
   return WEAK_PASSWORD.test(v) || !allPlain(v);
 }
 
@@ -88,6 +97,8 @@ function signedSpans(text: string, out: ShapeSpan[]): void {
     if (KNOWN_ALREADY(name, between)) continue;
     // `token => token.kind2` is a small function, not a value.
     if (quoted === undefined && sign === "=>" && /^[\w$]+[.[]/.test(value)) continue;
+    // `design token: string = "indigo-600"`, but not `token -> ...` in a text, where nothing says that it is a name.
+    if (quoted !== undefined && isNamedValue(name, quoted)) continue;
     // `token => "end of line"`: what the words of a program are called.
     if (quoted === undefined ? !looksMadeUp(value) : !quotedSecret(quoted) || (TOKEN_ONLY.test(name) && /\s/.test(quoted))) continue;
     out.push({ start: m.index, end: m.index + whole.length, reason: "a credential assignment" });
@@ -111,7 +122,7 @@ const STRONG_NAME = /^\W*(?:[\w-]{1,30}[ _-])?(?:password|passwd|passcode|passwo
 /** `| password | X |` in a row, and the column under a heading `password`. */
 function tableSpans(text: string, out: ShapeSpan[]): void {
   if (!text.includes("|")) return;
-  let columns: { readonly at: number; readonly strong: boolean }[] = [];
+  let columns: { readonly at: number; readonly name: string }[] = [];
   let offset = 0;
   let inTable = false;
   for (const line of text.split("\n")) {
@@ -128,21 +139,23 @@ function tableSpans(text: string, out: ShapeSpan[]): void {
       cells.push({ at: start + at, text: cell });
       at += cell.length + 1;
     }
-    const take = (cell: { readonly at: number; readonly text: string } | undefined, strong: boolean): void => {
+    const take = (cell: { readonly at: number; readonly text: string } | undefined, name: string): void => {
       if (cell === undefined) return;
       const c = core(cell.text);
-      if (secretItem(c, strong)) out.push({ start: cell.at + c.at, end: cell.at + c.at + c.value.length, reason: "a credential in a table" });
+      if (secretItem(c, STRONG_NAME.test(name)) && !isNamedValue(name, c.value)) out.push({ start: cell.at + c.at, end: cell.at + c.at + c.value.length, reason: "a credential in a table" });
     };
-    if (!inTable) columns = cells.flatMap((c, i) => (isName(c.text) ? [{ at: i, strong: STRONG_NAME.test(c.text) }] : []));
-    else for (const c of columns) take(cells[c.at], c.strong);
+    if (!inTable) columns = cells.flatMap((c, i) => (isName(c.text) ? [{ at: i, name: c.text }] : []));
+    else for (const c of columns) take(cells[c.at], c.name);
     cells.forEach((c, i) => {
-      if (isName(c.text)) take(cells[i + 1], STRONG_NAME.test(c.text));
+      if (isName(c.text)) take(cells[i + 1], c.text);
     });
     inTable = true;
   }
 }
 
 const LIST = new RegExp(String.raw`${START}(${NAME})["']?[ \t]*(?::=|=>|[:=])[ \t]*\[([^\]]{6,2000})\]`, "gi");
+/** `region: eu-west-1` under `secrets:`, `name: X-Acme2-Key` under `ApiKey:`: a line that says by its own name that it holds no secret. */
+const SAYS_OTHER = /^[ \t]*(?:[-*][ \t]+)?["']?(?:name|type|in|kind|format|pattern|component|description|title|label|region|zone|provider|profile|source|target|bucket|namespace|path|file|version|algorithm|policy|issuer|audience|scheme)["']?:[ \t]/i;
 const BLOCK = new RegExp(String.raw`^([ \t]*)(?:-[ \t]+)?["']?(?:[\w-]{1,30}[_-])?(${NAME})["']?:[ \t]*$`, "i");
 /** `passwords: [X, Y]`, and the lines under `passwords:` or `secrets:`. Each item for itself. */
 function listSpans(text: string, out: ShapeSpan[]): void {
@@ -153,12 +166,12 @@ function listSpans(text: string, out: ShapeSpan[]): void {
     for (const item of items.split(",")) {
       const c = core(item);
       // The words of a program are called tokens too: there an item needs a digit, and more than a name such as `ident12`.
-      if (secretItem(c) && (!TOKEN_ONLY.test(m[1] ?? "") || (c.value.length >= 10 && looksMadeUp(c.value)))) out.push({ start: at + c.at, end: at + c.at + c.value.length, reason: "a credential in a list" });
+      if (secretItem(c) && !isNamedValue(m[1] ?? "", c.value) && (!TOKEN_ONLY.test(m[1] ?? "") || (c.value.length >= 10 && looksMadeUp(c.value)))) out.push({ start: at + c.at, end: at + c.at + c.value.length, reason: "a credential in a list" });
       at += item.length + 1;
     }
   }
   let offset = 0;
-  let under: number | null = null;
+  let under: { readonly indent: number; readonly name: string } | null = null;
   for (const full of text.split("\n")) {
     const line = full.replace(/\r$/, "");
     const start = offset;
@@ -169,13 +182,17 @@ function listSpans(text: string, out: ShapeSpan[]): void {
     }
     const indent = /^[ \t]*/.exec(line)?.[0].length ?? 0;
     const dash = /^[ \t]*[-*][ \t]+/.test(line);
-    if (under !== null && line.trim() !== "" && (indent > under || (dash && indent === under))) {
+    if (under !== null && line.trim() !== "" && (indent > under.indent || (dash && indent === under.indent))) {
+      if (SAYS_OTHER.test(line)) continue;
       const item = /^[ \t]*(?:[-*][ \t]+)?(?:["']?[\w.-]{1,60}["']?:[ \t]+)?(.*)$/.exec(line)?.[1] ?? "";
       const c = core(item);
-      if (secretItem(c)) out.push({ start: start + line.length - item.length + c.at, end: start + line.length - item.length + c.at + c.value.length, reason: "a credential in a list" });
+      if (secretItem(c) && !isNamedValue(under.name, c.value)) out.push({ start: start + line.length - item.length + c.at, end: start + line.length - item.length + c.at + c.value.length, reason: "a credential in a list" });
       continue;
     }
-    if (line.trim() !== "") under = BLOCK.test(line) ? indent : null;
+    if (line.trim() !== "") {
+      const name = BLOCK.exec(line)?.[2];
+      under = name === undefined ? null : { indent, name };
+    }
   }
 }
 
@@ -188,6 +205,7 @@ function markupSpans(text: string, out: ShapeSpan[]): void {
       const quoted = re === ELEMENT ? undefined : m[2];
       const value = m[2] ?? m[3] ?? "";
       const alone = !/\s/.test(value);
+      if (isNamedValue(m[1] ?? "", value)) continue;
       if (!(looksMadeUp(value) && alone) && !((quoted !== undefined || (alone && !TOKEN_ONLY.test(m[1] ?? ""))) && quotedSecret(value))) continue;
       const at = m.index + m[0].lastIndexOf(value);
       out.push({ start: at, end: at + value.length, reason: "a credential in markup" });

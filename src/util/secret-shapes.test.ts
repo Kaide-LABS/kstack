@@ -29,6 +29,8 @@ const SECRETS: readonly (readonly [string, string])[] = [
   // XML, and pairs of a name and a value
   [`<password>${H}</password>`, H], [`<Password>${B}</Password>`, B], [`<api-key>${R}</api-key>`, R], [`<token type="x">${R}</token>`, R], [`<add key="password" value="${B}"/>`, B], [`<db:password><![CDATA[${H}]]></db:password>`, H],
   [JSON.stringify({ name: "API_KEY", value: H }), H], [JSON.stringify(JSON.stringify({ name: "API_KEY", value: H })), H], [`- name: DB_PASSWORD\n  value: ${H}`, H],
+  // a name with a number in it is a secret where the name does not say otherwise
+  [`| access token | ${H}-22 |`, H], [`| token | ${"abc12" + "def34gh"} |`, "abc12"], [`| password | ${"blue-horse" + "-42"} |`, "horse"], [`| token | ${"tok-live-" + "12345678"} |`, "12345678"],
   // several words without quotes
   [`password: ${PHRASE}`, "staple"], [`password: ${"blue monkey " + "dance kite"}`, "kite"], [`the passphrase is ${PHRASE}`, "staple"], [`password=${PHRASE} 7`, "staple"], [`**Password:** ${PHRASE}`, "staple"],
   [`seed phrase: ${"zebra lamp orbit candle river stone maple ghost tunnel violin " + "basket copper"}`, "copper"],
@@ -59,6 +61,18 @@ const HARMLESS: readonly string[] = [
   "tokens: [ident, number, plus]",
   "tokens: ['if', 'else', 'ident12']",
   "passwords:\n  - hashed with argon2id\n  - at least 12 characters",
+  // the named values of a design, coins, requirements and standards
+  "| Token | Value |\n|---|---|\n| color-primary-500 | #1d4ed8 |\n| space-4 | 16px |\n| `text-2xl` | 1.5rem |",
+  "| Design token | Light |\n|---|---|\n| bg-surface-1 | gray-50 |",
+  "| Name | Token |\n|---|---|\n| Bitcoin | BTC2024 |",
+  "tokens:\n  - color-primary-500\n  - spacing-1.5",
+  'tokens: ["color-primary-500", "brand-600"]',
+  '{ name: "token", value: "color-primary-500" }',
+  'designToken := "x"\ntoken := "color-primary-500"',
+  "| Password | REQ-014 |\n| Access token | RFC7519 |",
+  "Password:\n- min8chars\n- OWASP2021",
+  "securitySchemes:\n  ApiKey:\n    type: apiKey\n    in: header\n    name: X-Acme2-Key",
+  "password => validatePasswordV2",
   // names with a blank
   "api key: stored in the environment",
   "API key: 32 characters, base64url",
