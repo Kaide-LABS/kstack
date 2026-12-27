@@ -436,7 +436,7 @@ async function askUntilReadable(i: PremortemInput, cwd: string): Promise<Reply> 
   for (let attempt = 1; attempt <= 2; attempt++) {
     const call = await i.textCall(
       i.provider,
-      { prompt: buildPremortemPrompt(i, note), cwd, timeoutMs: i.timeoutMs, tier: "verification-grade", webSearch: false, execute: true, modelOverride: i.modelOverride },
+      { prompt: buildPremortemPrompt(i, note), cwd, timeoutMs: i.timeoutMs, tier: "verification-grade", webSearch: false, execute: true, modelOverride: i.modelOverride, about: `after phase ${String(i.phase)}` },
       "premortem",
     );
     if (!call.outcome.ok || call.outcome.text === null) {

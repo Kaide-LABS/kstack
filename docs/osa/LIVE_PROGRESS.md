@@ -10,7 +10,7 @@
 | Debate, spec | "Debate, AI 1: works out a plan of its own"; "Writing the spec"; "Checking the spec: looks for weak points" and the other checks |
 | Build, repair, review | "Phase 1 · Builder", "Builder, fixing the tests", "Reviewer", or "Part A", "Part B". With several at work, the checklist also says what each does |
 | Tests | "Running the tests after phase 1 · running, 3 passed, 0 failed so far" |
-| Final check | "Final check: looks for hidden faults", "Summing up phase 1" |
+| Final check | "Looking for hidden faults after phase 1", "Final check: tries out what was built", "Summing up phase 1" |
 
 After 10 seconds without news the title says so ("thinking for 40 s"), in steps of 10, later 30 seconds. `harnessify watch` and `status` use the same words.
 

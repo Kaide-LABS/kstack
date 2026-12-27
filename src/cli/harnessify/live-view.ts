@@ -103,11 +103,6 @@ export async function readLiveFile(folder: string): Promise<LiveFile> {
   }
 }
 
-/** The running turns recorded in a run folder; `[]` when there is no file or it does not parse. Never throws. */
-export async function readLiveTurns(folder: string): Promise<LiveTurnView[]> {
-  return (await readLiveFile(folder)).turns;
-}
-
 /** `42s`, `3m 05s`. */
 export function formatElapsed(seconds: number): string {
   if (seconds < 60) return `${String(seconds)}s`;
@@ -148,14 +143,17 @@ export function renderLiveLine(t: LiveTurnView, nowMs: number): string {
   return parts.join(" | ");
 }
 
+/** A turn can work for a quarter of an hour without news. Its line is then printed again now and then, so that a log shows that it still works. */
+const SAY_AGAIN_MS = 180_000;
+
 /**
  * Prints the live lines of `watch`. On a terminal the block of lines is redrawn in place; otherwise a line is appended only when its content
- * changed (not merely its elapsed time), so a log stays short.
+ * changed (not merely its elapsed time), or after minutes without a change, so a log stays short.
  */
 export class LiveWatchPrinter {
   private readonly tty: boolean;
   private drawn = 0;
-  private readonly lastKey = new Map<string, string>();
+  private readonly lastKey = new Map<string, { readonly key: string; readonly at: number }>();
 
   constructor(tty: boolean) {
     this.tty = tty;
@@ -179,8 +177,9 @@ export class LiveWatchPrinter {
     for (const t of turns) {
       seen.add(t.turn_id);
       const key = liveLineKey(t);
-      if (this.lastKey.get(t.turn_id) === key) continue;
-      this.lastKey.set(t.turn_id, key);
+      const last = this.lastKey.get(t.turn_id);
+      if (last?.key === key && nowMs - last.at < SAY_AGAIN_MS) continue;
+      this.lastKey.set(t.turn_id, { key, at: nowMs });
       write(`${renderLiveLine(t, nowMs)}\n`);
     }
     for (const id of [...this.lastKey.keys()]) if (!seen.has(id)) this.lastKey.delete(id);

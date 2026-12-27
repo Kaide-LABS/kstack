@@ -143,6 +143,11 @@
       "seconds": 118,
       "reason": "measured"
     },
+    "src/acp/progress.test.ts": {
+      "tier": "fast",
+      "seconds": 1.5,
+      "reason": "measured"
+    },
     "src/acp/project-python-acp.test.ts": {
       "tier": "slow",
       "seconds": 32.44,
@@ -151,11 +156,6 @@
     "src/acp/prompt.test.ts": {
       "tier": "fast",
       "seconds": 0.74,
-      "reason": "measured"
-    },
-    "src/acp/progress.test.ts": {
-      "tier": "fast",
-      "seconds": 1.5,
       "reason": "measured"
     },
     "src/acp/quote.test.ts": {
@@ -291,6 +291,11 @@
     "src/cli/evidence.test.ts": {
       "tier": "slow",
       "seconds": 5.78,
+      "reason": "measured"
+    },
+    "src/cli/harnessify/carried-on-status.test.ts": {
+      "tier": "slow",
+      "seconds": 11.49,
       "reason": "measured"
     },
     "src/cli/harnessify/control.test.ts": {

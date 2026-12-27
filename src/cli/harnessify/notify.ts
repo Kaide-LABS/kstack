@@ -44,7 +44,7 @@ export function realNotifier(): (m: NotifyMessage) => Promise<void> {
 }
 
 export function notifyMessageFor(s: RunSnapshot): NotifyMessage {
-  const word = s.status === "completed" ? "completed" : s.status === "cancelled" ? "cancelled" : s.status === "running" ? "stopped before its end" : "failed";
+  const word = s.status === "completed" ? "completed" : s.status === "cancelled" ? "cancelled" : s.status === "running" || s.status === "stopped" ? "stopped before its end" : "failed";
   const v = s.verification;
   return { title: `KStack run ${word}`, body: `${s.runId} | tests: ${v.tests} | typecheck: ${v.typecheck} | review: ${v.reviewVerdict}` };
 }

@@ -17,7 +17,7 @@ const FIXED: Readonly<Record<string, string>> = {
   fidelity: "Checking the spec: compares it with the request",
   "plain-choices": "Putting the decisions into plain words",
   application: "Final check: tries out what was built",
-  premortem: "Final check: looks for hidden faults",
+  premortem: "Looking for hidden faults",
 };
 const DEBATE: Readonly<Record<string, string>> = { brainstorm: "works out a plan of its own", attack: "looks for faults in another plan", defend: "answers what was said against its plan" };
 
@@ -31,6 +31,7 @@ export function purposeWords(t: Pick<LiveTurnView, "purpose" | "about">): string
     return `Researching: ${docs !== null ? `reads the documentation of ${docs}` : (about ?? purpose.slice(9))}`;
   }
   if (purpose.startsWith("spec-debate:")) return `Debate, ${about === null ? "one of the AIs" : about.replace(/^D(\d+)$/, "AI $1")}: ${DEBATE[purpose.slice(12)] ?? "takes part"}`;
+  if (purpose === "premortem" && about !== null) return `Looking for hidden faults ${about}`;
   if (purpose === "provider-probe" && about !== null) return `Trying out ${about}`;
   const phase = /^step14-summary-(\d+)$/.exec(purpose)?.[1];
   if (phase !== undefined) return `Summing up phase ${phase}`;
