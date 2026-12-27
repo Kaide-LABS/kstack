@@ -281,6 +281,8 @@ export class AcpSession {
       const code = parseNewCode(p.text);
       if (code !== null) return this.newByCode(turn, code, p.files);
       if (NEW.test(p.text)) return this.newRequest(turn, { ...p, text: p.text.replace(NEW, "") }, this.record.approved_spec_sha256 !== null);
+      // How it ends there is news for this chat, also when an earlier stop was told here.
+      await this.save({ end_told: false });
       return this.note(`Nothing was started.\n\n${quote(forChat(status.message))}\n\nOnce it is answered or closed there, write here again. To leave this run and ask for something else, start your message with \`new:\`.`);
     }
 

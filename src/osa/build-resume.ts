@@ -191,9 +191,10 @@ async function partsRefusalFor(repoDir: string, runId: string, phase: number): P
   return null;
 }
 
-/** Whether the build stopped before its setup was committed: no turn was ever begun, and the branch still holds the run's approved spec. Read-only. */
+/** Whether the build stopped before its setup was committed: it is on record as started, no turn was ever begun, and the branch still holds the run's approved spec. Read-only. */
 async function setupWasCutOff(repoDir: string, runId: string): Promise<boolean> {
   try {
+    if (!(await readFile(eventsPath(repoDir, runId), "utf8")).includes('"event":"build_started"')) return false;
     if (((await readTurnLedger(repoDir, runId))?.entries.length ?? 0) > 0) return false;
     return (await findCommitByMessage(repoDir, specCommitMessage(runId))) !== null;
   } catch {

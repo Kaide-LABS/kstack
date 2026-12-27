@@ -5,12 +5,14 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tempGitRepo } from "./fixtures.test.ts";
-import { lastFinishedPhase, phaseBoundaryMessage, planBuildResume } from "./build-resume.ts";
+import { eventsPath } from "./events.ts";
+import { lastFinishedPhase, phaseBoundaryMessage, planBuildResume, specCommitMessage } from "./build-resume.ts";
 import type { TurnPlan } from "../dispatch/plan.ts";
 import type { TurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import { readTurnLedger, upsertTurnLedgerEntry } from "../dispatch/turn-ledger.ts";
 import type { HandoffRecord } from "../domain/relay.ts";
 import { writeHandoffRecord } from "../domain/relay.ts";
+import { appendLine } from "../util/durable-write.ts";
 import { buildTurnsPath, handoffPath, partsIndexPath } from "../util/paths.ts";
 import { upsertPart } from "../dispatch/parts-index.ts";
 import { BUILD_MARK } from "../util/git-switches.ts";
@@ -566,4 +568,21 @@ test("all planned phases finished, no completion marker and no fix-phase spec: s
   const plan = await planBuildResume(input(repo, 2));
   assert.equal(plan.kind, "refused");
   assert.match(plan.kind === "refused" ? plan.reason : "", /BUILD_COMPLETE\.md is missing/);
+});
+
+test("a build stopped before its setup was committed has not begun; without its start on record, its spec, or with a turn begun, it is refused", async () => {
+  const stopped = async (how: { readonly event?: string; readonly spec?: string }): Promise<string> => {
+    const repo = await tempGitRepo();
+    await commit(repo, SPEC1, "# phase 1\n", how.spec ?? specCommitMessage(RUN));
+    await appendLine(eventsPath(repo, RUN), JSON.stringify({ event: how.event ?? "build_started" }));
+    return repo;
+  };
+  const repo = await stopped({});
+  assert.deepEqual(await planBuildResume(input(repo)), { kind: "not_begun" });
+  const { repo: other } = await stalledInPhase2();
+  await upsertTurnLedgerEntry(repo, RUN, { ...(await ledgerEntryOf(other)), phase: 1 });
+  for (const r of [repo, await stopped({ event: "prd_locked" }), await stopped({ spec: "another commit" })]) {
+    const plan = await planBuildResume(input(r));
+    assert.match(plan.kind === "refused" ? plan.reason : plan.kind, /no longer holds the commit that closed the setup before phase 1/);
+  }
 });
