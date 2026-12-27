@@ -30,7 +30,7 @@ import type { BabyPrd } from "../../src/domain/intake.ts";
 import { OsaConfig } from "../../src/domain/osa-config.ts";
 import { writeHandoffRecord, type FileRef, type HandoffRecord } from "../../src/domain/relay.ts";
 import type { ProviderId, RawInvocationResult, RunConfig, TurnOutcome, TurnRequest } from "../../src/domain/run.ts";
-import { MemoryEventSink, type OsaEventName } from "../../src/osa/events.ts";
+import { FileEventSink, MemoryEventSink, type OsaEventName } from "../../src/osa/events.ts";
 import type { GateIO } from "../../src/osa/lock.ts";
 import { USER_CONFIG_ENV } from "../../src/util/config-file.ts";
 import { PARALLEL_GATE_ENV, runningBuildStamp, usableBuildHash, writeParallelGate } from "../../src/osa/parallel-gate.ts";
@@ -679,6 +679,8 @@ export interface BuildSpec {
   readonly testCommand?: readonly string[] | null;
   /** Extra settings of `build.parallel`. */
   readonly parallelSettings?: Readonly<Record<string, unknown>>;
+  /** The events also go to the run's own events.jsonl, as in a real build: a carry-on reads there which phases are finished. */
+  readonly eventsFile?: boolean;
   /** Told of every event as it happens. */
   readonly onEvent?: (event: string, data: Readonly<Record<string, unknown>>) => void;
 }
@@ -851,12 +853,15 @@ export async function continuityVerdicts(repo: string, runId: string): Promise<s
 /** A memory sink that also tells a listener of each event as it happens. */
 class ToldEventSink extends MemoryEventSink {
   private readonly tell: BuildSpec["onEvent"];
-  constructor(runId: string, tell: BuildSpec["onEvent"]) {
+  private readonly file: FileEventSink | null;
+  constructor(runId: string, tell: BuildSpec["onEvent"], file: FileEventSink | null) {
     super(runId);
     this.tell = tell;
+    this.file = file;
   }
   override async emit(event: OsaEventName, data: Readonly<Record<string, unknown>> = {}): Promise<void> {
     await super.emit(event, data);
+    await this.file?.emit(event, data);
     this.tell?.(event, data);
   }
 }
@@ -1048,7 +1053,7 @@ export class BuildSession {
   async invoke(signal?: AbortSignal): Promise<Invocation_> {
     const carryOn = this.begun || this.invocations.length > 0;
     if (this.world !== null) this.world.session = this.invocations.length + 1;
-    const events = new ToldEventSink(this.runId, this.spec.onEvent);
+    const events = new ToldEventSink(this.runId, this.spec.onEvent, this.spec.eventsFile === true ? new FileEventSink(this.repo, this.runId) : null);
     let stepIns = 0;
     const deps = this.deps(events, () => (stepIns += 1));
     const options: OsaCommandOptions = carryOn

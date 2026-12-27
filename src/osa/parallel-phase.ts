@@ -48,6 +48,7 @@ import { isAncestor, projectNames, revParse } from "../verify/git.ts";
 import { gateWithWaitedTests, switchedOffNote, waitedTests } from "../dispatch/repair-tests.ts";
 import { restartFromJoin, type RepairRestart } from "./repair-restart.ts";
 import { step14DirRel, type CombineBase } from "./step14.ts";
+import { clearUnstartedParts, UnclearedPartError } from "./unstarted-parts.ts";
 
 export interface ParallelPhaseInput {
   readonly repoDir: string;
@@ -204,10 +205,11 @@ interface PhaseBase {
 }
 
 /** The phase's base. A cancel is thrown (the caller reports it as a cancel); any other failure to read HEAD gives null. */
-async function phaseBase(input: ParallelPhaseInput, stored: HandoffRecord | null, names: readonly string[]): Promise<PhaseBase | null> {
+async function phaseBase(input: ParallelPhaseInput, stored: HandoffRecord | null, names: readonly string[], started: boolean): Promise<PhaseBase | null> {
   if (stored !== null) return { sha: stored.repo.head_before, source: "record" };
   const registry = await readWorktreeRegistry(input.repoDir, input.osaRunId);
-  const recorded = names.map((name) => registry?.entries.find((e) => e.part === name)?.base_sha).find((b): b is string => b !== undefined);
+  // With no part begun, what a removed worktree was made from binds nobody.
+  const recorded = names.map((name) => registry?.entries.find((e) => e.part === name && (started || e.state !== "removed"))?.base_sha).find((b): b is string => b !== undefined);
   if (recorded !== undefined) return { sha: recorded, source: "registry" };
   const head = await revParse(input.repoDir, "HEAD").catch((err: unknown) => {
     if (err instanceof RunCancelledError) throw err;
@@ -304,9 +306,8 @@ async function settleReviewAttempt(input: ParallelPhaseInput, runId: string, sta
 /** Runs one phase built in parts, from the parts through the combined review. A build outcome is a result, never a throw. */
 export async function runParallelPhase(input: ParallelPhaseInput, deps: ParallelPhaseDeps = {}): Promise<RunResult> {
   const phase = input.runConfig.phase;
-  const known = await partRunIds(input);
+  let known = await partRunIds(input);
   if (typeof known === "string") return stop(known, ExitCode.STAGE_FAILED, []);
-  const ids = known.parts;
   // Every unfinished part is checked against its recorded turn plan before ANY part starts, so a refusal changes nothing.
   // Every affected part is named, so one refusal tells the whole story.
   const planProblems: string[] = [];
@@ -319,12 +320,25 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     const reasons = planProblems.map((p) => p.replace(/ Nothing was changed.$/, "")).join(" ");
     return stop(`${reasons} Nothing was changed.`, ExitCode.STAGE_FAILED, []);
   }
-  const names = ids.map((p) => partName(phase, p.letter));
+  const names = input.parts.map((p) => partName(phase, p.letter));
   const stored = await storedCombine(input.repoDir, input.osaRunId, phase);
   if (typeof stored === "string") return stop(stored, ExitCode.STAGE_FAILED, []);
+  // A part that a kill caught while it was being set up, before anything says how far it was, is cleared away and made again like a new one.
+  try {
+    const cleared = stored === null ? await clearUnstartedParts(input.repoDir, input.osaRunId, { onlyUnlisted: names }) : [];
+    if (cleared.length > 0) {
+      const now = await partRunIds(input);
+      if (typeof now === "string") return stop(now, ExitCode.STAGE_FAILED, []);
+      known = now;
+    }
+  } catch (err) {
+    if (err instanceof UnclearedPartError) return stop(err.message, haltCode(ExitCode.STAGE_FAILED), []);
+    throw err;
+  }
+  const ids = known.parts;
   let found: PhaseBase | null;
   try {
-    found = await phaseBase(input, stored, names);
+    found = await phaseBase(input, stored, names, known.started);
   } catch (err) {
     if (err instanceof RunCancelledError) return stop("The run was cancelled before the parts were started. Nothing was changed.", ExitCode.RUN_CANCELLED, []);
     throw err;

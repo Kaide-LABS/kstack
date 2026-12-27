@@ -27,6 +27,7 @@ import { PART_LETTERS, partName, readPartsIndex, upsertPart, type PartLetter, ty
 import { specFocusFor, type SpecFocus } from "./spec-focus.ts";
 import { planPartsResume } from "./turn-resume-parts.ts";
 import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
+import { ensureTurnLedger } from "./turn-ledger.ts";
 import type { TurnResumeStart } from "./turn-resume.ts";
 import { readWorktreeRegistry, type WorktreeEntry } from "./worktree-registry.ts";
 
@@ -303,6 +304,8 @@ async function runPartLocked(input: PartRunInput, deps: PartRunDeps, earlier: Pa
 
   const entry = { phase: input.phase, part: input.letter, name, phase_run_id: input.phaseRunId };
   if (earlier === undefined) await upsertPart(input.repoDir, input.osaRunId, { ...entry, state: "pending", updated_at: new Date().toISOString(), turn_plan: { second_pass: secondPass, providers: partTurnPlan(input.baseConfig, input.letter, secondPass).map((slot) => slot.provider) } });
+  // The list of its turns comes first: a kill between the two then leaves a part that has not started, never a started one that nothing is known about.
+  if (earlier === undefined || earlier.state === "pending") await ensureTurnLedger(worktree.path, input.osaRunId);
   await upsertPart(input.repoDir, input.osaRunId, { ...entry, state: "running", updated_at: new Date().toISOString() });
 
   // A part interrupted before any of its turns finished may have stopped in the install step, so the install runs again for it.

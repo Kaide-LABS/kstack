@@ -1,4 +1,4 @@
-// For the ACP agent, where any message can stop a build at any moment: parts that were being set up when the build stopped.
+// Parts that were being set up when the build stopped: by a kill, or in the ACP agent, where any message can stop a build at any moment.
 //
 // A part gets its worktree, its branch, its place in the parts index and its lock before its builder starts. A stop in between leaves some of these, and the
 // parts path refuses to go on from them: it cannot tell a part that never started from one whose record was lost, so the build could never be carried on.
@@ -91,12 +91,20 @@ async function clearPart(repoDir: string, runId: string, e: WorktreeEntry, move:
   await forgetPart(repoDir, runId, e.part);
 }
 
+/** Whether the part's folder has no turn ledger at all. False when it cannot be told. */
+function hasNoLedger(repoDir: string, runId: string, e: WorktreeEntry): Promise<boolean> {
+  return projectIn(e.path, repoDir).then((dir) => readTurnLedger(dir, runId)).then((ledger) => ledger === null, () => false);
+}
+
 /**
  * Clears the leftovers of every part of the run that never started. Returns their names. The run must have no live job. A step that fails is tried a few times.
  * What cannot be proven never to have started stays as it is. When a part still cannot be checked or cleared after those tries, and it was proven never to have
  * started or is not in the parts index (the parts path would then refuse it for sure), this throws {@link UnclearedPartError}.
+ *
+ * `onlyUnlisted`: of these parts only the ones that the parts path cannot go on from: not in the parts index yet, or noted as started by an older KStack
+ * with no list of turns. Every other part goes on in its own folder.
  */
-export async function clearUnstartedParts(repoDir: string, runId: string, deps: { readonly rename?: typeof rename; readonly waitsMs?: readonly number[] } = {}): Promise<string[]> {
+export async function clearUnstartedParts(repoDir: string, runId: string, deps: { readonly rename?: typeof rename; readonly waitsMs?: readonly number[]; readonly onlyUnlisted?: readonly string[] } = {}): Promise<string[]> {
   const cleared: string[] = [];
   const registry = await readWorktreeRegistry(repoDir, runId).catch(() => null);
   const index = await readPartsIndex(repoDir, runId).catch(() => undefined);
@@ -104,6 +112,7 @@ export async function clearUnstartedParts(repoDir: string, runId: string, deps: 
   for (const e of registry.entries) {
     const part = index?.entries.find((p) => p.name === e.part);
     if (part?.state === "built") continue;
+    if (deps.onlyUnlisted !== undefined && (!deps.onlyUnlisted.includes(e.part) || (part !== undefined && !(part.state === "running" && (await hasNoLedger(repoDir, runId, e)))))) continue;
     // The folder is recorded as removed before its branch is deleted. A branch that is still there blocks the part from being made again, so the clearing goes on.
     if (e.state === "removed" && part === undefined && (await tipOf(repoDir, e.branch).catch(() => null)) === null) continue;
     let proven = false;

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { forgetPart, readPartsIndex, upsertPart } from "../dispatch/parts-index.ts";
-import { readTurnLedger } from "../dispatch/turn-ledger.ts";
+import { ensureTurnLedger, readTurnLedger } from "../dispatch/turn-ledger.ts";
 import { readWorktreeRegistry } from "../dispatch/worktree-registry.ts";
 import { acquireLockAt, releaseLockAt } from "../util/lock.ts";
 import { partLockPath } from "../util/paths.ts";
@@ -206,4 +206,15 @@ test("a part that is not in the parts index and cannot be checked stops the buil
   assert.ok(existsSync(r.path));
   setTimeout(() => void releaseLockAt(lock), 100);
   assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { waitsMs: [200, 400, 800] }), ["p1-a"]);
+});
+
+test("a build that is carried on clears only a part it cannot go on from: not one that is noted and not started, nor one with a list of turns, nor another phase's", async () => {
+  const only = { onlyUnlisted: ["p1-a"] };
+  for (const [state, ledger, cleared] of [["none", false, true], ["running", false, true], ["pending", false, false], ["running", true, false]] as const) {
+    const r = await setUp(state);
+    if (ledger) await ensureTurnLedger(r.path, r.runId);
+    assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, { onlyUnlisted: ["p2-a"] }), [], "not asked for");
+    assert.deepEqual(await clearUnstartedParts(r.repoDir, r.runId, only), cleared ? ["p1-a"] : [], `${state}, ${ledger ? "with" : "without"} a list of turns`);
+    assert.equal(existsSync(r.path), !cleared);
+  }
 });

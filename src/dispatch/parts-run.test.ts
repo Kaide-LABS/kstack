@@ -11,10 +11,11 @@ import { join } from "node:path";
 import { ExitCode, InternalError, RunCancelledError } from "../domain/errors.ts";
 import { RunConfig } from "../domain/run.ts";
 import { runProcess } from "../util/exec.ts";
-import { partLockPath } from "../util/paths.ts";
+import { buildTurnsPath, partLockPath } from "../util/paths.ts";
 import { readPartsIndex, upsertPart } from "./parts-index.ts";
 import { runPart, type PartRunInput } from "./parts-run.ts";
 import type { RunDispatchDeps, RunResult } from "./run-loop.ts";
+import { readTurnLedger } from "./turn-ledger.ts";
 
 const GIT_TIMEOUT_MS = 120_000;
 const OSA_RUN = "6f1c2d3e-4a5b-4c6d-8e7f-901a2b3c4d5e";
@@ -247,12 +248,38 @@ async function killedWhileRunning(repoDir: string, pid: number): Promise<void> {
   await writeFile(partLockPath(repoDir, OSA_RUN, "p1-a"), `${JSON.stringify({ pid, runId: OSA_RUN, host: hostname(), acquiredAt: "2026-12-01T10:00:00.000Z" }, null, 2)}\n`, "utf8");
 }
 
-test("a part recorded running by a process that was killed: its stale lock is reclaimed, and the part is then carried on only from its own ledger, so with none it is refused, nothing runs, and the lock is released", async () => {
+test("a part is noted as started only when its list of turns exists, so one that was killed before its first turn is carried on in its own worktree", async () => {
+  const { repoDir, baseSha, rootDir } = await makeRepo();
+  try {
+    const install = [process.execPath, "-e", "require('fs').writeFileSync('installed.txt', 'x'); process.exit(require('fs').existsSync('fail') ? 1 : 0)"];
+    const seen: (number | null)[] = [];
+    // The first thing after the part is noted as started is its install step: what is on disk there is what a kill leaves.
+    const share = { run: async (input: { readonly worktreeDir: string }) => {
+      seen.push((await readTurnLedger(input.worktreeDir, OSA_RUN))?.entries.length ?? null);
+      assert.equal((await readPartsIndex(repoDir, OSA_RUN))?.entries[0]?.state, "running");
+      throw new Error("stopped here");
+    } };
+    const first = fakeDispatch(repoDir, result());
+    await assert.rejects(runPart({ ...runInput(repoDir, baseSha, rootDir), installCommand: install, installShare: share as never }, { runDispatchFn: first.fn }), /stopped here/);
+    assert.deepEqual(seen, [0], "the list is there, with no turn in it");
+    await killedWhileRunning(repoDir, deadPid());
+    const second = fakeDispatch(repoDir, result());
+    const out = await runPart(runInput(repoDir, baseSha, rootDir), { runDispatchFn: second.fn });
+    assert.equal(out.state, "built", out.reason ?? "");
+    assert.equal(second.calls.length, 1);
+    assert.equal(second.calls[0]?.deps?.turnResume?.completed.length, 0);
+  } finally {
+    await cleanup(repoDir, rootDir);
+  }
+});
+
+test("a part recorded running by a process that was killed: its stale lock is reclaimed, and the part is then carried on only from its own ledger, so with its ledger lost it is refused, nothing runs, and the lock is released", async () => {
   const { repoDir, baseSha, rootDir } = await makeRepo();
   try {
     const first = fakeDispatch(repoDir, result({ ok: false, exitCode: ExitCode.RUN_HALTED, stopReason: "the token cap of 1000 was reached", problems: ["the token cap of 1000 was reached"] }));
     const made = await runPart(runInput(repoDir, baseSha, rootDir), { runDispatchFn: first.fn });
     assert.equal(made.state, "stopped");
+    await rm(buildTurnsPath(made.worktreePath ?? "", OSA_RUN));
     await killedWhileRunning(repoDir, deadPid());
 
     const second = fakeDispatch(repoDir, result());
