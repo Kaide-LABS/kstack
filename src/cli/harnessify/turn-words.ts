@@ -31,6 +31,7 @@ export function purposeWords(t: Pick<LiveTurnView, "purpose" | "about">): string
     return `Researching: ${docs !== null ? `reads the documentation of ${docs}` : (about ?? purpose.slice(9))}`;
   }
   if (purpose.startsWith("spec-debate:")) return `Debate, ${about === null ? "one of the AIs" : about.replace(/^D(\d+)$/, "AI $1")}: ${DEBATE[purpose.slice(12)] ?? "takes part"}`;
+  if (purpose === "provider-probe" && about !== null) return `Trying out ${about}`;
   const phase = /^step14-summary-(\d+)$/.exec(purpose)?.[1];
   if (phase !== undefined) return `Summing up phase ${phase}`;
   return FIXED[purpose] ?? `Working (${purpose})`;

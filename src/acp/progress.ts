@@ -152,6 +152,11 @@ function turnTitle(e: TurnLedgerEntry): string {
   return `Phase ${String(e.phase)} · ${e.part !== undefined ? `Part ${letterOf(e.part)} · ` : ""}${role} (${e.provider})`;
 }
 
+/** A turn whose KStack was killed stays `started` in the ledger. The turns of one ledger, and part, come one after the other: once there is a later one, it is over. */
+function endedByLater(turns: readonly TurnLedgerEntry[]): readonly TurnLedgerEntry[] {
+  return turns.map((t, i) => (t.state === "started" && turns.slice(i + 1).some((l) => l.part === t.part) ? { ...t, state: "stopped" as const } : t));
+}
+
 /** The commits of a turn (or of a part's turns, in order), when all of them have ended. */
 function rangeOf(turns: readonly TurnLedgerEntry[]): Item["range"] {
   const from = turns[0]?.head_before;
@@ -170,6 +175,8 @@ function testsWords(result: string, skipped: unknown): string {
 const SAY_AGAIN_MS = 800;
 /** The same for the plan. */
 const PLAN_AGAIN_MS = 2000;
+/** An app keeps every update, and a turn can take hours: what has been told that often already is told less often. */
+const pause = (first: number, told: number): number => (told < 100 ? first : told < 300 ? Math.max(first, 3000) : 10_000);
 const NOTE_IN_TITLE = 70;
 
 /** Something an AI did, for a title: without what could be taken for KStack's own voice. The steps are in KStack's words but for the names in them. */
@@ -199,7 +206,7 @@ export class RunFollower {
   private readonly send: SendUpdate;
   private readonly tailer: EventTailer;
   /** Per tool call: what the client was last told. */
-  private readonly sent = new Map<string, { item: Item; key: string; at: number }>();
+  private readonly sent = new Map<string, { item: Item; key: string; at: number; told: number }>();
   /** Turns and parts that had already ended when following began: an earlier turn of this chat showed them. */
   private readonly before = new Set<string>();
   /** Calls of a process that is gone. */
@@ -215,6 +222,9 @@ export class RunFollower {
   /** What several AIs do at once, as the plan says it now. */
   private together = "";
   private togetherAt = 0;
+  private togetherTold = 0;
+  /** The look at the files that is under way, if any. */
+  private looking: Promise<void> = Promise.resolve();
   private readonly planning: boolean;
   /** The reasons for building one part after the other that were said already. */
   private readonly saidOneAfterTheOther = new Set<string>();
@@ -252,8 +262,14 @@ export class RunFollower {
     await this.showPlan();
   }
 
-  /** Shows everything that changed since the last call. */
-  async poll(): Promise<void> {
+  /** Shows everything that changed since the last call. One look at a time: an older one that waits for the app must not reopen what a newer one has closed. */
+  poll(): Promise<void> {
+    const look = this.looking.then(() => this.look());
+    this.looking = look.catch(() => undefined);
+    return look;
+  }
+
+  private async look(): Promise<void> {
     for (const line of this.planning ? [] : await this.tailer.poll()) {
       let event: unknown;
       let data: Record<string, unknown> = {};
@@ -277,9 +293,10 @@ export class RunFollower {
   private async showTogether(items: readonly Item[]): Promise<void> {
     const working = items.flatMap((i) => (i.status === "in_progress" && i.beside !== undefined ? [i.beside] : []));
     const now = working.length < 2 ? "" : `${working.slice(0, 5).join(" | ")}${working.length > 5 ? ` | and ${String(working.length - 5)} more` : ""}`;
-    if (now === this.together || (now !== "" && Date.now() - this.togetherAt < PLAN_AGAIN_MS)) return;
+    if (now === this.together || (now !== "" && Date.now() - this.togetherAt < pause(PLAN_AGAIN_MS, this.togetherTold))) return;
     this.together = now;
     this.togetherAt = Date.now();
+    this.togetherTold += 1;
     await this.showPlan();
   }
 
@@ -380,7 +397,7 @@ export class RunFollower {
 
   /** The builder and reviewer turns, and the parts, as the run's own records show them now. A record that cannot be read shows nothing. */
   private async buildItems(file: LiveFile): Promise<Item[]> {
-    const turns = (await readTurnLedger(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
+    const turns = endedByLater((await readTurnLedger(this.repoDir, this.runId).catch(() => null))?.entries ?? []);
     const parts = (await readPartsIndex(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
     if (turns.length === 0 && parts.length === 0) return [];
     // Each part keeps the ledger of its own turns in its worktree, which is removed at some point after the parts are combined: what was read last is kept.
@@ -388,7 +405,7 @@ export class RunFollower {
       const worktrees = (await readWorktreeRegistry(this.repoDir, this.runId).catch(() => null))?.entries ?? [];
       for (const w of worktrees) {
         const own = await projectIn(w.path, this.repoDir).then((dir) => readTurnLedger(dir, this.runId)).catch(() => null);
-        if (own !== null) this.partTurns.set(w.part, own.entries);
+        if (own !== null) this.partTurns.set(w.part, endedByLater(own.entries));
       }
     }
     const live = new Map<string, LiveTurnView>([...file.ended, ...file.turns].map((t) => [t.turn_id, t]));
@@ -441,8 +458,8 @@ export class RunFollower {
     const title = item.now === undefined || item.now === "" ? item.title : `${item.title} · ${item.now}`;
     const text = [inline(item.line), item.more ?? ""].filter((t) => t !== "").join("\n\n");
     const key = [title, item.status, text].join("\u0001");
-    if (last?.key === key || (last !== undefined && last.item.status === item.status && Date.now() - last.at < SAY_AGAIN_MS)) return;
-    this.sent.set(item.id, { item, key, at: Date.now() });
+    if (last?.key === key || (last !== undefined && last.item.status === item.status && Date.now() - last.at < pause(SAY_AGAIN_MS, last.told))) return;
+    this.sent.set(item.id, { item, key, at: Date.now(), told: (last?.told ?? 0) + 1 });
     const body = { title, kind: item.kind, status: item.status, content: [textContent(text)] };
     await this.send(last === undefined ? { sessionUpdate: "tool_call", toolCallId: item.id, ...body } : { sessionUpdate: "tool_call_update", toolCallId: item.id, ...body });
     // The files are an entry of their own: T3 Code names any entry with a diff "Changed files", which would hide whose turn, or which part, it was.

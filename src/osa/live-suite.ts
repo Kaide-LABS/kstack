@@ -134,7 +134,7 @@ export function liveSuite(run: SuiteRunner, remote = false): SuiteRunner {
 }
 
 function listen(live: LiveTurnHandle, counter: TestCounter, again: boolean): { readonly onStdout: (c: Buffer) => void; readonly onStderr: (c: Buffer) => void } {
-  const what = again ? "running the failed tests once more" : "running";
+  const what = again ? "running tests once more" : "running";
   live.tell(what);
   const told = (): void => {
     const words = counter.words();

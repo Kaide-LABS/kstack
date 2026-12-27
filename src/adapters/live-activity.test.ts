@@ -186,3 +186,34 @@ test("a very large stream keeps memory bounded: a 40 MB line is cut at the cap a
   global.gc?.();
   assert.ok(process.memoryUsage().heapUsed - before < 80 * 1024 * 1024, "heap grew by more than 80 MB");
 });
+
+test("no part of a secret is left where a path is cut, and a command that may hold one is reduced to its program", () => {
+  const key = `ghp_${"aB3dE5fG7h".repeat(4)}`;
+  const path = `/repo/src/${key}/${"a".repeat(50)}.txt`;
+  assert.equal(shortPath(path, "/repo").includes("fG7h"), false);
+  const c = run("codex-cli", [J({ type: "item.started", item: { type: "file_change", changes: [{ path }] } })], "/repo");
+  assert.equal(JSON.stringify(c).includes("fG7h"), false);
+  for (const [command, shown] of [
+    ["curl -u joe:hunter22 https://x.example", "curl"],
+    ["curl https://x.example/s?sig=hunter22", "curl"],
+    ["mysql -phunter22 shop", "mysql"],
+    ["sshpass -p hunter22 ssh x", "sshpass"],
+    ["export PGPASS=hunter22; psql", "export"],
+    ["DB='hunter22 two' npm test", "npm test"],
+    ["echo hunter22 | docker login --password-stdin", "echo"],
+    ["docker login -u joe -p hunter22", "docker"],
+  ] as const) assert.equal(describeCommand(command), shown);
+  for (const same of ["npm test -- --grep=parser", "node --test src/a.test.ts", "git log -p -3", "mkdir -p src/a", "curl https://x.example/guide"]) assert.equal(describeCommand(same), same);
+});
+
+test("claude-code: of several steps at once the right one is marked as failed, and it is not 'thinking' while one still works", () => {
+  const start = [tool("t1", "Read", { file_path: "a.ts" }), tool("t2", "Bash", { command: "npm test" })];
+  const one = run("claude-code", [...start, result("t1", "no such file", true)]);
+  assert.deepEqual(one.steps, ["reading a.ts (failed)", "running npm test"]);
+  assert.deepEqual([one.doing, one.lastAction], ["tool", "running npm test"]);
+  assert.equal(run("claude-code", [...start, result("t2", "ok")]).lastAction, "reading a.ts");
+  assert.equal(run("claude-code", [...start, result("t1", "x"), result("t2", "ok")]).doing, "thinking");
+  // A result that was too long to be read: the next message of the AI says that all is over.
+  const lost = [...start, result("t1", "x"), piece({ type: "message_start" }), tool("t3", "Read", { file_path: "b.ts" }), result("t3", "x")];
+  assert.equal(run("claude-code", lost).doing, "thinking");
+});

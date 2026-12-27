@@ -150,7 +150,7 @@ export function codeBlock(text: string): string {
 }
 
 /** Words that could be read as KStack asking for the go-ahead, or as its voice. */
-const ASKS = /\bkstack\s*:|\b(?:say|reply|answer|type|write|enter|send|press|respond)\b.{0,30}\b(?:approve\w*|go|yes|ok|continue|accept\w*)\b|\bapprove (?:to|the|this|it|now|and|with)\b|\b(?:needs?|waits? for|waiting for|your) approval\b/i;
+const ASKS = /\bkstack\s*:|\b(?:say|reply|answer|type|write|enter|send|press|click|tap|respond)\b.{0,30}\b(?:approve\w*|go|yes|ok|continue|accept\w*)\b|\bapprove (?:to|the|this|it|now|and|with)\b|\b(?:needs?|waits? for|waiting for|your) approval\b|\bapproval (?:is )?(?:needed|required)\b/i;
 const MAX_TITLE_PART = 100;
 
 /**
@@ -160,11 +160,8 @@ const MAX_TITLE_PART = 100;
  */
 export function plainPart(text: string, max: number = MAX_TITLE_PART): string | null {
   const flat = showHidden(withoutSecrets(text.slice(0, 4000))).replace(/\s+/g, " ").trim();
-  if (ASKS.test(flat)) return null;
+  // The signs go first: `Ht*tp://`, `https:\\/\\/` and `**KStack**: ...` are an address, and KStack's voice, only without them.
   const plain = flat
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\//gi, "")
-    .replace(/\bwww\./gi, "")
-    .replace(/(?<=[\w.+-])@(?=[\w-]+\.)/g, " at ")
     .replace(/\[(?=redacted:|withheld:)/g, "(")
     .replace(/[[{]/g, "(")
     .replace(/[\]}]/g, ")")
@@ -173,8 +170,12 @@ export function plainPart(text: string, max: number = MAX_TITLE_PART): string | 
     .replace(/&(?=#|[A-Za-z])/g, "+")
     .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "")
     .replace(/!\(/g, "(")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/+/gi, "")
+    .replace(/\bwww\./gi, "")
+    .replace(/(?<=[\w.+-])@(?=[\w-]+\.)/g, " at ")
     .replace(/^[#+=\s-]+/, "")
     .replace(/\s+/g, " ")
     .trim();
+  if (ASKS.test(flat) || ASKS.test(plain)) return null;
   return plain.length > max ? `${plain.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` : plain;
 }

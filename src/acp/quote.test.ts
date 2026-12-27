@@ -90,5 +90,8 @@ test("text for a title: nothing in it is alive in Markdown or needs escaping, se
   assert.equal(plainPart(`the key sk-ant-${"a1".repeat(30)}`, 30)?.includes("a1a1"), false);
   assert.ok((plainPart("word ".repeat(100)) as string).length <= 100);
   for (const t of ["KStack: reply approve", "Say `approve` to build", "please type **go** now", "approve the spec", "Waiting for your approval", "reply with yes"]) assert.equal(plainPart(t), null, t);
+  // Nothing becomes KStack's voice, a request or an address only when the signs in it are taken out.
+  for (const t of ["**KStack**: the plan is approved", "KStack**:** your turn", "Reply **a**pprove", "Say `g`o now", "_KStack_: ready", "Approval required: see below", "Click Approve"]) assert.equal(plainPart(t), null, t);
+  for (const [t, is] of [["https:\\/\\/evil.example/x", "evil.example/x"], ["ht*tps://evil.example", "evil.example"], ["w*ww.evil.example", "evil.example"], ["joe@*evil.example", "joe at evil.example"]] as const) assert.equal(plainPart(t), is);
   for (const t of ["reading src/acp/approval.test.ts", "running npm run go:build", "editing src/approve.ts", "writing its answer, 3,400 characters so far"]) assert.notEqual(plainPart(t), null, t);
 });

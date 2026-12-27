@@ -57,6 +57,8 @@ export interface LiveEvent {
   readonly step?: boolean;
   /** The step before this event failed. */
   readonly failed?: boolean;
+  /** Which steps failed, by their text, when the event says so: several can be under way at once. */
+  readonly failedSteps?: readonly string[];
   /** So many characters more were written, of the answer or of what a tool is about to write. */
   readonly wrote?: number;
   /** A short text the AI wrote for a person between two steps, clean. */
@@ -79,13 +81,25 @@ function clean(text: string, max: number): string {
 
 /** A path shortened for display: forward slashes, the repo folder prefix removed when there is one, capped at 80 characters (the tail is kept). */
 export function shortPath(path: string, repoDir?: string): string {
-  let p = clean(path, 400).replace(/\\/g, "/");
+  let p = path.slice(0, MAX_READ_CHARS).replace(/\\/g, "/");
   if (repoDir !== undefined) {
     const root = repoDir.replace(/\\/g, "/").replace(/\/+$/, "");
     if (root !== "" && p.toLowerCase().startsWith(`${root.toLowerCase()}/`)) p = p.slice(root.length + 1);
   }
+  // Secrets out before the cut: half of one is no longer known as one.
+  p = clean(redactText(p), MAX_READ_CHARS);
   return p.length > MAX_PATH_CHARS ? `…${p.slice(p.length - (MAX_PATH_CHARS - 1))}` : p;
 }
+
+/** Places where a command can hold a secret that has no look of its own: a name and password, a value given to a variable, a password option, the end of an address. */
+const MAY_HOLD_SECRET = [
+  /\s(?:-u|--user|--proxy-user)[\s=]*["']?[^\s"':]+:\S/,
+  /(?:^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=["']?[^\s"']/,
+  /:\/\/[^\s/]*@|:\/\/[^\s"']*[?#]\S/,
+  /\b(?:mysql\w*|mariadb\S*|sshpass)\b[^;&|]*\s-p/,
+  /\blogin\b[^;&|]*\s-p/,
+  /\bopenssl\b[^;&|]*\s-(?:k|K|pass\w*)\s/,
+];
 
 const SECRETISH = /(token|secret|passw|apikey|api[_-]key|bearer|authorization|=\S{12,})/i;
 
@@ -98,7 +112,7 @@ export function summarizeCommand(command: string): string {
   const first = tokens[0];
   if (first === undefined) return "a command";
   const program = first.replace(/^["']|["']$/g, "").replace(/\\/g, "/").split("/").pop() ?? first;
-  if (program === "" || SECRETISH.test(program)) return "a command";
+  if (program === "" || SECRETISH.test(program) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return "a command";
   const second = tokens[1];
   const plainSub = second !== undefined && /^[a-z][a-z0-9:_-]{0,15}$/i.test(second) && !SECRETISH.test(second);
   return clean(plainSub ? `${program} ${second}` : program, MAX_COMMAND_CHARS);
@@ -115,8 +129,9 @@ export function describeCommand(command: string): string {
   const wrapped = /^\S*(?:bash|zsh|sh)(?:\.exe)?\s+-l?c\s+(["'])([\s\S]*)\1$/.exec(text);
   if (wrapped !== null) text = wrapped[2] as string;
   text = text.replace(/^(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*)+/, "");
-  const plain = text.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s"']*\s+)+/, "");
-  if (plain === "" || SECRETISH.test(text) || redactText(text) !== text) return summarizeCommand(plain);
+  const plain = text.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)+/, "");
+  // The program alone: the word behind it can be the secret (`echo hunter2 | docker login --password-stdin`).
+  if (plain === "" || SECRETISH.test(text) || MAY_HOLD_SECRET.some((r) => r.test(plain)) || redactText(text) !== text) return summarizeCommand(/^(?:"[^"]*"|'[^']*'|\S+)/.exec(plain)?.[0] ?? "");
   return clean(plain, MAX_SHOWN_CHARS);
 }
 
@@ -271,6 +286,8 @@ function parseAntigravity(ev: Record<string, unknown>, counted: Set<string>): Li
 class ClaudeReader {
   private readonly repoDir: string | undefined;
   private readonly counted = new Set<string>();
+  /** The steps under way, by the id of their tool call: Claude Code can start several at once. */
+  private readonly open = new Map<string, string>();
   /** The tool whose input the model is writing now, with the start of that input. */
   private tool: { readonly name: string; json: string; named: boolean } | null = null;
 
@@ -281,7 +298,12 @@ class ClaudeReader {
   read(ev: Record<string, unknown>): LiveEvent | null {
     const type = typeOf(ev, "type");
     if (type === null) return null;
-    if (type === "stream_event") return isRecord(ev["event"]) ? this.piece(ev["event"]) : null;
+    if (type === "stream_event") {
+      if (!isRecord(ev["event"])) return null;
+      // The model speaks again only when all its tools have answered; a result too long to be read is made good here. A helper's messages say whose they are.
+      if (ev["event"]["type"] === "message_start" && typeof ev["parent_tool_use_id"] !== "string") this.open.clear();
+      return this.piece(ev["event"]);
+    }
     if (type === "assistant") return this.message(ev["message"]);
     if (type === "user") return this.results(ev["message"]);
     if (type === "system" && ev["subtype"] === "api_retry") return { lastAction: "waiting, because the AI service did not answer; it is asked again", doing: "tool" };
@@ -291,7 +313,10 @@ class ClaudeReader {
 
   /** A line that was too long to be read whole: what its start says. */
   cut(line: string): LiveEvent | null {
-    if (/^\{"type":"user"/.test(line)) return { doing: "thinking" };
+    if (/^\{"type":"user"/.test(line)) {
+      this.open.clear();
+      return { doing: "thinking" };
+    }
     const m = /^\{"type":"assistant"[\s\S]*?"type":"tool_use"[\s\S]*?"name":"(\w{1,60})"/.exec(line);
     if (m === null) return null;
     const path = /"(?:file_path|notebook_path)":"((?:[^"\\]|\\.){1,400})"/.exec(line)?.[1];
@@ -311,7 +336,9 @@ class ClaudeReader {
         const id = str(b["id"]);
         const fresh = !this.counted.has(id);
         if (fresh && this.counted.size < 10_000) this.counted.add(id);
-        out = { ...out, ...(fresh ? { toolCall: true } : {}), step: true, doing: "tool", ...describeTool(str(b["name"]), isRecord(b["input"]) ? b["input"] : {}, this.repoDir) };
+        const what = describeTool(str(b["name"]), isRecord(b["input"]) ? b["input"] : {}, this.repoDir);
+        if (fresh && this.open.size < 100) this.open.set(id, what.lastAction);
+        out = { ...out, ...(fresh ? { toolCall: true } : {}), step: true, doing: "tool", ...what };
       }
     }
     return Object.keys(out).length === 0 ? null : out;
@@ -319,8 +346,12 @@ class ClaudeReader {
 
   private results(message: unknown): LiveEvent | null {
     const content = isRecord(message) ? message["content"] : null;
-    if (!Array.isArray(content) || !content.some((b) => isRecord(b) && b["type"] === "tool_result")) return null;
-    return { doing: "thinking", ...(content.some((b) => isRecord(b) && b["is_error"] === true) ? { failed: true } : {}) };
+    const results = Array.isArray(content) ? content.filter((b): b is Record<string, unknown> => isRecord(b) && b["type"] === "tool_result") : [];
+    if (results.length === 0) return null;
+    const failedSteps = results.flatMap((b) => (b["is_error"] === true ? [this.open.get(str(b["tool_use_id"])) ?? ""] : [])).filter((s) => s !== "");
+    for (const b of results) this.open.delete(str(b["tool_use_id"]));
+    const still = [...this.open.values()].at(-1);
+    return { ...(still === undefined ? { doing: "thinking" } : { doing: "tool", lastAction: still }), ...(failedSteps.length > 0 ? { failedSteps } : {}) };
   }
 
   private piece(ev: Record<string, unknown>): LiveEvent | null {
@@ -531,6 +562,10 @@ export function applyLiveEvent(c: LiveCounters, ev: LiveEvent): boolean {
   if (ev.failed === true && c.steps.length > 0) {
     const last = c.steps.at(-1) as string;
     if (!last.endsWith(" (failed)")) c.steps[c.steps.length - 1] = `${last} (failed)`;
+  }
+  for (const step of ev.failedSteps ?? []) {
+    const at = c.steps.lastIndexOf(step);
+    if (at !== -1) c.steps[at] = `${step} (failed)`;
   }
   return changed;
 }

@@ -244,7 +244,7 @@ export async function probeProviders(providers: readonly ProviderId[], probe: Pr
 export function liveProbe(opts: { readonly cwd: string; readonly modelOverrides?: OsaConfig["providers"]["modelOverrides"]; readonly textCall?: TextCall; readonly timeoutMs?: number }): ProviderProbe {
   const call = opts.textCall ?? makeTextCall(opts.modelOverrides !== undefined ? { modelOverrides: opts.modelOverrides } : {});
   return async (provider) => {
-    const r = await call(provider, { prompt: "Reply with exactly the single word OK and nothing else.", cwd: opts.cwd, timeoutMs: opts.timeoutMs ?? 60_000, tier: "high-volume-low-effort", webSearch: false, modelOverride: opts.modelOverrides?.[provider] ?? null }, "provider-probe");
+    const r = await call(provider, { prompt: "Reply with exactly the single word OK and nothing else.", cwd: opts.cwd, timeoutMs: opts.timeoutMs ?? 60_000, tier: "high-volume-low-effort", webSearch: false, modelOverride: opts.modelOverrides?.[provider] ?? null, about: provider }, "provider-probe");
     return r.outcome.ok ? null : (r.outcome.failure?.message ?? "no answer");
   };
 }

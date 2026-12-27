@@ -43,7 +43,7 @@ A step stood in the chat 0.5 to 1.2 seconds after the program printed it.
 
 **What is left.**
 - Not tried with any real AI program (no paid calls) and not seen in T3 Code's own window. The first real build should confirm the live form of Claude Code. The OpenCode fields come from knowledge of its public source, not from a run.
-- When KStack chooses the AI programs itself, its short trial calls before the plan have no entry yet. The same holds for the trial of a model named in the chat.
+- The trial call of a model named in the chat has no entry yet. (Those KStack makes when it chooses the AI programs itself have one since the review: "Trying out codex-cli".)
 - `harnessify run` in a terminal prints nothing new; use `harnessify watch` beside it. The pre-mortem's own test run and tests on GitHub show no count.
 - `test-runner.ts` and `failed-tests.ts` were not touched; the count listens from outside (`src/osa/live-suite.ts`).
 

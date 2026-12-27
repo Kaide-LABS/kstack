@@ -153,6 +153,11 @@
       "seconds": 0.74,
       "reason": "measured"
     },
+    "src/acp/progress.test.ts": {
+      "tier": "fast",
+      "seconds": 1.5,
+      "reason": "measured"
+    },
     "src/acp/quote.test.ts": {
       "tier": "fast",
       "seconds": 0.2,
