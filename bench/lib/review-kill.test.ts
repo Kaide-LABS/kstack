@@ -120,3 +120,16 @@ test("a person's commit, edit, new file or other branch after the review: it sto
   assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
   assert.deepEqual(session.turnCalls(), []);
 });
+
+test("stopped in an orderly way while the ended review was only being closed: the review still counts, and the next run closes it", LONG, async () => {
+  const place = await killedAt(PREMORTEM);
+  const stop = new AbortController();
+  const cancelled = new BuildSession({ ...(await killedBuildSpec(false)), eventsFile: true, onEvent: (e) => (e === "review_carried_on" ? stop.abort() : undefined) }, place);
+  await cancelled.prepare();
+  await cancelled.invoke(stop.signal);
+  assert.equal(stop.signal.aborted, true);
+  assert.equal((await cancelled.outcome()).ok, false);
+  const { outcome, session } = await carryOn(place);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome.problems));
+  assert.deepEqual(session.turnCalls(), []);
+});
