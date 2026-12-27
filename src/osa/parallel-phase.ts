@@ -41,12 +41,14 @@ import { noProgressEventData, noProgressNote } from "../dispatch/no-progress.ts"
 import { runCombinedReview } from "../dispatch/parts-review.ts";
 import type { RunDispatchDeps, RunResult, TurnAttemptSummary } from "../dispatch/run-loop.ts";
 import { readTurnLedger, writeDurably } from "../dispatch/turn-ledger.ts";
+import type { TurnResumeStart } from "../dispatch/turn-resume.ts";
 import { readWorktreeRegistry, type WorktreeEntry } from "../dispatch/worktree-registry.ts";
 import { currentRunCancelled, currentRunSignal, runProcess } from "../util/exec.ts";
 import { combinePath, combineReviewPath, partCopyDir, repoRelToAbs } from "../util/paths.ts";
 import { isAncestor, projectNames, revParse } from "../verify/git.ts";
 import { gateWithWaitedTests, switchedOffNote, waitedTests } from "../dispatch/repair-tests.ts";
 import { restartFromJoin, type RepairRestart } from "./repair-restart.ts";
+import { carryOnReview, type ReviewCarryOn } from "./review-carry-on.ts";
 import { step14DirRel, type CombineBase } from "./step14.ts";
 import { clearUnstartedParts, UnclearedPartError } from "./unstarted-parts.ts";
 
@@ -239,13 +241,19 @@ async function readReviewAttempts(repoDir: string, osaRunId: string, phase: numb
   }
 }
 
+/** Whether the last review attempt had already ended and can be closed as it is; null when it is not known to have been under way or passed. Reads only. */
+async function endedReview(input: ParallelPhaseInput, record: HandoffRecord, last: ReviewAttempts["attempts"][number]): Promise<ReviewCarryOn | null> {
+  if (last.state !== "passed" && last.state !== "started") return null;
+  return carryOnReview({ repoDir: input.repoDir, osaRunId: input.osaRunId, runConfig: input.runConfig, record, attemptRunId: last.run_id });
+}
+
 /** A started review attempt, or a refusal with the run id of the attempt that decided it (the record's own when there is none). */
-type ReviewStart = { readonly runId: string; readonly runIds: readonly string[]; readonly restarted?: Extract<RepairRestart, { kind: "restarted" }> } | { readonly refused: string; readonly runId: string };
+type ReviewStart = { readonly runId: string; readonly runIds: readonly string[]; /** The attempt's review had already ended: it is only closed. */ readonly ended?: TurnResumeStart; readonly restarted?: Extract<RepairRestart, { kind: "restarted" }> } | { readonly refused: string; readonly runId: string };
 
 /**
  * Starts the next combined-review attempt of the phase, or refuses. The first attempt keeps the combine record's run id. A later attempt gets a fresh
- * one, so its ledger never collides with an earlier attempt's entries. Refused, with nothing run, when an attempt already passed (the phase was not
- * recorded as done: the person decides), or when an attempt committed (main is no longer the merge: no second review over a changed branch), unless the only
+ * one, so its ledger never collides with an earlier attempt's entries. An attempt whose review had already ended is carried on to its end when nothing changed
+ * since (`carryOnReview`). Refused, with nothing run, when that attempt had passed and it cannot be proven (the person decides), or when an attempt committed (main is no longer the merge: no second review over a changed branch), unless the only
  * commits are those of its cut-off repair turn, which are then set aside (`restartFromJoin`).
  */
 async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffRecord): Promise<ReviewStart> {
@@ -254,9 +262,15 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
   if (typeof file === "string") return { refused: `${file} Nothing was run.`, runId: record.run_id };
   const last = file.attempts.at(-1);
   const reported = last?.run_id ?? record.run_id;
+  const ended = last === undefined ? null : await endedReview(input, record, last);
+  if (ended?.kind === "carried") {
+    await input.events.emit("review_carried_on", { phase, passed: last?.state === "passed" });
+    return { runId: reported, runIds: file.attempts.map((a) => a.run_id), ended: ended.resume };
+  }
   if (last?.state === "passed") {
+    const why = ended?.kind === "refused" ? ended.why : "the records of its turns are not complete";
     return {
-      refused: `The combined review of phase ${String(phase)} passed in an earlier attempt, but the run stopped before the phase was recorded as done. KStack does not run a second review on its own, so nothing was run. The merge ${record.repo.head_after} is kept; check it with git show and decide whether it stands.`,
+      refused: `The combined review of phase ${String(phase)} passed in an earlier attempt, but the run stopped before the phase was recorded as done, and KStack cannot show that nothing changed since: ${why}. KStack does not run a second review on its own, so nothing was run. The merge ${record.repo.head_after} is kept; check it with git show and decide whether it stands.`,
       runId: reported,
     };
   }
@@ -275,7 +289,7 @@ async function startReviewAttempt(input: ParallelPhaseInput, record: HandoffReco
     if (back.kind === "restarted") {
       restarted = back;
       head = record.repo.head_after;
-      await input.events.emit("review_restarted_from_join", { phase, join: head, branch: back.branch, commits: back.commits });
+      await input.events.emit("review_restarted_from_join", { phase, join: head, branch: back.branch, commits: back.commits, cut_off: back.cutOff });
     } else {
       return {
         refused: `An earlier combined-review attempt of phase ${String(phase)} committed: main is at ${head}, not the merge ${record.repo.head_after}.${back.kind === "refused" ? ` KStack did not go back to the merge, because ${back.why}.` : ""} KStack does not run a second review over a changed main branch, so nothing was run. Check the commits with git log, then decide what stands.`,
@@ -355,6 +369,11 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
   }
   const baseSha = found.sha;
 
+  // A phase whose joint review had already ended is only closed: no reviewer of a part is started for work that is joined and reviewed.
+  const attempts = stored === null ? null : await readReviewAttempts(input.repoDir, input.osaRunId, phase);
+  const last = attempts === null || typeof attempts === "string" ? undefined : attempts.attempts.at(-1);
+  const closing = stored !== null && last !== undefined && (await endedReview(input, stored, last))?.kind === "carried";
+
   await input.events.emit("parts_started", { phase, parts: names });
   const signal = currentRunSignal();
   const built: PartsRunResult = await (deps.runPartsFn ?? runParts)(
@@ -368,8 +387,8 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
       parts: ids,
       ...(input.installCommand !== undefined ? { installCommand: input.installCommand } : {}),
       ...(input.secondPass !== undefined ? { secondPass: input.secondPass } : {}),
-      ...(input.overlapReview === true ? { overlapReview: true } : {}),
-      ...(input.partReviewers === true ? { partReviewers: true } : {}),
+      ...(input.overlapReview === true && !closing ? { overlapReview: true } : {}),
+      ...(input.partReviewers === true && !closing ? { partReviewers: true } : {}),
       ...(input.concurrentWorktrees !== false ? { concurrentWorktrees: true } : {}),
       ...(input.sharedInstall !== false ? { sharedInstall: true } : {}),
       ...(input.partSpecFocus === true ? { partSpecFocus: true } : {}),
@@ -447,7 +466,9 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     }
     if (attempt.restarted !== undefined) earlierWarnings.push(...attempt.restarted.told);
     const earlyNote = joinedNotes(combinedReviewNoteFor(built.earlyReviews ?? []), offNote);
-    const perPart = built.partReviews !== undefined ? partReviewersReviewFor(built.partReviews, ids) : null;
+    const { ended } = attempt;
+    if (ended !== undefined) earlierWarnings.push(`Phase ${String(phase)}: the joint review had already ended when the build stopped, and nothing changed since, so it was not repeated.`);
+    const perPart = ended === undefined && built.partReviews !== undefined ? partReviewersReviewFor(built.partReviews, ids) : null;
     let seamCheck = perPart?.seamCheck;
     // `build.parallel.tailOverlap`: the suite is left for the narrowed turn's side, only when it would really run (an approved test command is pinned).
     // Tests that wait for the joining may well be red at first: then the suite runs first, so that the repair and the review of it stay in this run.
@@ -550,21 +571,22 @@ export async function runParallelPhase(input: ParallelPhaseInput, deps: Parallel
     try {
       review = await (deps.runCombinedReviewFn ?? runCombinedReview)(
         { config: { ...input.runConfig, run_id: attempt.runId }, osaRunId: input.osaRunId, baseSha, mergeSha: record.repo.head_after, extraWriterProviders, attemptRunIds: attempt.runIds },
-        { suiteGate: reviewGate, dispatchDeps: reviewDeps },
+        { suiteGate: reviewGate, dispatchDeps: ended !== undefined ? { ...reviewDeps, turnResume: ended } : reviewDeps },
       );
     } catch (error) {
       // A build outcome is a result, never a throw: the attempt is marked failed, the merge and every part are kept, and the build halts.
       const why = error instanceof Error ? error.message : String(error);
       let settleNote = "";
       try {
-        await settleReviewAttempt(input, attempt.runId, "failed");
+        if (ended === undefined || !currentRunCancelled()) await settleReviewAttempt(input, attempt.runId, "failed");
       } catch (settleError) {
         settleNote = ` The attempt could not be marked failed: ${settleError instanceof Error ? settleError.message : String(settleError)}`;
       }
       return stop(`The combined review of phase ${String(phase)} stopped with an error (${why}), so the build stopped with the merge and every part kept.${settleNote}`, haltCode(ExitCode.RUN_HALTED), partTurns, [...partWarnings, ...earlierWarnings]);
     }
     const reviewEndedAt = Date.now();
-    await settleReviewAttempt(input, attempt.runId, review.ok ? "passed" : "failed");
+    // Cancelled while an ended review was only being closed: it is still the same review, and the next carry-on closes it.
+    if (ended === undefined || review.ok || !currentRunCancelled()) await settleReviewAttempt(input, attempt.runId, review.ok ? "passed" : "failed");
     if (!review.ok && review.noProgress !== undefined && tries === 0 && !currentRunCancelled()) {
       earlierStop = review.reason ?? "The combined review did not pass.";
       retryNote = noProgressNote(review.noProgress);

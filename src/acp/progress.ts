@@ -270,7 +270,14 @@ export class RunFollower {
           this.saidOneAfterTheOther.add(why);
         }
         return;
+      case "review_carried_on":
+        await say(`Phase ${phase}: the joint review had already ended when the build stopped, and nothing changed since. It is not done again; the build goes on from there.`);
+        return;
       case "review_restarted_from_join":
+        if (d["cut_off"] === "review") {
+          await say(`Phase ${phase}: the build had stopped while the joined work was being reviewed. KStack went back to the joined work and does the test run and the review again. What the earlier attempt had changed is kept on the branch \`${inline(String(d["branch"]))}\`.`);
+          return;
+        }
         await say(`Phase ${phase}: the build had stopped after the repair of the joined work had begun. KStack went back to the joined work and does the test run, the repair and the review again. The earlier repair is kept on the branch \`${inline(String(d["branch"]))}\`.`);
         return;
       case "part_waits_for_provider":

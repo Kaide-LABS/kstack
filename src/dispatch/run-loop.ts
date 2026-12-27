@@ -1160,7 +1160,9 @@ async function dispatch(config: RunConfig, deps?: RunDispatchDeps): Promise<RunR
       );
     }
     // A combined review cut off after its fix turn cannot be resumed: the fix's slot and turn counts would mix with the reviewer's (see planTurnResumeFromRunEntries).
-    if (await fixTurnRan(config)) {
+    // One whose turns had all ended is only closed: no turn is left to count.
+    const closing = deps?.turnResume?.unfinished === null && deps.turnResume.repair !== undefined;
+    if (!closing && (await fixTurnRan(config))) {
       return {
         ok: false,
         exitCode: ExitCode.RUN_HALTED,
@@ -1621,12 +1623,20 @@ async function runTurnLoop(
     attemptCounter = turnResume.nextTurnIndex;
     // A combined review's diff starts at its combine record's base, never at the ledger's first entry (which is the merge for a reviewer-only run).
     if (combineSeed === null) firstTurnHeadBefore = turnResume.firstSlotHeadBefore;
+    if (combineSeed !== null && turnResume.repair !== undefined) {
+      const { record, turnIndex } = turnResume.repair;
+      if ((await verifyContinuation(config.repo_dir, prevRecord as HandoffRecord, record)).verdict !== "CONTINUED") {
+        throw new InternalError(`The repair turn ${String(turnIndex)} of combined phase ${String(config.phase)} does not continue its combine record, so the resume was refused. Nothing was run.`, { turnIndex, phase: config.phase });
+      }
+      turns.push({ turnIndex, archetype: "executor", provider: record.provider, status: record.status, continuityVerdict: "CONTINUED", retried: false });
+      prevRecord = record;
+    }
     for (const done of turnResume.completed) {
       const doneSlot = plan[done.slotIndex];
       if (doneSlot === undefined) {
         throw new InternalError(`The turn-level resume plan names slot ${String(done.slotIndex)}, which this phase's plan does not have.`, { slotIndex: done.slotIndex });
       }
-      // A finished turn read from disk must still continue the combine record: nothing else checks it on a combined review's resume.
+      // A finished turn read from disk must still continue the combine record (or its repair): nothing else checks it on a combined review's resume.
       if (combineSeed !== null && (await verifyContinuation(config.repo_dir, prevRecord as HandoffRecord, done.record)).verdict !== "CONTINUED") {
         throw new InternalError(
           `The finished turn ${String(done.turnIndex)} of combined phase ${String(config.phase)} does not continue its combine record, so the resume was refused. Nothing was run.`,

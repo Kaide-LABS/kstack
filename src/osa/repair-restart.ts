@@ -1,10 +1,11 @@
-// Carrying on when the repair turn after joining was cut off with commits of its own on the join (docs/osa/TWO_BUILDERS_PLAN.md, section 4). Its commits are
-// kept on a side branch, the project goes back to the join, and the caller repeats the test run, the repair and the review. That costs at most one repeated
-// turn and needs no new record.
+// Carrying on when the repair turn after joining, or the reviewer after it, was cut off with commits of its own on the join (docs/osa/TWO_BUILDERS_PLAN.md,
+// section 4). Its commits are kept on a side branch, the project goes back to the join, and the caller repeats the test run, the repair and the review. That
+// costs at most the repeated turns and needs no new record. A reviewer that was killed after a commit goes back too: nothing says whether it had finished, so
+// its commits count for nothing, and only a new review can say that the work is sound.
 //
-// Only the repair turn's own commits are taken off. They must be shown to be that: the last review attempt has a repair turn in the build-turn ledger, every
-// commit after the join was made by KStack or by an AI tool it started (git's own log of the branch, `foreignCommits`), and none was made once the reviewer
-// had started. The project must be on the branch that was joined, and a finished turn must have left nothing uncommitted. Anything else is left exactly where
+// Only commits of the review attempt are taken off. They must be shown to be that: the last attempt has a repair turn or a killed reviewer in the build-turn
+// ledger, and every commit after the join was made by KStack or by an AI tool it started (git's own log of the branch, `foreignCommits`). A reviewer that
+// KStack saw end leaves commits that a person judges. The project must be on the branch that was joined, and a finished turn must have left nothing uncommitted. Anything else is left exactly where
 // it is, with the reason. What the cut-off turn itself left uncommitted is kept by `resetHard`, which says how to bring it back. A file that was changed after
 // the build had stopped is not the turn's: a person has it open, so nothing is moved.
 
@@ -27,7 +28,7 @@ export type RepairRestart =
   /** There was no repair turn to go back over: the caller stops as it did before. */
   | { readonly kind: "no_repair" }
   | { readonly kind: "refused"; readonly why: string }
-  | { readonly kind: "restarted"; readonly branch: string; readonly commits: number; readonly told: readonly string[] };
+  | { readonly kind: "restarted"; readonly branch: string; readonly commits: number; /** The turn that was cut off. */ readonly cutOff: "repair" | "review"; readonly told: readonly string[] };
 
 export interface RepairRestartInput {
   readonly repoDir: string;
@@ -88,7 +89,9 @@ async function goBack(input: RepairRestartInput): Promise<RepairRestart> {
   } catch {
     return { kind: "no_repair" };
   }
-  if (!turns.some((e) => e.purpose === "fix")) return { kind: "no_repair" };
+  const review = turns.find((e) => e.archetype === "reviewer");
+  const killedReview = turns.at(-1)?.archetype === "reviewer" && turns.at(-1)?.state === "started";
+  if (!killedReview && !turns.some((e) => e.purpose === "fix")) return { kind: "no_repair" };
 
   const head = await revParse(repoDir, "HEAD");
   const branch = await branchOn(repoDir);
@@ -97,8 +100,7 @@ async function goBack(input: RepairRestartInput): Promise<RepairRestart> {
   if (!(await isAncestor(repoDir, join, head))) return refuse(`${branch ?? "HEAD"} no longer contains the join`);
   const foreign = await foreignCommits(repoDir, join);
   if (foreign.length > 0) return refuse(`${String(foreign.length)} commit(s) on it were not made by this build: ${await listed(repoDir, foreign)}`);
-  const review = turns.find((e) => e.archetype === "reviewer");
-  if (review !== undefined && review.head_before !== head) return refuse("the reviewer had already committed on it, after the repair");
+  if (!killedReview && review !== undefined && review.head_before !== head) return refuse("the reviewer had already committed on it, after the repair");
   // A turn that had ended left its work committed, so what lies uncommitted then is not its own. What KStack writes about the run itself does not count.
   const cutOff = turns.at(-1)?.state !== "completed";
   const loose = (await uncommittedPaths(repoDir, [OSA_DIR_NAME])).map((p) => p.path).filter((p) => !p.startsWith(`runs/${osaRunId}/`));
@@ -113,8 +115,8 @@ async function goBack(input: RepairRestartInput): Promise<RepairRestart> {
   if (side === null) return refuse("its commits could not be kept on a branch of their own");
   const kept = await resetHard(repoDir, join, { branch: joinedOn });
   const told = [
-    `Phase ${String(input.phase)}: the build stopped after the repair of the joined work had begun, so KStack went back to the joined work ${join.slice(0, 12)} and repeats the test run, the repair and the review. The ${String(commits.length)} commit(s) of the earlier repair are kept on the branch ${side}.`,
+    `Phase ${String(input.phase)}: the build stopped after the ${killedReview ? "review" : "repair"} of the joined work had begun, so KStack went back to the joined work ${join.slice(0, 12)} and repeats the test run, ${killedReview ? "any" : "the"} repair and the review. The ${String(commits.length)} commit(s) of the earlier ${killedReview ? "attempt" : "repair"} are kept on the branch ${side}.`,
   ];
   if (kept !== null && loose.length > 0) told.push(keptNote(kept));
-  return { kind: "restarted", branch: side, commits: commits.length, told };
+  return { kind: "restarted", branch: side, commits: commits.length, cutOff: killedReview ? "review" : "repair", told };
 }

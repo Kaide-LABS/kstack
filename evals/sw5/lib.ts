@@ -688,6 +688,8 @@ export interface BuildSpec {
   readonly parallelSettings?: Readonly<Record<string, unknown>>;
   /** The events also go to the run's own events.jsonl, as in a real build: a carry-on reads there which phases are finished. */
   readonly eventsFile?: boolean;
+  /** Fake mode: what the pre-mortem's AI answers, one reply per call. Absent, or used up = `{}`, which no report can be read from. */
+  readonly premortemReplies?: readonly string[];
   /** Told of every event as it happens. */
   readonly onEvent?: (event: string, data: Readonly<Record<string, unknown>>) => void;
 }
@@ -1027,6 +1029,15 @@ export class BuildSession {
     });
   }
 
+  private textCall(): TextCall {
+    const scripted = scriptedTextCall(this.spec.task, this.spec.parts);
+    const replies = [...(this.spec.premortemReplies ?? [])];
+    return (provider, req, purpose) => {
+      const reply = purpose === "premortem" ? replies.shift() : undefined;
+      return reply === undefined ? scripted(provider, req, purpose) : Promise.resolve({ provider, outcome: { ok: true as const, text: reply, failure: null }, durationMs: 1 });
+    };
+  }
+
   private deps(events: MemoryEventSink, onStepIn: () => void): OsaDeps {
     const gateIo: GateIO = {
       show: () => undefined,
@@ -1042,7 +1053,7 @@ export class BuildSession {
       interactive: true,
       runId: this.runId,
       config: this.config(),
-      textCall: scriptedTextCall(this.spec.task, this.spec.parts),
+      textCall: this.textCall(),
       research: { http: { fetchFn: offlineFetch, sleepFn: () => Promise.resolve() }, arxivLimiter: new MinIntervalLimiter(0), env: {} },
       trimmer: { trimmer: new NoopTrimmer("SW5 harness: no trimming"), note: null },
       gateIo,

@@ -33,6 +33,11 @@
       "seconds": 5.04,
       "reason": "measured"
     },
+    "bench/lib/review-kill.test.ts": {
+      "tier": "slow",
+      "seconds": 45,
+      "reason": "measured"
+    },
     "bench/lib/swarm-still-used.test.ts": {
       "tier": "fast",
       "seconds": 2.54,

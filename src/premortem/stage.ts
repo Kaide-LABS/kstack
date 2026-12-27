@@ -14,10 +14,10 @@ import type { PhaseHookContext, PhaseHookOutcome } from "../dispatch/driver-loop
 import type { Scheduler } from "../dispatch/scheduler.ts";
 import { codexRunWarnings } from "../dispatch/provider-isolation.ts";
 import { nextPhaseSpecPath } from "../dispatch/artifacts.ts";
-import { commitPaths, unstagePaths } from "../verify/git.ts";
+import { commitPaths, findCommitByMessage, unstagePaths } from "../verify/git.ts";
 import { repoRelToAbs } from "../util/paths.ts";
 import type { Finding, PremortemVerdict, PriorFindings, SuiteOutcome } from "./premortem.ts";
-import { FINDING_WORDS, buildFixPhaseSpec, premortemContextBlock, runPremortem, suitePassesAtHead, withholdIfSecret, writePremortemReport } from "./premortem.ts";
+import { FINDING_WORDS, buildFixPhaseSpec, fixPhaseMessage, premortemContextBlock, readOpenFindings, runPremortem, suitePassesAtHead, withholdIfSecret, writePremortemReport } from "./premortem.ts";
 
 export type PremortemProviderChoice = { readonly ok: true; readonly provider: ProviderId } | { readonly ok: false; readonly warning: string };
 
@@ -113,7 +113,7 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
     await rm(markerAbs, { force: true });
     const paths = marker !== null ? [specPath, i.buildCompletePath] : [specPath];
     try {
-      await commitPaths(i.repoDir, `chore: pre-mortem fix phase ${String(fixPhase)} for OSA run ${i.runId}`, paths);
+      await commitPaths(i.repoDir, fixPhaseMessage(i.runId, fixPhase), paths);
     } catch (err) {
       // No fix stage was committed, so the build must not look finished: unstage what this call staged, then put back the marker and the spec as they were.
       await unstagePaths(i.repoDir, paths).catch(() => undefined);
@@ -154,7 +154,23 @@ export function createPremortemStage(i: PremortemStageInput): PremortemStage {
     };
   };
 
+  /** The build was stopped after this check had ended and had added its fix phase: its report says what it found, and nothing is asked or added again. */
+  const fixPhaseAlreadyAdded = async (ctx: PhaseHookContext): Promise<PremortemPhaseResult | null> => {
+    if (!ctx.isFinalPhase || (await findCommitByMessage(i.repoDir, fixPhaseMessage(i.runId, ctx.phase + 1))) === null) return null;
+    const report = await readOpenFindings(i.repoDir, i.runId, ctx.phase);
+    if (!report.ok) return null;
+    open = report.open;
+    repaired = new Set(report.repaired ?? []);
+    noted = report.noted ?? [];
+    accepted = report.accepted ?? [];
+    fixPhasesUsed++;
+    warnings.push(`The pre-mortem had found ${String(open.length)} proven problem(s) after the last stage before the build stopped, so KStack goes on with the fix stage ${String(ctx.phase + 1)} it had added.`);
+    return { contextBlock: premortemContextBlock(open), outcome: { extraPhases: 1 }, verdict: null };
+  };
+
   const check = async (ctx: PhaseHookContext): Promise<PremortemPhaseResult> => {
+    const added = await fixPhaseAlreadyAdded(ctx);
+    if (added !== null) return added;
     if (i.scheduler?.capReached() === true) {
       warnings.push(`The pre-mortem of stage ${String(ctx.phase)} was not run: the run's token cap (providers.maxRunTokens) was already reached. The build goes on without it.`);
       await i.events.emit("premortem_skipped", { phase: ctx.phase, reason: "token_cap" });

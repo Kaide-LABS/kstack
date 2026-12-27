@@ -104,6 +104,7 @@ export const OSA_EVENT_NAMES = [
   "combined_review_retried",
   "repair_changed_tests",
   "review_restarted_from_join",
+  "review_carried_on",
   "part_review_started",
   "part_review_done",
   "part_review_invalidated",

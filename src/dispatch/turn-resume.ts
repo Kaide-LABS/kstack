@@ -49,6 +49,8 @@ export interface TurnResumeStart {
   readonly phaseRunId: string;
   /** Finished slots in plan order, each with its reconciled hand-over record (reused as `prevRecord`) and the attempt index it ran under. */
   readonly completed: readonly { readonly slotIndex: number; readonly turnIndex: number; readonly record: HandoffRecord }[];
+  /** A joint review only: its finished repair turn, which has no slot of its own and lies between the joining and the first of `completed`. */
+  readonly repair?: { readonly turnIndex: number; readonly record: HandoffRecord };
   /** `null` when every slot finished (OSA stopped after the last turn, before step 14): nothing is dispatched for this phase. */
   readonly unfinished: UnfinishedTurn | null;
   /** Greater than every `turn_index` already used by this phase run (ledger entries and hand-over file names). */

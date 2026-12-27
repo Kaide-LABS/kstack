@@ -552,6 +552,11 @@ export function premortemDirRel(runId: string): string {
   return `runs/${runId}/premortem`;
 }
 
+/** The message of the commit with which the pre-mortem adds fix phase `phase`. */
+export function fixPhaseMessage(runId: string, phase: number): string {
+  return `chore: pre-mortem fix phase ${String(phase)} for OSA run ${runId}`;
+}
+
 export async function writePremortemReport(repoDir: string, runId: string, v: PremortemVerdict): Promise<string> {
   const dir = premortemDirRel(runId);
   await mkdir(repoRelToAbs(repoDir, dir), { recursive: true });

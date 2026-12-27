@@ -152,7 +152,7 @@ async function bringBackLines(off: readonly TakeOff[], lines: readonly string[])
 
 /** The step that works when a plain `continue` would be refused again, or null when nothing of the kind stands in the way. */
 export async function wayOutOf(repoDir: string, runId: string, why: string): Promise<string | null> {
-  if (/combined review of phase \d+ passed in an earlier attempt/.test(why)) return "The work of this phase is built, tested and reviewed, and it is in the project; only its summary is missing. `continue` cannot go on from here. For anything more, start your message with `new:`.";
+  if (/combined review of phase \d+ passed in an earlier attempt/.test(why)) return "The work of this phase is built, tested and reviewed, and it is in the project; only its last steps are missing. KStack goes on by itself when nothing changed since the review. Put back what is named above, then write `continue`. For anything else, start your message with `new:`.";
   const git = `git -C ${shellWord(repoDir)} stash`;
   const shell = WHICH_SHELL([repoDir]);
   if (/The main repository has [^\n]*? outside \.osa\. Nothing was merged/.test(why)) {

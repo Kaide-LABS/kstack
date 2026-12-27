@@ -13,7 +13,7 @@ import type { HandoffRecord } from "../domain/relay.ts";
 import { readHandoffRecord } from "../domain/relay.ts";
 import type { NoProgressStop, ProviderId, RunConfig } from "../domain/run.ts";
 import { combinePath } from "../util/paths.ts";
-import { revParse } from "../verify/git.ts";
+import { isAncestor, revParse } from "../verify/git.ts";
 import { sealCombineSeed, type VerifiedCombineRecord } from "./combine-record.ts";
 import { runDispatch, type RunDispatchDeps, type RunResult } from "./run-loop.ts";
 import type { PhaseSuiteGate, SuiteVerdict } from "./suite-gate-types.ts";
@@ -87,7 +87,10 @@ export async function runCombinedReview(input: CombinedReviewInput, deps: Combin
   } catch (err) {
     return refused(`The main repository's HEAD could not be read: ${err instanceof Error ? err.message : String(err)}. Nothing was run.`);
   }
-  if (head !== mergeSha) return refused(`The main repository is at ${head}, not the merge commit ${mergeSha}. Nothing was run.`);
+  // A review that already ended is only closed here, so the project is where that review left it or past it, not at the merge.
+  const ended = deps.dispatchDeps?.turnResume?.unfinished === null ? deps.dispatchDeps.turnResume.completed.at(-1)?.record.repo.head_after : undefined;
+  const inPlace = ended !== undefined ? await isAncestor(config.repo_dir, ended, head) : head === mergeSha;
+  if (!inPlace) return refused(`The main repository is at ${head}, not the merge commit ${mergeSha}. Nothing was run.`);
 
   const verdicts: SuiteVerdict[] = [];
   const suiteGate: PhaseSuiteGate = {

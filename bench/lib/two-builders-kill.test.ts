@@ -88,14 +88,25 @@ for (const [point, when] of [["repair", "during the repair, after its commit"], 
   });
 }
 
-test("killed after the reviewer had committed: it stops as before, says why, and moves nothing", LONG, async () => {
+test("killed after the reviewer had committed and before its result was noted: its commits are kept on a side branch, and the joined work is reviewed again", LONG, async () => {
   const place = await killedAt("reviewed");
   const head = git(place.repo, "rev-parse", "HEAD");
   const { outcome, session } = await carryOn(place);
+  await finished(place, outcome);
+  assert.deepEqual(session.turnCalls().map((c) => [c.part, c.archetype, c.repair === true]), [[null, "executor", true], [null, "reviewer", false]]);
+  assert.deepEqual(sideBranches(place.repo).map((b) => git(place.repo, "rev-parse", b)), [head], "nothing the reviewer had done is lost");
+});
+
+test("the same with a commit of a person on top: it stops with the reason, and nothing moves, not even the completion file", LONG, async () => {
+  const place = await killedAt("reviewed");
+  await writeFile(join(place.repo, "mine.md"), "by a person\n");
+  git(place.repo, "add", "mine.md");
+  git(place.repo, "commit", "-q", "-m", "a person's commit");
+  const head = git(place.repo, "rev-parse", "HEAD");
+  const { outcome, session } = await carryOn(place);
   assert.equal(outcome.ok, false);
-  assert.match(outcome.problems.join("\n"), /did not go back to the merge, because the reviewer had already committed on it, after the repair\./);
-  // On a carry-on KStack moves the old completion marker aside in a commit of its own, on top; what lay there stays where it was.
-  assert.equal(git(place.repo, "merge-base", "HEAD", head), head);
+  assert.match(outcome.problems.join("\n"), /1 commit\(s\) on it were not made by this build: [0-9a-f]+ a person's commit/);
+  assert.equal(git(place.repo, "rev-parse", "HEAD"), head);
   assert.deepEqual(sideBranches(place.repo), []);
   assert.equal(session.turnCalls().length, 0, "nothing was run");
 });

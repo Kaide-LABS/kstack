@@ -2447,9 +2447,9 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
   // A turn-level resume already started this phase (the marker was dealt with then), and a marker its cut-off turn wrote must not be moved.
   // Nor has a marker that is there once builders of the phase had been started in parts: they are only started when there was none.
   const ownMarker =
-    deps.stoppedAnywhere === true && buildResume?.kind === "drive"
+    buildResume?.kind === "drive"
       ? turnResume !== undefined
-        ? (await blobContentAt(opts.repoDir, turnResume.cutOff?.base ?? "HEAD", "BUILD_COMPLETE.md")) === null
+        ? deps.stoppedAnywhere === true && (await blobContentAt(opts.repoDir, turnResume.cutOff?.base ?? "HEAD", "BUILD_COMPLETE.md")) === null
         : ((await readPartsIndex(opts.repoDir, runId))?.entries ?? []).some((e) => e.phase === buildResume.startingPhase)
       : false;
   if (!ownMarker && (buildResume === null || (buildResume.kind === "drive" && buildResume.lastFinishedPhase === 0 && turnResume === undefined))) {
