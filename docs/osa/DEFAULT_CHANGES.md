@@ -991,6 +991,13 @@ A green test run does not count as passed while a test of an `After joining:` li
 - **Justification**: with waiting tests a repair after joining is common, and with it a stop at that point.
 - **Opt-out**: leave `build.parallel` off (the default).
 
+### A phase whose joint review had ended is closed without a second review
+
+- **Previous behaviour**: a build that stopped after the review of two builders' joined work had passed, and before the phase was closed (the last test run, the pre-mortem, the phase's note), was not carried on: a person had to decide. A reviewer that was killed after a commit stopped the build too.
+- **New behaviour**: `src/osa/review-carry-on.ts` closes the phase (`review_carried_on`) when the repository proves that nothing changed since the review: every turn's record is there and follows the one before, the branch is the one that was joined, every commit on it is the build's own, nothing but KStack's own notes changed since, and nothing lies uncommitted. A fix phase that the pre-mortem had already added is not asked for again. A reviewer that was killed before its result was noted is not trusted: its commits go to a branch `osa/<run>/repair-p<phase>-<n>`, and test run, repair and review are repeated from the joined work. Anything else stops as before and says what is in the way.
+- **Justification**: the pre-mortem is an AI call of up to 15 minutes, so a closed laptop or a restart in it is ordinary.
+- **Opt-out**: none.
+
 ### Said before the approval in the chat
 
 - **Previous behaviour**: the message before the approval did not mention two builders.
@@ -1030,11 +1037,4 @@ While it builds, the chat says once why a phase is built one part after the othe
 - **Previous behaviour**: the chat ended with "Reply `continue`" also after a builder had failed for good. Some stops while the work of two builders was joined were called "on purpose". The wait of up to 30 seconds for a left-over lock was told in the terminal only.
 - **New behaviour**: `src/acp/past-mending.ts` knows these stops and names what helps. A merge of two builders' work that is made but not yet recorded is not one of them: `continue` takes it up again. When the builders' work is not in the project, the message says that a new build does not begin with it. "On purpose" is said only when an AI tool chose to stop. The chat says once per message why it waits for a lock. What counts as an approval is unchanged.
 - **Justification**: a reply that only runs into the same stop wastes time, and half a minute of silence looks like a fault.
-- **Opt-out**: none.
-
-### A phase whose joint review had ended is closed without a second review
-
-- **Previous behaviour**: a build that stopped after the review of two builders' joined work had passed, and before the phase was closed (the last test run, the pre-mortem, the phase's note), was not carried on: a person had to decide. A reviewer that was killed after a commit stopped the build too.
-- **New behaviour**: `src/osa/review-carry-on.ts` closes the phase (`review_carried_on`) when the repository proves that nothing changed since the review: every turn's record is there and follows the one before, the branch is the one that was joined, every commit on it is the build's own, nothing but KStack's own notes changed since, and nothing lies uncommitted. A fix phase that the pre-mortem had already added is not asked for again. A reviewer that was killed before its result was noted is not trusted: its commits go to a branch `osa/<run>/repair-p<phase>-<n>`, and test run, repair and review are repeated from the joined work. Anything else stops as before and says what is in the way.
-- **Justification**: the pre-mortem is an AI call of up to 15 minutes, so a closed laptop or a restart in it is ordinary.
 - **Opt-out**: none.
