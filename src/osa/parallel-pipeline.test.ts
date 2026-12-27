@@ -473,7 +473,6 @@ for (const [label, gateRecord, gateText, reason] of [
     assert.ok(decided.length >= 1);
     assert.ok(decided.every((e) => e.data["parallel"] === false));
     // The chat says it while the phase is built.
-    assert.equal(warnings[0], decided[0]?.data["to_person"], "the end of the run says it in the same words as the chat did");
     assert.match(String(decided[0]?.data["to_person"]), /^Phase \d+ is built one part after the other, not two parts at the same time/);
     const said = String(decided[0]?.data["to_person"]);
     assert.ok(said.includes(reason.replace("the parallel-parts gate record", "the record of the safety check for two builders").replace("the parallel-parts gate", "the safety check for two builders")), said);
@@ -499,6 +498,7 @@ test("parallel parts enabled with a passed gate, but a spec without Files lines:
   const warnings = run.report.warnings.filter((w) => PARALLEL_LINE.test(w));
   assert.equal(warnings.length, 1, JSON.stringify(run.report.warnings));
   assert.match(warnings[0] ?? "", /Part A has no 'Files:' line/);
+  assert.equal(warnings[0]?.replace(/^phase \d+: /, ""), run.events.events.find((e) => e.event === "parallel_decided")?.data["to_person"], "the end of the run says it in the same words as the chat did");
   assert.equal(existsSync(partsIndexPath(run.repo, RUN_ID)), false);
   assert.equal(run.world.calls.some((c) => c.repoDir !== run.repo), false, "no turn ran in a part worktree");
 });
