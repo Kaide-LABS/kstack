@@ -947,7 +947,8 @@ async function killTreeAndWait(child: ChildProcess, group: LedGroup, closed: Pro
 
 /**
  * {@link killTreeAndWait}, and also what left the child's process group (a server that a test starts detached): it is read from the process table while it is
- * still linked to the child. Windows ends the tree by these links anyway.
+ * still linked to the child. Windows ends the tree by these links anyway. Between the two signals each of them is looked after: one that has ended is not
+ * signalled again, because its number may be another program's by then.
  */
 async function killLinkedTree(child: ChildProcess, group: LedGroup, closed: Promise<void>): Promise<void> {
   const root = child.pid;
@@ -958,19 +959,20 @@ async function killLinkedTree(child: ChildProcess, group: LedGroup, closed: Prom
   });
   const table = await Promise.race([outsideCancelScope(listProcessTable), late]).catch(() => null);
   clearTimeout(timer);
-  const linked = table !== null && "rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : [];
-  const signalLinked = (sig: NodeJS.Signals): void => {
+  const linked = new Set(table !== null && "rows" in table ? descendantsOf(root, table.rows, 1).map((d) => d.pid) : []);
+  const signalLinked = (sig: NodeJS.Signals | 0): void => {
     for (const pid of linked) {
       try {
         process.kill(pid, sig);
       } catch {
-        // Already gone.
+        linked.delete(pid);
       }
     }
   };
   const stopped = killTreeAndWait(child, group, closed);
   signalLinked("SIGTERM");
-  await stopped;
+  const look = setInterval(() => signalLinked(0), GROUP_LOOK_MS);
+  await stopped.finally(() => clearInterval(look));
   signalLinked("SIGKILL");
 }
 

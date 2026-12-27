@@ -286,3 +286,10 @@ test("GitHub Actions could not be asked: unverified with its reason, and not a f
   assert.deepEqual(await gate.verify({ phase: 1, phaseRunId: RUN_ID, point: "before_review" }), { kind: "unverified", reason: "could_not_start", note });
   assert.deepEqual(await finalTests({ repoDir: p.dir, pin, gate, ownRunner: false, phase: 1, phaseRunId: RUN_ID }), { state: "unverified", reason: note.slice(0, -1) });
 });
+
+test("a failed after() of a group is a failure, although Node 22 counts none and ends well", () => {
+  const run = (line: string, type: string): string => `ok 1 - x\n${line}\n  ---\n  duration_ms: 1.5\n  type: 'suite'\n  location: '/p/a.test.mjs:2:1'\n  failureType: '${type}'\n  error: 'hook'\n  ...\n1..1\n# pass 1\n# fail 0\n`;
+  assert.equal(readTestOutput(run("not ok 1 - group", "hookFailed"), 0), "failed");
+  assert.equal(readTestOutput(run("not ok 1 - group # TODO later", "hookFailed"), 0), "passed");
+  assert.equal(readTestOutput(run("ok 1 - group", "hookFailed"), 0), "passed", "only a result that is not ok");
+});

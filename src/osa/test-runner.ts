@@ -18,7 +18,7 @@ import { revParse, uncommittedPaths } from "../verify/git.ts";
 import { SUITE_RESULTS, type SuiteRunResult } from "./suite-results.ts";
 import type { TestCommandPin } from "./test-command.ts";
 import { readTestRun, type MissingLibrary, type TestOutput } from "./tests-passed.ts";
-import { failedTestsIn, MAX_NAMES, nodeTestCall, parseFailedTests, passedTestsIn, readTestScript, rerunCommand, type FailedTest, type RerunPlan, type ScriptLaunch } from "./failed-tests.ts";
+import { failedTestsIn, failedTitlesIn, MAX_NAMES, nodeTestCall, parseFailedTests, passedTestsIn, readTestScript, rerunCommand, type FailedTest, type RerunPlan, type ScriptLaunch } from "./failed-tests.ts";
 import { filesOfFailedTests } from "./rerun-files.ts";
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
@@ -270,11 +270,14 @@ const inWords = (ms: number): string => {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 };
 
-/** Whether the output shows each of `tests` as passed, in as many files as it had failed in. A run in which one of them was not reached proves nothing about it. */
-function allPassed(tests: readonly FailedTest[], output: string): boolean {
-  const passed = passedTestsIn(output);
-  return tests.every((t) => (passed.get(t.title) ?? 0) >= new Set(tests.filter((o) => o.title === t.title).map((o) => o.file)).size);
+/** Whether the output shows each of `tests` as passed, as often as `first` shows it as failed. A run in which one of them was not reached proves nothing about it. */
+function allPassed(tests: readonly FailedTest[], first: string, output: string): boolean {
+  const [failed, passed] = [failedTitlesIn(first), passedTestsIn(output)];
+  return tests.every((t) => (passed.get(t.title) ?? 0) >= (failed.get(t.title) ?? 1));
 }
+
+/** Whether every test file runs in the one process: then a file can fail because of what another one did when it was loaded. */
+const inOneProcess = (options: string): boolean => /--(?:experimental-)?test-isolation[= ]none\b/.test(options);
 
 /** What npm sets for the program a script starts, for a script's own command that is started without npm. */
 async function npmScriptEnv(repoDir: string, env: Readonly<Record<string, string>>, script: ScriptLaunch): Promise<Record<string, string>> {
@@ -295,12 +298,14 @@ async function npmScriptEnv(repoDir: string, env: Readonly<Record<string, string
 }
 
 /** The command that runs only `tests` again: only the files that hold them where that is certain. */
-async function planRerun(repoDir: string, argv: readonly string[], tests: readonly FailedTest[]): Promise<RerunPlan> {
+async function planRerun(repoDir: string, argv: readonly string[], tests: readonly FailedTest[], nodeOptions: string): Promise<RerunPlan> {
   if (tests.length > MAX_NAMES) return { argv: null, note: `more than ${String(MAX_NAMES)} tests failed` };
-  const script = await readTestScript(repoDir);
+  const { text: script, around } = await readTestScript(repoDir);
   const wanted = [...new Set(tests.flatMap((t) => (t.above === null ? [t.title] : [t.title, t.above])))];
   const call = nodeTestCall(argv, script);
-  const files = call === null || wanted.length === 0 ? null : await filesOfFailedTests(repoDir, tests, call);
+  // Only npm runs what belongs around the tests, and a script that names its files cannot be narrowed through npm.
+  const loadAll = call === null || wanted.length === 0 || (around && call.script !== null && call.patterns.length > 0) || inOneProcess([...call.options, call.script?.env["NODE_OPTIONS"] ?? nodeOptions].join(" "));
+  const files = loadAll ? null : await filesOfFailedTests(repoDir, tests, call);
   return rerunCommand(argv, wanted, script, call === null || files === null ? null : { call, files });
 }
 
@@ -400,7 +405,11 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
     failedTests = parsed.names === null ? null : [...parsed.names];
     if (result === "failed" && input.kind === "phase" && input.rerunFailed !== false) {
       const failedFirst = failedTests === null ? [] : failedTestsIn(raw.stdout + raw.stderr).tests;
-      const plan = await planRerun(repoDir, pin.argv, failedFirst);
+      // Without a summary at its end the run was cut off: nobody knows what else would have failed.
+      const cutOff = failedFirst.length > 0 && (raw.exitCode === null || parsed.count === null);
+      const plan: RerunPlan = cutOff
+        ? { argv: null, note: "the first run ended before its summary", whole: true }
+        : await planRerun(repoDir, pin.argv, failedFirst, env["NODE_OPTIONS"] ?? "");
       if (plan.argv === null && plan.whole !== true) {
         rerun = { status: "skipped", note: `The failed tests were not run again: ${plan.note}.` };
       } else {
@@ -417,16 +426,20 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
           if (read !== "passed" && read !== "failed") return { result: "none", why: read === "no_tests" ? "no test ran" : "it could not be started" };
           if (whole) return { result: read };
           const output = again.stdout + again.stderr;
-          if (read === "passed") return allPassed(failedFirst, output) ? { result: "passed" } : { result: "none", why: "it did not reach every failed test" };
+          if (read === "passed") return allPassed(failedFirst, raw.stdout + raw.stderr, output) ? { result: "passed" } : { result: "none", why: "it did not reach every failed test" };
           const still = new Set(failedTestsIn(output).tests.map((t) => t.title));
+          // Without the script's earlier commands a test can fail for want of what they prepare.
+          if (plan.argv !== null && plan.script?.partly === true) return { result: "none", why: "it failed, but without the commands that the test script runs first" };
           return failedFirst.some((t) => still.has(t.title)) ? { result: "failed" } : { result: "none", why: "it ended with an error, but not in a test that had failed" };
         };
         const failedAgain = (output: string): void => {
-          const again = parseFailedTests(output);
-          const still = again.names ?? failedTests ?? [];
-          const recovered = (failedTests ?? []).filter((n) => !still.includes(n));
-          if (again.names !== null && recovered.length > 0) flakyTests = recovered;
-          if (again.names !== null) failedTests = [...again.names];
+          const { names } = parseFailedTests(output);
+          if (names === null) return;
+          // One that this run did not reach has not recovered.
+          const passed = passedTestsIn(output);
+          const recovered = (failedTests ?? []).filter((n) => !names.includes(n) && failedFirst.every((t) => t.name !== n || passed.has(t.title)));
+          if (recovered.length > 0) flakyTests = recovered;
+          failedTests = [...new Set([...names, ...(failedTests ?? []).filter((n) => !recovered.includes(n))])].slice(0, MAX_NAMES);
         };
 
         let second: Awaited<ReturnType<typeof execute>> = null;
@@ -452,7 +465,7 @@ export async function runTestSuite(input: RunTestSuiteInput): Promise<TestSuiteO
         if (answer.result === "passed") {
           result = "flaky";
           flakyTests = failedTests ?? [];
-          rerun = { status: "passed", note: whole ? `${before} The whole test suite was then run once more, and it passed.` : "Only the failed tests were run again and they passed.", ...mark };
+          rerun = { status: "passed", note: whole ? `${before} The whole test suite was then run once more, and it passed.` : "Only the failed tests were run again and they passed. A failure that needs the other tests beside it would not show this way.", ...mark };
         } else if (answer.result === "failed" && second !== null && second !== "unspawnable") {
           failedAgain(second.stdout + second.stderr);
           rerun = { status: "failed", note: whole ? `${before} The whole test suite was then run once more, and it failed again.` : "Only the failed tests were run again and they failed again.", ...mark };

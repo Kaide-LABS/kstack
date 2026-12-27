@@ -56,8 +56,11 @@ test("names are single-line and bounded", () => {
 test("SS2: node --test and npm test over a node --test script can be narrowed to the failed names; anything else cannot", () => {
   const direct = rerunCommand(["node", "--test", "--test-concurrency=4", "src/**/*.test.ts"], ["fails one", "a.b (c)"], null);
   assert.deepEqual(direct.argv, ["node", "--test", "--test-name-pattern=^fails one$", "--test-name-pattern=^a\\.b \\(c\\)$", "--test-concurrency=4", "src/**/*.test.ts"]);
-  const npm = rerunCommand(["npm", "test"], ["x"], "node --test --test-concurrency=4 \"src/**/*.test.ts\"");
+  const npm = rerunCommand(["npm", "test"], ["x"], "node --test --test-concurrency=4");
   assert.deepEqual(npm.argv, ["npm", "test", "--", "--test-name-pattern=^x$"]);
+  // Behind a file Node takes the option for one more file, and would run every test.
+  const named = rerunCommand(["npm", "test"], ["x"], "node --test --test-concurrency=4 \"src/**/*.test.ts\"");
+  assert.deepEqual([named.argv, named.argv === null && named.whole], [null, true]);
   const notNode = rerunCommand(["npm", "test"], ["x"], "jest");
   assert.equal(notNode.argv, null);
   assert.match(notNode.note ?? "", /not `node --test`/);

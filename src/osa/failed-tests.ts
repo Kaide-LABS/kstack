@@ -153,6 +153,14 @@ export function failedTestsIn(output: string): { readonly tests: readonly Failed
   return { tests: [...once.values()], files: tests.length < all.length };
 }
 
+/** How often each test title is reported as failed: tests in different parents, or made by a loop, may share one. */
+export function failedTitlesIn(output: string): ReadonlyMap<string, number> {
+  const lines = linesOf(output);
+  const out = new Map<string, number>();
+  for (const { title } of [...tapFailures(lines), ...specFailures(lines)]) out.set(title, (out.get(title) ?? 0) + 1);
+  return out;
+}
+
 /** How often each test title is reported as passed. A skipped test did not pass. */
 export function passedTestsIn(output: string): ReadonlyMap<string, number> {
   const out = new Map<string, number>();
@@ -183,13 +191,13 @@ function isNodeProgram(program: string): boolean {
   return /^(?:node|nodejs)(?:\.exe)?$/i.test(basename(program.replace(/\\/g, "/")));
 }
 
-/** The `scripts.test` text of the repository's package.json, or null. */
-export async function readTestScript(repoDir: string): Promise<string | null> {
+/** The `scripts.test` text of the repository's package.json, or null; `around`: npm runs a `pretest` or `posttest` script with it. */
+export async function readTestScript(repoDir: string): Promise<{ readonly text: string | null; readonly around: boolean }> {
   try {
-    const pkg = JSON.parse(await readFile(join(repoDir, "package.json"), "utf8")) as { scripts?: { test?: unknown } };
-    return typeof pkg.scripts?.test === "string" ? pkg.scripts.test : null;
+    const { scripts } = JSON.parse(await readFile(join(repoDir, "package.json"), "utf8")) as { scripts?: Readonly<Record<string, unknown>> };
+    return { text: typeof scripts?.["test"] === "string" ? scripts["test"] : null, around: scripts?.["pretest"] !== undefined || scripts?.["posttest"] !== undefined };
   } catch {
-    return null;
+    return { text: null, around: false };
   }
 }
 
@@ -204,6 +212,8 @@ export type RerunPlan =
 export interface ScriptLaunch {
   readonly text: string;
   readonly env: Readonly<Record<string, string>>;
+  /** The script's earlier commands (which may prepare something) are not run again. */
+  readonly partly?: true;
 }
 
 /** The `node --test` a test command comes down to, as far as it can be read for certain. */
@@ -292,6 +302,9 @@ const isNpmTest = (argv: readonly string[]): boolean => {
   return /^npm(?:\.cmd)?$/i.test(program) && ((rest.length === 1 && rest[0] === "test") || (rest.length === 2 && rest[0] === "run" && rest[1] === "test"));
 };
 
+/** Commands that change the shell for the ones after them. */
+const CHANGES_SHELL = /^(?:cd|chdir|pushd|popd|export|set|unset|source|\.|call|umask|ulimit)$/i;
+
 /** The `node --test` behind `argv`, or null when it cannot be read for certain; then only names can select, not files. */
 export function nodeTestCall(argv: readonly string[], testScript: string | null, windows = process.platform === "win32"): NodeTestCall | null {
   const [program = "", ...rest] = argv;
@@ -301,10 +314,10 @@ export function nodeTestCall(argv: readonly string[], testScript: string | null,
   }
   const parts = isNpmTest(argv) && testScript !== null ? scriptParts(testScript, windows) : null;
   const last = parts?.at(-1);
-  if (parts === null || last === undefined || parts.filter(isTestPart).length !== 1 || !isTestPart(last) || parts.some((p) => p[0] === "cd")) return null;
+  if (parts === null || last === undefined || parts.filter(isTestPart).length !== 1 || !isTestPart(last) || parts.some((p) => CHANGES_SHELL.test(p[0] ?? ""))) return null;
   const { env, rest: words } = withoutAssignments(last);
   const read = nodeTestArgs(words.slice(1));
-  return read === null ? null : { program: words[0] as string, ...read, script: { text: testScript as string, env } };
+  return read === null ? null : { program: words[0] as string, ...read, script: { text: testScript as string, env, ...(parts.length > 1 ? { partly: true } : {}) } };
 }
 
 /**
@@ -337,6 +350,9 @@ export function rerunCommand(argv: readonly string[], names: readonly string[], 
     // What npm adds goes to the last command only, and what stands after the one that failed has not run at all yet.
     const lastOnly = parts === null ? !/[|&;\n]/.test(testScript as string) : parts.filter(isTestPart).length === 1 && isTestPart(parts.at(-1) as string[]);
     if (!lastOnly) return { argv: null, note: "the npm test script does more than run these tests", whole: true };
+    // What npm adds stands after the files the script names, and Node takes it for more files: everything would run, under a limit meant for a few tests.
+    const { rest: words } = withoutAssignments(parts?.at(-1) ?? []);
+    if ((nodeTestArgs(words.slice(1))?.patterns.length ?? 0) > 0) return { argv: null, note: "the npm test script names its files itself", whole: true };
     return { argv: [program, ...rest, "--", ...flags], note: null };
   }
   return { argv: null, note: "this test command cannot select individual tests, so the failed ones were not run again" };

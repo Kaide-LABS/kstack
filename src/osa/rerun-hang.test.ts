@@ -94,10 +94,10 @@ for (const [what, script, places] of [
     });
     assert.equal(entry.result, "flaky", JSON.stringify(entry));
     assert.deepEqual(entry.flaky_tests, [TITLE]);
-    assert.deepEqual(entry.rerun, { status: "passed", note: "Only the failed tests were run again and they passed." });
+    assert.deepEqual(entry.rerun, { status: "passed", note: "Only the failed tests were run again and they passed. A failure that needs the other tests beside it would not show this way." });
     assert.equal(limits.length, 2, "no further whole run was needed");
     assert.deepEqual((await readFile(join(dir, "loads.txt"), "utf8")).trim().split(" ").sort(), ["server1", "server2", "shaky", "shaky"], "the other files were not loaded again");
-    assert.deepEqual(said, ["failed_only: One test failed; running only that one again.", "result: Only the failed tests were run again and they passed."]);
+    assert.deepEqual(said, ["failed_only: One test failed; running only that one again.", "result: Only the failed tests were run again and they passed. A failure that needs the other tests beside it would not show this way."]);
   });
 }
 
@@ -261,4 +261,65 @@ test("the chat shows that only the failed test runs again, while it does", async
   await new FileEventSink(dir, RUN_ID).emit("test_rerun", { phase: 2, step: "failed_only", to_person: "One test failed; running only that one again." });
   await follower.poll();
   assert.ok(sent.some((u) => u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" && u.content.text.trim() === "Phase 2: One test failed; running only that one again."), JSON.stringify(sent));
+});
+
+// ---- a broken project is never taken for a shaky one ----
+
+const FIRST = `import { test, describe, it, after } from "node:test";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+const first = () => { if (existsSync("seen.flag")) return false; writeFileSync("seen.flag", "x"); return true; };
+`;
+const SHAKY_ONE = `${FIRST}test("shaky", () => { if (first()) throw new Error("first time"); });\n`;
+const NODE_TEST = [process.execPath, "--test"];
+const scripts = (all: Readonly<Record<string, string>>): string => JSON.stringify({ name: "p", version: "1.0.0", scripts: all });
+const EXIT_1 = 'node -e "process.exit(1)"';
+
+const BROKEN: readonly (readonly [what: string, argv: readonly string[], files: Readonly<Record<string, string>>, failed: readonly string[]])[] = [
+  ["the same name in two parents, one shaky and one always failing (spec reporter)", [...NODE_TEST, "--test-reporter=spec"], {
+    "a.test.mjs": `${FIRST}for (const p of ["one", "two"]) test(p, async (t) => { await t.test("works", () => { if (p === "two" || first()) throw new Error("x"); }); });\n`,
+  }, ["works"]],
+  ["a posttest script that always fails", ["npm", "test"], { "package.json": scripts({ test: 'node --test "*.test.mjs"', posttest: EXIT_1 }), "a.test.mjs": SHAKY_ONE }, ["shaky"]],
+  ["all files in one process, and another file breaks this one when it is loaded", [...NODE_TEST, "--experimental-test-isolation=none"], {
+    "a.test.mjs": "globalThis.broken = true;\n", "b.test.mjs": `${FIRST}test("alone it passes", () => { if (globalThis.broken) throw new Error("x"); });\n`,
+  }, ["alone it passes"]],
+  ["an after() of a group that always fails, beside a shaky test", NODE_TEST, { "a.test.mjs": `${FIRST}describe("group", () => { after(() => { throw new Error("x"); }); it("is steady", () => {}); });\n`, "b.test.mjs": SHAKY_ONE }, ["group"]],
+  ["a shaky test beside one that the re-run does not reach", NODE_TEST, { "a.test.mjs": `${FIRST}const again = !first();\ntest("always", () => { throw new Error("x"); });\nif (!again) test("only once", () => { throw new Error("x"); });\n` }, ["always", "only once"]],
+];
+for (const [what, argv, files, failed] of BROKEN) {
+  test(`not shaky but failed: ${what}`, { timeout: 120_000 }, async (t) => {
+    const dir = await project(t, files);
+    const { entry } = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinOf(argv), kind: "phase", phase: 1, phaseRunId: null });
+    assert.equal(entry.result, "failed", JSON.stringify(entry));
+    assert.deepEqual([...(entry.failed_tests ?? [])].sort(), [...failed].sort());
+  });
+}
+
+test("a first run that was cut off before its summary: the failed test alone does not decide", { timeout: 60_000 }, async (t) => {
+  const dir = await project(t, { "a.test.mjs": "" });
+  const calls: string[][] = [];
+  const cut = { exitCode: null, signal: "SIGKILL" as const, stdout: "TAP version 13\nnot ok 1 - x\n", stderr: "", durationMs: 5, timedOut: false };
+  const { entry } = await runTestSuite({
+    repoDir: dir, osaRunId: RUN_ID, pin: pinOf(NODE_TEST), kind: "phase", phase: 1, phaseRunId: null,
+    runProcessFn: async (o) => { calls.push([...o.args]); return o.args.length > 1 ? { ...cut, exitCode: 0, signal: null, stdout: "ok 1 - x\n# pass 1\n# fail 0\n" } : cut; },
+  });
+  assert.equal(entry.result, "failed");
+  assert.deepEqual(calls, [["--test"], ["--test"]], "the whole suite, twice");
+});
+
+for (const [what, all] of [
+  ["a pretest script", { pretest: "node reset.cjs", test: 'node --test "*.test.mjs"' }],
+  ["an earlier command of the script", { test: 'node reset.cjs && node --test "*.test.mjs"' }],
+] as const) {
+  test(`a shaky test that needs ${what} before each run is still found shaky`, { timeout: 120_000 }, async (t) => {
+    const dir = await project(t, {
+      "package.json": scripts(all), "reset.cjs": 'require("node:fs").rmSync("lock", { force: true });\n',
+      "a.test.mjs": `${FIRST}test("shaky", () => { if (existsSync("lock")) throw new Error("not reset"); writeFileSync("lock", ""); if (first()) throw new Error("first time"); });\n`,
+    });
+    const { entry } = await runTestSuite({ repoDir: dir, osaRunId: RUN_ID, pin: pinOf(["npm", "test"]), kind: "phase", phase: 1, phaseRunId: null });
+    assert.equal(entry.result, "flaky", JSON.stringify(entry));
+  });
+}
+
+test("a script that changes the shell before its tests is not started without npm", () => {
+  for (const before of ["export MODE=strict", "cd app", ". ./env.sh", "set MODE=strict"]) assert.equal(nodeTestCall(["npm", "test"], `${before} && node --test "*.test.mjs"`, false), null, before);
 });

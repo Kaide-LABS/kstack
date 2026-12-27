@@ -31,6 +31,8 @@ const SUMMARIES: readonly (readonly [RegExp, (m: RegExpMatchArray) => Counts])[]
   [/^[ \t]*(?:(?:# |ℹ )(?:skipped|todo) +(\d+)|(\d+) (?:pending|skip))$/gm, (m) => [0, 0, Number(m[1] ?? m[2])]],
   // node --test counts a file that holds no test as one test, named after the file
   [/^(?:ok \d+ - |✔ ).+\.[cm]?[jt]sx?(?: \([\d.]+ms\))?$/gm, () => [-1, 0]],
+  // Node 22 ends well, and counts no failure, when the after() of a group fails; Node 24 does not
+  [/^[ \t]*not ok \d+ - (?!.* # TODO\b).*\n[ \t]*---\n(?:(?![ \t]*\.\.\.$).*\n){0,6}?[ \t]*failureType: 'hookFailed'$/gm, () => [0, 1]],
   // go (with -v, see test-runner.ts: its "ok" line for a package does not tell that every test was skipped), cargo
   [/^--- PASS: /gm, () => [1, 0]],
   [/^--- SKIP: /gm, () => [0, 0, 1]],
