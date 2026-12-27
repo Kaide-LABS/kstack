@@ -12,7 +12,7 @@
 // failure the merge is aborted and reported, and every part's worktree and branch are kept. Nothing is committed and nothing is rebuilt.
 
 import { existsSync, type Stats } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { RunCancelledError } from "../domain/errors.ts";
 import { currentRunCancelled, outsideCancelScope, runCancelScope, runProcess } from "../util/exec.ts";
@@ -142,6 +142,7 @@ interface RawEntry {
   readonly path: string;
   /** The mode after the change: 120000 for a symlink. */
   readonly dstMode: string;
+  readonly dstSha: string;
 }
 
 /** The entries of `git diff --raw -z`: a metadata field (`:old new oldsha newsha status`), then the path. Pure. */
@@ -154,7 +155,8 @@ function parseRaw(text: string): RawEntry[] {
     const path = fields[i + 1] ?? "";
     i++;
     if (path === "") continue;
-    entries.push({ path, dstMode: meta.slice(1).split(" ")[1] ?? "" });
+    const [, dstMode = "", , dstSha = ""] = meta.slice(1).split(" ");
+    entries.push({ path, dstMode, dstSha });
   }
   return entries;
 }
@@ -269,6 +271,42 @@ async function mainProblem(repoDir: string, baseSha: string): Promise<string | n
   const added = (await git(repoDir, ["merge-base", "--is-ancestor", baseSha, at])).exitCode === 0;
   const help = " Commits were made there while the parts were built. To go on: give them a branch of their own, put this branch back to the base, carry the run on, and merge that branch when the build has finished.";
   return `The main repository is at ${at}, not the base ${baseSha}.${added ? help : ""}`;
+}
+
+/**
+ * Takes back a merge that KStack began in the main repository and was killed in before it was committed, so that the parts can be merged again. Null when
+ * there is nothing to say: no merge was in progress, or it is taken back. Only a merge that is proven to be that one is touched: on the base, of nothing
+ * but the parts' tips, with every staged file exactly as a part has it and no file changed since. Then the parts hold all of it, and nothing is lost. A
+ * merge that is not proven stays as it is, and the reason is returned.
+ */
+export async function takeBackCutOffMerge(repoDir: string, baseSha: string, branches: readonly string[]): Promise<string | null> {
+  if (currentRunCancelled() || !(await mergeInProgress(repoDir))) return null;
+  const left = (why: string): string => `A merge is already in progress in the main repository, and ${why}, so nothing was merged; that merge was left as it is. Finish it or undo it with git merge --abort, then carry the build on.`;
+  const read = async (args: readonly string[]): Promise<string | null> => {
+    const r = await gitUninterruptible(repoDir, args);
+    return r.exitCode === 0 ? r.stdout : null;
+  };
+  const head = (await read(["rev-parse", "HEAD"]))?.trim();
+  if (head !== baseSha) return left("the project is not at the commit the parts were made from");
+  const tips: string[] = [];
+  for (const branch of branches) {
+    const tip = (await read(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]))?.trim();
+    if (tip === undefined) return left(`the branch ${branch} could not be read`);
+    if (tip !== baseSha) tips.push(tip);
+  }
+  const file = firstLine((await read(["rev-parse", "--git-path", "MERGE_HEAD"])) ?? "");
+  const merging = (await readFile(resolve(repoDir, file), "utf8").catch(() => "")).split(/\r?\n/).filter((l) => l !== "");
+  if (merging.length === 0 || [...merging].sort().join() !== [...tips].sort().join()) return left("it is not one of this phase's parts");
+  if ((await read(["diff", "--quiet", "--", "."])) === null) return left("files were changed since it began");
+  const RAW = ["--raw", "--no-abbrev", "--no-renames", "-z"];
+  /** What is there afterwards, by file: its mode and its content's id. */
+  const after = (raw: string): string[] => parseRaw(raw).map((e) => `${e.dstMode} ${e.dstSha} ${e.path}`);
+  const known = new Set<string>();
+  for (const tip of tips) for (const e of after((await read(["diff", ...RAW, baseSha, tip])) ?? "")) known.add(e);
+  const staged = await read(["diff", "--cached", ...RAW, "HEAD", "--", "."]);
+  if (staged === null || after(staged).some((e) => !known.has(e))) return left("it holds changes that no part made");
+  await abortMerge(repoDir);
+  return null;
 }
 
 /** What the checks learned about one part: the files it changed and the tip they were read from, and why it stopped the combine, if it did. */

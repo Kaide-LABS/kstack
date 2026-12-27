@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runCancelScope, runProcess } from "../util/exec.ts";
-import { combineParts, mergeBranches, type CombinePart } from "./parts-combine.ts";
+import { combineParts, mergeBranches, takeBackCutOffMerge, type CombinePart } from "./parts-combine.ts";
 import type { WorktreeEntry } from "./worktree-registry.ts";
 
 const GIT_TIMEOUT_MS = 120_000;
@@ -765,3 +765,49 @@ test("when the registry is given, a part whose registry base differs from the ba
     await cleanup(main.repoDir, main.rootDir);
   }
 });
+
+/** Two parts merged and not committed, as a KStack that was killed there leaves them. One part changes a file, adds one and deletes one. */
+async function cutOffMerge(): Promise<{ main: Awaited<ReturnType<typeof makeMain>>; parts: CombinePart[] }> {
+  const main = await makeMain();
+  const a = await addPart(main, "A", ["src/a.ts", "src/base.ts", "src/old.ts"], { commit: (dir) => writeFiles(dir, { "src/a.ts": "a\n", "src/base.ts": "changed\n", "src/old.ts": null }) });
+  const b = await addPart(main, "B", ["src/b.ts"], { commit: (dir) => writeFiles(dir, { "src/b.ts": "b\n" }) });
+  assert.equal((await combineParts({ repoDir: main.repoDir, baseSha: main.baseSha, parts: [a, b] })).ok, true);
+  assert.equal((await mainState(main.repoDir)).merging, true);
+  return { main, parts: [a, b] };
+}
+
+test("a merge of the parts that a kill left uncommitted is taken back, and the parts merge again", async () => {
+  const { main, parts } = await cutOffMerge();
+  try {
+    assert.equal(await takeBackCutOffMerge(main.repoDir, main.baseSha, parts.map((p) => p.branch)), null);
+    assert.deepEqual(await mainState(main.repoDir), { head: main.baseSha, status: "", merging: false });
+    assert.equal((await combineParts({ repoDir: main.repoDir, baseSha: main.baseSha, parts })).ok, true);
+  } finally {
+    await cleanup(main.repoDir, main.rootDir);
+  }
+});
+
+const TOUCHED: readonly (readonly [string, RegExp, (dir: string) => Promise<unknown>])[] = [
+  ["a person changed a file since", /files were changed since it began/, (dir) => writeFiles(dir, { "src/a.ts": "mine\n" })],
+  ["a person staged a file of their own", /changes that no part made/, stageExtra],
+  ["a person changed and staged a part's file", /changes that no part made/, async (dir) => writeFiles(dir, { "src/a.ts": "mine\n" }).then(() => git(dir, ["add", "src/a.ts"]))],
+  ["it is a merge of something else", /not one of this phase's parts/, async (dir) => {
+    await git(dir, ["merge", "--abort"]);
+    await git(dir, ["merge", "--no-ff", "--no-commit", "osa/test/part-p1-a"]);
+  }],
+];
+for (const [what, why, touch] of TOUCHED) {
+  test(`a merge in progress is left as it is, with the reason, when ${what}`, async () => {
+    const { main, parts } = await cutOffMerge();
+    try {
+      await touch(main.repoDir);
+      const before = await mainState(main.repoDir);
+      const said = await takeBackCutOffMerge(main.repoDir, main.baseSha, parts.map((p) => p.branch));
+      assert.match(said ?? "", why);
+      assert.match(said ?? "", /left as it is/);
+      assert.deepEqual(await mainState(main.repoDir), before);
+    } finally {
+      await cleanup(main.repoDir, main.rootDir);
+    }
+  });
+}

@@ -23,7 +23,7 @@ import { readHandoffRecord, type HandoffRecord } from "../domain/relay.ts";
 import type { ProviderId, RunConfig, SecondPass } from "../domain/run.ts";
 import type { EventSink } from "./events.ts";
 import type { PhaseSuiteGate } from "../dispatch/suite-gate-types.ts";
-import { abortMerge, checkParts, combineParts, mergeInProgress, type CombineDeps, type CombinePart } from "../dispatch/parts-combine.ts";
+import { abortMerge, checkParts, combineParts, mergeInProgress, takeBackCutOffMerge, type CombineDeps, type CombinePart } from "../dispatch/parts-combine.ts";
 import { repairPartRecord, missingFieldOf, type RepairPartRecordInput, type RepairPartRecordResult } from "../dispatch/part-record-repair.ts";
 import { commitCombine, copyPartRecords, neutralCommitProblem, restoreCombineSidecar, sealCombineSeed, writeCombineRecord, type CombineRecordPart } from "../dispatch/combine-record.ts";
 import type { PartDeclaration } from "../dispatch/part-split.ts";
@@ -815,6 +815,8 @@ async function combineAndRecord(input: ParallelPhaseInput, built: PartsRunResult
       if (notNeutral !== null) return { stop: notNeutral };
       mergeSha = settled;
     } else {
+      const inTheWay = await takeBackCutOffMerge(repoDir, baseSha, toCombine.map((p) => p.branch));
+      if (inTheWay !== null) return { stop: `${inTheWay} Every part is kept, and the build stopped at this phase.` };
       const combined = await combineParts({ repoDir, baseSha, parts: toCombine, registry }, deps.combineDeps);
       if (!combined.ok) return { stop: `${combined.reason} Every part is kept, and the build stopped at this phase.` };
       await deps.beforeCommit?.();
