@@ -1,6 +1,6 @@
 # Review of the live progress in the chat
 
-Reviewed: `feat/live-progress` (code `241263f7`) against `main` (`adc1f7a5`, still the newest at the end). Repairs: `1693b70c`. No paid AI call; stand-in programs only.
+Reviewed: `feat/live-progress` (code `241263f7`). Repairs: `1693b70c`. Joined at the end with the newest `main` (`3cdfc7ff`, with the re-run repair), without conflicts. The last code commit is `e05d17fe`. No paid AI call; stand-in programs only.
 
 **What I tried and saw**
 
@@ -22,7 +22,9 @@ Reviewed: `feat/live-progress` (code `241263f7`) against `main` (`adc1f7a5`, sti
 - With several steps at once, the wrong one was marked "failed", and the title said "thinking" while a command still ran.
 - After KStack was killed and the run carried on, the old turn was shown as running beside the new one.
 - The short trial calls before the plan now have an entry: "Trying out codex-cli".
-- The repeated test run is called "running tests once more", which stays true with `fix/rerun-hang`.
+- The repeated test run is called "running tests once more", which is also true when the whole suite is repeated.
+
+**A commit that is not mine.** While I worked, another session pushed `e05d17fe` to this branch: `status` and `watch` tell the truth about a stopped run that is carried on (`LIVE_PROGRESS_FINAL.md`). I read all of it, ran the full suite and the online tests on it, and found no blocker. Scripts should know that `--json` can now say `stopped` where it said `running`.
 
 **What is left**
 
@@ -30,9 +32,8 @@ Reviewed: `feat/live-progress` (code `241263f7`) against `main` (`adc1f7a5`, sti
 - A password that looks like an ordinary word, in a command or text KStack does not know, cannot be recognised. A secret an AI splits over two texts shows as two halves, one after the other.
 - The trial of a model named in the chat has no entry yet.
 - If no AI tool answers the trial calls, a small run folder with only the live file may remain.
-- An older fault, also in `main`: when KStack is killed in the short moment after a part is noted as started and before its list of turns exists (`src/dispatch/parts-run.ts`), that part cannot be carried on. The online test `killed in half a` hit it once. With that moment made longer, `main` fails with the same message. This change does not touch that code; it needs a repair of its own.
-- `fix/rerun-hang` was not merged yet. I joined it as a trial: no conflict, type check clean, 98 tests of the shared places run, 0 failed.
+- An older fault, also in `main`: when KStack is killed in the short moment after a part is noted as started and before its list of turns exists (`src/dispatch/parts-run.ts`), that part cannot be carried on. The online test `killed in half a` hit it once, on `1693b70c`; the re-run was green. With that moment made longer, `main` fails with the same message, so it is not from this change. The branch `fix/part-start` works on it.
 
-**Tests.** Full suite on Linux, in two parts, with an empty home: 4,576 tests, 4,528 passed, 0 failed, 48 skipped. Type check clean. Online tests of `1693b70c` on Linux and Windows: one test failed on Linux, `killed in half a`; the Windows parts and a re-run are not finished as this is written, so the verdict is still NO.
+**Tests.** All on `e05d17fe`. Full suite on Linux, in two parts side by side, with an empty home: 4,614 tests, 4,566 passed, 0 failed, 48 skipped. Type check clean. Online tests: green on Linux and Windows at the first attempt.
 
-MERGE VERDICT: NO
+MERGE VERDICT: YES
