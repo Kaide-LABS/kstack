@@ -20,7 +20,7 @@
 // worktree is removed. Nothing here removes a worktree.
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -29,6 +29,7 @@ import { HandoffRecord, readHandoffRecord, writeHandoffRecord, type FileRef } fr
 import { runProcess } from "../util/exec.ts";
 import { sha256Bytes, sha256File } from "../util/hash.ts";
 import { combineHashPath, combinePath, handoffPath, partCopyDir } from "../util/paths.ts";
+import { writeDurably } from "../util/durable-write.ts";
 import { assertNeutralCommits } from "../verify/commits.ts";
 import { commitsBetween, currentBranch, isAncestor, isOsaPath, projectIndex, projectNames } from "../verify/git.ts";
 import { gitUninterruptible } from "./parts-combine.ts";
@@ -622,7 +623,7 @@ export async function writeCombineRecord(input: WriteCombineRecordInput): Promis
     return refuse(`${path} already exists, so it was not overwritten and no combine record was written.`);
   }
   await writeHandoffRecord(path, parsed.data);
-  await writeFile(sidecar, `${await sha256File(path)}\n`, { flag: "wx" });
+  await writeDurably(sidecar, `${await sha256File(path)}\n`);
   return { ok: true, path, record: parsed.data, warnings };
 }
 
@@ -695,7 +696,7 @@ export async function restoreCombineSidecar(input: CombineVerifyInput): Promise<
     return refuse(`The combine record ${path} has no sidecar and does not verify against git, so it is not trusted and no sidecar was written. ${check.problems.join(" ")}`);
   }
   try {
-    await writeFile(sidecar, `${await sha256File(path)}\n`, { flag: "wx" });
+    await writeDurably(sidecar, `${await sha256File(path)}\n`);
   } catch (err) {
     return refuse(`The sidecar ${sidecar} could not be written: ${errorLine(err)}.`);
   }
@@ -738,8 +739,7 @@ export async function copyPartRecords(input: CopyPartRecordsInput): Promise<Copy
         }
         continue;
       }
-      await mkdir(to, { recursive: true });
-      await writeFile(target, bytes, { flag: "wx" });
+      await writeDurably(target, bytes);
       copied.push(target);
     }
   }

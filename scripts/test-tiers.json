@@ -1868,6 +1868,11 @@
       "seconds": 0.42,
       "reason": "measured"
     },
+    "src/util/durable-write.test.ts": {
+      "tier": "fast",
+      "seconds": 0.3,
+      "reason": "measured"
+    },
     "src/util/entry.test.ts": {
       "tier": "fast",
       "seconds": 0.17,

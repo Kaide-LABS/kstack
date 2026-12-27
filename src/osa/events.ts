@@ -3,8 +3,7 @@
 // `.osa/runs/<run-id>/events.jsonl`. Append-only; a logging failure never fails the run (it is
 // reported through the sink's `lastError`), exactly like the chat log's contract.
 
-import { appendFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { appendLine } from "../util/durable-write.ts";
 import { osaDir } from "../util/paths.ts";
 import { redactJson } from "../util/redact.ts";
 
@@ -178,8 +177,7 @@ export class FileEventSink implements EventSink {
     // Secret-shaped text in an event (an error message, a reason, a claim) is redacted before it is written; the keys and the shape are kept.
     const line: OsaEvent = { schema_version: 1, at: new Date().toISOString(), run_id: this.runId, event, data: redactJson(data) };
     try {
-      await mkdir(dirname(this.path), { recursive: true });
-      await appendFile(this.path, JSON.stringify(line) + "\n", "utf8");
+      await appendLine(this.path, JSON.stringify(line));
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
     }

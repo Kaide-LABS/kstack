@@ -6,8 +6,8 @@
 // message, which anyone can write. It reads this list instead, which only OSA's own commit function appends to. Recording is best effort: a commit
 // that could not be recorded is simply not recognised later, which makes a resume ask a person rather than count it.
 
-import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { appendLine } from "../util/durable-write.ts";
 import { osaDir } from "../util/paths.ts";
 
 /** Where the list lives for `repoDir`. */
@@ -18,9 +18,7 @@ export function ownCommitsPath(repoDir: string): string {
 /** Appends `oid` to the list. Never throws. */
 export async function recordOwnCommit(repoDir: string, oid: string): Promise<void> {
   try {
-    const path = ownCommitsPath(repoDir);
-    await mkdir(dirname(path), { recursive: true });
-    await appendFile(path, JSON.stringify({ oid, at: new Date().toISOString() }) + "\n", "utf8");
+    await appendLine(ownCommitsPath(repoDir), JSON.stringify({ oid, at: new Date().toISOString() }));
   } catch {
     // see the header: an unrecorded commit is asked about, never silently counted
   }

@@ -15,14 +15,16 @@
 // never interleave and a crash leaves either the old file or the new one. A file that exists but does not parse is never overwritten, and
 // entries are never deleted.
 
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { LedgerError } from "../domain/errors.ts";
 import { ProviderIdSchema } from "../domain/run.ts";
 import { SESSION_SUPPORT_KINDS } from "../domain/session.ts";
+import { writeDurably } from "../util/durable-write.ts";
 import { buildTurnsPath } from "../util/paths.ts";
+
+export { RENAME_BUDGET_MS, renameWithRetry, writeDurably, type LikeFile, type RenameDeps } from "../util/durable-write.ts";
 
 export const TURN_STATES = ["started", "completed", "failed", "stopped"] as const;
 export type TurnState = (typeof TURN_STATES)[number];
@@ -116,93 +118,6 @@ export async function readTurnLedger(repoDir: string, osaRunId: string): Promise
   return result.data;
 }
 
-const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
-// A bounded backoff: 25, 50, 100, 200, 400 ms, then 500 ms a try, about 10 s in all (see RENAME_BUDGET_MS). The first version waited 5 x 50 ms, and
-// a Windows process that kept build-turns.json open for a little over 200 ms (an indexer, an antivirus scan, a reader in another process) made a
-// ledger write, and so the build turn, fail.
-const RENAME_ATTEMPTS = 24;
-const RENAME_FIRST_DELAY_MS = 25;
-const RENAME_MAX_DELAY_MS = 500;
-
-/** The time a rename that keeps being refused is retried for, in ms: the sum of the delays between its attempts. */
-export const RENAME_BUDGET_MS = Array.from({ length: RENAME_ATTEMPTS - 1 }, (_, i) => renameDelayMs(i + 1)).reduce((a, b) => a + b, 0);
-
-function renameDelayMs(failures: number): number {
-  return Math.min(RENAME_MAX_DELAY_MS, RENAME_FIRST_DELAY_MS * 2 ** (failures - 1));
-}
-
-function errCode(err: unknown): string | undefined {
-  const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined;
-  return typeof code === "string" ? code : undefined;
-}
-
-/** What `renameWithRetry` and `writeDurably` use of the outside world; a test replaces them to simulate another process holding the file. */
-export interface RenameDeps {
-  readonly rename?: (from: string, to: string) => Promise<void>;
-  readonly sleep?: (ms: number) => Promise<void>;
-  /** Whether a refused rename is retried at all. Default: on Windows only. */
-  readonly retry?: boolean;
-}
-/** The file `writeDurably` replaces: the new one gets its permissions and, where that is allowed, its owner. */
-export interface LikeFile {
-  readonly mode: number;
-  readonly uid: number;
-  readonly gid: number;
-}
-
-/** Windows can refuse a rename while another process (an indexer, an antivirus scan, a reader) holds the target open; retried with a bounded backoff. */
-export async function renameWithRetry(from: string, to: string, deps: RenameDeps = {}): Promise<void> {
-  const doRename = deps.rename ?? rename;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const retry = deps.retry ?? process.platform === "win32";
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await doRename(from, to);
-      return;
-    } catch (err) {
-      if (!retry || attempt >= RENAME_ATTEMPTS || !RENAME_RETRY_CODES.has(errCode(err) ?? "")) throw err;
-      await sleep(renameDelayMs(attempt));
-    }
-  }
-}
-
-/** Writes `content` to `path` through a temp file, fsync and rename, so a crash leaves the old file or the new one, never half of one. */
-export async function writeDurably(path: string, content: string, deps: RenameDeps = {}, like?: LikeFile): Promise<void> {
-  const dir = dirname(path);
-  await mkdir(dir, { recursive: true });
-  const tmp = `${path}.${String(process.pid)}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    const fh = await open(tmp, "w", like === undefined ? 0o666 : 0o600);
-    try {
-      await fh.writeFile(content, "utf8");
-      if (like !== undefined) {
-        const now = await fh.stat();
-        if (now.uid !== like.uid || now.gid !== like.gid) await fh.chown(like.uid, like.gid).catch(() => undefined);
-        await fh.chmod(like.mode & 0o7777);
-      }
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await renameWithRetry(tmp, path, deps);
-  } catch (err) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw err;
-  }
-  if (process.platform !== "win32") {
-    try {
-      const dh = await open(dir, "r");
-      try {
-        await dh.sync();
-      } finally {
-        await dh.close();
-      }
-    } catch {
-      // A directory fsync is best effort: some filesystems do not support it.
-    }
-  }
-}
-
 /** Pending writes per absolute ledger path, so two upserts in this process never interleave. */
 const writeChains = new Map<string, Promise<void>>();
 
@@ -226,14 +141,30 @@ async function upsertNow(repoDir: string, osaRunId: string, entry: TurnLedgerEnt
 }
 
 /** Inserts or replaces the entry with the same (phase_run_id, turn_index), then writes durably. Serialised per path inside this process. */
-export async function upsertTurnLedgerEntry(repoDir: string, osaRunId: string, entry: TurnLedgerEntry): Promise<void> {
+export function upsertTurnLedgerEntry(repoDir: string, osaRunId: string, entry: TurnLedgerEntry): Promise<void> {
+  return inOrder(repoDir, osaRunId, () => upsertNow(repoDir, osaRunId, entry));
+}
+
+async function inOrder(repoDir: string, osaRunId: string, write: () => Promise<void>): Promise<void> {
   const key = resolve(buildTurnsPath(repoDir, osaRunId));
   const previous = writeChains.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => upsertNow(repoDir, osaRunId, entry));
+  const next = previous.catch(() => undefined).then(write);
   writeChains.set(key, next);
   try {
     await next;
   } finally {
     if (writeChains.get(key) === next) writeChains.delete(key);
   }
+}
+
+/**
+ * Makes the ledger, with no turn in it, when the folder has none for this run. A part gets it before it is noted as started, so a part that is noted as
+ * started always has a ledger: an empty one says that no turn was begun, a missing one that the record was lost.
+ */
+export async function ensureTurnLedger(repoDir: string, osaRunId: string): Promise<void> {
+  await inOrder(repoDir, osaRunId, async () => {
+    if ((await readTurnLedger(repoDir, osaRunId)) !== null) return;
+    const empty: BuildTurnLedger = { schema_version: 1, osa_run_id: osaRunId, entries: [] };
+    await writeDurably(buildTurnsPath(repoDir, osaRunId), JSON.stringify(empty, null, 2) + "\n");
+  });
 }
