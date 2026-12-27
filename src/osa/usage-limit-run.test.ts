@@ -136,3 +136,14 @@ test("in the final check: the build is kept, and only the check is made when the
   assert.equal(on.code, 0, on.text);
   assert.equal(t.w.log.length, turns);
 });
+
+test("in the research, on every topic: the run can be carried on, and is", { timeout: 360_000 }, async () => {
+  const t = await terminal({ run: { build: false, yes: true }, deps: { interactive: false } });
+  t.state.limit = (p) => p.startsWith("research:");
+  await assert.rejects(t.start(), /The usage limit of your account with \S+ is reached.*lifts at 3:10am.*harnessify resume/);
+  assert.ok(!t.calls.includes("spec"));
+  t.state.limit = () => false;
+  const on = await t.harnessify("resume", RUN);
+  assert.equal(on.code, 0, on.text);
+  assert.equal(t.calls.filter((p) => p === "intake").length, 1);
+});

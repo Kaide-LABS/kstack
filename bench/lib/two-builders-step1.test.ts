@@ -165,11 +165,11 @@ test("a waiting test that its builder wrote switched off: the reviewer and the p
 
 for (const [words, why] of [
   ["Error: too many concurrent sessions for this account", "did not let two builders work at the same time, so p1-[ab] waited until the other builder had ended and then went on"],
-  ["You've hit your weekly limit", "was limiting requests \\(a usage limit, or it was busy\\), so p1-[ab] waited until the other builder had ended and then tried again"],
+  ["429 Too Many Requests: rate limit", "was limiting requests \\(a usage limit, or it was busy\\), so p1-[ab] waited until the other builder had ended and then tried again"],
 ] as const) {
   const limited: unknown[] = [];
   const onEvent = (event: string, data: Readonly<Record<string, unknown>>): void => void (event === "part_waits_for_provider" && limited.push(data["limited"]));
-  test(`a provider that refuses a second session or has reached a limit ("${words}"): that builder waits for the other, the person is told the real reason, and nothing fails`, LONG, async (t) => {
+  test(`a provider that refuses a second session or is busy ("${words}"): that builder waits for the other, the person is told the real reason, and nothing fails`, LONG, async (t) => {
     const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: words } }, onEvent);
     assert.deepEqual(limited, [words.includes("limit")], "what the chat is told");
     allTrue(outcome);
@@ -181,6 +181,15 @@ for (const [words, why] of [
     assert.match(told[0] ?? "", new RegExp(`claude-code ${why}`));
   });
 }
+
+test("the account's usage limit is not waited out beside the other builder: that half stops and does not fail, the other half ends, and nothing more is asked", LONG, async (t) => {
+  const { outcome, session, events } = await build(t, await direct(), { fake: { turnLatencyMs: 500, refuseSecondSession: "You've hit your weekly limit" } });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.problems.join("\n"), /The usage limit of your account with claude-code is reached, so KStack stopped/);
+  assert.doesNotMatch(outcome.problems.join("\n"), /Part p1-[ab] failed/);
+  assert.equal(events.includes("part_waits_for_provider") || events.includes("part_retried"), false);
+  assert.deepEqual(session.turnCalls().map((c) => c.archetype), ["executor", "executor"], "no reviewer, no second try");
+});
 
 test("no approved test command that really runs: one builder after the other, with the reason in one sentence", LONG, async (t) => {
   for (const [testCommand, why] of [

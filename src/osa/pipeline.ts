@@ -2902,7 +2902,7 @@ async function runOsaCommandInner(opts: OsaCommandOptions, deps: OsaDeps, track:
       application:
         application === null
           ? null
-          : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: application.unmet.length, could_not_run: application.couldNotRun },
+          : { passed: application.passed, met: application.results.filter((r) => r.status === "met").length, unmet: (application.couldNotRun === null ? application.unmet.filter(seenFailing) : application.unmet).length, could_not_run: application.couldNotRun },
     },
     ...(tests !== undefined ? { tests } : {}),
     ...(limitStop !== null ? { usage_limit: limitStop } : {}),
